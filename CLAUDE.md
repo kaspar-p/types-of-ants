@@ -1,5 +1,10 @@
 # types-of-ants
 
+## Repository
+
+Never work on a branch, all work should be committed on, and pushed to, only
+`main`. This repository adheres strictly to trunk-based development.
+
 ## Style: always follow pre-existing patterns
 
 Pre-existing style always takes precedent. Before adding new code, look at how
@@ -22,13 +27,14 @@ test can't be made to fail, fix the testing infrastructure first.
 
 ## Naming
 
-Never suffix types with `Info`, `Data`, `Details`, `Item`, or `Object`. If it's a Job,
-call it `Job`. If it's a Pipeline, call it `Pipeline`. The type IS the thing.
+Never suffix types with `Info`, `Data`, `Details`, `Item`, or `Object`. If it's
+a Job, call it `Job`. If it's a Pipeline, call it `Pipeline`. The type IS the
+thing.
 
 ## Comments
 
-Never use `// --- Section Title ---` style dividers. If code needs grouping,
-use modules or ordering. Comments should explain why, not act as headings.
+Never use `// --- Section Title ---` style dividers. If code needs grouping, use
+modules or ordering. Comments should explain why, not act as headings.
 
 Don't use ligatures in comments, keep it ASCII.
 
