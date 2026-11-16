@@ -25,6 +25,9 @@ Always write a failing test before changing the implementation. Never write a
 test asserting buggy behavior — only assert the correct end-state. If a correct
 test can't be made to fail, fix the testing infrastructure first.
 
+Remove tautological and useless tests that just assert the implementation was
+made as intended.
+
 ## Naming
 
 Never suffix types with `Info`, `Data`, `Details`, `Item`, or `Object`. If it's
