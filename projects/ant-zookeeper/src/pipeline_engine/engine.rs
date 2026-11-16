@@ -52,6 +52,8 @@ pub struct Pipeline {
     pub project_id: String,
     pub revision_id: String,
     pub state: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub finished_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1670,7 +1672,9 @@ impl PipelineEngine {
                     pipeline_id,
                     project_id,
                     revision_id,
-                    state
+                    state,
+                    created_at,
+                    finished_at
                 from pipeline_engine_pipeline
                 where
                     project_id = $1
@@ -1689,6 +1693,8 @@ impl PipelineEngine {
                 project_id: row.get("project_id"),
                 revision_id: row.get("revision_id"),
                 state: row.get("state"),
+                created_at: row.get("created_at"),
+                finished_at: row.get("finished_at"),
             })
             .collect();
 
@@ -1709,7 +1715,9 @@ impl PipelineEngine {
                     p.pipeline_id,
                     p.project_id,
                     p.revision_id,
-                    p.state
+                    p.state,
+                    p.created_at,
+                    p.finished_at
                 from pipeline_engine_pipeline p
                     join revision r
                         on p.revision_id = r.revision_id
@@ -1729,6 +1737,40 @@ impl PipelineEngine {
             project_id: r.get("project_id"),
             revision_id: r.get("revision_id"),
             state: r.get("state"),
+            created_at: r.get("created_at"),
+            finished_at: r.get("finished_at"),
+        }))
+    }
+
+    pub async fn pipeline(&self, pipeline_id: &str) -> Result<Option<Pipeline>, anyhow::Error> {
+        let con = self.db.get().await?;
+
+        let row = con
+            .query_opt(
+                "
+                select
+                    pipeline_id,
+                    project_id,
+                    revision_id,
+                    state,
+                    created_at,
+                    finished_at
+                from pipeline_engine_pipeline
+                where
+                    pipeline_id = $1
+                ",
+                &[&pipeline_id],
+            )
+            .await
+            .with_context(|| format!("{}: {pipeline_id}", function_name!()))?;
+
+        Ok(row.map(|r| Pipeline {
+            pipeline_id: r.get("pipeline_id"),
+            project_id: r.get("project_id"),
+            revision_id: r.get("revision_id"),
+            state: r.get("state"),
+            created_at: r.get("created_at"),
+            finished_at: r.get("finished_at"),
         }))
     }
 

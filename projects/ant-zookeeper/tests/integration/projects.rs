@@ -2,6 +2,9 @@ use std::fs::{self, File};
 use std::io::Write;
 
 use crate::fixture::{self, Fixture};
+use ant_zookeeper::routes::deployment::{
+    GetDeploymentResponse, ListDeploymentsResponse, ServiceDeployments,
+};
 use ant_zookeeper::routes::projects::ProjectDeploymentView;
 use ant_zookeeper::routes::service::{UpsertRevisionRequest, UpsertRevisionResponse};
 use http::StatusCode;
@@ -114,8 +117,8 @@ async fn projects_returns_200_build_activates_into_pipeline() {
     let rev_id = revision_resp.revision;
 
     upload_artifact(&fixture, &rev_id, "x86_64", "build-100").await;
-    upload_artifact(&fixture, &rev_id, "aarch64", "build-100").await;
     upload_artifact(&fixture, &rev_id, "armv7", "build-100").await;
+    upload_artifact(&fixture, &rev_id, "aarch64", "build-100").await;
 
     let body = get_view(&fixture).await;
 
@@ -145,8 +148,8 @@ async fn projects_returns_200_pipeline_finishes() {
     let rev_id = revision_resp.revision;
 
     upload_artifact(&fixture, &rev_id, "x86_64", "build-200").await;
-    upload_artifact(&fixture, &rev_id, "aarch64", "build-200").await;
     upload_artifact(&fixture, &rev_id, "armv7", "build-200").await;
+    upload_artifact(&fixture, &rev_id, "aarch64", "build-200").await;
 
     for _ in 0..20 {
         let res = fixture.client.post("/deployment/iteration").send().await;
@@ -182,8 +185,8 @@ async fn projects_returns_200_new_build_after_finished() {
     let rev1: UpsertRevisionResponse = res.json().await;
 
     upload_artifact(&fixture, &rev1.revision, "x86_64", "build-300").await;
-    upload_artifact(&fixture, &rev1.revision, "aarch64", "build-300").await;
     upload_artifact(&fixture, &rev1.revision, "armv7", "build-300").await;
+    upload_artifact(&fixture, &rev1.revision, "aarch64", "build-300").await;
 
     for _ in 0..20 {
         let res = fixture.client.post("/deployment/iteration").send().await;
@@ -215,4 +218,145 @@ async fn projects_returns_200_new_build_after_finished() {
 
     let finished = body.latest_finished_pipeline.unwrap();
     assert_eq!(finished.revision_id, rev1.revision);
+}
+
+/// Upload every architecture for a new ant-gateway revision so it activates into a deployment.
+async fn activate_revision(fixture: &Fixture, version: &str) -> String {
+    let res = fixture
+        .client
+        .post("/service/revision")
+        .json(&UpsertRevisionRequest {
+            project: "ant-gateway".to_string(),
+        })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let rev_id = res.json::<UpsertRevisionResponse>().await.revision;
+
+    upload_artifact(fixture, &rev_id, "x86_64", version).await;
+    upload_artifact(fixture, &rev_id, "armv7", version).await;
+    upload_artifact(fixture, &rev_id, "aarch64", version).await;
+
+    rev_id
+}
+
+async fn list_deployments(fixture: &Fixture) -> ListDeploymentsResponse {
+    let res = fixture.client.get("/deployment/deployments").send().await;
+    assert_eq!(res.status(), StatusCode::OK);
+    res.json().await
+}
+
+fn gateway(body: &ListDeploymentsResponse) -> &ServiceDeployments {
+    body.services
+        .iter()
+        .find(|s| s.service_id == "ant-gateway")
+        .expect("ant-gateway listed")
+}
+
+#[tokio::test]
+#[traced_test]
+async fn deployment_deployments_returns_200_no_deployments() {
+    let fixture = Fixture::new(function_name!()).await;
+
+    let body = list_deployments(&fixture).await;
+
+    let service_ids: Vec<&str> = body
+        .services
+        .iter()
+        .map(|s| s.service_id.as_str())
+        .collect();
+    assert_eq!(service_ids, vec!["ant-gateway", "ant-host-agent"]);
+    for service in &body.services {
+        assert!(service.latest_finished.is_none());
+        assert!(service.active.is_empty());
+    }
+}
+
+#[tokio::test]
+#[traced_test]
+async fn deployment_deployments_returns_200_active_deployment() {
+    let fixture = Fixture::new(function_name!()).await;
+    setup_gateway_secrets(&fixture);
+
+    let rev_id = activate_revision(&fixture, "build-100").await;
+
+    let body = list_deployments(&fixture).await;
+    let gateway = gateway(&body);
+    assert!(gateway.latest_finished.is_none());
+    assert_eq!(gateway.active.len(), 1);
+    assert_eq!(gateway.active[0].revision_id, rev_id);
+    assert_eq!(gateway.active[0].version.as_deref(), Some("build-100"));
+    assert_eq!(gateway.active[0].state, "active");
+    assert!(gateway.active[0].finished_at.is_none());
+}
+
+#[tokio::test]
+#[traced_test]
+async fn deployment_deployments_returns_200_latest_finished_deployment() {
+    let fixture = Fixture::new(function_name!()).await;
+    setup_gateway_secrets(&fixture);
+
+    let rev_id = activate_revision(&fixture, "build-200").await;
+
+    for _ in 0..20 {
+        let res = fixture.client.post("/deployment/iteration").send().await;
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let body = list_deployments(&fixture).await;
+        let gateway = gateway(&body);
+        if let Some(latest) = &gateway.latest_finished {
+            assert_eq!(latest.revision_id, rev_id);
+            assert_eq!(latest.version.as_deref(), Some("build-200"));
+            assert_eq!(latest.state, "finished");
+            let finished_at = latest
+                .finished_at
+                .expect("finished deployment has finished_at");
+            assert!(finished_at >= latest.started_at);
+            assert!(gateway.active.is_empty());
+            return;
+        }
+    }
+
+    panic!("Deployment did not finish within 20 ticks");
+}
+
+#[tokio::test]
+#[traced_test]
+async fn deployment_deployment_returns_200_nodes() {
+    let fixture = Fixture::new(function_name!()).await;
+    setup_gateway_secrets(&fixture);
+
+    let rev_id = activate_revision(&fixture, "build-300").await;
+    let deployment_id = gateway(&list_deployments(&fixture).await).active[0]
+        .deployment_id
+        .clone();
+
+    let res = fixture
+        .client
+        .get(&format!("/deployment/deployment/{deployment_id}"))
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: GetDeploymentResponse = res.json().await;
+
+    assert_eq!(body.service_id, "ant-gateway");
+    assert_eq!(body.version.as_deref(), Some("build-300"));
+    assert_eq!(body.artifacts.len(), 3);
+    assert_eq!(body.pipeline.pipeline_id, deployment_id);
+    assert_eq!(body.pipeline.revision_id, rev_id);
+    assert!(!body.pipeline.layers.is_empty());
+}
+
+#[tokio::test]
+#[traced_test]
+async fn deployment_deployment_returns_404_unknown_deployment() {
+    let fixture = Fixture::new(function_name!()).await;
+
+    let res = fixture
+        .client
+        .get("/deployment/deployment/pipe-doesnotexist")
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }

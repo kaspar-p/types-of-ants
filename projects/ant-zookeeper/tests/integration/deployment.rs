@@ -111,7 +111,7 @@ async fn beta_stage_setup(fixture: &Fixture) {
     {
         let req = AddHostToHostGroupRequest {
             host_group_id: host_group_id.clone(),
-            host_id: "antworker001.hosts.typesofants.org".to_string(),
+            host_id: "antworker001".to_string(),
         };
         let res = fixture
             .client

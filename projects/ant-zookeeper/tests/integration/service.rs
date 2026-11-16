@@ -285,7 +285,7 @@ async fn service_artifact_includes_env_file() {
         {
             let req = AddHostToHostGroupRequest {
                 host_group_id: host_group_id.clone(),
-                host_id: "antworker001.hosts.typesofants.org".to_string(),
+                host_id: "antworker001".to_string(),
             };
             let res = fixture
                 .client
@@ -351,7 +351,7 @@ async fn service_artifact_includes_env_file() {
                 .header("X-Ant-Revision", &revision)
                 .header("X-Ant-Project", "ant-host-agent")
                 .header("X-Ant-Version", "v1")
-                .header("X-Ant-Architecture", "aarch64")
+                .header("X-Ant-Architecture", "x86")
                 .multipart(req)
                 .send()
                 .await;
@@ -362,7 +362,7 @@ async fn service_artifact_includes_env_file() {
                 .state
                 .root_dir
                 .join("artifacts-db")
-                .join("ant-host-agent.aarch64.v1.bld");
+                .join("ant-host-agent.x86_64.v1.bld");
 
             assert_eq!(
                 (output_path.clone(), exists(output_path.clone()).unwrap()),
@@ -390,7 +390,7 @@ async fn service_artifact_includes_env_file() {
                 .header("X-Ant-Revision", &revision)
                 .header("X-Ant-Project", "ant-host-agent")
                 .header("X-Ant-Version", "v1")
-                .header("X-Ant-Architecture", "x86")
+                .header("X-Ant-Architecture", "raspbian")
                 .multipart(
                     reqwest::multipart::Form::new()
                         .file("file", &archive.path())
@@ -415,7 +415,7 @@ async fn service_artifact_includes_env_file() {
                 .header("X-Ant-Revision", &revision)
                 .header("X-Ant-Project", "ant-host-agent")
                 .header("X-Ant-Version", "v1")
-                .header("X-Ant-Architecture", "raspbian")
+                .header("X-Ant-Architecture", "aarch64")
                 .multipart(
                     reqwest::multipart::Form::new()
                         .file("file", &archive.path())
@@ -533,7 +533,7 @@ async fn service_artifact_docker_compose_includes_variables() {
         {
             let req = AddHostToHostGroupRequest {
                 host_group_id: host_group_id.clone(),
-                host_id: "antworker002.hosts.typesofants.org".to_string(),
+                host_id: "antworker002".to_string(),
             };
             let res = fixture
                 .client
@@ -600,7 +600,7 @@ async fn service_artifact_docker_compose_includes_variables() {
                     .post("/service/artifact")
                     .header("X-Ant-Revision", &revision)
                     .header("X-Ant-Project", "ant-gateway")
-                    .header("X-Ant-Architecture", "aarch64")
+                    .header("X-Ant-Architecture", "x86")
                     .header("X-Ant-Version", "v1")
                     .multipart(req)
                     .send()
@@ -613,7 +613,7 @@ async fn service_artifact_docker_compose_includes_variables() {
                 .state
                 .root_dir
                 .join("artifacts-db")
-                .join("ant-gateway.aarch64.v1.bld");
+                .join("ant-gateway.x86_64.v1.bld");
 
             assert_eq!(
                 (output_path.clone(), exists(output_path.clone()).unwrap()),
@@ -641,7 +641,7 @@ async fn service_artifact_docker_compose_includes_variables() {
                 .header("X-Ant-Revision", &revision)
                 .header("X-Ant-Project", "ant-gateway")
                 .header("X-Ant-Version", "v1")
-                .header("X-Ant-Architecture", "x86")
+                .header("X-Ant-Architecture", "raspbian")
                 .multipart(
                     reqwest::multipart::Form::new()
                         .file("file", archive.path())
@@ -666,7 +666,7 @@ async fn service_artifact_docker_compose_includes_variables() {
                 .header("X-Ant-Revision", &revision)
                 .header("X-Ant-Project", "ant-gateway")
                 .header("X-Ant-Version", "v1")
-                .header("X-Ant-Architecture", "raspbian")
+                .header("X-Ant-Architecture", "aarch64")
                 .multipart(
                     reqwest::multipart::Form::new()
                         .file("file", archive.path())
@@ -813,7 +813,7 @@ async fn service_revision_returns_200_with_same_if_architectures_unfinished() {
 
     let archive = fixture.make_tarfile_fixture("ant-host-agent-and-proj1-v1");
 
-    // register artifact (aarch64)
+    // register artifact (x86)
     {
         let req = reqwest::multipart::Form::new()
             .file("file", archive.path())
@@ -825,7 +825,7 @@ async fn service_revision_returns_200_with_same_if_architectures_unfinished() {
             .post("/service/artifact")
             .header("X-Ant-Revision", &revision1)
             .header("X-Ant-Project", "ant-host-agent")
-            .header("X-Ant-Architecture", "aarch64")
+            .header("X-Ant-Architecture", "x86")
             .header("X-Ant-Version", "v1")
             .multipart(req)
             .send()
@@ -854,7 +854,7 @@ async fn service_revision_returns_200_with_same_if_architectures_unfinished() {
 
     assert_eq!(revision1, revision2);
 
-    // register artifact (x86)
+    // register artifact (armv7)
     {
         let req = reqwest::multipart::Form::new()
             .file("file", archive.path())
@@ -866,7 +866,7 @@ async fn service_revision_returns_200_with_same_if_architectures_unfinished() {
             .post("/service/artifact")
             .header("X-Ant-Revision", &revision1)
             .header("X-Ant-Project", "ant-host-agent")
-            .header("X-Ant-Architecture", "x86")
+            .header("X-Ant-Architecture", "armv7")
             .header("X-Ant-Version", "v1")
             .multipart(req)
             .send()
@@ -894,7 +894,7 @@ async fn service_revision_returns_200_with_same_if_architectures_unfinished() {
 
     assert_eq!(revision1, revision3);
 
-    // register artifact (armv7)
+    // register artifact (aarch64)
     {
         let req = reqwest::multipart::Form::new()
             .file("file", archive.path())
@@ -906,7 +906,7 @@ async fn service_revision_returns_200_with_same_if_architectures_unfinished() {
             .post("/service/artifact")
             .header("X-Ant-Revision", &revision1)
             .header("X-Ant-Project", "ant-host-agent")
-            .header("X-Ant-Architecture", "armv7")
+            .header("X-Ant-Architecture", "aarch64")
             .header("X-Ant-Version", "v1")
             .multipart(req)
             .send()
@@ -975,48 +975,6 @@ async fn service_revision_returns_200_with_same_if_version_differs() {
 
     let archive = fixture.make_tarfile_fixture("ant-host-agent-and-proj1-v1");
 
-    // register artifact (aarch64 v1)
-    {
-        let req = reqwest::multipart::Form::new()
-            .file("file", archive.path())
-            .await
-            .unwrap();
-
-        let res = fixture
-            .client
-            .post("/service/artifact")
-            .header("X-Ant-Revision", &revision1)
-            .header("X-Ant-Project", "ant-host-agent")
-            .header("X-Ant-Architecture", "aarch64")
-            .header("X-Ant-Version", "v1")
-            .multipart(req)
-            .send()
-            .await;
-
-        assert_eq!(res.status(), StatusCode::OK);
-    }
-
-    // register artifact (aarch64 v2)
-    {
-        let req = reqwest::multipart::Form::new()
-            .file("file", archive.path())
-            .await
-            .unwrap();
-
-        let res = fixture
-            .client
-            .post("/service/artifact")
-            .header("X-Ant-Revision", &revision1)
-            .header("X-Ant-Project", "ant-host-agent")
-            .header("X-Ant-Architecture", "aarch64")
-            .header("X-Ant-Version", "v2")
-            .multipart(req)
-            .send()
-            .await;
-
-        assert_eq!(res.status(), StatusCode::OK);
-    }
-
     // register artifact (x86 v1)
     {
         let req = reqwest::multipart::Form::new()
@@ -1031,6 +989,27 @@ async fn service_revision_returns_200_with_same_if_version_differs() {
             .header("X-Ant-Project", "ant-host-agent")
             .header("X-Ant-Architecture", "x86")
             .header("X-Ant-Version", "v1")
+            .multipart(req)
+            .send()
+            .await;
+
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    // register artifact (x86 v2)
+    {
+        let req = reqwest::multipart::Form::new()
+            .file("file", archive.path())
+            .await
+            .unwrap();
+
+        let res = fixture
+            .client
+            .post("/service/artifact")
+            .header("X-Ant-Revision", &revision1)
+            .header("X-Ant-Project", "ant-host-agent")
+            .header("X-Ant-Architecture", "x86")
+            .header("X-Ant-Version", "v2")
             .multipart(req)
             .send()
             .await;
@@ -1059,6 +1038,27 @@ async fn service_revision_returns_200_with_same_if_version_differs() {
         assert_eq!(res.status(), StatusCode::OK);
     }
 
+    // register artifact (aarch64 v2, armv7 is still on v1)
+    {
+        let req = reqwest::multipart::Form::new()
+            .file("file", archive.path())
+            .await
+            .unwrap();
+
+        let res = fixture
+            .client
+            .post("/service/artifact")
+            .header("X-Ant-Revision", &revision1)
+            .header("X-Ant-Project", "ant-host-agent")
+            .header("X-Ant-Architecture", "aarch64")
+            .header("X-Ant-Version", "v2")
+            .multipart(req)
+            .send()
+            .await;
+
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
     let revision2 = {
         let req = UpsertRevisionRequest {
             project: "ant-host-agent".to_string(),
@@ -1078,28 +1078,7 @@ async fn service_revision_returns_200_with_same_if_version_differs() {
 
     assert_eq!(revision2, revision1);
 
-    // register new artifact (x86 v2)
-    {
-        let req = reqwest::multipart::Form::new()
-            .file("file", archive.path())
-            .await
-            .unwrap();
-
-        let res = fixture
-            .client
-            .post("/service/artifact")
-            .header("X-Ant-Revision", &revision1)
-            .header("X-Ant-Project", "ant-host-agent")
-            .header("X-Ant-Architecture", "x86")
-            .header("X-Ant-Version", "v2")
-            .multipart(req)
-            .send()
-            .await;
-
-        assert_eq!(res.status(), StatusCode::OK);
-    }
-
-    // register new artifact (armv7 v2)
+    // register new artifact (armv7 v2), now every architecture is on v2
     {
         let req = reqwest::multipart::Form::new()
             .file("file", archive.path())

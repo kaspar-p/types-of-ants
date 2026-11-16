@@ -1,6 +1,6 @@
 use ant_library::routes::Routes;
 use axum::Router;
-use http::{header, Method};
+use http::{header, HeaderValue, Method};
 use serde::{Deserialize, Serialize};
 use tower::ServiceBuilder;
 use tower_http::{
@@ -21,6 +21,9 @@ pub mod pipeline_engine;
 pub mod routes;
 pub mod state;
 
+/// The origin ant-zookeeper-fe is served from, the only browser caller.
+const ANT_ZOOKEEPER_FE_ORIGIN: &str = "http://localhost:3000";
+
 #[derive(Serialize, Deserialize)]
 pub struct DeployServiceRequest {
     pub project: String,
@@ -33,7 +36,9 @@ pub fn make_routes(s: AntZookeeperState) -> Result<Router, anyhow::Error> {
     let cors = CorsLayer::new()
         .allow_methods([Method::GET, Method::POST])
         .allow_headers([header::CONTENT_TYPE])
-        .allow_origin(AllowOrigin::any());
+        .allow_origin(AllowOrigin::list([HeaderValue::from_static(
+            ANT_ZOOKEEPER_FE_ORIGIN,
+        )]));
 
     debug!("Initializing site routes...");
     let app = Routes::new()

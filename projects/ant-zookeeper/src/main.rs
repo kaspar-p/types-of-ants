@@ -98,7 +98,9 @@ async fn main() -> Result<(), anyhow::Error> {
 
     scheduler.start().await.expect("start scheduler");
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], port.clone()));
+    // Loopback only: ant-zookeeper runs on the laptop and every caller (ah, ant-zookeeper-fe,
+    // scripts) reaches it at localhost, so nothing else on the network should be able to.
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
     debug!(
         "Starting [{}] server on [{}]...",
         ant_library::get_mode(),

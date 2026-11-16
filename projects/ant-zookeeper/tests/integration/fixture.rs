@@ -29,6 +29,22 @@ use tokio::{
     task::JoinHandle,
 };
 
+/// Enabling a service writes to /etc/systemd/system and talks to systemd over D-Bus, which a test
+/// process can't do. Every other ant-host-agent route runs for real.
+async fn fake_systemd_enable(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    if req.method() == http::Method::POST && req.uri().path() == "/service/service" {
+        return axum::response::IntoResponse::into_response((
+            http::StatusCode::OK,
+            "Service enabled.",
+        ));
+    }
+
+    next.run(req).await
+}
+
 struct TestDns {
     records: Mutex<HashMap<String, Vec<TxtRecord>>>,
 }
@@ -183,8 +199,9 @@ impl Fixture {
             .await
             .unwrap();
 
-        let ant_host_agent_service =
-            ant_host_agent::make_routes(ant_host_agent_state.clone()).unwrap();
+        let ant_host_agent_service = ant_host_agent::make_routes(ant_host_agent_state.clone())
+            .unwrap()
+            .layer(axum::middleware::from_fn(fake_systemd_enable));
 
         {
             create_dir_all(root_dir.join("envs")).await.unwrap();
@@ -210,11 +227,15 @@ impl Fixture {
                     .await
                     .unwrap();
             }
-            {
-                let mut ant_gateway_env =
-                    File::create(root_dir.join("envs").join("ant-gateway.beta.build.cfg"))
-                        .await
-                        .unwrap();
+            // services.json places ant-gateway in prod, and pipelines also have a beta stage.
+            for environment in ["beta", "prod"] {
+                let mut ant_gateway_env = File::create(
+                    root_dir
+                        .join("envs")
+                        .join(format!("ant-gateway.{environment}.build.cfg")),
+                )
+                .await
+                .unwrap();
 
                 ant_gateway_env
                     .write_all("ANT_GATEWAY_FQDN=\"test.typesofants.org\"\n".as_bytes())

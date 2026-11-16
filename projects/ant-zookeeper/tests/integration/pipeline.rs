@@ -179,7 +179,7 @@ async fn pipeline_host_group_host_post_returns_200_if_double_add() {
     {
         let req = AddHostToHostGroupRequest {
             host_group_id: host_group_id.clone(),
-            host_id: "antworker000.hosts.typesofants.org".to_string(),
+            host_id: "antworker000".to_string(),
         };
 
         let res = fixture
@@ -196,7 +196,7 @@ async fn pipeline_host_group_host_post_returns_200_if_double_add() {
     {
         let req = AddHostToHostGroupRequest {
             host_group_id: host_group_id.clone(),
-            host_id: "antworker000.hosts.typesofants.org".to_string(),
+            host_id: "antworker000".to_string(),
         };
 
         let res = fixture
@@ -240,7 +240,7 @@ async fn pipeline_host_group_host_post_then_delete_returns_200() {
     {
         let req = AddHostToHostGroupRequest {
             host_group_id: host_group_id.clone(),
-            host_id: "antworker000.hosts.typesofants.org".to_string(),
+            host_id: "antworker000".to_string(),
         };
 
         let res = fixture
@@ -268,10 +268,7 @@ async fn pipeline_host_group_host_post_then_delete_returns_200() {
         assert_eq!(body.host_group.name, "group1");
         assert!(body.host_group.description.is_none());
         assert_eq!(body.host_group.id, host_group_id);
-        assert_eq!(
-            body.host_group.hosts.first().unwrap().name,
-            "antworker000.hosts.typesofants.org"
-        );
+        assert_eq!(body.host_group.hosts.first().unwrap().name, "antworker000");
         assert_eq!(body.host_group.hosts.len(), 1);
     }
 
@@ -279,7 +276,7 @@ async fn pipeline_host_group_host_post_then_delete_returns_200() {
     {
         let req = RemoveHostFromHostGroupRequest {
             host_group_id: host_group_id.clone(),
-            host_id: "antworker000.hosts.typesofants.org".to_string(),
+            host_id: "antworker000".to_string(),
         };
 
         let res = fixture
@@ -462,7 +459,7 @@ async fn pipeline_pipeline_post_returns_200_full_pipeline() {
     {
         let req = AddHostToHostGroupRequest {
             host_group_id: host_group_id.clone(),
-            host_id: "antworker000.hosts.typesofants.org".to_string(),
+            host_id: "antworker000".to_string(),
         };
 
         let res = fixture
@@ -515,10 +512,7 @@ async fn pipeline_pipeline_post_returns_200_full_pipeline() {
         assert_eq!(body.stages[1].len(), 1);
         let deploy_stage = body.stages[1][0].clone().deploy_stage();
         assert_eq!(deploy_stage.host_groups.len(), 1);
-        assert_eq!(
-            deploy_stage.host_groups[0].hosts[0].name,
-            "antworker000.hosts.typesofants.org"
-        );
+        assert_eq!(deploy_stage.host_groups[0].hosts[0].name, "antworker000");
         assert_eq!(
             deploy_stage.host_groups[0].hosts[0].arch,
             HostArchitecture::ArmV7
@@ -558,7 +552,7 @@ async fn pipeline_pipeline_post_returns_200_for_different_projects() {
     {
         let req = AddHostToHostGroupRequest {
             host_group_id: ant_data_farm_group.clone(),
-            host_id: "antworker000.hosts.typesofants.org".to_string(),
+            host_id: "antworker000".to_string(),
         };
 
         let res = fixture
@@ -596,7 +590,7 @@ async fn pipeline_pipeline_post_returns_200_for_different_projects() {
     {
         let req = AddHostToHostGroupRequest {
             host_group_id: ant_on_the_web_group.clone(),
-            host_id: "antworker000.hosts.typesofants.org".to_string(),
+            host_id: "antworker000".to_string(),
         };
 
         let res = fixture
@@ -646,10 +640,7 @@ async fn pipeline_pipeline_post_returns_200_for_different_projects() {
 
         assert_eq!(body.stages[1][0].stage_name, "beta-stage");
         let deploy_stage = body.stages[1][0].clone().deploy_stage();
-        assert_eq!(
-            deploy_stage.host_groups[0].hosts[0].name,
-            "antworker000.hosts.typesofants.org"
-        );
+        assert_eq!(deploy_stage.host_groups[0].hosts[0].name, "antworker000");
         assert_eq!(
             deploy_stage.host_groups[0].hosts[0].arch,
             HostArchitecture::ArmV7
@@ -696,10 +687,7 @@ async fn pipeline_pipeline_post_returns_200_for_different_projects() {
 
         assert_eq!(body.stages[1][0].stage_name, "beta-website");
         let deploy_stage = body.stages[1][0].clone().deploy_stage();
-        assert_eq!(
-            deploy_stage.host_groups[0].hosts[0].name,
-            "antworker000.hosts.typesofants.org"
-        );
+        assert_eq!(deploy_stage.host_groups[0].hosts[0].name, "antworker000");
         assert_eq!(
             deploy_stage.host_groups[0].hosts[0].arch,
             HostArchitecture::ArmV7
@@ -739,7 +727,7 @@ async fn pipeline_pipeline_post_returns_200_for_pipeline_deploying_multiple_proj
     {
         let req = AddHostToHostGroupRequest {
             host_group_id: ant_data_farm_group.clone(),
-            host_id: "antworker000.hosts.typesofants.org".to_string(),
+            host_id: "antworker000".to_string(),
         };
 
         let res = fixture
@@ -777,7 +765,7 @@ async fn pipeline_pipeline_post_returns_200_for_pipeline_deploying_multiple_proj
     {
         let req = AddHostToHostGroupRequest {
             host_group_id: ant_on_the_web_group.clone(),
-            host_id: "antworker001.hosts.typesofants.org".to_string(),
+            host_id: "antworker001".to_string(),
         };
 
         let res = fixture
@@ -833,10 +821,7 @@ async fn pipeline_pipeline_post_returns_200_for_pipeline_deploying_multiple_proj
         assert_eq!(body.stages[1][0].stage_name, "beta-website");
         assert_eq!(body.stages[1].len(), 1);
         let deploy_stage = body.stages[1][0].clone().deploy_stage();
-        assert_eq!(
-            deploy_stage.host_groups[0].hosts[0].name,
-            "antworker000.hosts.typesofants.org"
-        );
+        assert_eq!(deploy_stage.host_groups[0].hosts[0].name, "antworker000");
         assert_eq!(
             deploy_stage.host_groups[0].hosts[0].arch,
             HostArchitecture::ArmV7
@@ -844,4 +829,46 @@ async fn pipeline_pipeline_post_returns_200_for_pipeline_deploying_multiple_proj
         assert_eq!(deploy_stage.host_groups[0].hosts.len(), 1);
         assert_eq!(body.stages.len(), 2);
     }
+}
+
+#[test]
+#[traced_test]
+async fn pipeline_pipelines_returns_200_cors_allows_zookeeper_fe_origin() {
+    let fixture = Fixture::new(function_name!()).await;
+
+    let response = fixture
+        .client
+        .get("/pipeline/pipelines")
+        .header("Origin", "http://localhost:3000")
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get("access-control-allow-origin")
+            .map(|v| v.to_str().unwrap()),
+        Some("http://localhost:3000")
+    );
+}
+
+#[test]
+#[traced_test]
+async fn pipeline_pipelines_returns_200_without_cors_headers_unknown_origin() {
+    let fixture = Fixture::new(function_name!()).await;
+
+    // Only ant-zookeeper-fe may read responses from a browser, not any page on any origin.
+    let response = fixture
+        .client
+        .get("/pipeline/pipelines")
+        .header("Origin", "https://example.com")
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response
+        .headers()
+        .get("access-control-allow-origin")
+        .is_none());
 }

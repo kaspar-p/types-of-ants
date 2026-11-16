@@ -39,6 +39,8 @@ pub struct ProjectDeploymentPipeline {
     pub pipeline_id: String,
     pub revision_id: String,
     pub state: String,
+    pub started_at: DateTime<Utc>,
+    pub finished_at: Option<DateTime<Utc>>,
     pub layers: Vec<Vec<ProjectDeploymentNode>>,
     pub timeline: Vec<ProjectDeploymentTimelineEntry>,
 }
@@ -142,7 +144,7 @@ async fn get_project_deployments(
     ))
 }
 
-async fn pipeline_to_view(
+pub(crate) async fn pipeline_to_view(
     engine: &crate::pipeline_engine::engine::PipelineEngine,
     p: crate::pipeline_engine::engine::Pipeline,
 ) -> Result<ProjectDeploymentPipeline, anyhow::Error> {
@@ -178,6 +180,8 @@ async fn pipeline_to_view(
         pipeline_id: p.pipeline_id,
         revision_id: p.revision_id,
         state: p.state,
+        started_at: p.created_at,
+        finished_at: p.finished_at,
         timeline,
         layers: layers
             .into_iter()
