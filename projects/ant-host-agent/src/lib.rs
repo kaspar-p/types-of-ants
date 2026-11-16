@@ -6,21 +6,17 @@ pub mod systemd;
 
 use ant_library::routes::Routes;
 use axum::{
-    http::{header::CONTENT_TYPE, Method},
     routing::{get, post},
     Router,
 };
 use tower::ServiceBuilder;
-use tower_http::{catch_panic::CatchPanicLayer, cors::CorsLayer};
+use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::state::AntHostAgentState;
 
+/// No CORS layer: ant-host-agent is only called by ant-zookeeper, never from a browser, so no web
+/// page should be able to read its responses.
 pub fn make_routes(state: AntHostAgentState) -> Result<Router, anyhow::Error> {
-    let cors = CorsLayer::new()
-        .allow_methods([Method::GET, Method::POST])
-        .allow_origin(tower_http::cors::Any)
-        .allow_headers([CONTENT_TYPE]);
-
     let api: Router = Routes::new()
         .nest_routes("/service", crate::routes::service::routes())
         .get("/ping", get(ant_library::api_ping))
@@ -30,7 +26,6 @@ pub fn make_routes(state: AntHostAgentState) -> Result<Router, anyhow::Error> {
         .layer(
             ServiceBuilder::new()
                 .layer(ant_library::middleware::http_log_layer())
-                .layer(cors)
                 .layer(CatchPanicLayer::custom(
                     ant_library::middleware::catch_panic,
                 ))

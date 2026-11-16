@@ -1,4 +1,6 @@
-use ant_host_agent::routes::service::{GetServiceResponse, InstallServiceRequest};
+use ant_host_agent::routes::service::{
+    EnableServiceRequest, GetServiceResponse, InstallServiceRequest,
+};
 use assertables::assert_contains;
 use hyper::StatusCode;
 use reqwest::multipart::Form;
@@ -443,4 +445,136 @@ async fn service_registration_plus_installation_unversioned_smoke() {
         assert!(std::fs::exists(dir.join("ant-host-agent")).unwrap());
         assert!(std::fs::exists(dir.join(".env")).unwrap());
     }
+}
+
+#[test]
+#[traced_test]
+async fn service_registration_returns_400_path_traversal_version() {
+    let fixture = TestFixture::new(function_name!()).await;
+
+    // The version becomes part of the archive file name, so with this directory present
+    // "deployment.proj1.v1/../../escaped.tar.gz" would resolve outside the archive directory.
+    std::fs::create_dir_all(fixture.test_root_dir.join("fs").join("deployment.proj1.v1")).unwrap();
+
+    let file = fixture.make_tarfile_fixture("deployment.proj1.v1");
+    let req = Form::new().file("file", file.path()).await.unwrap();
+
+    let response = fixture
+        .client
+        .post("/service/service-registration")
+        .header("X-Ant-Service-Id", "proj1")
+        .header("X-Ant-Version", "v1/../../escaped")
+        .multipart(req)
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(!std::fs::exists(fixture.test_root_dir.join("escaped.tar.gz")).unwrap());
+}
+
+#[test]
+#[traced_test]
+async fn service_registration_returns_400_path_traversal_service_id() {
+    let fixture = TestFixture::new(function_name!()).await;
+
+    std::fs::create_dir_all(fixture.test_root_dir.join("fs").join("deployment.x")).unwrap();
+
+    let file = fixture.make_tarfile_fixture("deployment.proj1.v1");
+    let req = Form::new().file("file", file.path()).await.unwrap();
+
+    let response = fixture
+        .client
+        .post("/service/service-registration")
+        .header("X-Ant-Service-Id", "x/../../escaped")
+        .header("X-Ant-Version", "v1")
+        .multipart(req)
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(!std::fs::exists(fixture.test_root_dir.join("escaped.v1.tar.gz")).unwrap());
+}
+
+#[test]
+#[traced_test]
+async fn service_installation_returns_400_path_traversal_service_id() {
+    let fixture = TestFixture::new(function_name!()).await;
+
+    // Place the archive where "deployment.../escaped.v1.tar.gz" resolves, so the only thing
+    // stopping an install into "service/../escaped" is validation.
+    let archive_dir = fixture.test_root_dir.join("fs").join("deployment...");
+    std::fs::create_dir_all(&archive_dir).unwrap();
+    let file = fixture.make_tarfile_fixture("deployment.proj1.v1");
+    std::fs::copy(file.path(), archive_dir.join("escaped.v1.tar.gz")).unwrap();
+
+    let req = InstallServiceRequest {
+        service_id: "../escaped".to_string(),
+        version: "v1".to_string(),
+    };
+
+    let response = fixture
+        .client
+        .post("/service/service-installation")
+        .json(&req)
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(!std::fs::exists(fixture.test_root_dir.join("escaped")).unwrap());
+}
+
+#[test]
+#[traced_test]
+async fn get_service_returns_400_path_traversal_service_id() {
+    let fixture = TestFixture::new(function_name!()).await;
+
+    let response = fixture
+        .client
+        .get("/service/service?service_id=../proj1")
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[test]
+#[traced_test]
+async fn enable_service_returns_400_path_traversal_service_id() {
+    let fixture = TestFixture::new(function_name!()).await;
+
+    // An installation where "service/../escaped" resolves, so the only thing stopping the
+    // "current" symlink and systemd unit from being written is validation.
+    std::fs::create_dir_all(fixture.test_root_dir.join("escaped").join("v1.1")).unwrap();
+
+    let req = EnableServiceRequest {
+        service_id: "../escaped".to_string(),
+        version: "v1".to_string(),
+    };
+
+    let response = fixture
+        .client
+        .post("/service/service")
+        .json(&req)
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        std::fs::symlink_metadata(fixture.test_root_dir.join("escaped").join("current")).is_err()
+    );
+}
+
+#[test]
+#[traced_test]
+async fn disable_service_returns_400_path_traversal_service_id() {
+    let fixture = TestFixture::new(function_name!()).await;
+
+    let response = fixture
+        .client
+        .delete("/service/service")
+        .json(&json!({ "service_id": "../escaped" }))
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }

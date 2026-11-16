@@ -39,6 +39,24 @@ fn unit_name(service_id: &str) -> String {
     format!("{service_id}.service")
 }
 
+/// Service IDs and versions become file names, directory names and systemd unit names, so they
+/// must not be able to point anywhere else, like "../escaped" or "x/../../etc".
+fn validate_path_component(field: &str, value: &str) -> Result<(), AntHostAgentError> {
+    let valid = !value.is_empty()
+        && !value.contains("..")
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+
+    if !valid {
+        return Err(AntHostAgentError::validation_msg(&format!(
+            "Invalid {field} [{value}], must only contain [A-Za-z0-9._-] and not '..'"
+        )));
+    }
+
+    Ok(())
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct EnableServiceRequest {
     pub service_id: String,
@@ -155,6 +173,9 @@ async fn enable_service(
     State(state): State<AntHostAgentState>,
     Json(req): Json<EnableServiceRequest>,
 ) -> Result<impl IntoResponse, AntHostAgentError> {
+    validate_path_component("service_id", &req.service_id)?;
+    validate_path_component("version", &req.version)?;
+
     let conn = zbus::Connection::system().await.expect("system connection");
     let manager = zbus_systemd::systemd1::ManagerProxy::new(&conn)
         .await
@@ -337,6 +358,9 @@ async fn install_service(
     State(state): State<AntHostAgentState>,
     Json(req): Json<InstallServiceRequest>,
 ) -> Result<impl IntoResponse, AntHostAgentError> {
+    validate_path_component("service_id", &req.service_id)?;
+    validate_path_component("version", &req.version)?;
+
     let file_name = deployment_file_name(&req.service_id, &req.version);
     let file_path = state.archive_root_dir.join(file_name);
     info!(
@@ -533,6 +557,8 @@ async fn disable_service(
     State(state): State<AntHostAgentState>,
     Json(req): Json<DisableServiceRequest>,
 ) -> Result<impl IntoResponse, AntHostAgentError> {
+    validate_path_component("service_id", &req.service_id)?;
+
     let conn = zbus::Connection::system().await.expect("system connection");
     let manager = zbus_systemd::systemd1::ManagerProxy::new(&conn)
         .await
@@ -566,6 +592,9 @@ async fn register_service(
     TypedHeader(version): TypedHeader<XAntVersionHeader>,
     mut multipart: Multipart,
 ) -> Result<impl IntoResponse, AntHostAgentError> {
+    validate_path_component("X-Ant-Service-Id", &service_id.0)?;
+    validate_path_component("X-Ant-Version", &version.0)?;
+
     let path = state
         .archive_root_dir
         .join(deployment_file_name(&service_id.0, &version.0));
@@ -614,6 +643,8 @@ async fn get_service(
     State(state): State<AntHostAgentState>,
     Query(req): Query<GetServiceRequest>,
 ) -> Result<impl IntoResponse, AntHostAgentError> {
+    validate_path_component("service_id", &req.service_id)?;
+
     let version_file = state
         .install_root_dir
         .join(&req.service_id)

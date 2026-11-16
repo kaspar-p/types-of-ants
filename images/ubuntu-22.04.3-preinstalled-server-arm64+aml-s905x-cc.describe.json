@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "image": {
+    "file": "ubuntu-22.04.3-preinstalled-server-arm64+aml-s905x-cc.img",
+    "os": "Ubuntu 22.04.3 LTS (preinstalled server)",
+    "architecture": "arm64",
+    "board": "aml-s905x-cc",
+    "services_json_architecture": "arm"
+  },
+  "hosts": {
+    "observed": [
+      "antworker001",
+      "antworker002",
+      "antworker003",
+      "antworker004",
+      "antworker005",
+      "antworker006",
+      "antworker007"
+    ],
+    "incidents": [
+      {
+        "host": "antworker003",
+        "observed_at": "2026-11-15",
+        "symptom": "Connection reset by ip.typesofants.org port 13003, before authentication",
+        "cause": "host was down",
+        "resolution": "power cycle"
+      }
+    ]
+  },
+  "access": {
+    "ssh_port_forward": "ip.typesofants.org:13{num} -> antworker{num}:22",
+    "ssh_user": "ant",
+    "ant_sudo": "requires password",
+    "ant_groups": ["docker"]
+  },
+  "facts": {
+    "os": {
+      "source": "scripts/probe-systemd.sh",
+      "observed_at": "2026-11-15",
+      "observed_on": ["antworker001", "antworker002", "antworker003"],
+      "pretty_name": "Ubuntu 22.04.5 LTS",
+      "kernel": "6.1.54-10001-gd517e36a604d",
+      "machine": "aarch64"
+    },
+    "systemd": {
+      "source": "scripts/probe-systemd.sh",
+      "observed_at": "2026-11-15",
+      "observed_on": ["antworker001", "antworker002", "antworker003"],
+      "version": "249 (249.11-0ubuntu3.23)",
+      "systemd_creds_binary": false,
+      "features": {
+        "load_credential": "pass",
+        "load_credential_dynamic_user": "pass",
+        "specifier_d": {
+          "result": "unsupported",
+          "error": "Failed to resolve specifiers in TYPESOFANTS_SECRET_DIR=%d, ignoring: Invalid slot"
+        },
+        "load_credential_encrypted": {
+          "result": "unsupported",
+          "error": "Unknown key name 'LoadCredentialEncrypted' in section 'Service', ignoring."
+        },
+        "credentials_directory": "/run/credentials/%n"
+      }
+    },
+    "docker": {
+      "source": "scripts/probe-dockerd.sh",
+      "observed_at": "2026-11-15",
+      "observed_on": ["antworker001", "antworker003"],
+      "install": "snap",
+      "snap": {
+        "name": "docker",
+        "version": "29.8.0",
+        "revision": "3619",
+        "channel": "latest/stable",
+        "publisher": "canonical"
+      },
+      "client_version": "29.8.0",
+      "server_version": "29.8.0",
+      "docker_bin": "/snap/bin/docker",
+      "compose_bin": "/snap/bin/docker-compose",
+      "compose_version": "v5.5.1",
+      "security_options": ["name=seccomp,profile=builtin", "name=cgroupns"],
+      "root_dir": "/var/snap/docker/common/var-lib-docker",
+      "docker_group_members": ["ant"],
+      "dockerd_flags": ["--group docker"],
+      "process_users": {
+        "observed_at": "2026-11-15",
+        "observed_on": ["antworker001"],
+        "source": "systemctl show -p User; ps -eo user,cmd",
+        "ant-gateway.service_user": null,
+        "dockerd": "root",
+        "containerd": "root",
+        "docker-compose": "root",
+        "docker-proxy": "root"
+      },
+      "features": {
+        "bind_mount_run_dir": "pass",
+        "bind_mount_credential": "pass",
+        "compose_secret_baseline": "pass",
+        "compose_secret_credential": "pass"
+      }
+    },
+    "sshd": {
+      "source": "scripts/harden-sshd.sh",
+      "observed_at": "2026-11-15",
+      "observed_on": [
+        "antworker001",
+        "antworker002",
+        "antworker003",
+        "antworker004",
+        "antworker005",
+        "antworker006",
+        "antworker007"
+      ],
+      "image_defaults": {
+        "observed_on": ["antworker001"],
+        "passwordauthentication": "yes",
+        "permitrootlogin": "without-password",
+        "permitemptypasswords": "no",
+        "pubkeyauthentication": "yes",
+        "kbdinteractiveauthentication": "no",
+        "allowusers": null
+      },
+      "includes_sshd_config_d": true,
+      "dropin": "/etc/ssh/sshd_config.d/00-typesofants.conf",
+      "effective": {
+        "passwordauthentication": "no",
+        "permitrootlogin": "no",
+        "permitemptypasswords": "no",
+        "pubkeyauthentication": "yes",
+        "kbdinteractiveauthentication": "no",
+        "allowusers": ["ant"]
+      },
+      "listen_ports": [22],
+      "authorized_keys": [
+        {
+          "type": "ED25519",
+          "bits": 256,
+          "fingerprint": "SHA256:UpIFBDUhqphxqR5w45UB0HmKCjED5/gCi8eswBBWM0w",
+          "comment": "kasparpoland@kasparMac"
+        }
+      ]
+    }
+  }
+}

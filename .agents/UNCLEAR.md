@@ -9,6 +9,9 @@ questions about the system. Facts go in `DESIGN.md` instead.
 - [ ] Logs from past `ant-backing-it-up` runs: do backups succeed, and how long do they take?
 - [ ] Which host is `ant-backing-it-up` running on right now? Was the old instance on `antworker001` deactivated, as `docs/moving-a-project.md` describes?
 - [ ] Is the old instance's persistence directory still on `antworker001`, and what's in it?
+- [ ] antworker008 and 009 (x86 image): systemd version and credential support (`scripts/probe-systemd.sh`), docker setup (`scripts/probe-dockerd.sh`), and effective sshd settings. The amd64 autoinstall sets `ssh: allow-pw: true`.
+- [ ] On hosts other than antworker001, does anything run docker as `ant` (cron jobs, hand-made units)? This decides whether `ant` can leave the `docker` group.
+- [ ] Do the hosts have a TPM? This decides what `LoadCredentialEncrypted=` would protect.
 
 ## Stored data
 
