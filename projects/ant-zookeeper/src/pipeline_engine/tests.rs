@@ -56,6 +56,17 @@ mod nodes {
             options: NodeOptions::default(),
         }
     }
+
+    /// A node whose failure leaves the pipeline failed instead of unwinding it.
+    pub fn no_unwind(spec: NodeSpec) -> NodeSpec {
+        NodeSpec {
+            options: NodeOptions {
+                unwind_on_failure: false,
+                ..spec.options
+            },
+            ..spec
+        }
+    }
 }
 
 struct Fixture {
@@ -142,6 +153,15 @@ impl Fixture {
             .join()
             .await
             .unwrap();
+    }
+
+    async fn assert_pipeline_state(&self, pipeline_id: &str, expected: &str) {
+        let pipeline = self.engine.pipeline(pipeline_id).await.unwrap().unwrap();
+        assert_eq!(
+            pipeline.state, expected,
+            "Pipeline '{pipeline_id}' expected state '{expected}', got '{}'",
+            pipeline.state
+        );
     }
 
     async fn assert_states(&self, pipeline_id: &str, expected: &[(&str, &str)]) {
@@ -696,61 +716,361 @@ async fn pipeline_engine_why_blocked_consistent_with_runnable() {
 
 #[tokio::test]
 #[traced_test]
-async fn pipeline_engine_failed_node_blocks_newer_revision_until_cancel() {
+async fn pipeline_engine_failed_node_fails_pipeline() {
+    let f = Fixture::new().await;
+    let rev = f.db.create_revision("web").await.unwrap();
+
+    let p = f.engine.create_pipeline("web", &rev).await.unwrap();
+    let a = f
+        .engine
+        .add_node(&p, nodes::no_unwind(nodes::host_replicated("w1", "web")))
+        .await
+        .unwrap();
+    let b = f
+        .engine
+        .add_node(&p, nodes::host_deployed("w1", "web"))
+        .await
+        .unwrap();
+    f.engine.add_edge(&a, &b).await.unwrap();
+    f.engine.seal(&p).await.unwrap();
+
+    f.tick_all_fail().await;
+
+    f.assert_pipeline_state(&p, "failed").await;
+    f.assert_states(
+        &p,
+        &[("host-replicated", "failed"), ("host-deployed", "pending")],
+    )
+    .await;
+
+    // Still in flight: a failed step can be retried.
+    let active = f.engine.active_pipelines("web").await.unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].pipeline_id, p);
+}
+
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_retry_reactivates_failed_pipeline() {
+    let f = Fixture::new().await;
+    let rev = f.db.create_revision("web").await.unwrap();
+
+    let p = f.engine.create_pipeline("web", &rev).await.unwrap();
+    let a = f
+        .engine
+        .add_node(&p, nodes::no_unwind(nodes::host_replicated("w1", "web")))
+        .await
+        .unwrap();
+    let b = f
+        .engine
+        .add_node(&p, nodes::host_deployed("w1", "web"))
+        .await
+        .unwrap();
+    f.engine.add_edge(&a, &b).await.unwrap();
+    f.engine.seal(&p).await.unwrap();
+
+    f.tick_all_fail().await;
+    f.assert_pipeline_state(&p, "failed").await;
+
+    f.engine.retry(&a).await.unwrap();
+
+    f.assert_pipeline_state(&p, "active").await;
+
+    f.tick_all_done().await;
+    f.tick_all_done().await;
+
+    f.assert_pipeline_state(&p, "finished").await;
+    f.assert_states(
+        &p,
+        &[("host-replicated", "finished"), ("host-deployed", "finished")],
+    )
+    .await;
+}
+
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_failed_pipeline_runs_independent_nodes() {
+    let f = Fixture::new().await;
+    let rev = f.db.create_revision("web").await.unwrap();
+
+    // Two independent hosts, each replicate -> deploy.
+    let p = f.engine.create_pipeline("web", &rev).await.unwrap();
+    for host in ["w1", "w2"] {
+        let replicated = f
+            .engine
+            .add_node(&p, nodes::no_unwind(nodes::host_replicated(host, "web")))
+            .await
+            .unwrap();
+        let deployed = f
+            .engine
+            .add_node(&p, nodes::host_deployed(host, "web"))
+            .await
+            .unwrap();
+        f.engine.add_edge(&replicated, &deployed).await.unwrap();
+    }
+    f.engine.seal(&p).await.unwrap();
+
+    // w1's replicate fails, w2's succeeds.
+    f.engine
+        .tick(|d| async move {
+            if d.node.event.contains("w1") {
+                Err(anyhow::anyhow!("test failure"))
+            } else {
+                Ok(())
+            }
+        })
+        .await
+        .unwrap()
+        .join()
+        .await
+        .unwrap();
+    f.assert_pipeline_state(&p, "failed").await;
+
+    f.tick_all_done().await;
+
+    // w2 doesn't depend on w1, so it deploys. w1's deploy waits on its failed replicate.
+    f.assert_pipeline_state(&p, "failed").await;
+    f.assert_states(
+        &p,
+        &[
+            ("host-replicated", "failed"),
+            ("host-deployed", "pending"),
+            ("host-replicated", "finished"),
+            ("host-deployed", "finished"),
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_retry_keeps_pipeline_failed_while_another_node_is_failed() {
+    let f = Fixture::new().await;
+    let rev = f.db.create_revision("web").await.unwrap();
+
+    let p = f.engine.create_pipeline("web", &rev).await.unwrap();
+    let w1 = f
+        .engine
+        .add_node(&p, nodes::no_unwind(nodes::host_replicated("w1", "web")))
+        .await
+        .unwrap();
+    let w2 = f
+        .engine
+        .add_node(&p, nodes::no_unwind(nodes::host_replicated("w2", "web")))
+        .await
+        .unwrap();
+    f.engine.seal(&p).await.unwrap();
+
+    f.tick_all_fail().await;
+    f.assert_pipeline_state(&p, "failed").await;
+
+    f.engine.retry(&w1).await.unwrap();
+    f.assert_pipeline_state(&p, "failed").await;
+
+    f.tick_all_done().await;
+    f.assert_pipeline_state(&p, "failed").await;
+    f.assert_states(
+        &p,
+        &[("host-replicated", "finished"), ("host-replicated", "failed")],
+    )
+    .await;
+
+    f.engine.retry(&w2).await.unwrap();
+    f.assert_pipeline_state(&p, "active").await;
+
+    f.tick_all_done().await;
+    f.assert_pipeline_state(&p, "finished").await;
+}
+
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_tick_fails_active_pipeline_with_failed_node() {
+    let f = Fixture::new().await;
+    let rev = f.db.create_revision("web").await.unwrap();
+
+    let p = f.engine.create_pipeline("web", &rev).await.unwrap();
+    f.engine
+        .add_node(&p, nodes::no_unwind(nodes::host_replicated("w1", "web")))
+        .await
+        .unwrap();
+    f.engine.seal(&p).await.unwrap();
+    f.tick_all_fail().await;
+
+    // A pipeline whose node failed before pipelines had a failed state.
+    f.db.pool()
+        .get()
+        .await
+        .unwrap()
+        .execute(
+            "update pipeline_engine_pipeline set state = 'active' where pipeline_id = $1",
+            &[&p],
+        )
+        .await
+        .unwrap();
+
+    f.tick_all_done().await;
+
+    f.assert_pipeline_state(&p, "failed").await;
+}
+
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_failed_pipeline_is_superseded_by_newer_revision() {
     let f = Fixture::new().await;
     let rev1 = f.db.create_revision("web").await.unwrap();
     let rev2 = f.db.create_revision("web").await.unwrap();
 
     let p1 = f.engine.create_pipeline("web", &rev1).await.unwrap();
-    f.engine
-        .add_node(&p1, nodes::host_replicated("w1", "web"))
+    let a = f
+        .engine
+        .add_node(&p1, nodes::no_unwind(nodes::host_replicated("w1", "web")))
         .await
         .unwrap();
+    let b = f
+        .engine
+        .add_node(&p1, nodes::host_deployed("w1", "web"))
+        .await
+        .unwrap();
+    f.engine.add_edge(&a, &b).await.unwrap();
+    f.engine.seal(&p1).await.unwrap();
 
     let p2 = f.engine.create_pipeline("web", &rev2).await.unwrap();
     f.engine
         .add_node(&p2, nodes::host_replicated("w1", "web"))
         .await
         .unwrap();
-
-    // Before seal: both pending
-    f.assert_states(&p1, &[("host-replicated", "pending")])
-        .await;
-    f.assert_states(&p2, &[("host-replicated", "pending")])
-        .await;
-
-    f.engine.seal(&p1).await.unwrap();
     f.engine.seal(&p2).await.unwrap();
 
-    // After seal: both executable in DB, but FIFO blocks rev2
-    f.assert_states(&p1, &[("host-replicated", "executable")])
-        .await;
-    f.assert_states(&p2, &[("host-replicated", "executable")])
-        .await;
-
-    // Fail rev1
+    // Only rev1 runs: rev2 queues behind it on w1.
     f.tick_all_fail().await;
-
-    f.assert_states(&p1, &[("host-replicated", "failed")]).await;
+    f.assert_pipeline_state(&p1, "failed").await;
     f.assert_states(&p2, &[("host-replicated", "executable")])
         .await;
-
-    // rev2 is blocked by FIFO (rev1 failed, not finished/cancelled)
-    let runnable = f.engine.runnable().await.unwrap();
-    assert_eq!(runnable.len(), 0);
-
-    // Cancel rev1 to unblock rev2
-    f.engine.cancel(&p1).await.unwrap();
-
-    // cancel marks all non-finished nodes as cancelled (including failed)
-    f.assert_states(&p1, &[("host-replicated", "cancelled")])
-        .await;
-    let runnable = f.engine.runnable().await.unwrap();
-    assert_eq!(runnable.len(), 1);
 
     f.tick_all_done().await;
 
+    // The failed step stays failed as history, the unreached one never runs.
+    f.assert_pipeline_state(&p1, "superseded").await;
+    f.assert_states(
+        &p1,
+        &[("host-replicated", "failed"), ("host-deployed", "cancelled")],
+    )
+    .await;
+    f.assert_pipeline_state(&p2, "finished").await;
     f.assert_states(&p2, &[("host-replicated", "finished")])
+        .await;
+
+    let active = f.engine.active_pipelines("web").await.unwrap();
+    assert!(active.is_empty());
+}
+
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_retry_superseded_pipeline_is_an_error() {
+    let f = Fixture::new().await;
+    let rev1 = f.db.create_revision("web").await.unwrap();
+    let rev2 = f.db.create_revision("web").await.unwrap();
+
+    let p1 = f.engine.create_pipeline("web", &rev1).await.unwrap();
+    let a = f
+        .engine
+        .add_node(&p1, nodes::no_unwind(nodes::host_replicated("w1", "web")))
+        .await
+        .unwrap();
+    f.engine.seal(&p1).await.unwrap();
+
+    f.tick_all_fail().await;
+
+    let p2 = f.engine.create_pipeline("web", &rev2).await.unwrap();
+    f.engine
+        .add_node(&p2, nodes::host_replicated("w1", "web"))
+        .await
+        .unwrap();
+    f.engine.seal(&p2).await.unwrap();
+
+    f.tick_all_done().await;
+    f.assert_pipeline_state(&p1, "superseded").await;
+
+    assert!(f.engine.retry(&a).await.is_err());
+
+    f.assert_pipeline_state(&p1, "superseded").await;
+    f.assert_states(&p1, &[("host-replicated", "failed")]).await;
+}
+
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_newer_revision_waits_for_in_progress_node_of_superseded_pipeline() {
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    let f = Fixture::new().await;
+    let rev1 = f.db.create_revision("web").await.unwrap();
+    let rev2 = f.db.create_revision("web").await.unwrap();
+
+    // Two independent branches: w1 fails, w2 is still deploying when rev2 arrives.
+    let p1 = f.engine.create_pipeline("web", &rev1).await.unwrap();
+    f.engine
+        .add_node(&p1, nodes::no_unwind(nodes::host_deployed("w1", "web")))
+        .await
+        .unwrap();
+    f.engine
+        .add_node(&p1, nodes::host_deployed("w2", "web"))
+        .await
+        .unwrap();
+    f.engine.seal(&p1).await.unwrap();
+
+    let gate = Arc::new(Notify::new());
+    let slow_tick = {
+        let gate = gate.clone();
+        f.engine
+            .tick(move |d| {
+                let gate = gate.clone();
+                async move {
+                    if d.node.event.contains("w2") {
+                        gate.notified().await;
+                        Ok(())
+                    } else {
+                        Err(anyhow::anyhow!("test failure"))
+                    }
+                }
+            })
+            .await
+            .unwrap()
+    };
+
+    for _ in 0..100 {
+        if f.engine.pipeline(&p1).await.unwrap().unwrap().state == "failed" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    f.assert_pipeline_state(&p1, "failed").await;
+
+    let p2 = f.engine.create_pipeline("web", &rev2).await.unwrap();
+    f.engine
+        .add_node(&p2, nodes::host_deployed("w2", "web"))
+        .await
+        .unwrap();
+    f.engine.seal(&p2).await.unwrap();
+
+    // rev1 is superseded, but its deploy to w2 is still running, so rev2 can't touch w2 yet.
+    f.tick_all_done().await;
+    f.assert_pipeline_state(&p1, "superseded").await;
+    f.assert_states(&p2, &[("host-deployed", "executable")])
+        .await;
+
+    gate.notify_one();
+    slow_tick.join().await.unwrap();
+
+    f.assert_pipeline_state(&p1, "superseded").await;
+    f.assert_states(
+        &p1,
+        &[("host-deployed", "failed"), ("host-deployed", "finished")],
+    )
+    .await;
+
+    f.tick_all_done().await;
+    f.assert_states(&p2, &[("host-deployed", "finished")])
         .await;
 }
 
@@ -1318,6 +1638,52 @@ async fn pipeline_engine_nodes_layered_returns_topological_columns() {
 
 #[tokio::test]
 #[traced_test]
+async fn pipeline_engine_nodes_layered_keeps_creation_order_within_a_layer() {
+    let f = Fixture::new().await;
+    let rev = f.db.create_revision("web").await.unwrap();
+
+    // Eight parallel hosts, each replicate -> deploy. Edges are added in reverse so their order
+    // can't stand in for the nodes' order.
+    let hosts = ["w5", "w1", "w8", "w7", "w2", "w6", "w9", "w3"];
+    let p = f.engine.create_pipeline("web", &rev).await.unwrap();
+    let mut pairs = vec![];
+    for host in hosts {
+        let replicated = f
+            .engine
+            .add_node(&p, nodes::host_replicated(host, "web"))
+            .await
+            .unwrap();
+        let deployed = f
+            .engine
+            .add_node(&p, nodes::host_deployed(host, "web"))
+            .await
+            .unwrap();
+        pairs.push((replicated, deployed));
+    }
+    for (replicated, deployed) in pairs.iter().rev() {
+        f.engine.add_edge(replicated, deployed).await.unwrap();
+    }
+    f.engine.seal(&p).await.unwrap();
+
+    let host_of = |n: &Node| -> String {
+        serde_json::from_str::<serde_json::Value>(&n.event).unwrap()["host_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+
+    for _ in 0..10 {
+        let layers = f.engine.nodes_layered(&p).await.unwrap();
+        assert_eq!(layers.len(), 2);
+        for layer in &layers {
+            let order: Vec<String> = layer.iter().map(host_of).collect();
+            assert_eq!(order, hosts);
+        }
+    }
+}
+
+#[tokio::test]
+#[traced_test]
 async fn pipeline_engine_nodes_layered_sequential_chain() {
     let f = Fixture::new().await;
     let rev = f.db.create_revision("ant-on-the-web").await.unwrap();
@@ -1465,6 +1831,48 @@ async fn pipeline_engine_latest_finished_pipeline() {
     let latest = f.engine.latest_finished_pipeline("web").await.unwrap();
     assert!(latest.is_some());
     assert_eq!(latest.unwrap().pipeline_id, p2);
+}
+
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_latest_failed_attempt_since_last_finished() {
+    let f = Fixture::new().await;
+
+    let pipeline = |rev: String| {
+        let f = &f;
+        async move {
+            let p = f.engine.create_pipeline("web", &rev).await.unwrap();
+            f.engine
+                .add_node(&p, nodes::no_unwind(nodes::host_replicated("w1", "web")))
+                .await
+                .unwrap();
+            f.engine.seal(&p).await.unwrap();
+            p
+        }
+    };
+
+    let p1 = pipeline(f.db.create_revision("web").await.unwrap()).await;
+    f.tick_all_done().await;
+    f.assert_pipeline_state(&p1, "finished").await;
+    assert!(f.engine.latest_failed_attempt("web").await.unwrap().is_none());
+
+    let p2 = pipeline(f.db.create_revision("web").await.unwrap()).await;
+    f.tick_all_fail().await;
+    let p3 = pipeline(f.db.create_revision("web").await.unwrap()).await;
+    f.tick_all_fail().await;
+    f.assert_pipeline_state(&p2, "superseded").await;
+    f.assert_pipeline_state(&p3, "failed").await;
+
+    // p3 is still in flight, the latest attempt that ended is p2.
+    let attempt = f.engine.latest_failed_attempt("web").await.unwrap();
+    assert_eq!(attempt.unwrap().pipeline_id, p2);
+
+    pipeline(f.db.create_revision("web").await.unwrap()).await;
+    f.tick_all_done().await;
+    f.assert_pipeline_state(&p3, "superseded").await;
+
+    // Once a newer revision is deployed, earlier failures are history.
+    assert!(f.engine.latest_failed_attempt("web").await.unwrap().is_none());
 }
 
 #[tokio::test]

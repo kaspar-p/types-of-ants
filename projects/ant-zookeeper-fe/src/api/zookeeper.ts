@@ -20,6 +20,9 @@ export type Deployment = {
 export type ServiceDeployments = {
   serviceId: string;
   latestFinished: Deployment | null;
+  /** The latest deployment since latestFinished that ended without finishing. */
+  lastAttempt: Deployment | null;
+  /** Running, or failed and waiting for a retry or a newer revision. */
   active: Deployment[];
 };
 

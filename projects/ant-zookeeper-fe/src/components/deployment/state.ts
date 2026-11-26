@@ -10,6 +10,7 @@ const STATE_COLORS: Record<string, { text: string; bg: string }> = {
   failed: { text: "text-white", bg: "bg-red-700" },
   unwind_failed: { text: "text-white", bg: "bg-red-700" },
   cancelled: { text: "text-black", bg: "bg-gray-400" },
+  superseded: { text: "text-black", bg: "bg-gray-400" },
   unwound: { text: "text-black", bg: "bg-fuchsia-300" },
 };
 

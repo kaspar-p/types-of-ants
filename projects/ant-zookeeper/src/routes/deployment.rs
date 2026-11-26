@@ -43,6 +43,9 @@ pub struct Deployment {
 pub struct ServiceDeployments {
     pub service_id: String,
     pub latest_finished: Option<Deployment>,
+    /// The latest deployment since `latest_finished` that ended without finishing.
+    pub last_attempt: Option<Deployment>,
+    /// Deployments still running, or failed and waiting for a retry or a newer revision.
     pub active: Vec<Deployment>,
 }
 
@@ -126,6 +129,11 @@ async fn list_deployments(
             None => None,
         };
 
+        let last_attempt = match state.engine.latest_failed_attempt(service_id).await? {
+            Some(p) => Some(to_deployment(&state, p).await?),
+            None => None,
+        };
+
         let mut active = vec![];
         for p in state.engine.active_pipelines(service_id).await? {
             active.push(to_deployment(&state, p).await?);
@@ -134,6 +142,7 @@ async fn list_deployments(
         services.push(ServiceDeployments {
             service_id: service_id.to_string(),
             latest_finished,
+            last_attempt,
             active,
         });
     }

@@ -252,7 +252,8 @@ impl JobHandle {
             })?
             .get("pipeline_id");
 
-        if !is_unwinding {
+        // A superseded pipeline keeps its state even once its last running node is done.
+        if pipeline_state == "active" {
             let remaining: i64 = tx
                 .query_one(
                     "
@@ -350,10 +351,10 @@ impl JobHandle {
             return Ok(());
         }
 
-        let pipeline_state: String = tx
+        let row = tx
             .query_one(
                 "
-                select p.state
+                select p.pipeline_id, p.state, n.unwind_on_failure
                 from pipeline_engine_node n
                   join pipeline_engine_pipeline p on n.pipeline_id = p.pipeline_id
                 where n.node_id = $1
@@ -367,8 +368,10 @@ impl JobHandle {
                     function_name!(),
                     self.node_id
                 )
-            })?
-            .get("state");
+            })?;
+        let pipeline_id: String = row.get("pipeline_id");
+        let pipeline_state: String = row.get("state");
+        let unwind_on_failure: bool = row.get("unwind_on_failure");
 
         let target_state = if pipeline_state == "unwinding" {
             "unwind_failed"
@@ -404,6 +407,33 @@ impl JobHandle {
             &format!("fail job={}", self.job_id),
         )
         .await?;
+
+        // A node that unwinds on failure leaves the pipeline active for the next tick to unwind.
+        // Any other failure marks the pipeline failed so a newer revision can supersede it. Its
+        // independent nodes keep running, only the failed node's dependents wait.
+        if pipeline_state == "active" && !unwind_on_failure {
+            tx.execute(
+                "
+                update pipeline_engine_pipeline
+                set
+                    state = 'failed',
+                    updated_at = now()
+                where
+                    pipeline_id = $1
+                ",
+                &[&pipeline_id],
+            )
+            .await
+            .with_context(|| format!("{}: fail pipeline={pipeline_id}", function_name!()))?;
+
+            log_pipeline_transition(
+                &tx,
+                &pipeline_id,
+                "failed",
+                &format!("fail node={}", self.node_id),
+            )
+            .await?;
+        }
 
         tx.commit().await?;
 
@@ -468,7 +498,7 @@ impl PipelineEngine {
                 join pipeline_engine_pipeline p on p.pipeline_id = n.pipeline_id
             where
                 n.state = 'executable' and
-                p.state in ('active', 'unwinding') and
+                p.state in ('active', 'failed', 'superseded', 'unwinding') and
                 exists (
                     select 1 from pipeline_engine_edge e
                         join pipeline_engine_node pred on e.from_node_id = pred.node_id
@@ -487,7 +517,7 @@ impl PipelineEngine {
                 join pipeline_engine_pipeline p on p.pipeline_id = n.pipeline_id
             where
                 n.state = 'in_progress' and
-                p.state in ('active', 'unwinding') and
+                p.state in ('active', 'failed', 'superseded', 'unwinding') and
                 (
                     select count(*)
                     from pipeline_engine_job j
@@ -506,7 +536,7 @@ impl PipelineEngine {
                 join pipeline_engine_pipeline p on p.pipeline_id = n.pipeline_id
             where
                 j.state = 'running' and
-                p.state in ('active', 'unwinding')
+                p.state in ('active', 'failed', 'superseded', 'unwinding')
             group by j.node_id having count(*) > 1
             ",
             "invariant #7: multiple running jobs for same node"
@@ -521,7 +551,7 @@ impl PipelineEngine {
             where
                 j.state = 'running' and
                 n.state != 'in_progress' and
-                p.state in ('active', 'unwinding')
+                p.state in ('active', 'failed', 'superseded', 'unwinding')
             ",
             "invariant #8: running job on non-in_progress node"
         );
@@ -535,7 +565,7 @@ impl PipelineEngine {
             where
                 n.state = 'pending' and
                 j.state = 'running' and
-                p.state in ('active', 'unwinding')
+                p.state in ('active', 'failed', 'superseded', 'unwinding')
             ",
             "invariant #10: running job for pending node"
         );
@@ -579,7 +609,7 @@ impl PipelineEngine {
             where
                 n.state = 'in_progress' and
                 n.resource_key is not null and
-                p.state in ('active', 'unwinding')
+                p.state in ('active', 'failed', 'superseded', 'unwinding')
             group by n.resource_key having count(*) > 1
             ",
             "invariant #14: multiple in_progress nodes on same resource"
@@ -594,7 +624,7 @@ impl PipelineEngine {
                 join pipeline_engine_pipeline p on p.pipeline_id = n1.pipeline_id
             where
                 n1.pipeline_id != n2.pipeline_id and
-                p.state in ('active', 'unwinding')
+                p.state in ('active', 'failed', 'superseded', 'unwinding')
             ",
             "invariant #17: edge crosses pipeline boundary"
         );
@@ -605,7 +635,7 @@ impl PipelineEngine {
                 join pipeline_engine_pipeline p on p.pipeline_id = n.pipeline_id
             where
                 n.state = 'executable' and
-                p.state in ('active', 'unwinding') and
+                p.state in ('active', 'failed', 'superseded', 'unwinding') and
                 exists (
                     select 1 from pipeline_engine_edge e
                         join pipeline_engine_node pred on e.from_node_id = pred.node_id
@@ -624,7 +654,7 @@ impl PipelineEngine {
             where
                 n.started_at is not null and
                 n.state in ('pending', 'executable') and
-                p.state in ('active', 'unwinding')
+                p.state in ('active', 'failed', 'superseded', 'unwinding')
             ",
             "invariant #21: started_at set on pending/executable node"
         );
@@ -637,7 +667,7 @@ impl PipelineEngine {
             where
                 n.finished_at is not null and
                 n.state in ('pending', 'executable', 'in_progress') and
-                p.state in ('active', 'unwinding')
+                p.state in ('active', 'failed', 'superseded', 'unwinding')
             ",
             "invariant #22: finished_at set on non-terminal node"
         );
@@ -651,7 +681,7 @@ impl PipelineEngine {
                 n.finished_at is not null and
                 n.started_at is not null and
                 n.finished_at < started_at and
-                p.state in ('active', 'unwinding')
+                p.state in ('active', 'failed', 'superseded', 'unwinding')
             ",
             "invariant #23: finished_at < started_at"
         );
@@ -711,7 +741,7 @@ impl PipelineEngine {
                     join pipeline_engine_node n on e.node_id = n.node_id
                     join pipeline_engine_pipeline p on n.pipeline_id = p.pipeline_id
                 where
-                    p.state in ('active', 'unwinding')
+                    p.state in ('active', 'failed', 'superseded', 'unwinding')
             )
             select node_id from ordered_events
             where from_state is not null
@@ -752,6 +782,38 @@ impl PipelineEngine {
                 )
             ",
             "invariant #31: unwinding pipeline with no unwind_on_failure node that triggered it"
+        );
+
+        check_invariant!(
+            "
+            select p.pipeline_id
+            from pipeline_engine_pipeline p
+            where
+                p.state = 'superseded' and
+                exists (
+                    select 1 from pipeline_engine_node n
+                    where
+                        n.pipeline_id = p.pipeline_id and
+                        n.state in ('pending', 'executable')
+                )
+            ",
+            "invariant #32: superseded pipeline with nodes that could still run"
+        );
+
+        check_invariant!(
+            "
+            select p.pipeline_id
+            from pipeline_engine_pipeline p
+            where
+                p.state = 'failed' and
+                not exists (
+                    select 1 from pipeline_engine_node n
+                    where
+                        n.pipeline_id = p.pipeline_id and
+                        n.state = 'failed'
+                )
+            ",
+            "invariant #33: failed pipeline without a failed node"
         );
 
         Ok(())
@@ -1014,7 +1076,7 @@ impl PipelineEngine {
                     join pipeline_engine_pipeline p on n.pipeline_id = p.pipeline_id
                 where
                     n.pipeline_id = $1
-                order by n.created_at
+                order by n.created_at, n.node_id
                 ",
                 &[&pipeline_id],
             )
@@ -1065,7 +1127,7 @@ impl PipelineEngine {
                         on p.revision_id = r.revision_id
                 where
                     n.state = 'executable'
-                    and p.state = 'active'
+                    and p.state in ('active', 'failed')
                     and not exists (
                         select 1
                         from pipeline_engine_edge e
@@ -1088,6 +1150,7 @@ impl PipelineEngine {
                                 older.resource_key = n.resource_key
                                 and older_r.revision_seq < r.revision_seq
                                 and older.state not in ('finished', 'cancelled', 'unwound', 'unwind_failed')
+                                and (older.state = 'in_progress' or older_p.state != 'superseded')
                         )
                     )
                 for update of n skip locked
@@ -1264,7 +1327,8 @@ impl PipelineEngine {
     /// work concurrently. Blocks until all dispatched work completes.
     ///
     /// On dispatch success: node → finished, successors promoted.
-    /// On dispatch failure: node → failed (requires manual retry or pipeline cancel).
+    /// On dispatch failure: node → failed, and its pipeline → failed unless the node unwinds.
+    /// A failed node waits for a manual retry, or for a newer revision to supersede it.
     /// On task panic: returns Err (surfaces as 5xx in the API).
     /// On stale heartbeat: node → failed (same as dispatch failure).
     #[tracing::instrument(skip_all)]
@@ -1336,9 +1400,11 @@ impl PipelineEngine {
     /// 2. Promotes pending nodes whose predecessors are all done
     /// 3. Detects failed nodes with `unwind_on_failure` and transitions their pipeline
     ///    to `unwinding` (cancelling unreached nodes via forward cascade)
-    /// 4. Finds forward-runnable nodes (active pipelines) and unwind-eligible nodes
+    /// 4. Marks pipelines with failed nodes failed, and supersedes them once a newer revision of
+    ///    the project exists
+    /// 5. Finds forward-runnable nodes (active and failed pipelines) and unwind-eligible nodes
     ///    (unwinding pipelines, reverse-DAG order)
-    /// 5. Claims them all atomically (`in_progress`), spawns dispatch tasks
+    /// 6. Claims them all atomically (`in_progress`), spawns dispatch tasks
     ///
     /// Returns a `TickHandle`. Call `handle.join()` to await completion (tests,
     /// graceful shutdown). Drop the handle for fire-and-forget (production cron).
@@ -1360,6 +1426,8 @@ impl PipelineEngine {
             self.release_stale_nodes(&tx).await?;
             self.promote_unblocked_nodes(&tx).await?;
             self.detect_and_trigger_unwind(&tx).await?;
+            self.fail_pipelines_with_failed_nodes(&tx).await?;
+            self.supersede_failed_pipelines(&tx).await?;
             self.complete_unwinding_pipelines(&tx).await?;
 
             let runnable = self.query_runnable(&tx).await?;
@@ -1534,6 +1602,7 @@ impl PipelineEngine {
                         older.resource_key = $2
                         and older_r.revision_seq < my_r.revision_seq
                         and older.state not in ('finished', 'cancelled', 'unwound', 'unwind_failed')
+                        and (older.state = 'in_progress' or older_p.state != 'superseded')
                     limit 1
                     ",
                     &[&node_id, &resource_key],
@@ -1589,11 +1658,19 @@ impl PipelineEngine {
                 .push(edge.to_node_id.as_str());
         }
 
-        let mut layers: Vec<Vec<Node>> = vec![];
-        let mut current_layer: Vec<&str> = in_degree
+        // Within a layer, nodes keep their creation order, so parallel nodes (hosts in a wave)
+        // are listed the same way on every call.
+        let position: HashMap<&str, usize> = nodes
             .iter()
-            .filter(|(_, &deg)| deg == 0)
-            .map(|(&id, _)| id)
+            .enumerate()
+            .map(|(i, n)| (n.node_id.as_str(), i))
+            .collect();
+
+        let mut layers: Vec<Vec<Node>> = vec![];
+        let mut current_layer: Vec<&str> = nodes
+            .iter()
+            .map(|n| n.node_id.as_str())
+            .filter(|id| in_degree[id] == 0)
             .collect();
 
         let node_map: HashMap<&str, &Node> =
@@ -1620,6 +1697,7 @@ impl PipelineEngine {
                 }
             }
 
+            next_layer.sort_by_key(|id| position[id]);
             current_layer = next_layer;
         }
 
@@ -1661,7 +1739,8 @@ impl PipelineEngine {
         Ok(edges)
     }
 
-    /// List in-progress pipelines (active or unwinding) for a project, ordered by creation time.
+    /// List unfinished pipelines (active, failed or unwinding) for a project, ordered by creation
+    /// time. A failed pipeline is listed because its failed nodes can still be retried.
     pub async fn active_pipelines(&self, project_id: &str) -> Result<Vec<Pipeline>, anyhow::Error> {
         let con = self.db.get().await?;
 
@@ -1678,7 +1757,7 @@ impl PipelineEngine {
                 from pipeline_engine_pipeline
                 where
                     project_id = $1
-                    and state in ('active', 'unwinding')
+                    and state in ('active', 'failed', 'unwinding')
                 order by created_at
                 ",
                 &[&project_id],
@@ -1724,6 +1803,59 @@ impl PipelineEngine {
                 where
                     p.project_id = $1
                     and p.state = 'finished'
+                order by r.revision_seq desc
+                limit 1
+                ",
+                &[&project_id],
+            )
+            .await
+            .with_context(|| format!("{}: {project_id}", function_name!()))?;
+
+        Ok(row.map(|r| Pipeline {
+            pipeline_id: r.get("pipeline_id"),
+            project_id: r.get("project_id"),
+            revision_id: r.get("revision_id"),
+            state: r.get("state"),
+            created_at: r.get("created_at"),
+            finished_at: r.get("finished_at"),
+        }))
+    }
+
+    /// The most recent pipeline for a project that ended without finishing (superseded, unwound
+    /// or cancelled), if it is newer than the latest finished one. Older failures were made
+    /// irrelevant by that deployment.
+    pub async fn latest_failed_attempt(
+        &self,
+        project_id: &str,
+    ) -> Result<Option<Pipeline>, anyhow::Error> {
+        let con = self.db.get().await?;
+
+        let row = con
+            .query_opt(
+                "
+                select
+                    p.pipeline_id,
+                    p.project_id,
+                    p.revision_id,
+                    p.state,
+                    p.created_at,
+                    p.finished_at
+                from pipeline_engine_pipeline p
+                    join revision r
+                        on p.revision_id = r.revision_id
+                where
+                    p.project_id = $1
+                    and p.state in ('superseded', 'unwound', 'cancelled')
+                    and not exists (
+                        select 1
+                        from pipeline_engine_pipeline finished
+                            join revision finished_r
+                                on finished.revision_id = finished_r.revision_id
+                        where
+                            finished.project_id = p.project_id
+                            and finished.state = 'finished'
+                            and finished_r.revision_seq > r.revision_seq
+                    )
                 order by r.revision_seq desc
                 limit 1
                 ",
@@ -1875,28 +2007,73 @@ impl PipelineEngine {
     /// - `unwind_failed` (unwind dispatch failed): resets to `finished` so the unwind
     ///   query picks it up again as an unwind-eligible node.
     ///
-    /// Returns an error if the node is in any other state.
+    /// A failed pipeline becomes active again once none of its nodes are failed. Returns an error
+    /// if the node is in any other state, or if its pipeline was superseded by a newer revision.
     pub async fn retry(&self, node_id: &str) -> Result<(), anyhow::Error> {
         self.assert_invariants().await?;
 
         let mut con = self.db.get().await?;
         let tx = con.transaction().await?;
 
-        let current_state: Option<String> = tx
+        let Some(row) = tx
             .query_opt(
-                "select state from pipeline_engine_node where node_id = $1",
+                "
+                select n.state, p.pipeline_id, p.state as pipeline_state
+                from pipeline_engine_node n
+                  join pipeline_engine_pipeline p on n.pipeline_id = p.pipeline_id
+                where n.node_id = $1
+                ",
                 &[&node_id],
             )
             .await
             .with_context(|| format!("{}: lookup {node_id}", function_name!()))?
-            .map(|r| r.get("state"));
-
-        let target_state = match current_state.as_deref() {
-            Some("failed") => "executable",
-            Some("unwind_failed") => "finished",
-            Some(other) => anyhow::bail!("node {node_id} is in state '{other}', cannot retry"),
-            None => anyhow::bail!("node {node_id} not found"),
+        else {
+            anyhow::bail!("node {node_id} not found");
         };
+        let current_state: String = row.get("state");
+        let pipeline_id: String = row.get("pipeline_id");
+        let pipeline_state: String = row.get("pipeline_state");
+
+        if pipeline_state == "superseded" {
+            anyhow::bail!("node {node_id} belongs to superseded pipeline {pipeline_id}, cannot retry");
+        }
+
+        let target_state = match current_state.as_str() {
+            "failed" => "executable",
+            "unwind_failed" => "finished",
+            other => anyhow::bail!("node {node_id} is in state '{other}', cannot retry"),
+        };
+
+        let other_failed: i64 = tx
+            .query_one(
+                "
+                select count(*) as c
+                from pipeline_engine_node
+                where pipeline_id = $1 and node_id != $2 and state = 'failed'
+                ",
+                &[&pipeline_id, &node_id],
+            )
+            .await
+            .with_context(|| format!("{}: count failed {pipeline_id}", function_name!()))?
+            .get("c");
+
+        if pipeline_state == "failed" && other_failed == 0 {
+            tx.execute(
+                "
+                update pipeline_engine_pipeline
+                set
+                    state = 'active',
+                    updated_at = now()
+                where
+                    pipeline_id = $1
+                ",
+                &[&pipeline_id],
+            )
+            .await
+            .with_context(|| format!("{}: reactivate {pipeline_id}", function_name!()))?;
+
+            log_pipeline_transition(&tx, &pipeline_id, "active", "retry").await?;
+        }
 
         tx.execute(
             &format!(
@@ -2019,6 +2196,110 @@ impl PipelineEngine {
         Ok(())
     }
 
+    /// An active pipeline with a failed node that doesn't unwind is failed. `JobHandle::fail`
+    /// marks this when the node fails, this also covers pipelines whose nodes failed before
+    /// pipelines had a failed state.
+    #[tracing::instrument(skip_all)]
+    async fn fail_pipelines_with_failed_nodes(
+        &self,
+        tx: &tokio_postgres::Transaction<'_>,
+    ) -> Result<(), anyhow::Error> {
+        let failed: Vec<String> = tx
+            .query(
+                "
+                update pipeline_engine_pipeline
+                set state = 'failed', updated_at = now()
+                where state = 'active'
+                  and exists (
+                    select 1 from pipeline_engine_node n
+                    where n.pipeline_id = pipeline_engine_pipeline.pipeline_id
+                      and n.state = 'failed'
+                      and n.unwind_on_failure = false
+                  )
+                returning pipeline_id
+                ",
+                &[],
+            )
+            .await
+            .with_context(|| format!("{}", function_name!()))?
+            .iter()
+            .map(|r| r.get("pipeline_id"))
+            .collect();
+
+        for pipeline_id in &failed {
+            log_pipeline_transition(tx, pipeline_id, "failed", "has_failed_node").await?;
+        }
+
+        Ok(())
+    }
+
+    /// A pipeline with a failed node stops blocking its resources once a newer revision of the
+    /// same project exists: the newer revision is the forward fix. Nodes that never ran are
+    /// cancelled, failed nodes stay failed as the record of what went wrong, and in_progress
+    /// nodes run to completion, holding their resource until they do.
+    #[tracing::instrument(skip_all)]
+    async fn supersede_failed_pipelines(
+        &self,
+        tx: &tokio_postgres::Transaction<'_>,
+    ) -> Result<(), anyhow::Error> {
+        let superseded: Vec<String> = tx
+            .query(
+                "
+                update pipeline_engine_pipeline p
+                set state = 'superseded', finished_at = now(), updated_at = now()
+                from revision r
+                where p.revision_id = r.revision_id
+                  and p.state in ('active', 'failed')
+                  and exists (
+                    select 1 from pipeline_engine_node n
+                    where n.pipeline_id = p.pipeline_id
+                      and n.state = 'failed'
+                  )
+                  and exists (
+                    select 1
+                    from pipeline_engine_pipeline newer
+                      join revision newer_r on newer.revision_id = newer_r.revision_id
+                    where newer.project_id = p.project_id
+                      and newer_r.revision_seq > r.revision_seq
+                  )
+                returning p.pipeline_id
+                ",
+                &[],
+            )
+            .await
+            .with_context(|| format!("{}", function_name!()))?
+            .iter()
+            .map(|r| r.get("pipeline_id"))
+            .collect();
+
+        for pipeline_id in &superseded {
+            log_pipeline_transition(tx, pipeline_id, "superseded", "newer_revision").await?;
+            info!(pipeline_id = %pipeline_id, "superseded by a newer revision");
+
+            let cancelled: Vec<String> = tx
+                .query(
+                    "
+                    update pipeline_engine_node
+                    set state = 'cancelled', updated_at = now()
+                    where pipeline_id = $1
+                      and state in ('pending', 'executable')
+                    returning node_id
+                    ",
+                    &[pipeline_id],
+                )
+                .await
+                .with_context(|| format!("{}: cancel nodes {pipeline_id}", function_name!()))?
+                .iter()
+                .map(|r| r.get("node_id"))
+                .collect();
+
+            let cancelled_refs: Vec<&str> = cancelled.iter().map(|s| s.as_str()).collect();
+            log_node_transitions_bulk(tx, &cancelled_refs, "cancelled", "superseded").await?;
+        }
+
+        Ok(())
+    }
+
     #[tracing::instrument(skip_all)]
     async fn detect_and_trigger_unwind(
         &self,
@@ -2029,7 +2310,7 @@ impl PipelineEngine {
                 "
                 update pipeline_engine_pipeline
                 set state = 'unwinding', updated_at = now()
-                where state = 'active'
+                where state in ('active', 'failed')
                   and exists (
                     select 1 from pipeline_engine_node n
                     where n.pipeline_id = pipeline_engine_pipeline.pipeline_id

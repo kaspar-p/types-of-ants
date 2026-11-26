@@ -4,6 +4,7 @@ import { DateTime } from "@/components/DateTime";
 import { RefreshCounter } from "@/components/RefreshCounter";
 import { DeploymentTable, ProgressBar } from "@/components/deployment/DeploymentTable";
 import { StateBox } from "@/components/deployment/StateBox";
+import { humanize } from "@/components/deployment/state";
 import { Version } from "@/components/deployment/Version";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -45,7 +46,7 @@ export default async function DeploymentPage({
           <DateTime date={pipeline.startedAt} />
           {pipeline.finishedAt && (
             <>
-              <div>finished</div>
+              <div>{humanize(pipeline.state)}</div>
               <DateTime date={pipeline.finishedAt} />
             </>
           )}

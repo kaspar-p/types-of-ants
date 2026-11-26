@@ -55,8 +55,11 @@ export function ProgressBar({ nodes }: { nodes: Node[] }) {
   );
 }
 
-/** The time that matters for a step in its current state. */
-function StepTime({ node }: { node: Node }) {
+/**
+ * The time that matters for a step in its current state. A superseded deployment's failed steps
+ * can't be retried, a newer revision replaced them.
+ */
+function StepTime({ node, pipelineState }: { node: Node; pipelineState: string }) {
   const state = node.state.state;
   const start = startedAt(node);
   const end = endedAt(node);
@@ -73,7 +76,7 @@ function StepTime({ node }: { node: Node }) {
     return (
       <span className="flex flex-row gap-1 items-center">
         <DateTime date={new Date(end)} />
-        <RetryNodeButton nodeId={node.nodeId} />
+        {pipelineState !== "superseded" && <RetryNodeButton nodeId={node.nodeId} />}
       </span>
     );
   }
@@ -81,11 +84,11 @@ function StepTime({ node }: { node: Node }) {
   return null;
 }
 
-function StepStatus({ node }: { node: Node }) {
+function StepStatus({ node, pipelineState }: { node: Node; pipelineState: string }) {
   return (
     <div className="flex flex-row gap-2 items-center text-xs min-h-5">
       <Chip state={node.state.state} />
-      <StepTime node={node} />
+      <StepTime node={node} pipelineState={pipelineState} />
     </div>
   );
 }
@@ -94,15 +97,15 @@ function StepStatus({ node }: { node: Node }) {
  * A single step shows only its status, with no repeated step name. Several steps list their
  * names, and fold into one line once all of them finished.
  */
-function StatusCell({ item }: { item: Item }) {
-  if (item.steps.length === 1) return <StepStatus node={item.steps[0]} />;
+function StatusCell({ item, pipelineState }: { item: Item; pipelineState: string }) {
+  if (item.steps.length === 1) return <StepStatus node={item.steps[0]} pipelineState={pipelineState} />;
 
   const lines = (
     <div className="grid grid-cols-[4rem_1fr] gap-x-2 gap-y-0.5 items-center">
       {item.steps.map((n) => (
         <div key={n.nodeId} className="contents">
           <span className="text-xs">{kindOf(n).step}</span>
-          <StepStatus node={n} />
+          <StepStatus node={n} pipelineState={pipelineState} />
         </div>
       ))}
     </div>
@@ -151,7 +154,15 @@ function SectionLine({ state, children }: { state: string; children: ReactNode }
  * A system's changes, folded to one line once all of them finished. <details> can't be
  * display: contents, so it spans the table with its own grid on the same fixed columns.
  */
-function Section({ via, list }: { via: string; list: Item[] }) {
+function Section({
+  via,
+  list,
+  pipelineState,
+}: {
+  via: string;
+  list: Item[];
+  pipelineState: string;
+}) {
   const nodes = list.flatMap((i) => i.steps);
   const state = overallState(nodes);
   const rows = list.map((item) => (
@@ -163,7 +174,7 @@ function Section({ via, list }: { via: string; list: Item[] }) {
       <b className="text-sm">{item.type}</b>
       <code className="text-xs wrap-anywhere">{item.subject}</code>
       <i className="text-xs">{item.environment ?? "—"}</i>
-      <StatusCell item={item} />
+      <StatusCell item={item} pipelineState={pipelineState} />
       {item.steps.map((n) => (
         <StepError key={n.nodeId} node={n} labeled={item.steps.length > 1} />
       ))}
@@ -209,7 +220,7 @@ export function DeploymentTable({ pipeline }: { pipeline: Pipeline }) {
           <div>status</div>
         </div>
         {byVia(items(pipeline)).map(([via, list]) => (
-          <Section key={via} via={via} list={list} />
+          <Section key={via} via={via} list={list} pipelineState={pipeline.state} />
         ))}
       </div>
     </div>

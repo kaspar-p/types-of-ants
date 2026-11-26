@@ -156,7 +156,7 @@ impl Services {
         &'a self,
         project: &str,
     ) -> Vec<(&'a str, &'a ServiceInstance)> {
-        let mut hosts = HashSet::<(&'a str, &'a ServiceInstance)>::new();
+        let mut hosts = vec![];
 
         for (host_id, host) in &self.hosts {
             if host.ineligible_for_deployments() {
@@ -165,12 +165,14 @@ impl Services {
 
             for host_service in &host.services {
                 if host_service.project == project {
-                    hosts.insert((host_id, host_service));
+                    hosts.push((host_id.as_str(), host_service));
                 }
             }
         }
 
-        hosts.into_iter().collect()
+        // Sorted, so deployment waves always start from the same host.
+        hosts.sort_by_key(|(host_id, _)| *host_id);
+        hosts
     }
 
     pub fn service_instance<'a>(
@@ -216,7 +218,7 @@ impl Services {
         &'a self,
         service_id: &str,
     ) -> Vec<(&'a str, &'a ServiceInstance)> {
-        let mut hosts = HashSet::<(&'a str, &'a ServiceInstance)>::new();
+        let mut hosts = vec![];
 
         for (host_id, host) in &self.hosts {
             if host.ineligible_for_deployments() {
@@ -225,11 +227,85 @@ impl Services {
 
             for host_service in &host.services {
                 if host_service.id() == service_id {
-                    hosts.insert((host_id, host_service));
+                    hosts.push((host_id.as_str(), host_service));
                 }
             }
         }
 
-        hosts.into_iter().collect()
+        // Sorted, so deployment waves always start from the same host.
+        hosts.sort_by_key(|(host_id, _)| *host_id);
+        hosts
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::Services;
+
+    fn services() -> Services {
+        let host = |env: &str| {
+            serde_json::json!({
+                "auto_deployable": true,
+                "architecture": "x86",
+                "services": [{ "env": env, "project": "ant-host-agent" }]
+            })
+        };
+        serde_json::from_value(serde_json::json!({
+            "hosts": {
+                "antworker005": host("prod"),
+                "antworker001": host("prod"),
+                "antworker009": host("prod"),
+                "antworker003": host("prod"),
+                "antworker002": host("beta"),
+            }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn list_hosts_with_service_is_sorted_by_host() {
+        // A fresh map each time, so a lucky iteration order can't pass the test.
+        for _ in 0..10 {
+            let services = services();
+            let hosts: Vec<&str> = services
+                .list_hosts_with_service("ant-host-agent")
+                .into_iter()
+                .map(|(h, _)| h)
+                .collect();
+
+            assert_eq!(
+                hosts,
+                [
+                    "antworker001",
+                    "antworker002",
+                    "antworker003",
+                    "antworker005",
+                    "antworker009"
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn list_hosts_with_project_is_sorted_by_host() {
+        for _ in 0..10 {
+            let services = services();
+            let hosts: Vec<&str> = services
+                .list_hosts_with_project("ant-host-agent")
+                .into_iter()
+                .map(|(h, _)| h)
+                .collect();
+
+            assert_eq!(
+                hosts,
+                [
+                    "antworker001",
+                    "antworker002",
+                    "antworker003",
+                    "antworker005",
+                    "antworker009"
+                ]
+            );
+        }
     }
 }

@@ -281,7 +281,7 @@ create table pipeline_engine_pipeline (
   project_id text not null, -- The project this pipeline deploys.
   revision_id text not null, -- The revision being deployed. revision.revision_seq provides FIFO ordering.
 
-  state text not null default 'active', -- active | finished | cancelled | unwinding | unwound
+  state text not null default 'active', -- active | failed | superseded | finished | cancelled | unwinding | unwound
 
   created_at timestamp with time zone not null default now(),
   updated_at timestamp with time zone not null default now(),
