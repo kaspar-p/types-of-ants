@@ -325,6 +325,37 @@ fn resolve_latest_versioned_install_dir(
     Ok(latest.map(|l| l.1))
 }
 
+/// Put an unpacked installation at `dst`. Hosts write to flash storage, so a rename beats copying
+/// hundreds of megabytes again. Copy only when `src` is on another filesystem.
+fn move_installation(src: &Path, dst: &Path) -> Result<(), anyhow::Error> {
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    match std::fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::CrossesDevices => {
+            info!(
+                "{} is on another filesystem, copying instead",
+                src.display()
+            );
+            dircpy::CopyBuilder::new(src, dst)
+                .run()
+                .context("copy deployment files to final location")?;
+            std::fs::remove_dir_all(src)?;
+            Ok(())
+        }
+        Err(e) => Err(e).context("move deployment files to final location"),
+    }
+}
+
+/// A docker client that waits long enough to import a large image on a host's flash storage.
+fn docker() -> Result<bollard::Docker, anyhow::Error> {
+    Ok(bollard::Docker::connect_with_defaults()
+        .context("docker daemon connect")?
+        .with_timeout(Duration::from_secs(360)))
+}
+
 fn temp_dir(state: &AntHostAgentState) -> Result<TempDir, anyhow::Error> {
     let global_temp_dir = state.archive_root_dir.join("tmp");
     std::fs::create_dir_all(&global_temp_dir)?;
@@ -383,15 +414,13 @@ async fn install_service(
         let dst = versioned_install_dir(&state.install_root_dir, &req.service_id, &version)?;
 
         info!(
-            "Copying installation from [{}] to [{}]",
+            "Moving installation from [{}] to [{}]",
             tmp_dst.path().display(),
             dst.display()
         );
-        dircpy::CopyBuilder::new(&tmp_dst, &dst)
-            .overwrite(true)
-            .with_progress(|total, cnt| info!("Replaced file: {cnt}/{total}"))
-            .run()
-            .context("copy deployment files to final location")?;
+        move_installation(tmp_dst.path(), &dst)?;
+        // Nothing is left at the temp path, so there's nothing for TempDir to clean up.
+        let _ = tmp_dst.keep();
 
         dst
     };
@@ -464,13 +493,12 @@ async fn install_service(
 
         let docker_img_file = File::open(docker_img_path)
             .await
-            .expect("opening docker img failed");
+            .context("opening docker image")?;
         let docker_img_bytes = codec::FramedRead::new(docker_img_file, codec::BytesCodec::new())
-            .map(|r| r.unwrap().freeze());
+            .map(|r| r.expect("reading docker image").freeze());
 
         debug!("Connecting to docker daemon...");
-        let docker =
-            bollard::Docker::connect_with_defaults().expect("docker daemon connect failed");
+        let docker = docker()?;
 
         let mut import_out = docker.import_image_stream(
             bollard::query_parameters::ImportImageOptions {
@@ -482,7 +510,7 @@ async fn install_service(
 
         debug!("Start loading docker image...");
         while let Some(val) = import_out.next().await {
-            let build_info = val.expect("docker connection");
+            let build_info = val.context("loading docker image")?;
             if build_info.error.is_some() || build_info.error_detail.is_some() {
                 error!(
                     "Failed to load image: {}",
@@ -589,15 +617,27 @@ async fn register_service(
             "No bytes field found in request!",
         ))?;
 
+    // Chunks are a few KB, so log progress only every thousand of them.
+    let mut chunks = 0;
+    let mut written = 0;
     while let Some(bytes) = field.chunk().await.unwrap() {
-        info!(
-            "Wrote [{}] to [{}]...",
-            humansize::format_size(bytes.len(), DECIMAL),
-            path.display()
-        );
         file.write_all(&bytes).await?;
+        chunks += 1;
+        written += bytes.len();
+        if chunks % 1000 == 0 {
+            info!(
+                "Wrote [{}] to [{}]...",
+                humansize::format_size(written, DECIMAL),
+                path.display()
+            );
+        }
     }
     file.flush().await?;
+    info!(
+        "Wrote [{}] to [{}]",
+        humansize::format_size(written, DECIMAL),
+        path.display()
+    );
 
     Ok((StatusCode::OK, "Service registered."))
 }
@@ -664,6 +704,39 @@ mod test {
     use std::collections::HashMap;
 
     use handlebars::{no_escape, Handlebars};
+    use tempfile::TempDir;
+
+    use std::time::Duration;
+
+    use super::{docker, move_installation};
+
+    #[test]
+    fn move_installation_moves_the_unpacked_files() {
+        let root = TempDir::new().unwrap();
+        let src = root.path().join("tmp").join(".tmpabc");
+        std::fs::create_dir_all(src.join("bin")).unwrap();
+        std::fs::write(src.join("bin").join("run.sh"), "exec ./ant").unwrap();
+        let dst = root
+            .path()
+            .join("service")
+            .join("ant-data-farm")
+            .join("664.1");
+
+        move_installation(&src, &dst).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(dst.join("bin").join("run.sh")).unwrap(),
+            "exec ./ant"
+        );
+        assert!(!src.exists());
+    }
+
+    /// Importing a large image on a host's flash storage takes minutes, more than bollard's
+    /// default of 120 seconds.
+    #[test]
+    fn docker_waits_for_slow_image_imports() {
+        assert_eq!(docker().unwrap().timeout(), Duration::from_secs(360));
+    }
 
     #[test]
     fn handlebars_no_replace_equals() {

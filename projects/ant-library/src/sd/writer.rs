@@ -8,6 +8,9 @@ use tracing::{debug, error};
 
 use super::Role;
 
+/// Marks the services typesofants deploys, as opposed to ones registered on an agent by hand.
+const SERVICE_TAG: &str = "typesofants:service";
+
 #[derive(Debug)]
 pub struct ServiceDiscoveryWriter {
     consul_endpoint: String,
@@ -27,6 +30,15 @@ struct RegisterServiceRequest {
     tags: Vec<String>,
     meta: HashMap<String, String>,
     port: u16,
+}
+
+/// One entry of the agent's /v1/agent/services response.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct AgentService {
+    #[serde(rename = "ID")]
+    id: String,
+    tags: Vec<String>,
 }
 
 /// `role` scopes lookups to a part of the fleet, `archetype` (e.g. "postgres") lets tooling like
@@ -166,11 +178,33 @@ impl ServiceDiscoveryWriter {
             address: None,
             name: service.to_string(),
             port,
-            tags: vec!["typesofants:service".to_string()],
+            tags: vec![SERVICE_TAG.to_string()],
             meta: service_meta(role, archetype),
         };
 
         self.register_service(req).await
+    }
+
+    /// The IDs of the typesofants services registered on this agent, sorted. Services registered by
+    /// hand without the tag, and catalog entries on other nodes, are not included.
+    pub async fn list_local_services(&self) -> Result<Vec<String>, anyhow::Error> {
+        let services: HashMap<String, AgentService> = self
+            .client
+            .get(format!("{}/v1/agent/services", self.consul_endpoint))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+
+        let mut ids: Vec<String> = services
+            .into_values()
+            .filter(|s| s.tags.iter().any(|t| t == SERVICE_TAG))
+            .map(|s| s.id)
+            .collect();
+        ids.sort();
+
+        Ok(ids)
     }
 
     pub async fn deregister_local_service(&self, service: &str) -> Result<(), anyhow::Error> {

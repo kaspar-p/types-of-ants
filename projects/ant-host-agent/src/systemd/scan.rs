@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use anthill_manifest::AnthillManifest;
+use ant_library::sd::writer::ServiceDiscoveryWriter;
+use anthill_manifest::{AnthillCluster, AnthillManifest};
 use anyhow::Context;
 use tracing::{debug, info, instrument, warn};
 use zbus_systemd::{systemd1::ServiceProxy, zbus};
@@ -36,8 +37,50 @@ pub(crate) fn installation(
     })
 }
 
+/// Whether a typesofants registration is left over from a service no longer installed on this
+/// host, like a renamed one. Unit state doesn't matter, a service whose unit failed may still be
+/// running.
+pub(crate) fn is_stale(install_root: &Path, service_id: &str) -> bool {
+    !install_root.join(service_id).exists()
+}
+
+/// Deregister the stale typesofants registrations on one agent. Registrations are never removed
+/// otherwise, so a renamed service stays discoverable forever.
+async fn deregister_stale(
+    install_root: &Path,
+    cluster: &AnthillCluster,
+    sd: &ServiceDiscoveryWriter,
+) {
+    let registered = match sd.list_local_services().await {
+        Ok(registered) => registered,
+        Err(e) => {
+            warn!("ANT-ERR-152: Failed to list {cluster:?} registrations: {e:#}");
+            return;
+        }
+    };
+
+    let mut deregistered = Vec::new();
+    for service_id in registered {
+        if !is_stale(install_root, &service_id) {
+            continue;
+        }
+
+        match sd.deregister_local_service(&service_id).await {
+            Ok(()) => deregistered.push(service_id),
+            Err(e) => warn!("ANT-ERR-153: Failed to deregister stale {service_id}: {e:#}"),
+        }
+    }
+
+    info!(
+        "Deregistered [{}] stale {cluster:?} registrations: {}",
+        deregistered.len(),
+        deregistered.join(", ")
+    );
+}
+
 /// On startup, scan for all ACTIVE systemd units in the typesofants slice and register them with
-/// Consul. Failures are non-fatal: the service may not be healthy yet or Consul may not be up.
+/// Consul, then deregister what's stale. Failures are non-fatal: the service may not be healthy yet
+/// or Consul may not be up.
 #[instrument(skip(state))]
 pub async fn find_active_services(state: AntHostAgentState) -> Result<(), anyhow::Error> {
     let conn = zbus::Connection::system()
@@ -102,6 +145,19 @@ pub async fn find_active_services(state: AntHostAgentState) -> Result<(), anyhow
         registered.join(", ")
     );
 
+    deregister_stale(
+        &state.install_root_dir,
+        &AnthillCluster::IsolatedEnvironment,
+        &state.sd,
+    )
+    .await;
+    deregister_stale(
+        &state.install_root_dir,
+        &AnthillCluster::GlobalInfrastructure,
+        &state.infra_sd,
+    )
+    .await;
+
     Ok(())
 }
 
@@ -112,7 +168,7 @@ mod test {
     use anthill_manifest::AnthillCluster;
     use tempfile::TempDir;
 
-    use super::installation;
+    use super::{installation, is_stale};
 
     /// A service with two installed versions where `current` points at the newer one, like
     /// /home/ant/service/<service> on a host.
@@ -164,5 +220,33 @@ mod test {
         .unwrap();
 
         assert!(installation(root.path(), "ant-measuring-the-database.service").is_err());
+    }
+
+    #[test]
+    fn registration_without_installation_is_stale() {
+        let root = install_root();
+
+        assert!(is_stale(root.path(), "ant-lumberjack.service.ant"));
+    }
+
+    #[test]
+    fn registration_with_installation_is_kept() {
+        let root = install_root();
+
+        assert!(!is_stale(root.path(), "ant-measuring-the-database"));
+    }
+
+    /// The service directory is what marks it as installed, even if its `current` is broken.
+    #[test]
+    fn registration_with_broken_current_is_kept() {
+        let root = install_root();
+        fs::remove_file(
+            root.path()
+                .join("ant-measuring-the-database")
+                .join("current"),
+        )
+        .unwrap();
+
+        assert!(!is_stale(root.path(), "ant-measuring-the-database"));
     }
 }

@@ -3,5 +3,5 @@
 set -euo pipefail
 
 exec "${BIN:-./node_exporter}" \
-  --web.listen-address=":$PORT" \
+  --web.listen-address=":$METRICS_PORT" \
   --collector.systemd

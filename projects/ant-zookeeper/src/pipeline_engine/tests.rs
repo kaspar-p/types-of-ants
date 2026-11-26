@@ -4684,3 +4684,133 @@ async fn pipeline_engine_wave_barrier_waits_for_all_predecessors() {
     )
     .await;
 }
+
+/// A tick can land while a pipeline is still being built, between adding a node and adding its
+/// incoming edge. Nothing in the pipeline may run until it's sealed.
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_tick_ignores_pipeline_being_built() {
+    let f = Fixture::new().await;
+    let rev = f.db.create_revision("web").await.unwrap();
+
+    let p = f.engine.create_pipeline("web", &rev).await.unwrap();
+    let a = f
+        .engine
+        .add_node(&p, nodes::host_replicated("w1", "web"))
+        .await
+        .unwrap();
+    let b = f
+        .engine
+        .add_node(&p, nodes::host_deployed("w1", "web"))
+        .await
+        .unwrap();
+
+    assert!(f.tick_all_done().await.is_empty());
+    f.assert_pipeline_state(&p, "building").await;
+    f.assert_states(
+        &p,
+        &[("host-replicated", "pending"), ("host-deployed", "pending")],
+    )
+    .await;
+
+    f.engine.add_edge(&a, &b).await.unwrap();
+    f.engine.seal(&p).await.unwrap();
+    f.assert_pipeline_state(&p, "active").await;
+
+    f.tick_all_done().await;
+    f.assert_states(
+        &p,
+        &[
+            ("host-replicated", "finished"),
+            ("host-deployed", "executable"),
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_add_node_to_sealed_pipeline_is_an_error() {
+    let f = Fixture::new().await;
+    let rev = f.db.create_revision("web").await.unwrap();
+
+    let p = f.engine.create_pipeline("web", &rev).await.unwrap();
+    let a = f
+        .engine
+        .add_node(&p, nodes::host_replicated("w1", "web"))
+        .await
+        .unwrap();
+    f.engine.seal(&p).await.unwrap();
+
+    assert!(f
+        .engine
+        .add_node(&p, nodes::host_deployed("w1", "web"))
+        .await
+        .is_err());
+    assert!(f.engine.seal(&p).await.is_err());
+
+    let rev2 = f.db.create_revision("web").await.unwrap();
+    let p2 = f.engine.create_pipeline("web", &rev2).await.unwrap();
+    let c = f
+        .engine
+        .add_node(&p2, nodes::host_deployed("w1", "web"))
+        .await
+        .unwrap();
+    assert!(f.engine.add_edge(&a, &c).await.is_err());
+}
+
+/// Two nodes on one resource without an edge between them must still run one at a time.
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_runs_one_node_per_resource_at_a_time() {
+    let f = Fixture::new().await;
+    let rev = f.db.create_revision("web").await.unwrap();
+
+    let p = f.engine.create_pipeline("web", &rev).await.unwrap();
+    f.engine
+        .add_node(&p, nodes::host_replicated("w1", "web"))
+        .await
+        .unwrap();
+    f.engine
+        .add_node(&p, nodes::host_deployed("w1", "web"))
+        .await
+        .unwrap();
+    f.engine.seal(&p).await.unwrap();
+
+    let first = f.tick_all_done().await;
+    assert_eq!(first.len(), 1);
+    assert!(first[0].node.event.contains("host-replicated"));
+
+    let second = f.tick_all_done().await;
+    assert_eq!(second.len(), 1);
+    assert!(second[0].node.event.contains("host-deployed"));
+}
+
+/// A build that crashed partway leaves a pipeline that is never sealed. It must not hold up newer
+/// revisions on the same resources.
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_abandoned_build_does_not_block_newer_revision() {
+    let f = Fixture::new().await;
+    let rev1 = f.db.create_revision("web").await.unwrap();
+    let rev2 = f.db.create_revision("web").await.unwrap();
+
+    let p1 = f.engine.create_pipeline("web", &rev1).await.unwrap();
+    f.engine
+        .add_node(&p1, nodes::host_replicated("w1", "web"))
+        .await
+        .unwrap();
+
+    let p2 = f.engine.create_pipeline("web", &rev2).await.unwrap();
+    f.engine
+        .add_node(&p2, nodes::host_replicated("w1", "web"))
+        .await
+        .unwrap();
+    f.engine.seal(&p2).await.unwrap();
+
+    f.tick_all_done().await;
+    f.assert_states(&p2, &[("host-replicated", "finished")])
+        .await;
+    f.assert_states(&p1, &[("host-replicated", "pending")])
+        .await;
+}

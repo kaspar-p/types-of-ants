@@ -193,3 +193,37 @@ async fn register_remote_service_sets_role_meta() {
         HashMap::from([("role".to_string(), "infra".to_string())])
     );
 }
+
+#[test]
+#[traced_test]
+async fn list_local_services_skips_services_registered_by_hand() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+
+    sd_writer
+        .register_local_service("ant-on-the-web", 20017, Role::Prod, None)
+        .await
+        .unwrap();
+    // Like ant-fs-greg01 on the hosts: registered on the agent by hand, without the tag.
+    reqwest::Client::new()
+        .put(format!(
+            "http://localhost:{}/v1/agent/service/register",
+            consul.port()
+        ))
+        .json(&serde_json::json!({
+            "ID": "ant-fs-greg01",
+            "Name": "ant-fs",
+            "Address": "ant.flower.beer",
+            "Port": 443,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    assert_eq!(
+        sd_writer.list_local_services().await.unwrap(),
+        vec!["ant-on-the-web".to_string()]
+    );
+}

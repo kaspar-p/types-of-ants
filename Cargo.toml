@@ -25,3 +25,20 @@ members = [
   "projects/ant-library-db",
   "projects/ant-library-process",
 ]
+
+# ant-zookeeper runs as a debug build and gzips every artifact once per host: unoptimized, the
+# compression crates took over a minute for a 156MB artifact.
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+[profile.dev.package.adler2]
+opt-level = 3
+
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package.zlib-rs]
+opt-level = 3

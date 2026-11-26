@@ -234,17 +234,23 @@ pub async fn replicate_artifact_step(
 
         // Unpack to a directory
         let unpack_dir_path = {
-            let artifact = File::open(&artifact_path)?;
-            let gz = GzDecoder::new(&artifact);
-            let mut archive = Archive::new(gz);
-
             let unpack_dir_path = dir.path().join("unpack");
             info!(
                 "Unpacking tarball [{}] to [{}]",
                 artifact_path.display(),
                 unpack_dir_path.display()
             );
-            archive.unpack(&unpack_dir_path)?;
+            // Unpacking hundreds of MB blocks for seconds, keep it off the async runtime.
+            {
+                let artifact_path = artifact_path.clone();
+                let unpack_dir_path = unpack_dir_path.clone();
+                tokio::task::spawn_blocking(move || -> Result<(), anyhow::Error> {
+                    let artifact = File::open(&artifact_path)?;
+                    Archive::new(GzDecoder::new(&artifact)).unpack(&unpack_dir_path)?;
+                    Ok(())
+                })
+                .await??;
+            }
 
             let manifest = AnthillManifest::from_file(&unpack_dir_path.join("anthill.json"))
                 .context("failed to find anthill.json in unpacked contents")?;
@@ -283,11 +289,21 @@ pub async fn replicate_artifact_step(
             let pack_file_path = dir.path().join("pack.tar");
             info!("Repacking tarball to [{}].", pack_file_path.display());
 
-            let pack_file = File::create_new(&pack_file_path)?;
-            let mut archive = tar::Builder::new(GzEncoder::new(pack_file, Compression::default()));
-
-            archive.append_dir_all(".", &unpack_dir_path)?;
-            archive.finish()?;
+            // This runs again for every host. On a 156MB artifact the fastest level took 2s against
+            // 13s for the default, for a 20% larger tarball.
+            {
+                let pack_file_path = pack_file_path.clone();
+                let unpack_dir_path = unpack_dir_path.clone();
+                tokio::task::spawn_blocking(move || -> Result<(), anyhow::Error> {
+                    let pack_file = File::create_new(&pack_file_path)?;
+                    let mut archive =
+                        tar::Builder::new(GzEncoder::new(pack_file, Compression::fast()));
+                    archive.append_dir_all(".", &unpack_dir_path)?;
+                    archive.into_inner()?.finish()?;
+                    Ok(())
+                })
+                .await??;
+            }
 
             pack_file_path
         };
@@ -299,10 +315,10 @@ pub async fn replicate_artifact_step(
             &version,
         ));
         info!(
-            "Copying tarball to final location [{}]",
+            "Moving tarball to final location [{}]",
             service_file_path.display()
         );
-        std::fs::copy(pack_file_path, &service_file_path)?;
+        tokio::fs::rename(pack_file_path, &service_file_path).await?;
 
         service_file_path
     };

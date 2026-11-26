@@ -96,7 +96,8 @@ pub enum BlockReason {
         state: String,
         pending_predecessors: Vec<Node>,
     },
-    /// Node is executable but an older revision has incomplete work on the same resource.
+    /// Node is executable but another node holds its resource: one running, an older revision's
+    /// incomplete work, or an earlier executable node of the same pipeline.
     ResourceContention {
         blocking_node: Node,
         blocking_revision: String,
@@ -816,6 +817,22 @@ impl PipelineEngine {
             "invariant #33: failed pipeline without a failed node"
         );
 
+        check_invariant!(
+            "
+            select p.pipeline_id
+            from pipeline_engine_pipeline p
+            where
+                p.state = 'building' and
+                exists (
+                    select 1 from pipeline_engine_node n
+                    where
+                        n.pipeline_id = p.pipeline_id and
+                        n.state != 'pending'
+                )
+            ",
+            "invariant #34: pipeline being built has nodes that left pending"
+        );
+
         Ok(())
     }
 }
@@ -924,8 +941,8 @@ impl PipelineEngine {
     }
 
     /// Create a new pipeline for the given project and revision. Returns the pipeline ID.
-    /// Pipeline starts in `active` state with no nodes. Must call `seal()` after adding
-    /// all nodes and edges before the pipeline participates in `tick()`.
+    /// Pipeline starts in `building` state with no nodes, invisible to `tick()`. `seal()` makes
+    /// it `active` once all nodes and edges are added.
     pub async fn create_pipeline(
         &self,
         project_id: &str,
@@ -939,9 +956,9 @@ impl PipelineEngine {
             .query_one(
                 "
                 insert into pipeline_engine_pipeline
-                    (project_id, revision_id)
+                    (project_id, revision_id, state)
                 values
-                    ($1, $2)
+                    ($1, $2, 'building')
                 returning pipeline_id
                 ",
                 &[&project_id, &revision_id],
@@ -967,12 +984,15 @@ impl PipelineEngine {
         let resource_key = node.mutates.as_deref();
 
         let node_id: String = con
-            .query_one(
+            .query_opt(
                 "
                 insert into pipeline_engine_node
                     (pipeline_id, event, resource_key, is_unwind_boundary, unwind_on_failure, state)
-                values
-                    ($1, $2, $3, $4, $5, 'pending')
+                select $1, $2, $3, $4, $5, 'pending'
+                where exists (
+                    select 1 from pipeline_engine_pipeline
+                    where pipeline_id = $1 and state = 'building'
+                )
                 returning node_id
                 ",
                 &[
@@ -985,6 +1005,7 @@ impl PipelineEngine {
             )
             .await
             .with_context(|| format!("{}: {} {}", function_name!(), pipeline_id, node.event))?
+            .with_context(|| format!("pipeline {pipeline_id} is not being built"))?
             .get("node_id");
 
         Ok(node_id)
@@ -1000,17 +1021,35 @@ impl PipelineEngine {
 
         let con = self.db.get().await?;
 
-        con.execute(
-            "
-            insert into pipeline_engine_edge
-                (from_node_id, to_node_id)
-            values
-                ($1, $2)
-            ",
-            &[&from_node_id, &to_node_id],
-        )
-        .await
-        .with_context(|| format!("{}: {from_node_id} -> {to_node_id}", function_name!()))?;
+        let inserted = con
+            .execute(
+                "
+                insert into pipeline_engine_edge
+                    (from_node_id, to_node_id)
+                select $1, $2
+                where exists (
+                    select 1
+                    from pipeline_engine_node from_n
+                        join pipeline_engine_node to_n
+                            on from_n.pipeline_id = to_n.pipeline_id
+                        join pipeline_engine_pipeline p
+                            on from_n.pipeline_id = p.pipeline_id
+                    where
+                        from_n.node_id = $1
+                        and to_n.node_id = $2
+                        and p.state = 'building'
+                )
+                ",
+                &[&from_node_id, &to_node_id],
+            )
+            .await
+            .with_context(|| format!("{}: {from_node_id} -> {to_node_id}", function_name!()))?;
+
+        if inserted == 0 {
+            anyhow::bail!(
+                "edge {from_node_id} -> {to_node_id} must join two nodes of one pipeline being built"
+            );
+        }
 
         Ok(())
     }
@@ -1023,6 +1062,26 @@ impl PipelineEngine {
 
         let mut con = self.db.get().await?;
         let tx = con.transaction().await?;
+
+        let activated = tx
+            .execute(
+                "
+                update pipeline_engine_pipeline
+                set
+                    state = 'active',
+                    updated_at = now()
+                where
+                    pipeline_id = $1
+                    and state = 'building'
+                ",
+                &[&pipeline_id],
+            )
+            .await
+            .with_context(|| format!("{}: activate {pipeline_id}", function_name!()))?;
+        if activated == 0 {
+            anyhow::bail!("pipeline {pipeline_id} is not being built, cannot seal");
+        }
+        log_pipeline_transition(&tx, pipeline_id, "active", "seal").await?;
 
         let sealed: Vec<String> = tx
             .query(
@@ -1150,7 +1209,27 @@ impl PipelineEngine {
                                 older.resource_key = n.resource_key
                                 and older_r.revision_seq < r.revision_seq
                                 and older.state not in ('finished', 'cancelled', 'unwound', 'unwind_failed')
-                                and (older.state = 'in_progress' or older_p.state != 'superseded')
+                                and (older.state = 'in_progress' or older_p.state not in ('superseded', 'building'))
+                        )
+                    )
+                    -- One node per resource at a time, even without an edge between them: none
+                    -- already running, and in the same pipeline the earliest created goes first.
+                    and (
+                        n.resource_key is null
+                        or not exists (
+                            select 1
+                            from pipeline_engine_node other
+                            where
+                                other.resource_key = n.resource_key
+                                and other.node_id != n.node_id
+                                and (
+                                    other.state = 'in_progress'
+                                    or (
+                                        other.pipeline_id = n.pipeline_id
+                                        and other.state = 'executable'
+                                        and (other.created_at, other.node_id) < (n.created_at, n.node_id)
+                                    )
+                                )
                         )
                     )
                 for update of n skip locked
@@ -1492,6 +1571,9 @@ impl PipelineEngine {
                     updated_at = now()
                 where
                     state = 'pending'
+                    and pipeline_id not in (
+                        select pipeline_id from pipeline_engine_pipeline where state = 'building'
+                    )
                     and not exists (
                         select 1
                         from pipeline_engine_edge e
@@ -1600,9 +1682,20 @@ impl PipelineEngine {
                             on my_p.revision_id = my_r.revision_id
                     where
                         older.resource_key = $2
-                        and older_r.revision_seq < my_r.revision_seq
-                        and older.state not in ('finished', 'cancelled', 'unwound', 'unwind_failed')
-                        and (older.state = 'in_progress' or older_p.state != 'superseded')
+                        and older.node_id != me.node_id
+                        and (
+                            (
+                                older_r.revision_seq < my_r.revision_seq
+                                and older.state not in ('finished', 'cancelled', 'unwound', 'unwind_failed')
+                                and (older.state = 'in_progress' or older_p.state not in ('superseded', 'building'))
+                            )
+                            or older.state = 'in_progress'
+                            or (
+                                older.pipeline_id = me.pipeline_id
+                                and older.state = 'executable'
+                                and (older.created_at, older.node_id) < (me.created_at, me.node_id)
+                            )
+                        )
                     limit 1
                     ",
                     &[&node_id, &resource_key],
