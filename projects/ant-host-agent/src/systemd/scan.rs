@@ -1,14 +1,40 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anthill_manifest::AnthillManifest;
 use anyhow::Context;
 use tracing::{debug, info, instrument, warn};
-use zbus_systemd::{
-    systemd1::{ServiceProxy, UnitProxy},
-    zbus,
-};
+use zbus_systemd::{systemd1::ServiceProxy, zbus};
 
-use crate::{state::AntHostAgentState, systemd::SLICE_NAME};
+use crate::{state::AntHostAgentState, systemd::slice::SLICE_NAME};
+
+/// A deployed service on this host.
+pub(crate) struct Installation {
+    pub service_id: String,
+    /// The `current` symlink, which every unit runs from and every deployment moves.
+    pub dir: PathBuf,
+    pub manifest: AnthillManifest,
+}
+
+/// Find a unit's deployed installation under `install_root`. The unit file itself can be a
+/// leftover symlink into whichever version was live when units still were per-version, so its
+/// location says nothing about what runs; `current` is what the unit runs.
+pub(crate) fn installation(
+    install_root: &Path,
+    unit_name: &str,
+) -> Result<Installation, anyhow::Error> {
+    let service_id = unit_name
+        .strip_suffix(".service")
+        .with_context(|| format!("{unit_name} is not a .service unit"))?;
+    let dir = install_root.join(service_id).join("current");
+    let manifest = AnthillManifest::from_file(&dir.join("anthill.json"))
+        .with_context(|| format!("no anthill.json in {}", dir.display()))?;
+
+    Ok(Installation {
+        service_id: service_id.to_string(),
+        dir,
+        manifest,
+    })
+}
 
 /// On startup, scan for all ACTIVE systemd units in the typesofants slice and register them with
 /// Consul. Failures are non-fatal: the service may not be healthy yet or Consul may not be up.
@@ -32,66 +58,6 @@ pub async fn find_active_services(state: AntHostAgentState) -> Result<(), anyhow
     for unit in units {
         debug!("Considering: {:?}", unit);
         let (unit_name, _, _, _, _, _, unit_path, ..) = unit;
-        let unit_proxy = UnitProxy::builder(&conn).path(&unit_path)?.build().await?;
-
-        let fragment_path = match unit_proxy.fragment_path().await {
-            Ok(p) => p,
-            Err(e) => {
-                debug!("Skipping {unit_name} due to no FragmentPath property: {e}");
-                continue;
-            }
-        };
-
-        let service_file = Path::new(&fragment_path);
-
-        let service_file_symlink = match service_file.canonicalize() {
-            Ok(d) => {
-                debug!(
-                    "{} was symlinked to: {}",
-                    service_file.display(),
-                    d.display()
-                );
-                d
-            }
-            Err(e) => {
-                debug!("Skipping {unit_name} after following broken symlink: {e}");
-                continue;
-            }
-        };
-
-        let install_dir = match service_file_symlink.parent() {
-            Some(d) => d,
-            None => {
-                debug!(
-                    "Skipping {unit_name} due to path {} having no parent.",
-                    service_file_symlink.display()
-                );
-                continue;
-            }
-        };
-
-        if install_dir
-            .ancestors()
-            .find(|d| *d == state.install_root_dir)
-            .is_none()
-        {
-            warn!(
-                "ANT-ERR-035: Service {unit_name} install dir {} does not have install root as ancestor: {}",
-                install_dir.display(),
-                state.install_root_dir.display()
-            );
-        }
-
-        let manifest = match AnthillManifest::from_file(&install_dir.join("anthill.json")) {
-            Ok(m) => m,
-            Err(e) => {
-                debug!(
-                    "Skipping {unit_name} due to no anthill.json manifest found in {}: {e}",
-                    install_dir.display()
-                );
-                continue;
-            }
-        };
 
         let service_proxy = match ServiceProxy::builder(&conn).path(&unit_path)?.build().await {
             Ok(proxy) => proxy,
@@ -103,16 +69,25 @@ pub async fn find_active_services(state: AntHostAgentState) -> Result<(), anyhow
 
         match service_proxy.slice().await {
             Ok(s) if s == SLICE_NAME => {
-                let service_id = unit_name.strip_suffix(".service").unwrap();
-                info!("Found typesofants service: {service_id}");
+                let found = match installation(&state.install_root_dir, &unit_name) {
+                    Ok(found) => found,
+                    Err(e) => {
+                        warn!("ANT-ERR-151: Skipping {unit_name}, no deployed installation: {e:#}");
+                        continue;
+                    }
+                };
+
+                info!("Found typesofants service: {}", found.service_id);
                 if let Err(e) =
-                    crate::consul::register(&state, service_id, &manifest, install_dir).await
+                    crate::consul::register(&state, &found.service_id, &found.manifest, &found.dir)
+                        .await
                 {
                     warn!(
-                        "ANT-ERR-036: Failed to register {service_id} with Consul on startup: {e}"
+                        "ANT-ERR-036: Failed to register {} with Consul on startup: {e:#}",
+                        found.service_id
                     );
                 }
-                registered.push(service_id.to_string());
+                registered.push(found.service_id);
             }
             r => {
                 debug!("Skipping {unit_name} due to not included in {SLICE_NAME}: {r:?}");
@@ -128,4 +103,66 @@ pub async fn find_active_services(state: AntHostAgentState) -> Result<(), anyhow
     );
 
     Ok(())
+}
+
+#[cfg(test)]
+mod test {
+    use std::fs;
+
+    use anthill_manifest::AnthillCluster;
+    use tempfile::TempDir;
+
+    use super::installation;
+
+    /// A service with two installed versions where `current` points at the newer one, like
+    /// /home/ant/service/<service> on a host.
+    fn install_root() -> TempDir {
+        let root = TempDir::new().unwrap();
+        let service = root.path().join("ant-measuring-the-database");
+
+        let old = service.join("545-2026-5-17-22-6-d75254e6");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(
+            old.join("anthill.json"),
+            r#"{ "project": "ant-measuring-the-database", "build": "makefile" }"#,
+        )
+        .unwrap();
+
+        let new = service.join("663-2026-11-26-15-30-0123abcd.1");
+        fs::create_dir_all(&new).unwrap();
+        fs::write(
+            new.join("anthill.json"),
+            r#"{ "project": "ant-measuring-the-database", "build": "makefile", "cluster": "global_infrastructure" }"#,
+        )
+        .unwrap();
+
+        std::os::unix::fs::symlink(&new, service.join("current")).unwrap();
+        root
+    }
+
+    #[test]
+    fn installation_reads_the_current_version() {
+        let root = install_root();
+
+        let found = installation(root.path(), "ant-measuring-the-database.service").unwrap();
+
+        assert_eq!(found.service_id, "ant-measuring-the-database");
+        assert!(matches!(
+            found.manifest.cluster,
+            AnthillCluster::GlobalInfrastructure
+        ));
+    }
+
+    #[test]
+    fn installation_without_current_is_an_error() {
+        let root = install_root();
+        fs::remove_file(
+            root.path()
+                .join("ant-measuring-the-database")
+                .join("current"),
+        )
+        .unwrap();
+
+        assert!(installation(root.path(), "ant-measuring-the-database.service").is_err());
+    }
 }

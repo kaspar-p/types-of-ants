@@ -1,4 +1,4 @@
-use ant_host_agent::{make_routes, state::AntHostAgentState};
+use ant_host_agent::{make_routes, state::AntHostAgentState, systemd::slice::SLICE_NAME};
 use ant_library::sd::writer::ServiceDiscoveryWriter;
 use std::{fs, net::SocketAddr, path::PathBuf, sync::Arc};
 use tracing::{debug, error, info, instrument};
@@ -50,7 +50,7 @@ async fn main() {
     };
 
     let slice_handle = {
-        info!("Ensuring typesofants.slice exists.");
+        info!("Ensuring {SLICE_NAME} exists.");
         let state2 = state.clone();
         tokio::task::spawn(ant_host_agent::systemd::slice::ensure_slice(state2))
     };
@@ -60,7 +60,7 @@ async fn main() {
         error!("ANT-ERR-027: Failed to scan for existing typesofants services: {scan}");
     }
     if let Err(slice) = slice {
-        error!("ANT-ERR-028: Failed to ensure typesofants.slice exists: {slice}");
+        error!("ANT-ERR-028: Failed to ensure {SLICE_NAME} exists: {slice}");
     }
 
     info!("Starting server...");

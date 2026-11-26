@@ -32,7 +32,7 @@ use std::default::Default;
 use crate::{
     err::AntHostAgentError,
     state::AntHostAgentState,
-    systemd::{restart_unit, SystemdUnitError},
+    systemd::{restart_unit, slice::SLICE_NAME, SystemdUnitError},
 };
 
 fn unit_name(service_id: &str) -> String {
@@ -120,7 +120,7 @@ EnvironmentFile=/home/ant/service/{service_id}/current/.env
 Environment=TYPESOFANTS_SECRET_DIR=/home/ant/service/{service_id}/current/secrets
 ExecStart=/home/ant/service/{service_id}/current/run.sh
 WorkingDirectory=/home/ant/service/{service_id}/current
-Slice=typesofants.slice
+Slice={SLICE_NAME}
 Restart=always
 
 [Install]

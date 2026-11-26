@@ -3,10 +3,11 @@ use tokio::io::AsyncWriteExt;
 use tracing::{error, info, instrument, warn};
 use zbus_systemd::zbus;
 
-use crate::{
-    state::AntHostAgentState,
-    systemd::{restart_unit, SLICE_NAME},
-};
+use crate::{state::AntHostAgentState, systemd::restart_unit};
+
+/// The systemd slice every typesofants service runs in. Units in it are the ones ant-host-agent
+/// manages: it puts them there when writing their unit file, and finds them there on startup.
+pub const SLICE_NAME: &str = "typesofants.slice";
 
 fn slice_content() -> &'static str {
     "[Unit]
@@ -19,7 +20,7 @@ WantedBy=multi-user.target
 "
 }
 
-/// On startup, ensure the typesofants.slice systemd slice exists, for all other projects to use.
+/// On startup, ensure [`SLICE_NAME`] exists, for all other projects to use.
 #[instrument(skip(state))]
 pub async fn ensure_slice(state: AntHostAgentState) -> Result<(), anyhow::Error> {
     let conn = zbus::Connection::system()
