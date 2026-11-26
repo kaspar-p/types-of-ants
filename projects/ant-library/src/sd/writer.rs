@@ -6,6 +6,8 @@ use rs_consul::{DeregisterEntityPayload, RegisterEntityPayload, RegisterEntitySe
 use serde::{Deserialize, Serialize};
 use tracing::{debug, error};
 
+use super::Role;
+
 #[derive(Debug)]
 pub struct ServiceDiscoveryWriter {
     consul_endpoint: String,
@@ -23,7 +25,18 @@ struct RegisterServiceRequest {
     name: String,
     address: Option<String>,
     tags: Vec<String>,
+    meta: HashMap<String, String>,
     port: u16,
+}
+
+/// `role` scopes lookups to a part of the fleet, `archetype` (e.g. "postgres") lets tooling like
+/// Prometheus find every service of a kind.
+fn service_meta(role: Role, archetype: Option<&str>) -> HashMap<String, String> {
+    let mut meta = HashMap::from([("role".to_string(), role.to_string())]);
+    if let Some(archetype) = archetype {
+        meta.insert("archetype".to_string(), archetype.to_string());
+    }
+    meta
 }
 
 impl ServiceDiscoveryWriter {
@@ -73,6 +86,7 @@ impl ServiceDiscoveryWriter {
         node_name: &str,
         host: &str,
         port: u16,
+        role: Role,
     ) -> Result<(), anyhow::Error> {
         let req = RegisterEntityPayload {
             Node: node_name.to_string(),
@@ -85,7 +99,7 @@ impl ServiceDiscoveryWriter {
                 ID: None,
                 TaggedAddresses: HashMap::new(),
                 Tags: vec![],
-                Meta: HashMap::new(),
+                Meta: service_meta(role, None),
                 Port: Some(port),
             }),
             TaggedAddresses: HashMap::new(),
@@ -145,12 +159,15 @@ impl ServiceDiscoveryWriter {
         &self,
         service: &str,
         port: u16,
+        role: Role,
+        archetype: Option<&str>,
     ) -> Result<(), anyhow::Error> {
         let req = RegisterServiceRequest {
             address: None,
             name: service.to_string(),
             port,
             tags: vec!["typesofants:service".to_string()],
+            meta: service_meta(role, archetype),
         };
 
         self.register_service(req).await

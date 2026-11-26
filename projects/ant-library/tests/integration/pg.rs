@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ant_library::sd::{
-    pg::PostgresManager, reader::ServiceDiscovery, writer::ServiceDiscoveryWriter,
+    pg::PostgresManager, reader::ServiceDiscovery, writer::ServiceDiscoveryWriter, Role,
 };
 use ant_library_test::{consul_fixture::ConsulFixture, db::TestDatabase};
 use postgresql_embedded::Settings;
@@ -38,7 +38,13 @@ async fn pool_recycles_on_endpoint_change() {
 
     {
         ServiceDiscoveryWriter::new(consul.port())
-            .register_remote_service("ant-data-farm", "test-node1", "127.0.0.1", db1.config.port)
+            .register_remote_service(
+                "ant-data-farm",
+                "test-node1",
+                "127.0.0.1",
+                db1.config.port,
+                Role::Prod,
+            )
             .await
             .unwrap();
     }
@@ -71,7 +77,13 @@ async fn pool_recycles_on_endpoint_change() {
     // Switch endpoint to db2
     {
         ServiceDiscoveryWriter::new(consul.port())
-            .register_remote_service("ant-data-farm", "test-node1", "127.0.0.1", db2.config.port)
+            .register_remote_service(
+                "ant-data-farm",
+                "test-node1",
+                "127.0.0.1",
+                db2.config.port,
+                Role::Prod,
+            )
             .await
             .unwrap();
     }

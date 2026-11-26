@@ -1,6 +1,6 @@
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
-use ant_library::sd::{reader::ServiceDiscovery, writer::ServiceDiscoveryWriter};
+use ant_library::sd::{reader::ServiceDiscovery, writer::ServiceDiscoveryWriter, Role};
 use ant_library_test::consul_fixture::ConsulFixture;
 use tokio::test;
 use tracing_test::traced_test;
@@ -25,7 +25,7 @@ async fn service_discovery_finds_service_if_writer_before_reader() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-matchmaker", 20012)
+        .register_local_service("ant-matchmaker", 20012, Role::Prod, None)
         .await
         .unwrap();
 
@@ -53,7 +53,7 @@ async fn service_discovery_finds_if_reader_before_writer() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-matchmaker", 20013)
+        .register_local_service("ant-matchmaker", 20013, Role::Prod, None)
         .await
         .unwrap();
 
@@ -82,7 +82,7 @@ async fn service_discovery_finds_nothing_when_removed() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-matchmaker", 20013)
+        .register_local_service("ant-matchmaker", 20013, Role::Prod, None)
         .await
         .unwrap();
 
@@ -112,4 +112,84 @@ async fn service_discovery_finds_nothing_when_removed() {
     let sd2 = ServiceDiscovery::new(consul.port());
     let endpoint = sd2.resolve("ant-matchmaker").await;
     assert!(endpoint.is_none());
+}
+
+/// The ServiceMeta Consul holds for a service, read back through the catalog API.
+async fn service_meta(consul: &ConsulFixture, service: &str) -> HashMap<String, String> {
+    let nodes: Vec<serde_json::Value> = reqwest::get(format!(
+        "http://localhost:{}/v1/catalog/service/{service}",
+        consul.port()
+    ))
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+
+    assert_eq!(
+        nodes.len(),
+        1,
+        "expected one instance of {service}: {nodes:?}"
+    );
+    serde_json::from_value(nodes[0]["ServiceMeta"].clone()).unwrap()
+}
+
+#[test]
+#[traced_test]
+async fn register_local_service_sets_role_meta() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+
+    sd_writer
+        .register_local_service("ant-on-the-web", 20014, Role::Beta, None)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        service_meta(&consul, "ant-on-the-web").await,
+        HashMap::from([("role".to_string(), "beta".to_string())])
+    );
+}
+
+#[test]
+#[traced_test]
+async fn register_local_service_sets_archetype_meta() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+
+    sd_writer
+        .register_local_service("ant-data-farm", 20015, Role::Prod, Some("postgres"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        service_meta(&consul, "ant-data-farm").await,
+        HashMap::from([
+            ("role".to_string(), "prod".to_string()),
+            ("archetype".to_string(), "postgres".to_string()),
+        ])
+    );
+}
+
+#[test]
+#[traced_test]
+async fn register_remote_service_sets_role_meta() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+
+    sd_writer
+        .register_remote_service(
+            "ant-measuring-the-database",
+            "test-node1",
+            "127.0.0.1",
+            20016,
+            Role::Infra,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        service_meta(&consul, "ant-measuring-the-database").await,
+        HashMap::from([("role".to_string(), "infra".to_string())])
+    );
 }

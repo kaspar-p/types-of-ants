@@ -16,7 +16,7 @@ use ant_archive_storage::{
 use ant_library::{
     db::TypesOfAntsDatabase as _,
     rng::TestSeededRng,
-    sd::{reader::ServiceDiscovery, writer::ServiceDiscoveryWriter},
+    sd::{Role, reader::ServiceDiscovery, writer::ServiceDiscoveryWriter},
 };
 use ant_library_test::{
     axum_test_client::TestClient, consul_fixture::ConsulFixture, db::TestDatabase,
@@ -181,7 +181,7 @@ impl Fixture {
             let node_name = format!("{name}-{suffix}");
             let sn = StorageNode::new(&node_name, host).await;
             ServiceDiscoveryWriter::new(consul.port())
-                .register_remote_service("ant-archive-storage", &suffix, host, sn.port)
+                .register_remote_service("ant-archive-storage", &suffix, host, sn.port, Role::Prod)
                 .await
                 .expect("failed to register storage node with Consul");
             storages.push(sn);

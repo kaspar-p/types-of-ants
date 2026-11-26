@@ -19,10 +19,14 @@ that into a JSON file like:
   "Service": {
     "ID": "ant-archive-storage-on-xyz",
     "Service": "ant-archive-storage",
-    "Port": 443
+    "Port": 443,
+    "Meta": { "role": "prod" }
   }
 }
 ```
+
+`Meta.role` is the part of the fleet the service belongs to (`prod`, `beta` or
+`infra`), lookups only find services in their own role.
 
 > NOTE: it's important that that `Node` here matches the secret-prefix in the
 > client secrets, which is structured as

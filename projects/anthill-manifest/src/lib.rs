@@ -251,6 +251,17 @@ pub enum AnthillArchetype {
     Webservice,
 }
 
+impl AnthillArchetype {
+    /// The name as anthill.json spells it, e.g. for tagging services so tooling can find every
+    /// postgres.
+    pub fn name(&self) -> &'static str {
+        match self {
+            AnthillArchetype::Postgres { .. } => "postgres",
+            AnthillArchetype::Webservice => "webservice",
+        }
+    }
+}
+
 fn default_migration_dir() -> String {
     "migrations".to_string()
 }

@@ -1,7 +1,7 @@
 use std::{collections::HashMap, path::PathBuf};
 
-use ant_library::sd::writer::ServiceDiscoveryWriter;
-use anthill_manifest::AnthillManifest;
+use ant_library::sd::{writer::ServiceDiscoveryWriter, Role};
+use anthill_manifest::{AnthillCluster, AnthillManifest};
 use anyhow::Context;
 
 /// Spawn `.anthill/dev.sh`, handle Consul registration/deregistration, and wait
@@ -68,6 +68,23 @@ pub async fn maybe_register(
 
     let primary_port: u16 = manifest.ports.as_ref()?.primary?;
 
+    // The same rule ant-host-agent registers deployed services with.
+    let role = match manifest.cluster {
+        AnthillCluster::GlobalInfrastructure => Role::Infra,
+        AnthillCluster::IsolatedEnvironment => {
+            match env.get("TYPESOFANTS_ENV").map(|e| e.parse::<Role>()) {
+                Some(Ok(role)) => role,
+                other => {
+                    eprintln!(
+                        "warning: no valid TYPESOFANTS_ENV ({other:?}), {} won't be discoverable.",
+                        manifest.project
+                    );
+                    return None;
+                }
+            }
+        }
+    };
+
     let sd = ServiceDiscoveryWriter::new(matchmaker_port);
 
     if !sd.healthy().await {
@@ -81,7 +98,12 @@ pub async fn maybe_register(
     }
 
     if let Err(e) = sd
-        .register_local_service(&manifest.project, primary_port)
+        .register_local_service(
+            &manifest.project,
+            primary_port,
+            role,
+            manifest.archetype.as_ref().map(|a| a.name()),
+        )
         .await
     {
         eprintln!(
