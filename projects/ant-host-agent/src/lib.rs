@@ -1,6 +1,7 @@
 pub mod client;
 mod consul;
 mod err;
+pub mod eviction;
 pub mod routes;
 pub mod state;
 pub mod systemd;

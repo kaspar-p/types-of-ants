@@ -252,7 +252,7 @@ async fn dispatch_database_migration_returns_ok() {
 
 /// Writes the "jwt" secret that ant-host-agent-and-proj1-v1/anthill.json requires, then uploads
 /// that artifact. Returns the revision.
-async fn revision_with_secret(fixture: &Fixture, value: &str) -> String {
+async fn revision_with_secret(fixture: &Fixture, value: &[u8]) -> String {
     tokio::fs::create_dir_all(fixture.state.root_dir.join("tmp"))
         .await
         .unwrap();
@@ -266,7 +266,7 @@ async fn revision_with_secret(fixture: &Fixture, value: &str) -> String {
         fs::create_dir_all(secret_path.parent().unwrap()).unwrap();
         File::create(&secret_path)
             .unwrap()
-            .write_all(value.as_bytes())
+            .write_all(value)
             .unwrap();
     }
 
@@ -299,7 +299,7 @@ fn secret_push_dispatch(revision_id: &str, host_id: &str) -> Dispatch {
 #[traced_test]
 async fn dispatch_secret_push_writes_the_manifest_secrets_to_the_host() {
     let fixture = Fixture::new(function_name!()).await;
-    let revision_id = revision_with_secret(&fixture, "hunter2").await;
+    let revision_id = revision_with_secret(&fixture, b"hunter2").await;
 
     dispatch(
         fixture.state.clone(),
@@ -320,7 +320,7 @@ async fn dispatch_secret_push_writes_the_manifest_secrets_to_the_host() {
 #[traced_test]
 async fn dispatch_artifact_replication_leaves_secrets_out_of_the_artifact() {
     let fixture = Fixture::new(function_name!()).await;
-    let revision_id = revision_with_secret(&fixture, "hunter2").await;
+    let revision_id = revision_with_secret(&fixture, b"hunter2").await;
 
     dispatch(
         fixture.state.clone(),
@@ -337,3 +337,27 @@ async fn dispatch_artifact_replication_leaves_secrets_out_of_the_artifact() {
     assert!(installed.exists());
     assert!(!installed.join("secrets").exists());
 }
+
+/// Key material isn't text: the exact bytes reach the host.
+#[test]
+#[traced_test]
+async fn dispatch_secret_push_writes_binary_secrets() {
+    let fixture = Fixture::new(function_name!()).await;
+    let key: &[u8] = &[0xff, 0x00, 0xfe, 0x80, 0x0a];
+    let revision_id = revision_with_secret(&fixture, key).await;
+
+    dispatch(
+        fixture.state.clone(),
+        secret_push_dispatch(&revision_id, "antworker001"),
+    )
+    .await
+    .unwrap();
+
+    let pushed = fixture
+        .ant_host_agent_state
+        .credstore_dir
+        .join("ant-host-agent")
+        .join("jwt.secret");
+    assert_eq!(fs::read(pushed).unwrap(), key);
+}
+

@@ -1,6 +1,6 @@
 use std::os::unix::fs::PermissionsExt;
 
-use ant_host_agent::routes::secret::{DeleteSecretRequest, GetSecretResponse, PutSecretRequest};
+use ant_host_agent::routes::secret::{DeleteSecretRequest, GetSecretResponse};
 use hyper::StatusCode;
 use stdext::function_name;
 use tokio::test;
@@ -8,12 +8,8 @@ use tracing_test::traced_test;
 
 use crate::fixture::TestFixture;
 
-fn put(service_id: &str, name: &str, value: &str) -> PutSecretRequest {
-    PutSecretRequest {
-        service_id: service_id.to_string(),
-        name: name.to_string(),
-        value: value.to_string(),
-    }
+fn put_url(service_id: &str, name: &str) -> String {
+    format!("/secret/secret?service_id={service_id}&name={name}")
 }
 
 fn delete(service_id: &str, name: &str) -> DeleteSecretRequest {
@@ -34,8 +30,8 @@ async fn secret_returns_200_written_readable_only_by_root() {
 
     let response = fixture
         .client
-        .post("/secret/secret")
-        .json(&put("ant-on-the-web", "jwt", "hunter2"))
+        .post(&put_url("ant-on-the-web", "jwt"))
+        .body("hunter2".as_bytes().to_vec())
         .send()
         .await;
 
@@ -55,8 +51,8 @@ async fn secret_returns_200_overwritten() {
     for value in ["old", "new"] {
         let response = fixture
             .client
-            .post("/secret/secret")
-            .json(&put("ant-on-the-web", "jwt", value))
+            .post(&put_url("ant-on-the-web", "jwt"))
+            .body(value.as_bytes().to_vec())
             .send()
             .await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -76,8 +72,8 @@ async fn secret_returns_200_exists_without_the_value() {
     let fixture = TestFixture::new(function_name!()).await;
     fixture
         .client
-        .post("/secret/secret")
-        .json(&put("ant-on-the-web", "jwt", "hunter2"))
+        .post(&put_url("ant-on-the-web", "jwt"))
+        .body("hunter2".as_bytes().to_vec())
         .send()
         .await;
 
@@ -116,8 +112,8 @@ async fn secret_returns_200_deleted() {
     let fixture = TestFixture::new(function_name!()).await;
     fixture
         .client
-        .post("/secret/secret")
-        .json(&put("ant-on-the-web", "jwt", "hunter2"))
+        .post(&put_url("ant-on-the-web", "jwt"))
+        .body("hunter2".as_bytes().to_vec())
         .send()
         .await;
 
@@ -166,8 +162,8 @@ async fn secret_returns_400_path_traversal_service_id() {
 
     let response = fixture
         .client
-        .post("/secret/secret")
-        .json(&put("../escaped", "jwt", "hunter2"))
+        .post(&put_url("../escaped", "jwt"))
+        .body("hunter2".as_bytes().to_vec())
         .send()
         .await;
 
@@ -182,11 +178,33 @@ async fn secret_returns_400_path_traversal_name() {
 
     let response = fixture
         .client
-        .post("/secret/secret")
-        .json(&put("ant-on-the-web", "../../escaped", "hunter2"))
+        .post(&put_url("ant-on-the-web", "../../escaped"))
+        .body("hunter2".as_bytes().to_vec())
         .send()
         .await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert!(!fixture.test_root_dir.join("escaped.secret").exists());
+}
+
+/// Secrets are key material as often as text, the host stores exactly the bytes it was sent.
+#[test]
+#[traced_test]
+async fn secret_returns_200_written_binary() {
+    let fixture = TestFixture::new(function_name!()).await;
+    let key: Vec<u8> = vec![0xff, 0x00, 0xfe, 0x80, 0x0a];
+
+    let response = fixture
+        .client
+        .post(&put_url("ant-backing-it-up", "ant_backing_it_up_key"))
+        .body(key.clone())
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let file = fixture
+        .credstore_dir
+        .join("ant-backing-it-up")
+        .join("ant_backing_it_up_key.secret");
+    assert_eq!(std::fs::read(&file).unwrap(), key);
 }

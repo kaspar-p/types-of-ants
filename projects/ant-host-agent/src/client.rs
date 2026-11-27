@@ -90,15 +90,21 @@ impl AntHostAgentClient {
         Ok(())
     }
 
-    /// Never logs the value.
-    pub async fn put_secret(&self, req: PutSecretRequest) -> Result<(), anyhow::Error> {
+    /// Sends the value as raw bytes, never decoded or logged.
+    pub async fn put_secret(
+        &self,
+        req: PutSecretRequest,
+        value: Vec<u8>,
+    ) -> Result<(), anyhow::Error> {
         info!(
             "ant_host_agent POST /secret/secret : {} {}",
             req.service_id, req.name
         );
         self.client
             .post(self.endpoint("/secret/secret"))
-            .json(&req)
+            .query(&req)
+            .header("Content-Type", "application/octet-stream")
+            .body(value)
             .send()
             .await?
             .error_for_status()?;

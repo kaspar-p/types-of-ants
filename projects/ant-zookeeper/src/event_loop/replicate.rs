@@ -81,17 +81,20 @@ pub async fn push_secrets_step(
         } else {
             secret_file_path(&state.root_dir, environment, secret.name())
         };
-        let value = tokio::fs::read_to_string(&src_file)
+        // Bytes, not text: a secret can be key material, the application decides how to read it.
+        let value = tokio::fs::read(&src_file)
             .await
             .with_context(|| format!("read {}", src_file.display()))?;
 
         info!("Pushing secret [{}] to [{host}]", secret.name());
         ant_host_agent
-            .put_secret(PutSecretRequest {
-                service_id: project.to_string(),
-                name: secret.name().to_string(),
+            .put_secret(
+                PutSecretRequest {
+                    service_id: project.to_string(),
+                    name: secret.name().to_string(),
+                },
                 value,
-            })
+            )
             .await?;
     }
 

@@ -254,7 +254,8 @@ async fn enable_service(
 
     info!("Starting service...");
     match restart_unit(&manager, &unit_name).await? {
-        Ok(_) => {}
+        // The new version is running, so older installations can go.
+        Ok(_) => crate::eviction::evict(&state, &req.service_id).await,
         Err(SystemdUnitError::UnitTookTooLongToStart)
         | Err(SystemdUnitError::UnitFailedToStart) => {
             return Ok((StatusCode::UNPROCESSABLE_ENTITY, "Service failed to start."));
@@ -382,7 +383,7 @@ fn move_installation(src: &Path, dst: &Path) -> Result<(), anyhow::Error> {
 }
 
 /// A docker client that waits long enough to import a large image on a host's flash storage.
-fn docker() -> Result<bollard::Docker, anyhow::Error> {
+pub(crate) fn docker() -> Result<bollard::Docker, anyhow::Error> {
     Ok(bollard::Docker::connect_with_defaults()
         .context("docker daemon connect")?
         .with_timeout(Duration::from_secs(360)))

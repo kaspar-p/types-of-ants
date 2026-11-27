@@ -38,6 +38,9 @@ async fn main() {
     info!("Initializing routes...");
     let api = make_routes(state.clone()).expect("init api");
 
+    info!("Evicting old installations...");
+    ant_host_agent::eviction::evict_all(&state).await;
+
     let scan_handle = {
         info!("Reading systemd status to get current list of services...");
         let state2 = state.clone();

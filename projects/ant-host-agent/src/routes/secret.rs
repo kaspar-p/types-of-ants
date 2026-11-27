@@ -8,6 +8,7 @@ use std::{
 use ant_library::routes::Routes;
 use anyhow::Context;
 use axum::{
+    body::Bytes,
     extract::{Query, State},
     response::IntoResponse,
     routing::{delete, get, post},
@@ -21,11 +22,12 @@ use crate::{
     err::AntHostAgentError, routes::service::validate_path_component, state::AntHostAgentState,
 };
 
+/// The query of `POST /secret/secret`. The body is the secret's raw bytes: it may be text or key
+/// material, the application reads it with `load_secret` or `load_secret_binary`.
 #[derive(Serialize, Deserialize)]
 pub struct PutSecretRequest {
     pub service_id: String,
     pub name: String,
-    pub value: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -64,7 +66,8 @@ fn secret_path(
 /// temporary file first, so a service never loads a half-written secret.
 async fn put_secret(
     State(state): State<AntHostAgentState>,
-    Json(req): Json<PutSecretRequest>,
+    Query(req): Query<PutSecretRequest>,
+    value: Bytes,
 ) -> Result<impl IntoResponse, AntHostAgentError> {
     let path = secret_path(&state, &req.service_id, &req.name)?;
     let dir = path.parent().expect("secret path has a service directory");
@@ -88,7 +91,7 @@ async fn put_secret(
             .open(&tmp)
             .with_context(|| format!("open {}", tmp.display()))?;
         file.set_permissions(Permissions::from_mode(0o600))?;
-        file.write_all(req.value.as_bytes())?;
+        file.write_all(&value)?;
         file.sync_all()?;
     }
     std::fs::rename(&tmp, &path).with_context(|| format!("rename to {}", path.display()))?;

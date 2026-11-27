@@ -32,8 +32,10 @@ Secrets are stored in `/etc/credstore/typesofants/{service_id}/{name}.secret`,
 readable only by root, where a unit's `LoadCredential=` can read them. There are
 APIs to write new secrets and delete existing secrets:
 
-- `POST /secret/secret` with `{service_id, name, value}`: create a new secret,
-  overwriting the secret if it already exists.
+- `POST /secret/secret?service_id=&name=` with the secret's raw bytes as the
+  body: create a new secret, overwriting the secret if it already exists. The
+  bytes are stored as sent; the application reads them with `load_secret` or
+  `load_secret_binary`.
 - `DELETE /secret/secret` with `{service_id, name}`: delete a secret if it
   exists. Succeeds even if it doesn't.
 - `GET /secret/secret?service_id=&name=`: _peek_ at a secret, returning
