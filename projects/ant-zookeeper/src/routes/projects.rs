@@ -62,7 +62,7 @@ pub struct ProjectDeploymentNodeEvent {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum NodeState {
     Pending,
@@ -71,7 +71,7 @@ pub enum NodeState {
     Finished,
     Failed { error: Option<String> },
     Cancelled,
-    Unwound,
+    Unwound { error: Option<String> },
     UnwindFailed { error: Option<String> },
 }
 
@@ -153,6 +153,11 @@ pub(crate) async fn pipeline_to_view(
     let layers = engine.nodes_layered(&p.pipeline_id).await?;
     let events = engine.node_events(&p.pipeline_id).await?;
     let errors = engine.node_errors(&p.pipeline_id).await?;
+    // The first failure in the pipeline, which is what started an unwind.
+    let unwind_cause = events
+        .iter()
+        .filter(|e| e.to_state == "failed")
+        .find_map(|e| errors.get(&e.node_id).cloned());
 
     let timeline: Vec<ProjectDeploymentTimelineEntry> = events
         .iter()
@@ -191,7 +196,7 @@ pub(crate) async fn pipeline_to_view(
                     .map(|node| {
                         let node_events = events_by_node.remove(&node.node_id).unwrap_or_default();
                         let error = errors.get(&node.node_id).cloned();
-                        node_to_view(node, error, node_events)
+                        node_to_view(node, error, unwind_cause.as_deref(), node_events)
                     })
                     .collect()
             })
@@ -199,9 +204,12 @@ pub(crate) async fn pipeline_to_view(
     })
 }
 
+/// `unwind_cause` is shown on unwound nodes that didn't fail themselves: unwound is an error
+/// state, and the reason must always be visible.
 fn node_to_view(
     node: crate::pipeline_engine::engine::Node,
     error: Option<String>,
+    unwind_cause: Option<&str>,
     events: Vec<ProjectDeploymentNodeEvent>,
 ) -> ProjectDeploymentNode {
     let event = serde_json::from_str(&node.event).unwrap_or(serde_json::Value::Null);
@@ -212,7 +220,9 @@ fn node_to_view(
         "finished" => NodeState::Finished,
         "failed" => NodeState::Failed { error },
         "cancelled" => NodeState::Cancelled,
-        "unwound" => NodeState::Unwound,
+        "unwound" => NodeState::Unwound {
+            error: error.or_else(|| unwind_cause.map(str::to_string)),
+        },
         "unwind_failed" => NodeState::UnwindFailed { error },
         unknown => panic!("unknown node state: {unknown}"),
     };
@@ -227,4 +237,50 @@ fn node_to_view(
 
 pub fn routes() -> Routes<AntZookeeperState> {
     Routes::new().get("/{project_id}", get(get_project_deployments))
+}
+
+#[cfg(test)]
+mod test {
+    use super::{node_to_view, NodeState};
+    use crate::pipeline_engine::engine::Node;
+
+    fn node(state: &str) -> Node {
+        Node {
+            node_id: "node-1".to_string(),
+            revision_id: "rev-1".to_string(),
+            event: "{}".to_string(),
+            state: state.to_string(),
+            resource_key: None,
+        }
+    }
+
+    #[test]
+    fn unwound_node_shows_its_own_error() {
+        let view = node_to_view(
+            node("unwound"),
+            Some("422 Unprocessable Entity".to_string()),
+            Some("cause"),
+            vec![],
+        );
+
+        assert_eq!(
+            view.state,
+            NodeState::Unwound {
+                error: Some("422 Unprocessable Entity".to_string())
+            }
+        );
+    }
+
+    /// A node rolled back because another one failed shows the failure that started the unwind.
+    #[test]
+    fn unwound_node_without_its_own_error_shows_what_caused_the_unwind() {
+        let view = node_to_view(node("unwound"), None, Some("host is down"), vec![]);
+
+        assert_eq!(
+            view.state,
+            NodeState::Unwound {
+                error: Some("host is down".to_string())
+            }
+        );
+    }
 }

@@ -28,14 +28,15 @@ forwards-compatible for rollbacks to work correctly.
 
 ## Secrets management
 
-Secrets are stored in ant-host-agent persistent storage. There are APIs to write
-new secrets and delete existing secrets:
+Secrets are stored in `/etc/credstore/typesofants/{service_id}/{name}.secret`,
+readable only by root, where a unit's `LoadCredential=` can read them. There are
+APIs to write new secrets and delete existing secrets:
 
-- `POST /secret/secret`: create a new secret, overwriting the secret if it
-  already exists.
-- `DELETE /secret/secret`: delete a secret if it exists. Succeeds even if it
-  doesn't.
-- `GET /secret/secret`: _peek_ at a secret, detecting if it's there. Does not
-  return the secret key material.
+- `POST /secret/secret` with `{service_id, name, value}`: create a new secret,
+  overwriting the secret if it already exists.
+- `DELETE /secret/secret` with `{service_id, name}`: delete a secret if it
+  exists. Succeeds even if it doesn't.
+- `GET /secret/secret?service_id=&name=`: _peek_ at a secret, returning
+  `{exists}`. Does not return the secret key material.
 
 There are no APIs to get the secret key material.

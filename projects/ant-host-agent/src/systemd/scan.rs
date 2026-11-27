@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use ant_library::sd::writer::ServiceDiscoveryWriter;
-use anthill_manifest::{AnthillCluster, AnthillManifest};
+use anthill_manifest::AnthillManifest;
 use anyhow::Context;
 use tracing::{debug, info, instrument, warn};
 use zbus_systemd::{systemd1::ServiceProxy, zbus};
@@ -46,15 +46,11 @@ pub(crate) fn is_stale(install_root: &Path, service_id: &str) -> bool {
 
 /// Deregister the stale typesofants registrations on one agent. Registrations are never removed
 /// otherwise, so a renamed service stays discoverable forever.
-async fn deregister_stale(
-    install_root: &Path,
-    cluster: &AnthillCluster,
-    sd: &ServiceDiscoveryWriter,
-) {
+async fn deregister_stale(install_root: &Path, sd: &ServiceDiscoveryWriter) {
     let registered = match sd.list_local_services().await {
         Ok(registered) => registered,
         Err(e) => {
-            warn!("ANT-ERR-152: Failed to list {cluster:?} registrations: {e:#}");
+            warn!("ANT-ERR-152: Failed to list registrations: {e:#}");
             return;
         }
     };
@@ -72,7 +68,7 @@ async fn deregister_stale(
     }
 
     info!(
-        "Deregistered [{}] stale {cluster:?} registrations: {}",
+        "Deregistered [{}] stale registrations: {}",
         deregistered.len(),
         deregistered.join(", ")
     );
@@ -145,18 +141,7 @@ pub async fn find_active_services(state: AntHostAgentState) -> Result<(), anyhow
         registered.join(", ")
     );
 
-    deregister_stale(
-        &state.install_root_dir,
-        &AnthillCluster::IsolatedEnvironment,
-        &state.sd,
-    )
-    .await;
-    deregister_stale(
-        &state.install_root_dir,
-        &AnthillCluster::GlobalInfrastructure,
-        &state.infra_sd,
-    )
-    .await;
+    deregister_stale(&state.install_root_dir, &state.sd).await;
 
     Ok(())
 }

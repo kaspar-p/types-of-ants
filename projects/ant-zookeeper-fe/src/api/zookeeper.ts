@@ -37,7 +37,7 @@ export type NodeState =
   | { state: "finished" }
   | { state: "failed"; error: string | null }
   | { state: "cancelled" }
-  | { state: "unwound" }
+  | { state: "unwound"; error: string | null }
   | { state: "unwind_failed"; error: string | null };
 
 export type NodeEvent = {

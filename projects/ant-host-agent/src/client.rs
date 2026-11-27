@@ -5,7 +5,10 @@ use reqwest::{
 };
 use tracing::info;
 
-use crate::routes::service::{DisableServiceRequest, EnableServiceRequest, InstallServiceRequest};
+use crate::routes::{
+    secret::PutSecretRequest,
+    service::{DisableServiceRequest, EnableServiceRequest, InstallServiceRequest},
+};
 
 #[derive(Clone)]
 pub struct AntHostAgentClient {
@@ -79,6 +82,22 @@ impl AntHostAgentClient {
         );
         self.client
             .post(self.endpoint("/service/service"))
+            .json(&req)
+            .send()
+            .await?
+            .error_for_status()?;
+
+        Ok(())
+    }
+
+    /// Never logs the value.
+    pub async fn put_secret(&self, req: PutSecretRequest) -> Result<(), anyhow::Error> {
+        info!(
+            "ant_host_agent POST /secret/secret : {} {}",
+            req.service_id, req.name
+        );
+        self.client
+            .post(self.endpoint("/secret/secret"))
             .json(&req)
             .send()
             .await?

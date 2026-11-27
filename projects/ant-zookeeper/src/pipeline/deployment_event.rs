@@ -8,6 +8,12 @@ pub enum DeploymentEvent {
         service_id: String,
         environment: String,
     },
+    /// Write the revision's manifest secrets to the host, before the unit restarts and loads them.
+    SecretPush {
+        host_id: String,
+        service_id: String,
+        environment: String,
+    },
     HostDeployment {
         host_id: String,
         service_id: String,

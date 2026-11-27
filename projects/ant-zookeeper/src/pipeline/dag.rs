@@ -11,6 +11,9 @@ pub struct ProjectConfig {
     pub has_routes: bool,
     pub has_alerts: bool,
     pub has_log_rules: bool,
+    /// Runs on every host for the whole fleet (anthill.json `cluster: global_infrastructure`).
+    /// Hosts deploy all at once and a failure doesn't unwind the others.
+    pub global_infrastructure: bool,
     pub beta_hosts: Vec<String>,
     pub prod_hosts: Vec<String>,
 }
@@ -135,8 +138,8 @@ pub async fn build_dag(
     Ok(pipeline_id)
 }
 
-/// Returns Vec of Node IDs
-async fn host_triplet(
+/// One host's steps, in order: replicate, push secrets, deploy, verify.
+async fn host_steps(
     engine: &PipelineEngine,
     pipeline_id: &str,
     host: &String,
@@ -144,7 +147,7 @@ async fn host_triplet(
     environment: &ServiceEnv,
 
     unwind_on_failure: bool,
-) -> Result<[String; 3], anyhow::Error> {
+) -> Result<[String; 4], anyhow::Error> {
     let resource = Some(DeploymentResource::HostService {
         host_id: id(host),
         service_id: id(&config.project_id),
@@ -155,6 +158,21 @@ async fn host_triplet(
             pipeline_id,
             node(
                 DeploymentEvent::ArtifactReplication {
+                    host_id: host.clone(),
+                    service_id: config.project_id.clone(),
+                    environment: environment.to_string(),
+                },
+                resource.clone(),
+                no_unwind(),
+            ),
+        )
+        .await?;
+
+    let push_secrets = engine
+        .add_node(
+            pipeline_id,
+            node(
+                DeploymentEvent::SecretPush {
                     host_id: host.clone(),
                     service_id: config.project_id.clone(),
                     environment: environment.to_string(),
@@ -201,7 +219,7 @@ async fn host_triplet(
         )
         .await?;
 
-    Ok([replicate, deploy, verify])
+    Ok([replicate, push_secrets, deploy, verify])
 }
 
 async fn build_env_dag(
@@ -309,9 +327,8 @@ async fn build_env_dag(
         chain_tip = vec![n];
     }
 
-    let (waves, unwind_on_failure) = if config.project_id == "ant-host-agent" {
-        // We have ZERO wave layout here, and we also don't mark the nodes as "unwind_on_failure" since we have messy deploys.
-        (vec![hosts.iter().map(|h| h).collect()], false)
+    let (waves, unwind_on_failure) = if config.global_infrastructure {
+        (vec![hosts.iter().collect()], false)
     } else {
         (wave_layout(hosts), true)
     };
@@ -320,7 +337,7 @@ async fn build_env_dag(
         let mut wave_terminal_nodes = vec![];
 
         for host in wave {
-            let [replicate, deploy, verify] = host_triplet(
+            let [replicate, push_secrets, deploy, verify] = host_steps(
                 engine,
                 pipeline_id,
                 host,
@@ -333,7 +350,8 @@ async fn build_env_dag(
             for prev in &chain_tip {
                 engine.add_edge(prev, &replicate).await?;
             }
-            engine.add_edge(&replicate, &deploy).await?;
+            engine.add_edge(&replicate, &push_secrets).await?;
+            engine.add_edge(&push_secrets, &deploy).await?;
             engine.add_edge(&deploy, &verify).await?;
 
             wave_terminal_nodes.push(verify);
@@ -391,6 +409,7 @@ mod tests {
             has_routes: false,
             has_alerts: false,
             has_log_rules: false,
+            global_infrastructure: false,
             beta_hosts: vec!["w2".to_string()],
             prod_hosts: vec!["w1".to_string(), "w3".to_string(), "w4".to_string()],
         };
@@ -400,13 +419,13 @@ mod tests {
         let nodes = f.engine.nodes(&pipeline_id).await.unwrap();
         let edges = f.engine.edges(&pipeline_id).await.unwrap();
 
-        // Beta: 1 host × 3 nodes = 3
+        // Beta: 1 host × 4 nodes = 4
         // Gate: 1
-        // Prod: 3 hosts in waves [1, 2] × 3 nodes = 9
-        // Total: 13 nodes
-        assert_eq!(nodes.len(), 13);
+        // Prod: 3 hosts in waves [1, 2] × 4 nodes = 12
+        // Total: 17 nodes
+        assert_eq!(nodes.len(), 17);
 
-        // Beta triplet is a chain
+        // Beta's host steps are a chain
         let beta_events: Vec<_> = events(&nodes)
             .into_iter()
             .filter(|e| match e {
@@ -466,6 +485,7 @@ mod tests {
             has_routes: false,
             has_alerts: false,
             has_log_rules: false,
+            global_infrastructure: false,
             beta_hosts: vec!["w2".to_string()],
             prod_hosts: vec!["w1".to_string()],
         };
@@ -510,6 +530,7 @@ mod tests {
             has_routes: true,
             has_alerts: true,
             has_log_rules: true,
+            global_infrastructure: false,
             beta_hosts: vec!["w2".to_string()],
             prod_hosts: vec!["w1".to_string()],
         };
@@ -519,12 +540,12 @@ mod tests {
         let nodes = f.engine.nodes(&pipeline_id).await.unwrap();
         let edges = f.engine.edges(&pipeline_id).await.unwrap();
 
-        // Per env: route_update → alert_config → log_rule_config → db_migration → host triplet
-        // Beta: 4 config + 3 host = 7
+        // Per env: route_update → alert_config → log_rule_config → db_migration → host steps
+        // Beta: 4 config + 4 host = 8
         // Gate: 1
-        // Prod: 4 config + 3 host = 7
-        // Total: 15
-        assert_eq!(nodes.len(), 15);
+        // Prod: 4 config + 4 host = 8
+        // Total: 17
+        assert_eq!(nodes.len(), 17);
 
         // Verify serial ordering in beta: route → alerts → log_rules → migration → replicate
         let beta_route = nodes
@@ -553,6 +574,7 @@ mod tests {
             has_routes: true,
             has_alerts: false,
             has_log_rules: false,
+            global_infrastructure: false,
             beta_hosts: vec![],
             prod_hosts: vec!["w1".to_string()],
         };
@@ -561,8 +583,8 @@ mod tests {
 
         let nodes = f.engine.nodes(&pipeline_id).await.unwrap();
 
-        // route_update(prod) + 3 host nodes = 4
-        assert_eq!(nodes.len(), 4);
+        // route_update(prod) + 4 host nodes = 5
+        assert_eq!(nodes.len(), 5);
 
         // First node should be route update (root after seal)
         let route_node = nodes
@@ -571,4 +593,94 @@ mod tests {
             .unwrap();
         assert_eq!(route_node.state, "executable");
     }
+
+    /// Global infrastructure runs on every host and doesn't serve users, so one broken host
+    /// shouldn't hold up or roll back the others.
+    #[tokio::test]
+    #[traced_test]
+    async fn dag_global_infrastructure_deploys_hosts_independently() {
+        let f = Fixture::new().await;
+        let rev =
+            f.db.create_revision("ant-worker-node-metrics-exporter")
+                .await
+                .unwrap();
+
+        let config = ProjectConfig {
+            project_id: "ant-worker-node-metrics-exporter".to_string(),
+            has_database: false,
+            has_routes: false,
+            has_alerts: false,
+            has_log_rules: false,
+            global_infrastructure: true,
+            beta_hosts: vec![],
+            prod_hosts: vec!["w1".to_string(), "w2".to_string(), "w3".to_string()],
+        };
+
+        let pipeline_id = build_dag(&f.engine, &rev, &config).await.unwrap();
+
+        let nodes = f.engine.nodes(&pipeline_id).await.unwrap();
+        let executable: Vec<_> = nodes.iter().filter(|n| n.state == "executable").collect();
+        assert_eq!(
+            executable.len(),
+            3,
+            "every host starts at once: {executable:?}"
+        );
+
+        f.engine
+            .tick(|_| async { Err(anyhow::anyhow!("host is down")) })
+            .await
+            .unwrap()
+            .join()
+            .await
+            .unwrap();
+
+        let pipeline = f.engine.pipeline(&pipeline_id).await.unwrap().unwrap();
+        assert_eq!(pipeline.state, "failed");
+    }
+
+    /// Secrets reach the host on their own, after the artifact and before the unit restarts with
+    /// the new version.
+    #[tokio::test]
+    #[traced_test]
+    async fn dag_pushes_secrets_between_replication_and_deployment() {
+        let f = Fixture::new().await;
+        let rev = f.db.create_revision("ant-on-the-web").await.unwrap();
+
+        let config = ProjectConfig {
+            project_id: "ant-on-the-web".to_string(),
+            has_database: false,
+            has_routes: false,
+            has_alerts: false,
+            has_log_rules: false,
+            global_infrastructure: false,
+            beta_hosts: vec![],
+            prod_hosts: vec!["w1".to_string()],
+        };
+
+        let pipeline_id = build_dag(&f.engine, &rev, &config).await.unwrap();
+
+        let nodes = f.engine.nodes(&pipeline_id).await.unwrap();
+        let edges = f.engine.edges(&pipeline_id).await.unwrap();
+        let find = |ty: &str| {
+            nodes
+                .iter()
+                .find(|n| n.event.contains(&format!("\"type\":\"{ty}\"")))
+                .unwrap_or_else(|| panic!("no {ty} node: {nodes:?}"))
+                .node_id
+                .clone()
+        };
+        let replicate = find("artifact_replication");
+        let push = find("secret_push");
+        let deploy = find("host_deployment");
+        let edge = |from: &str, to: &str| {
+            edges
+                .iter()
+                .any(|e| e.from_node_id == from && e.to_node_id == to)
+        };
+
+        assert!(edge(&replicate, &push));
+        assert!(edge(&push, &deploy));
+        assert!(!edge(&replicate, &deploy));
+    }
 }
+

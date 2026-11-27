@@ -20,7 +20,8 @@ pub fn role_for(manifest: &AnthillManifest, install_dir: &Path) -> Result<Role, 
         .parse()
 }
 
-/// Register an installed service with Consul, tagged with its role and archetype.
+/// Register an installed service with Consul, tagged with its role and archetype. Every service
+/// registers with the host's one Consul agent; the role tells global infrastructure apart.
 pub async fn register(
     state: &AntHostAgentState,
     service_id: &str,
@@ -31,12 +32,9 @@ pub async fn register(
     let port = manifest.ports.as_ref().and_then(|p| p.primary).unwrap_or(0);
     let archetype = manifest.archetype.as_ref().map(|a| a.name());
 
-    let sd = match manifest.cluster {
-        AnthillCluster::GlobalInfrastructure => &state.infra_sd,
-        AnthillCluster::IsolatedEnvironment => &state.sd,
-    };
-
-    sd.register_local_service(service_id, port, role, archetype)
+    state
+        .sd
+        .register_local_service(service_id, port, role, archetype)
         .await
         .with_context(|| format!("register {service_id} as {role} with Consul"))
 }

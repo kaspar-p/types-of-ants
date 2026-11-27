@@ -249,3 +249,91 @@ async fn dispatch_database_migration_returns_ok() {
 
     dispatch(fixture.state.clone(), d).await.unwrap();
 }
+
+/// Writes the "jwt" secret that ant-host-agent-and-proj1-v1/anthill.json requires, then uploads
+/// that artifact. Returns the revision.
+async fn revision_with_secret(fixture: &Fixture, value: &str) -> String {
+    tokio::fs::create_dir_all(fixture.state.root_dir.join("tmp"))
+        .await
+        .unwrap();
+    for env in ["beta", "prod"] {
+        let secret_path = fixture
+            .state
+            .root_dir
+            .join("secrets-db")
+            .join(env)
+            .join("jwt.secret");
+        fs::create_dir_all(secret_path.parent().unwrap()).unwrap();
+        File::create(&secret_path)
+            .unwrap()
+            .write_all(value.as_bytes())
+            .unwrap();
+    }
+
+    let revision_id = upsert_revision(fixture).await;
+    upload_artifact(fixture, &revision_id, "aarch64", "v1").await;
+    revision_id
+}
+
+fn secret_push_dispatch(revision_id: &str, host_id: &str) -> Dispatch {
+    let event = serde_json::json!({
+        "type": "secret_push",
+        "host_id": host_id,
+        "service_id": "ant-host-agent",
+        "environment": "beta",
+    });
+    Dispatch {
+        direction: DispatchDirection::Deploy,
+        revision_id: revision_id.to_string(),
+        node: Node {
+            node_id: "test-node-secrets".to_string(),
+            revision_id: revision_id.to_string(),
+            event: event.to_string(),
+            state: "executable".to_string(),
+            resource_key: None,
+        },
+    }
+}
+
+#[test]
+#[traced_test]
+async fn dispatch_secret_push_writes_the_manifest_secrets_to_the_host() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = revision_with_secret(&fixture, "hunter2").await;
+
+    dispatch(
+        fixture.state.clone(),
+        secret_push_dispatch(&revision_id, "antworker001"),
+    )
+    .await
+    .unwrap();
+
+    let pushed = fixture
+        .ant_host_agent_state
+        .credstore_dir
+        .join("ant-host-agent")
+        .join("jwt.secret");
+    assert_eq!(fs::read_to_string(pushed).unwrap(), "hunter2");
+}
+
+#[test]
+#[traced_test]
+async fn dispatch_artifact_replication_leaves_secrets_out_of_the_artifact() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = revision_with_secret(&fixture, "hunter2").await;
+
+    dispatch(
+        fixture.state.clone(),
+        artifact_replication_dispatch(&revision_id, "antworker001", "v1"),
+    )
+    .await
+    .unwrap();
+
+    let installed = fixture
+        .ant_host_agent_state
+        .install_root_dir
+        .join("ant-host-agent")
+        .join("v1.1");
+    assert!(installed.exists());
+    assert!(!installed.join("secrets").exists());
+}

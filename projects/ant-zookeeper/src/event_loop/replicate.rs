@@ -4,7 +4,7 @@ use std::{
     path::PathBuf,
 };
 
-use ant_host_agent::client::AntHostAgentClientConfig;
+use ant_host_agent::{client::AntHostAgentClientConfig, routes::secret::PutSecretRequest};
 use ant_library::services::ServiceInstance;
 use anthill_manifest::AnthillManifest;
 use anyhow::Context;
@@ -20,43 +20,79 @@ use tracing::info;
 use crate::{
     fs::{
         artifact_persist_dir, envs_persist_dir, global_envs_file_name,
-        host_specific_secret_file_path, project_envs_file_name, secret_file_name, secret_file_path,
+        host_specific_secret_file_path, project_envs_file_name, secret_file_path,
         services_file_name, services_persist_dir,
     },
     state::AntZookeeperState,
 };
 
-async fn inject_secrets(
-    state: &AntZookeeperState,
-    host: &str,
-    dest: &PathBuf,
-    environment: &str,
-) -> Result<(), anyhow::Error> {
-    info!("Injecting secrets...");
-    let manifest = AnthillManifest::from_file(&dest.join("anthill.json"))?;
-
-    let project_secrets_dir = dest.join("secrets");
-
-    // Only make secrets directory if they have any
-    if !manifest.secrets.is_empty() {
-        create_dir_all(&project_secrets_dir).await?;
+/// The manifest inside an artifact, read without unpacking the rest of it.
+fn artifact_manifest(artifact_path: &PathBuf) -> Result<AnthillManifest, anyhow::Error> {
+    let artifact = File::open(artifact_path)?;
+    let mut archive = Archive::new(GzDecoder::new(artifact));
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        if entry.path()?.file_name() == Some(std::ffi::OsStr::new("anthill.json")) {
+            let mut content = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut content)?;
+            return Ok(serde_json::from_str(&content)?);
+        }
     }
+    anyhow::bail!("no anthill.json in {}", artifact_path.display())
+}
+
+/// Push every secret in the revision's manifest to the host's credstore, where the unit loads
+/// them with `LoadCredential=`. Artifacts never contain secrets.
+pub async fn push_secrets_step(
+    state: &AntZookeeperState,
+    revision: &str,
+    project: &str,
+    environment: &str,
+    host: &str,
+) -> Result<(), anyhow::Error> {
+    let (_, host_arch) = state
+        .db
+        .get_host(host)
+        .await?
+        .with_context(|| format!("host not found: {host}"))?;
+    let (_, _, artifact_relative_path) = state
+        .db
+        .get_artifact_by_revision(revision, project, Some(&host_arch))
+        .await?
+        .with_context(|| format!("no {host_arch:?} artifact of {project} for {revision}"))?;
+    let artifact_path = artifact_persist_dir(&state.root_dir).join(artifact_relative_path);
+    let manifest = {
+        let artifact_path = artifact_path.clone();
+        tokio::task::spawn_blocking(move || artifact_manifest(&artifact_path)).await??
+    };
+
+    let ant_host_agent = state
+        .ant_host_agent_factory
+        .lock()
+        .await
+        .new_client(AntHostAgentClientConfig {
+            endpoint: host.to_string(),
+            port: 3232,
+        });
 
     for secret in manifest.secrets {
-        let dest_file = project_secrets_dir.join(secret_file_name(&secret.name()));
-
         let src_file = if secret.is_host_specific() {
             host_specific_secret_file_path(&state.root_dir, environment, secret.name(), host)
         } else {
             secret_file_path(&state.root_dir, environment, secret.name())
         };
+        let value = tokio::fs::read_to_string(&src_file)
+            .await
+            .with_context(|| format!("read {}", src_file.display()))?;
 
-        info!(
-            "Copying secret: [{}] -> [{}]",
-            src_file.display(),
-            dest_file.display()
-        );
-        tokio::fs::copy(src_file, dest_file).await?;
+        info!("Pushing secret [{}] to [{host}]", secret.name());
+        ant_host_agent
+            .put_secret(PutSecretRequest {
+                service_id: project.to_string(),
+                name: secret.name().to_string(),
+                value,
+            })
+            .await?;
     }
 
     Ok(())
@@ -85,7 +121,11 @@ fn source_env_variables(
         "PERSIST_DIR".to_string(),
         format!("/home/ant/persist/{project}"),
     );
-    variables.insert("SECRETS_DIR".to_string(), "./secrets".to_string());
+    // Where systemd puts the unit's credentials, see LoadCredential= in ant-host-agent's unit.
+    variables.insert(
+        "SECRETS_DIR".to_string(),
+        format!("/run/credentials/{project}.service"),
+    );
     variables.insert("VERSION".to_string(), version.to_string());
 
     variables.extend(manifest.to_port_env_vars(project));
@@ -265,8 +305,6 @@ pub async fn replicate_artifact_step(
                 &environment,
             )
             .await?;
-
-            inject_secrets(state, host, &unpack_dir_path, &environment).await?;
 
             inject_version_file(&unpack_dir_path, &version).await?;
 

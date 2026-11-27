@@ -5,7 +5,6 @@ use ant_library::sd::writer::ServiceDiscoveryWriter;
 #[derive(Debug, Clone)]
 pub struct AntHostAgentState {
     pub sd: Arc<ServiceDiscoveryWriter>,
-    pub infra_sd: Arc<ServiceDiscoveryWriter>,
 
     /// Where to save temporary files or find deployment archive files, as the input.
     ///
@@ -16,4 +15,8 @@ pub struct AntHostAgentState {
     ///
     /// This directory DOES NOT belong to ant-host-agent, be careful with it!
     pub install_root_dir: PathBuf,
+
+    /// Where secrets are written, one directory per service, readable only by root. Units load
+    /// them with `LoadCredential=`. /etc/credstore/typesofants in prod.
+    pub credstore_dir: PathBuf,
 }

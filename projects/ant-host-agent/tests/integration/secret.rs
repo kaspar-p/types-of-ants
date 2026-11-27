@@ -1,0 +1,192 @@
+use std::os::unix::fs::PermissionsExt;
+
+use ant_host_agent::routes::secret::{DeleteSecretRequest, GetSecretResponse, PutSecretRequest};
+use hyper::StatusCode;
+use stdext::function_name;
+use tokio::test;
+use tracing_test::traced_test;
+
+use crate::fixture::TestFixture;
+
+fn put(service_id: &str, name: &str, value: &str) -> PutSecretRequest {
+    PutSecretRequest {
+        service_id: service_id.to_string(),
+        name: name.to_string(),
+        value: value.to_string(),
+    }
+}
+
+fn delete(service_id: &str, name: &str) -> DeleteSecretRequest {
+    DeleteSecretRequest {
+        service_id: service_id.to_string(),
+        name: name.to_string(),
+    }
+}
+
+fn mode(path: &std::path::Path) -> u32 {
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+#[test]
+#[traced_test]
+async fn secret_returns_200_written_readable_only_by_root() {
+    let fixture = TestFixture::new(function_name!()).await;
+
+    let response = fixture
+        .client
+        .post("/secret/secret")
+        .json(&put("ant-on-the-web", "jwt", "hunter2"))
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let service_dir = fixture.credstore_dir.join("ant-on-the-web");
+    let file = service_dir.join("jwt.secret");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "hunter2");
+    assert_eq!(mode(&file), 0o600);
+    assert_eq!(mode(&service_dir), 0o700);
+}
+
+#[test]
+#[traced_test]
+async fn secret_returns_200_overwritten() {
+    let fixture = TestFixture::new(function_name!()).await;
+
+    for value in ["old", "new"] {
+        let response = fixture
+            .client
+            .post("/secret/secret")
+            .json(&put("ant-on-the-web", "jwt", value))
+            .send()
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    let file = fixture
+        .credstore_dir
+        .join("ant-on-the-web")
+        .join("jwt.secret");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+    assert_eq!(mode(&file), 0o600);
+}
+
+#[test]
+#[traced_test]
+async fn secret_returns_200_exists_without_the_value() {
+    let fixture = TestFixture::new(function_name!()).await;
+    fixture
+        .client
+        .post("/secret/secret")
+        .json(&put("ant-on-the-web", "jwt", "hunter2"))
+        .send()
+        .await;
+
+    let response = fixture
+        .client
+        .get("/secret/secret?service_id=ant-on-the-web&name=jwt")
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.text().await;
+    assert!(!body.contains("hunter2"), "leaked the value: {body}");
+    let body: GetSecretResponse = serde_json::from_str(&body).unwrap();
+    assert!(body.exists);
+}
+
+#[test]
+#[traced_test]
+async fn secret_returns_200_does_not_exist() {
+    let fixture = TestFixture::new(function_name!()).await;
+
+    let response = fixture
+        .client
+        .get("/secret/secret?service_id=ant-on-the-web&name=jwt")
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: GetSecretResponse = response.json().await;
+    assert!(!body.exists);
+}
+
+#[test]
+#[traced_test]
+async fn secret_returns_200_deleted() {
+    let fixture = TestFixture::new(function_name!()).await;
+    fixture
+        .client
+        .post("/secret/secret")
+        .json(&put("ant-on-the-web", "jwt", "hunter2"))
+        .send()
+        .await;
+
+    let response = fixture
+        .client
+        .delete("/secret/secret")
+        .json(&delete("ant-on-the-web", "jwt"))
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!fixture
+        .credstore_dir
+        .join("ant-on-the-web")
+        .join("jwt.secret")
+        .exists());
+    let body: GetSecretResponse = fixture
+        .client
+        .get("/secret/secret?service_id=ant-on-the-web&name=jwt")
+        .send()
+        .await
+        .json()
+        .await;
+    assert!(!body.exists);
+}
+
+#[test]
+#[traced_test]
+async fn secret_returns_200_deleted_when_missing() {
+    let fixture = TestFixture::new(function_name!()).await;
+
+    let response = fixture
+        .client
+        .delete("/secret/secret")
+        .json(&delete("ant-on-the-web", "jwt"))
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[test]
+#[traced_test]
+async fn secret_returns_400_path_traversal_service_id() {
+    let fixture = TestFixture::new(function_name!()).await;
+
+    let response = fixture
+        .client
+        .post("/secret/secret")
+        .json(&put("../escaped", "jwt", "hunter2"))
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(!fixture.test_root_dir.join("escaped").exists());
+}
+
+#[test]
+#[traced_test]
+async fn secret_returns_400_path_traversal_name() {
+    let fixture = TestFixture::new(function_name!()).await;
+
+    let response = fixture
+        .client
+        .post("/secret/secret")
+        .json(&put("ant-on-the-web", "../../escaped", "hunter2"))
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(!fixture.test_root_dir.join("escaped.secret").exists());
+}

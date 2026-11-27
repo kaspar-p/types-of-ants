@@ -182,15 +182,18 @@ impl Fixture {
             .join("integration")
             .join("test-fs")
             .join(function_name);
+        // Start from nothing: leftovers from an earlier run, like an installed v1.1, would make
+        // this run install v1.2 and assert against stale files.
+        let _ = tokio::fs::remove_dir_all(&root_dir).await;
         create_dir_all(&root_dir).await.unwrap();
 
         let consul = ConsulFixture::new().await;
 
         let ant_host_agent_state = AntHostAgentState {
             sd: Arc::new(ServiceDiscoveryWriter::new(consul.port())),
-            infra_sd: Arc::new(ServiceDiscoveryWriter::new(consul.port())),
             archive_root_dir: root_dir.join("hostagent-archive"),
             install_root_dir: root_dir.join("hostagent-install"),
+            credstore_dir: root_dir.join("hostagent-credstore"),
         };
         create_dir_all(&ant_host_agent_state.archive_root_dir)
             .await

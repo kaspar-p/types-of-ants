@@ -15,6 +15,8 @@ pub struct TestFixture {
     consul: ConsulFixture,
 
     pub test_root_dir: PathBuf,
+    /// Where secrets go, /etc/credstore/typesofants in prod.
+    pub credstore_dir: PathBuf,
     pub client: TestClient,
 }
 
@@ -37,13 +39,15 @@ impl TestFixture {
         let install_root_dir = test_root_dir.join("service");
         create_dir_all(&install_root_dir).unwrap();
 
+        let credstore_dir = test_root_dir.join("credstore");
+
         let consul = ConsulFixture::new().await;
 
         let state = AntHostAgentState {
             sd: Arc::new(ServiceDiscoveryWriter::new(consul.port())),
-            infra_sd: Arc::new(ServiceDiscoveryWriter::new(consul.port())),
             archive_root_dir: archive_root_dir.clone(),
             install_root_dir: install_root_dir.clone(),
+            credstore_dir: credstore_dir.clone(),
         };
 
         let client = TestClient::new(make_routes(state.clone()).unwrap()).await;
@@ -52,6 +56,7 @@ impl TestFixture {
             client,
             consul,
             test_root_dir,
+            credstore_dir,
             archive_root_dir,
         }
     }

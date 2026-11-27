@@ -20,6 +20,7 @@ type Kind = {
 // One entry per DeploymentEvent variant in ant-zookeeper's pipeline/deployment_event.rs.
 const KINDS: Record<string, (e: Fields) => Kind> = {
   artifact_replication: (e) => ({ type: "host deploy", subject: e.host_id, step: "replicate", via: "ant-host-agent", key: `host:${e.host_id}` }),
+  secret_push: (e) => ({ type: "host deploy", subject: e.host_id, step: "push secrets", via: "ant-host-agent", key: `host:${e.host_id}` }),
   host_deployment: (e) => ({ type: "host deploy", subject: e.host_id, step: "deploy", via: "ant-host-agent", key: `host:${e.host_id}` }),
   deployment_verification: (e) => ({ type: "host deploy", subject: e.host_id, step: "verify", via: "ant-host-agent", key: `host:${e.host_id}` }),
   route_update: (e) => ({ type: "route", subject: e.environment, step: "register", via: "ant-gateway", key: "route" }),

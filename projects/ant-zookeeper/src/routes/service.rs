@@ -9,7 +9,7 @@ use ant_library::headers::{
 };
 use ant_library::host_architecture::HostArchitecture;
 use ant_library::routes::Routes;
-use anthill_manifest::{AnthillManifest, AnthillSecret};
+use anthill_manifest::{AnthillCluster, AnthillManifest, AnthillSecret};
 use axum::debug_handler;
 use axum::{
     extract::{DefaultBodyLimit, Multipart, State},
@@ -252,6 +252,8 @@ async fn register_artifact(
         temp_file_path.display()
     );
 
+    // From the manifest, which every artifact must contain.
+    let mut global_infrastructure = false;
     {
         std::io::Seek::seek(&mut temp_file, std::io::SeekFrom::Start(0))?;
         let gz = GzDecoder::new(&temp_file);
@@ -297,6 +299,8 @@ async fn register_artifact(
                     })?;
 
                 info!("Read manifest: {:?}", manifest);
+                global_infrastructure =
+                    matches!(manifest.cluster, AnthillCluster::GlobalInfrastructure);
 
                 for secret in manifest.secrets {
                     validate_secret_exists(&state, &project_id, &secret)?;
@@ -461,6 +465,7 @@ async fn register_artifact(
                 has_routes: false,
                 has_alerts: false,
                 has_log_rules: false,
+                global_infrastructure,
                 beta_hosts,
                 prod_hosts,
             };

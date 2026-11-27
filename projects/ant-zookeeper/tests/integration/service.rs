@@ -465,11 +465,7 @@ async fn service_artifact_includes_env_file() {
         assert_eq!(e.len(), 10);
 
         // FINALLY, assert that the replication of the artifact on the host contains a .env file containing the "beta" fields
-        let dir = fixture
-            .ant_host_agent_state
-            .install_root_dir
-            .join("ant-host-agent")
-            .join("v1");
+        let dir = beta_installation(&fixture, "ant-host-agent");
 
         assert!(std::fs::exists(dir.join("ant-host-agent")).unwrap());
         assert!(std::fs::exists(dir.join("ant-host-agent.service")).unwrap());
@@ -716,15 +712,11 @@ async fn service_artifact_docker_compose_includes_variables() {
         assert_eq!(e.len(), 10);
 
         // FINALLY, assert that the replication of the artifact on the host contains a .env file containing the "beta" fields
-        let dir = fixture
-            .ant_host_agent_state
-            .install_root_dir
-            .join("ant-gateway")
-            .join("v1");
+        let dir = beta_installation(&fixture, "ant-gateway");
 
         assert!(std::fs::exists(dir.join("ant-gateway.service")).unwrap());
-        assert!(std::fs::exists(dir.join("secrets").join("tls_cert.secret")).unwrap());
-        assert!(std::fs::exists(dir.join("secrets").join("tls_key.secret")).unwrap());
+        // Secrets are pushed to the host separately, never inside the artifact.
+        assert!(!std::fs::exists(dir.join("secrets")).unwrap());
         assert!(std::fs::exists(dir.join("docker-compose.yml")).unwrap());
         let compose_yml_content = std::fs::read_to_string(dir.join("docker-compose.yml")).unwrap();
         assert_contains!(compose_yml_content, "- ant-gateway:latest"); // tags
@@ -1118,4 +1110,20 @@ async fn service_revision_returns_200_with_same_if_version_differs() {
 
     assert_ne!(revision3, revision2);
     assert_ne!(revision3, revision1);
+}
+
+/// The installation of `service`'s version "v1" that was replicated for beta. A run replicates
+/// once per environment onto the one test host, as v1.1 and v1.2 in either order.
+fn beta_installation(fixture: &Fixture, service: &str) -> std::path::PathBuf {
+    let service_dir = fixture.ant_host_agent_state.install_root_dir.join(service);
+    std::fs::read_dir(&service_dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("v1."))
+        .find(|p| {
+            std::fs::read_to_string(p.join(".env"))
+                .map(|env| env.contains("TYPESOFANTS_ENV=\"beta\""))
+                .unwrap_or(false)
+        })
+        .unwrap_or_else(|| panic!("no beta installation of {service} in {}", service_dir.display()))
 }

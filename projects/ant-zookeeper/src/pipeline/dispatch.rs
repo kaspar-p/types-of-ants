@@ -1,7 +1,10 @@
 use tracing::info;
 
 use crate::{
-    event_loop::{deploy::deploy_artifact, replicate::replicate_artifact_step},
+    event_loop::{
+        deploy::deploy_artifact,
+        replicate::{push_secrets_step, replicate_artifact_step},
+    },
     pipeline::deployment_event::DeploymentEvent,
     pipeline_engine::engine::{Dispatch, DispatchDirection},
     state::AntZookeeperState,
@@ -25,6 +28,19 @@ pub async fn dispatch(state: AntZookeeperState, d: Dispatch) -> Result<(), anyho
                         "ArtifactReplication unwind: no-op (artifacts are immutable)");
                 Ok(())
             }
+        },
+
+        DeploymentEvent::SecretPush {
+            host_id,
+            service_id,
+            environment,
+        } => match &d.direction {
+            DispatchDirection::Deploy => {
+                push_secrets_step(&state, &d.revision_id, &service_id, &environment, &host_id)
+                    .await
+            }
+            // The previous revision's secrets have the same names, a rollback keeps what's there.
+            DispatchDirection::Unwind { .. } => Ok(()),
         },
 
         DeploymentEvent::HostDeployment {

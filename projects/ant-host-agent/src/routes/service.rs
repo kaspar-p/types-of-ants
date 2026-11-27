@@ -41,7 +41,7 @@ fn unit_name(service_id: &str) -> String {
 
 /// Service IDs and versions become file names, directory names and systemd unit names, so they
 /// must not be able to point anywhere else, like "../escaped" or "x/../../etc".
-fn validate_path_component(field: &str, value: &str) -> Result<(), AntHostAgentError> {
+pub(crate) fn validate_path_component(field: &str, value: &str) -> Result<(), AntHostAgentError> {
     let valid = !value.is_empty()
         && !value.contains("..")
         && value
@@ -107,9 +107,23 @@ fn symlink(symlink: &Path, to: &Path) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
-/// Every project has the same-looking systemd file, linked once on startup. It delegates
-/// to the relevant version by resolving through symlinks in the ExecStart declaration.
-fn systemd_unit_file_content(service_id: &str) -> String {
+/// Every project has the same-looking systemd file. It delegates to the relevant version by
+/// resolving through symlinks in the ExecStart declaration. Each of the manifest's `secrets` is
+/// loaded from the credstore by systemd, visible only to this unit while it runs.
+fn systemd_unit_file_content(service_id: &str, secrets: &[&str], credstore_dir: &Path) -> String {
+    let credentials: String = secrets
+        .iter()
+        .map(|name| {
+            format!(
+                "LoadCredential={name}.secret:{}\n",
+                credstore_dir
+                    .join(service_id)
+                    .join(format!("{name}.secret"))
+                    .display()
+            )
+        })
+        .collect();
+
     format!(
         "[Unit]
 Description={service_id}
@@ -117,7 +131,7 @@ Description={service_id}
 [Service]
 Type=simple
 EnvironmentFile=/home/ant/service/{service_id}/current/.env
-Environment=TYPESOFANTS_SECRET_DIR=/home/ant/service/{service_id}/current/secrets
+{credentials}Environment=TYPESOFANTS_SECRET_DIR=/run/credentials/%n
 ExecStart=/home/ant/service/{service_id}/current/run.sh
 WorkingDirectory=/home/ant/service/{service_id}/current
 Slice={SLICE_NAME}
@@ -129,17 +143,35 @@ WantedBy=multi-user.target
     )
 }
 
-/// Creates a global systemd unit file for this service, the ExecStart of which points to
-/// the symlinked "current" directory, which can switch per version.
-#[instrument]
-async fn ensure_systemd(service_id: &str) -> Result<(), anyhow::Error> {
-    let unit_path = PathBuf::from("/")
+fn unit_path(service_id: &str) -> PathBuf {
+    PathBuf::from("/")
         .join("etc")
         .join("systemd")
         .join("system")
-        .join(unit_name(service_id));
+        .join(unit_name(service_id))
+}
 
-    let content = systemd_unit_file_content(service_id);
+/// Remove a service's unit file, so nothing can start it again. Already gone is fine.
+fn remove_unit_file(unit_path: &Path) -> Result<(), anyhow::Error> {
+    match std::fs::remove_file(unit_path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).with_context(|| format!("remove {}", unit_path.display())),
+    }
+}
+
+/// Creates a global systemd unit file for this service, the ExecStart of which points to
+/// the symlinked "current" directory, which can switch per version.
+#[instrument(skip(manifest))]
+async fn ensure_systemd(
+    service_id: &str,
+    manifest: &AnthillManifest,
+    credstore_dir: &Path,
+) -> Result<(), anyhow::Error> {
+    let unit_path = unit_path(service_id);
+
+    let secrets: Vec<&str> = manifest.secrets.iter().map(|s| s.name()).collect();
+    let content = systemd_unit_file_content(service_id, &secrets, credstore_dir);
 
     if !std::fs::exists(&unit_path)?
         || std::fs::read_to_string(&unit_path).context("read systemd unit")? != content
@@ -214,7 +246,9 @@ async fn enable_service(
     info!("Symlinking new current...");
     symlink(&current_dir, &incoming_version_dir).context("symlink current")?;
 
-    ensure_systemd(&req.service_id)
+    let manifest = AnthillManifest::from_file(&current_dir.join("anthill.json"))?;
+
+    ensure_systemd(&req.service_id, &manifest, &state.credstore_dir)
         .await
         .context("ensure systemd")?;
 
@@ -234,8 +268,6 @@ async fn enable_service(
             ));
         }
     }
-
-    let manifest = AnthillManifest::from_file(&current_dir.join("anthill.json"))?;
 
     let mut attempts = 0;
     let mut healthy = state.sd.healthy().await;
@@ -573,10 +605,13 @@ async fn disable_service(
     let unit_name = unit_name(&req.service_id);
 
     disable_unit(&manager, &unit_name).await;
+    // Stop through systemd: killing the process instead gets it restarted by `Restart=always`.
     manager
-        .kill_unit(unit_name, "all".to_string(), 9)
+        .stop_unit(unit_name, "replace".to_string())
         .await
-        .unwrap();
+        .context("stop unit")?;
+    // The installation and persisted data stay, only the unit goes.
+    remove_unit_file(&unit_path(&req.service_id))?;
 
     manager.reload().await.expect("reload");
 
@@ -708,7 +743,55 @@ mod test {
 
     use std::time::Duration;
 
-    use super::{docker, move_installation};
+    use super::{docker, move_installation, remove_unit_file, systemd_unit_file_content};
+
+    #[test]
+    fn systemd_unit_loads_each_secret_as_a_credential() {
+        let unit = systemd_unit_file_content(
+            "ant-on-the-web",
+            &["jwt", "db_password"],
+            std::path::Path::new("/etc/credstore/typesofants"),
+        );
+
+        assert!(unit.contains(
+            "LoadCredential=jwt.secret:/etc/credstore/typesofants/ant-on-the-web/jwt.secret\n"
+        ));
+        assert!(unit.contains(
+            "LoadCredential=db_password.secret:/etc/credstore/typesofants/ant-on-the-web/db_password.secret\n"
+        ));
+        assert!(unit.contains("Environment=TYPESOFANTS_SECRET_DIR=/run/credentials/%n\n"));
+        assert!(!unit.contains("current/secrets"));
+    }
+
+    #[test]
+    fn systemd_unit_without_secrets_loads_no_credentials() {
+        let unit = systemd_unit_file_content(
+            "ant-host-agent",
+            &[],
+            std::path::Path::new("/etc/credstore/typesofants"),
+        );
+
+        assert!(!unit.contains("LoadCredential"));
+    }
+
+    #[test]
+    fn remove_unit_file_removes_the_unit() {
+        let dir = TempDir::new().unwrap();
+        let unit = dir.path().join("ant-matchmaker-infra.service");
+        std::fs::write(&unit, "[Unit]").unwrap();
+
+        remove_unit_file(&unit).unwrap();
+
+        assert!(!unit.exists());
+    }
+
+    /// Stopping a service twice, or one that was never enabled, is fine.
+    #[test]
+    fn remove_unit_file_without_a_unit_is_ok() {
+        let dir = TempDir::new().unwrap();
+
+        remove_unit_file(&dir.path().join("ant-matchmaker-infra.service")).unwrap();
+    }
 
     #[test]
     fn move_installation_moves_the_unpacked_files() {
