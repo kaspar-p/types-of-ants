@@ -160,6 +160,27 @@ fn remove_unit_file(unit_path: &Path) -> Result<(), anyhow::Error> {
     }
 }
 
+/// Write `content` as a regular unit file, returning whether anything changed. A symlink is always
+/// replaced: units used to link into one version's directory, which eviction deletes.
+fn write_unit_file(unit_path: &Path, content: &str) -> Result<bool, anyhow::Error> {
+    match std::fs::symlink_metadata(unit_path) {
+        Ok(metadata) if metadata.is_symlink() => {
+            info!("Replacing symlinked unit {}", unit_path.display());
+            std::fs::remove_file(unit_path).context("remove symlinked unit")?;
+        }
+        Ok(_) => {
+            if std::fs::read_to_string(unit_path).context("read systemd unit")? == content {
+                return Ok(false);
+            }
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e).context("stat systemd unit"),
+    }
+
+    std::fs::write(unit_path, content).context("write systemd")?;
+    Ok(true)
+}
+
 /// Creates a global systemd unit file for this service, the ExecStart of which points to
 /// the symlinked "current" directory, which can switch per version.
 #[instrument(skip(manifest))]
@@ -173,15 +194,11 @@ async fn ensure_systemd(
     let secrets: Vec<&str> = manifest.secrets.iter().map(|s| s.name()).collect();
     let content = systemd_unit_file_content(service_id, &secrets, credstore_dir);
 
-    if !std::fs::exists(&unit_path)?
-        || std::fs::read_to_string(&unit_path).context("read systemd unit")? != content
-    {
+    if write_unit_file(&unit_path, &content)? {
         info!(
             "The systemd file {} didn't exist or was outdated",
             unit_path.display()
         );
-
-        std::fs::write(&unit_path, content).context("write systemd")?;
 
         let conn = zbus::Connection::system().await.expect("system connection");
         let manager = zbus_systemd::systemd1::ManagerProxy::new(&conn)
@@ -607,12 +624,26 @@ async fn disable_service(
 
     disable_unit(&manager, &unit_name).await;
     // Stop through systemd: killing the process instead gets it restarted by `Restart=always`.
-    manager
-        .stop_unit(unit_name, "replace".to_string())
+    match manager
+        .stop_unit(unit_name.clone(), "replace".to_string())
         .await
-        .context("stop unit")?;
-    // The installation and persisted data stay, only the unit goes.
+    {
+        Ok(_) => {}
+        // Already gone, e.g. a retired service whose unit was removed before.
+        Err(zbus::Error::MethodError(name, _, _))
+            if name.as_str() == "org.freedesktop.systemd1.NoSuchUnit" =>
+        {
+            info!("{unit_name} is not loaded, nothing to stop");
+        }
+        Err(e) => return Err(anyhow::Error::from(e).context("stop unit").into()),
+    }
     remove_unit_file(&unit_path(&req.service_id))?;
+    // A stopped service's installations are only code and logs, ~/persist keeps its data.
+    crate::eviction::remove_service(
+        &state.install_root_dir,
+        &state.archive_root_dir,
+        &req.service_id,
+    )?;
 
     manager.reload().await.expect("reload");
 
@@ -744,7 +775,51 @@ mod test {
 
     use std::time::Duration;
 
-    use super::{docker, move_installation, remove_unit_file, systemd_unit_file_content};
+    use super::{
+        docker, move_installation, remove_unit_file, systemd_unit_file_content, write_unit_file,
+    };
+
+    /// Units used to be symlinks into one version's directory. Eviction deletes old versions, so
+    /// such a symlink can dangle, and writing through it fails.
+    #[test]
+    fn write_unit_file_replaces_a_dangling_symlink() {
+        let dir = TempDir::new().unwrap();
+        let unit = dir.path().join("ant-on-the-web.service");
+        std::os::unix::fs::symlink(
+            dir.path().join("527.1").join("ant-on-the-web.service"),
+            &unit,
+        )
+        .unwrap();
+
+        assert!(write_unit_file(&unit, "[Unit]\n").unwrap());
+
+        assert!(!std::fs::symlink_metadata(&unit).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&unit).unwrap(), "[Unit]\n");
+    }
+
+    /// Even a working symlink goes: its target is deleted with its version some day.
+    #[test]
+    fn write_unit_file_replaces_a_symlink_with_the_same_content() {
+        let dir = TempDir::new().unwrap();
+        let target = dir.path().join("target.service");
+        std::fs::write(&target, "[Unit]\n").unwrap();
+        let unit = dir.path().join("ant-on-the-web.service");
+        std::os::unix::fs::symlink(&target, &unit).unwrap();
+
+        assert!(write_unit_file(&unit, "[Unit]\n").unwrap());
+
+        assert!(!std::fs::symlink_metadata(&unit).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "[Unit]\n");
+    }
+
+    #[test]
+    fn write_unit_file_with_the_same_content_is_unchanged() {
+        let dir = TempDir::new().unwrap();
+        let unit = dir.path().join("ant-on-the-web.service");
+        std::fs::write(&unit, "[Unit]\n").unwrap();
+
+        assert!(!write_unit_file(&unit, "[Unit]\n").unwrap());
+    }
 
     #[test]
     fn systemd_unit_loads_each_secret_as_a_credential() {

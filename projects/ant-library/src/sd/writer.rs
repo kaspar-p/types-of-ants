@@ -207,6 +207,7 @@ impl ServiceDiscoveryWriter {
         Ok(ids)
     }
 
+    /// Succeeds when the service isn't registered, so stopping a service can be repeated.
     pub async fn deregister_local_service(&self, service: &str) -> Result<(), anyhow::Error> {
         debug!("[consul deregister request] {}", service);
         let res = self
@@ -216,8 +217,12 @@ impl ServiceDiscoveryWriter {
                 self.consul_endpoint, service
             ))
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        if res.status() == reqwest::StatusCode::NOT_FOUND {
+            debug!("[consul deregister response] {service} was not registered");
+            return Ok(());
+        }
+        let res = res.error_for_status()?;
 
         let raw: String = res.text().await?;
         debug!("[consul deregister response] {}", raw);

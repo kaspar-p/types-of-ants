@@ -44,8 +44,12 @@ fn canonical_link(link: &Path) -> Option<PathBuf> {
 /// The installations in `service_dir` that nothing needs any more. Kept are `current` and
 /// `previous`, everything installed after `current` (replicated but not enabled yet), and the
 /// newest installation before `previous`, which an unwind can target when the deploy in between
-/// never finished. Without a `current`, nothing is evictable.
-pub fn evictable_installations(service_dir: &Path) -> Result<Vec<PathBuf>, anyhow::Error> {
+/// never finished. An installation an old-style `unit_file` symlinks into is kept too, or the unit
+/// would dangle. Without a `current`, nothing is evictable.
+pub fn evictable_installations(
+    service_dir: &Path,
+    unit_file: &Path,
+) -> Result<Vec<PathBuf>, anyhow::Error> {
     let Some(current) = canonical_link(&service_dir.join("current")) else {
         return Ok(vec![]);
     };
@@ -81,6 +85,13 @@ pub fn evictable_installations(service_dir: &Path) -> Result<Vec<PathBuf>, anyho
     if let Some((path, _)) = before_anchor {
         keep.insert(path.clone());
     }
+    let unit_target_dir = std::fs::read_link(unit_file)
+        .ok()
+        .and_then(|target| target.parent().map(Path::to_path_buf))
+        .and_then(|dir| std::fs::canonicalize(dir).ok());
+    if let Some(dir) = unit_target_dir {
+        keep.insert(dir);
+    }
 
     let mut evictable: Vec<PathBuf> = installs
         .into_iter()
@@ -96,11 +107,13 @@ pub fn evictable_installations(service_dir: &Path) -> Result<Vec<PathBuf>, anyho
 pub fn evict_service(
     install_root: &Path,
     archive_root: &Path,
+    unit_dir: &Path,
     service_id: &str,
 ) -> Result<Vec<EvictedInstallation>, anyhow::Error> {
     let service_dir = install_root.join(service_id);
+    let unit_file = unit_dir.join(format!("{service_id}.service"));
     let mut evicted = vec![];
-    for path in evictable_installations(&service_dir)? {
+    for path in evictable_installations(&service_dir, &unit_file)? {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         let has_docker_image = path.join("docker-image.tar").exists();
         std::fs::remove_dir_all(&path).with_context(|| format!("remove {}", path.display()))?;
@@ -134,11 +147,48 @@ pub fn evict_service(
     Ok(evicted)
 }
 
+/// Delete all of a retired service's installations, logs included, and its uploaded tarballs.
+/// Its persisted data in ~/persist is left alone.
+pub fn remove_service(
+    install_root: &Path,
+    archive_root: &Path,
+    service_id: &str,
+) -> Result<(), anyhow::Error> {
+    let service_dir = install_root.join(service_id);
+    match std::fs::remove_dir_all(&service_dir) {
+        Ok(()) => info!("Removed {}", service_dir.display()),
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("remove {}", service_dir.display())),
+    }
+
+    // The trailing dot keeps "ant-backing-it-up" from matching "ant-backing-it-up-db".
+    let prefix = format!("deployment.{service_id}.");
+    let archives = match std::fs::read_dir(archive_root) {
+        Ok(archives) => archives,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("list {}", archive_root.display())),
+    };
+    for entry in archives {
+        let path = entry?.path();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        if name.starts_with(&prefix) && name.ends_with(".tar.gz") {
+            std::fs::remove_file(&path).with_context(|| format!("remove {}", path.display()))?;
+            info!("Removed {}", path.display());
+        }
+    }
+
+    Ok(())
+}
+
 /// Evict a service's old installations and their docker images. Failures are logged, never
 /// fatal: a full disk is better than a failed deploy.
 pub async fn evict(state: &AntHostAgentState, service_id: &str) {
-    let evicted = match evict_service(&state.install_root_dir, &state.archive_root_dir, service_id)
-    {
+    let evicted = match evict_service(
+        &state.install_root_dir,
+        &state.archive_root_dir,
+        Path::new("/etc/systemd/system"),
+        service_id,
+    ) {
         Ok(evicted) => evicted,
         Err(e) => {
             warn!("ANT-ERR-154: Failed to evict old installations of {service_id}: {e:#}");
@@ -197,7 +247,7 @@ mod test {
 
     use tempfile::TempDir;
 
-    use super::{evict_service, evictable_installations};
+    use super::{evict_service, evictable_installations, remove_service};
 
     /// Installs `versions` of ant-on-the-web oldest first, with an uploaded tarball each, like
     /// /home/ant/service and the archive directory on a host.
@@ -240,8 +290,11 @@ mod test {
         link(install_root.path(), "previous", "4.1");
         link(install_root.path(), "current", "5.1");
 
-        let evictable =
-            evictable_installations(&install_root.path().join("ant-on-the-web")).unwrap();
+        let evictable = evictable_installations(
+            &install_root.path().join("ant-on-the-web"),
+            &install_root.path().join("no-such.service"),
+        )
+        .unwrap();
 
         assert_eq!(names(evictable), vec!["1.1", "2.1"]);
     }
@@ -253,8 +306,11 @@ mod test {
         link(install_root.path(), "previous", "1.1");
         link(install_root.path(), "current", "2.1");
 
-        let evictable =
-            evictable_installations(&install_root.path().join("ant-on-the-web")).unwrap();
+        let evictable = evictable_installations(
+            &install_root.path().join("ant-on-the-web"),
+            &install_root.path().join("no-such.service"),
+        )
+        .unwrap();
 
         assert!(names(evictable).is_empty());
     }
@@ -263,10 +319,36 @@ mod test {
     fn evictable_installations_without_current_is_nothing() {
         let (install_root, _archives) = host(&["1.1", "2.1", "3.1"]);
 
-        let evictable =
-            evictable_installations(&install_root.path().join("ant-on-the-web")).unwrap();
+        let evictable = evictable_installations(
+            &install_root.path().join("ant-on-the-web"),
+            &install_root.path().join("no-such.service"),
+        )
+        .unwrap();
 
         assert!(evictable.is_empty());
+    }
+
+    /// Old units are symlinks into one version's directory, which must outlive the symlink.
+    #[test]
+    fn evictable_installations_keep_what_a_unit_file_links_into() {
+        let (install_root, _archives) = host(&["1.1", "2.1", "3.1", "4.1", "5.1"]);
+        link(install_root.path(), "previous", "4.1");
+        link(install_root.path(), "current", "5.1");
+        let unit = install_root.path().join("ant-on-the-web.service");
+        symlink(
+            install_root
+                .path()
+                .join("ant-on-the-web")
+                .join("1.1")
+                .join("ant-on-the-web.service"),
+            &unit,
+        )
+        .unwrap();
+
+        let evictable =
+            evictable_installations(&install_root.path().join("ant-on-the-web"), &unit).unwrap();
+
+        assert_eq!(names(evictable), vec!["2.1"]);
     }
 
     #[test]
@@ -275,7 +357,13 @@ mod test {
         link(install_root.path(), "previous", "4.1");
         link(install_root.path(), "current", "5.1");
 
-        evict_service(install_root.path(), archive_root.path(), "ant-on-the-web").unwrap();
+        evict_service(
+            install_root.path(),
+            archive_root.path(),
+            install_root.path(),
+            "ant-on-the-web",
+        )
+        .unwrap();
 
         let service = install_root.path().join("ant-on-the-web");
         assert!(!service.join("1.1").exists());
@@ -300,7 +388,13 @@ mod test {
         link(install_root.path(), "previous", "3.2");
         link(install_root.path(), "current", "4.1");
 
-        evict_service(install_root.path(), archive_root.path(), "ant-on-the-web").unwrap();
+        evict_service(
+            install_root.path(),
+            archive_root.path(),
+            install_root.path(),
+            "ant-on-the-web",
+        )
+        .unwrap();
 
         let service = install_root.path().join("ant-on-the-web");
         assert!(!service.join("3.1").exists());
@@ -308,5 +402,52 @@ mod test {
             .path()
             .join("deployment.ant-on-the-web.3.tar.gz")
             .exists());
+    }
+
+    #[test]
+    fn remove_service_removes_every_installation_and_tarball() {
+        let install_root = TempDir::new().unwrap();
+        let archive_root = TempDir::new().unwrap();
+        for service in ["ant-backing-it-up", "ant-backing-it-up-db"] {
+            std::fs::create_dir_all(install_root.path().join(service).join("1.1").join("logs"))
+                .unwrap();
+            for version in ["1", "2"] {
+                std::fs::write(
+                    archive_root
+                        .path()
+                        .join(format!("deployment.{service}.{version}.tar.gz")),
+                    "",
+                )
+                .unwrap();
+            }
+        }
+
+        remove_service(
+            install_root.path(),
+            archive_root.path(),
+            "ant-backing-it-up",
+        )
+        .unwrap();
+
+        assert!(!install_root.path().join("ant-backing-it-up").exists());
+        assert!(!archive_root
+            .path()
+            .join("deployment.ant-backing-it-up.1.tar.gz")
+            .exists());
+        // A service whose name starts with the removed one keeps everything.
+        assert!(install_root.path().join("ant-backing-it-up-db").exists());
+        assert!(archive_root
+            .path()
+            .join("deployment.ant-backing-it-up-db.2.tar.gz")
+            .exists());
+    }
+
+    /// Removing a service twice, or one that was never installed, is fine.
+    #[test]
+    fn remove_service_that_is_not_installed_is_ok() {
+        let install_root = TempDir::new().unwrap();
+        let archive_root = TempDir::new().unwrap();
+
+        remove_service(install_root.path(), archive_root.path(), "ant-on-the-web").unwrap();
     }
 }

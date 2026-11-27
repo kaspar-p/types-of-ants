@@ -227,3 +227,16 @@ async fn list_local_services_skips_services_registered_by_hand() {
         vec!["ant-on-the-web".to_string()]
     );
 }
+
+/// Stopping a service that never registered, or stopping it twice, is fine.
+#[test]
+#[traced_test]
+async fn deregister_local_service_that_is_not_registered_is_ok() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+
+    sd_writer
+        .deregister_local_service("ant-zookeeper")
+        .await
+        .unwrap();
+}
