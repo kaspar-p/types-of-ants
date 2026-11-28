@@ -8,7 +8,7 @@ export default function NycMoveBlog() {
       formattedDate={"Feb 28 2026 - Mar 12 2026"}
     >
       <div>
-        this is an event log kept daily during typesofants.org's move from
+        this is an event log kept daily during typesofants.org&apos;s move from
         toronto, ontario, to nyc.
       </div>
 
@@ -33,7 +33,7 @@ export default function NycMoveBlog() {
 
         <div className="pl-3">
           <strong>2026-03-03</strong>: typesofants.org experienced the busiest
-          culver's in america in iowa city, iowa
+          culver&apos;s in america in iowa city, iowa
         </div>
 
         <div className="pl-3">
@@ -58,8 +58,8 @@ export default function NycMoveBlog() {
         </div>
 
         <div className="pl-3">
-          <strong>2026-03-07</strong>: typesofants.org enlisted someone's help
-          and moved everything into its new home in brooklyn, ny! it slept
+          <strong>2026-03-07</strong>: typesofants.org enlisted someone&apos;s
+          help and moved everything into its new home in brooklyn, ny! it slept
           dog-tired
         </div>
 

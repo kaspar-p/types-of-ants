@@ -22,7 +22,7 @@ const antSchema = z.object({
 
 export type Ant = z.infer<typeof antSchema>;
 
-const releasedAntSchema = z.object({
+export const releasedAntSchema = z.object({
   antId: z.string(),
   hash: z.number().optional(),
   antName: z.string(),
@@ -134,7 +134,7 @@ const queries = {
       ants: ReleasedAnt[];
       hasNextPage: boolean;
     }): Promise<{ ants: ReleasedAnt[]; hasNextPage: boolean }> => {
-      let ants = await Promise.all(
+      const ants = await Promise.all(
         data.ants.map(async (a) => ({
           ...a,
           hash: a.hash ?? (await contentHash(a.antName)),
@@ -185,7 +185,7 @@ const queries = {
   getPasswordResetCode: {
     name: "getPasswordResetCode",
     path: "/api/users/password-reset-code",
-    transformer: (d: any) => d,
+    transformer: (d: unknown) => d,
     inputSchema: z.object({
       username: z.string(),
       phoneNumber: z.string(),
@@ -195,7 +195,7 @@ const queries = {
 
 type Query = (typeof queries)[keyof typeof queries];
 type QueryRet<Q extends Query> = ReturnType<Q["transformer"]>;
-type QueryParams<Q extends Query> = Q extends { queryParams: any }
+type QueryParams<Q extends Query> = Q extends { queryParams: readonly string[] }
   ? { [x in Q["queryParams"][number]]: unknown }
   : undefined;
 
@@ -218,7 +218,7 @@ async function constructQuery<Q extends Query>(
   query: Q,
   inputData?: QueryParams<Q>,
 ): Promise<Awaited<QueryResult<Q>>> {
-  const endpoint = getEndpoint(query.path);
+  const endpoint = await getEndpoint(query.path);
   if ("queryParams" in query && inputData !== undefined) {
     for (const param of query.queryParams) {
       endpoint.searchParams.set(
@@ -236,17 +236,14 @@ async function constructQuery<Q extends Query>(
     return { success: false, data: undefined, error: await res.text() };
   }
 
-  let data: any;
-  if ("isJson" in query && !query.isJson) {
-    data = await res.text();
-  } else {
-    data = await res.json();
-  }
+  const data: unknown =
+    "isJson" in query && !query.isJson ? await res.text() : await res.json();
 
-  const transformedData = await query.transformer(data);
+  // Each query's transformer takes the shape its endpoint returns.
+  const transform = query.transformer as (d: unknown) => QueryRet<Q>;
   return {
     success: true,
-    data: transformedData as any as Awaited<QueryRet<Q>>,
+    data: await transform(data),
     error: undefined,
   };
 }
@@ -264,7 +261,7 @@ async function constructQuery2<Q extends Query>(
   query: Q,
   inputData?: QueryParams<Q>,
 ): Promise<Response> {
-  const endpoint = getEndpoint(query.path);
+  const endpoint = await getEndpoint(query.path);
   if ("queryParams" in query && inputData !== undefined) {
     for (const param of query.queryParams) {
       endpoint.searchParams.set(

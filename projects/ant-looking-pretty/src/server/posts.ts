@@ -149,7 +149,7 @@ async function constructPost<Q extends Query>(
   const { responseType, path, inputDataSchema } = query;
 
   const input = inputDataSchema.parse(inputData);
-  const endpoint = getEndpoint(path);
+  const endpoint = await getEndpoint(path);
 
   console.log("POST: ", endpoint.toString());
 

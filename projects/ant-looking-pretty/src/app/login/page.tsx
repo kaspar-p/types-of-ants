@@ -10,7 +10,7 @@ export default function LoginPage() {
   const { user } = useUser();
   const { push } = useRouter();
 
-  const [weakAuth, setWeakAuth] = useState(false);
+  const [, setWeakAuth] = useState(false);
 
   useEffect(() => {
     if (user.loggedIn) {

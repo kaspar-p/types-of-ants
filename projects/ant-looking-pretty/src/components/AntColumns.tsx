@@ -1,6 +1,5 @@
 "use client";
 
-import { isServer } from "@tanstack/react-query";
 import { useMediaQuery } from "usehooks-ts";
 import { AntText } from "./AntText";
 import { ReleasedAnt } from "@/server/queries";
@@ -11,19 +10,18 @@ type AntColumnsProps = {
 };
 
 export function AntColumns(props: AntColumnsProps) {
-  const isSmallDevice = isServer
-    ? false
-    : useMediaQuery("only screen and (max-width : 768px)");
-  const isMediumDevice = isServer
-    ? true
-    : useMediaQuery(
-        "only screen and (min-width : 769px) and (max-width : 992px)",
-      );
-  const isLargeDevice = isServer
-    ? false
-    : useMediaQuery(
-        "only screen and (min-width : 993px) and (max-width : 1200px)",
-      );
+  // On the server there's no screen, a medium one is assumed.
+  const isSmallDevice = useMediaQuery("only screen and (max-width : 768px)", {
+    defaultValue: false,
+  });
+  const isMediumDevice = useMediaQuery(
+    "only screen and (min-width : 769px) and (max-width : 992px)",
+    { defaultValue: true },
+  );
+  const isLargeDevice = useMediaQuery(
+    "only screen and (min-width : 993px) and (max-width : 1200px)",
+    { defaultValue: false },
+  );
 
   let columns: number;
   if (isSmallDevice) {

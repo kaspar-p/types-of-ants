@@ -4,7 +4,7 @@ import { logout } from "@/server/posts";
 import { PropsWithChildren } from "react";
 import { useUser } from "@/app/UserProvider";
 
-export const LogoutButton = (props: PropsWithChildren<{}>) => {
+export const LogoutButton = ({ children }: PropsWithChildren) => {
   const { resetUser } = useUser();
 
   const handleLogout = async () => {
@@ -23,7 +23,7 @@ export const LogoutButton = (props: PropsWithChildren<{}>) => {
 
   return (
     <button className="cursor-pointer" onClick={() => handleLogout()}>
-      logout
+      {children}
     </button>
   );
 };

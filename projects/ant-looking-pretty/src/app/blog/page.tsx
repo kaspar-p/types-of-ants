@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { formatDate } from "../feed/page";
 
 export default function Blog() {
   return (

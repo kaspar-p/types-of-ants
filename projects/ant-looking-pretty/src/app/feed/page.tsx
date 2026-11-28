@@ -1,6 +1,5 @@
 import { InputBanner } from "@/components/InputBanner";
 import { ErrorBoundary } from "@/components/UnhappyPath";
-import { webAction } from "@/server/posts";
 import { Ant, getUnseenAnts } from "@/server/queries";
 import { revalidatePath } from "next/cache";
 import Link from "next/link";

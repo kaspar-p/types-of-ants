@@ -10,7 +10,6 @@ import { LogoutButton } from "./LogoutButton";
 import { VersionNumber } from "./VersionNumber";
 import { AntsDiscoveredToDate } from "./AntsDiscoveredToDate";
 import { getAuth } from "@/state/user";
-import { webAction } from "@/server/posts";
 
 export async function Header() {
   const user = await getAuth();

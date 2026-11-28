@@ -80,7 +80,6 @@ export function AntText(props: AntTextProps) {
                       break;
                     }
                     case 200: {
-                      ant.favoritedAt = null;
                       setAnt({ ...ant, favoritedAt: null });
                       break;
                     }

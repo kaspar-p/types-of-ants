@@ -1,12 +1,7 @@
 "use client";
 
 import { ChangePasswordsBox } from "@/components/ChangePasswordsBox";
-import { useTimedText } from "@/components/useTimedText";
-import {
-  password,
-  passwordResetCode,
-  passwordResetSecret,
-} from "@/server/posts";
+import { passwordResetCode, passwordResetSecret } from "@/server/posts";
 import Link from "next/link";
 import { FormEvent, useState } from "react";
 
@@ -29,12 +24,6 @@ export default function Page() {
   }>({ valid: false, msg: "" });
 
   const [secret, setSecret] = useState("");
-  const [password1, setPassword1] = useState("");
-  const [password2, setPassword2] = useState("");
-  const [passwordValidationMsg, setPasswordValidationMsg] = useState<{
-    valid: boolean;
-    msg: string;
-  }>({ valid: false, msg: "" });
 
   async function handleCodeRequest(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();

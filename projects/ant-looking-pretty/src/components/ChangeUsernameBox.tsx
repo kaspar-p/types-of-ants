@@ -9,7 +9,7 @@ type ChangeUsernameBoxProps = {
 };
 
 export default function ChangeUsernameBox(props: ChangeUsernameBoxProps) {
-  const { user, resetUser } = useUser();
+  const { resetUser } = useUser();
   const [username, setUsername] = useState<string>("");
   const [usernameValidationMsg, setUsernameValidationMsg] = useState<{
     valid: boolean;

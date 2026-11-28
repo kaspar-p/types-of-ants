@@ -1,9 +1,8 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { PropsWithChildren, useEffect, useState } from "react";
+import { PropsWithChildren } from "react";
 import { TUserContext, UserProvider } from "@/app/UserProvider";
-import { getAuth } from "@/state/user";
 
 export const Providers = (
   props: PropsWithChildren<{

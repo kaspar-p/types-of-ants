@@ -1,4 +1,4 @@
-import { TUserContext, User } from "@/app/UserProvider";
+import { TUserContext } from "@/app/UserProvider";
 import { getUser, getUserSchema } from "@/server/queries";
 import { cache } from "react";
 

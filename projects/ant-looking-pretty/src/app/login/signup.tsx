@@ -1,6 +1,6 @@
 import { signup } from "@/server/posts";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { FormEvent, useState } from "react";
 
 export type SignupBoxProps = {
   setWeakAuth: (weakAuth: boolean) => void;
@@ -20,7 +20,7 @@ export function SignupBox(props: SignupBoxProps) {
 
   const { push } = useRouter();
 
-  async function handle(e: any) {
+  async function handle(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     setFormState({ loading: true });

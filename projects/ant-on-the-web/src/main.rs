@@ -45,10 +45,10 @@ async fn main() {
     let app = telemetry.instrument(app);
     telemetry.serve().await.expect("failed to serve metrics");
 
-    let port: u16 = dotenv::var("ANT_ON_THE_WEB_PORT")
-        .expect("ANT_ON_THE_WEB_PORT environment variable not found")
+    let port: u16 = dotenv::var("PRIMARY_PORT")
+        .expect("PRIMARY_PORT environment variable not found")
         .parse()
-        .expect("ANT_ON_THE_WEB_PORT was not u16");
+        .expect("PRIMARY_PORT was not u16");
 
     debug!("Starting [{}] server on port [{}]...", get_mode(), port);
     let addr = SocketAddr::from(([0, 0, 0, 0], port));

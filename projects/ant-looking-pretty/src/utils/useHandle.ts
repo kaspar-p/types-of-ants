@@ -22,12 +22,12 @@ export function useHandle<Input>(props: HandleProps<Input>) {
   const [validMsg, setValidMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
-  function setMessage(setter: (x: any) => unknown, message: string): void {
+  function setMessage(setter: (x: string) => unknown, message: string): void {
     setter(message);
     createMsgTimeout(setter);
   }
 
-  function createMsgTimeout(msgSetter: (x: any) => unknown) {
+  function createMsgTimeout(msgSetter: (x: string) => unknown) {
     setTimeout(() => msgSetter(""), 3000);
   }
 
@@ -69,7 +69,7 @@ export function useHandle<Input>(props: HandleProps<Input>) {
     if (!valid) return setMessage(setErrorMsg, msg);
 
     startHandling();
-    const input = props.constructInputData(value) as any;
+    const input = props.constructInputData(value);
     const res = await props.postAction(input);
     switch (res.__status) {
       case 200: {

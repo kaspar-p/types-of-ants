@@ -1,5 +1,5 @@
 import { login } from "@/server/posts";
-import { useState } from "react";
+import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
@@ -21,7 +21,7 @@ export const LoginBox = (props: LoginBoxProps) => {
     { loading: false; success: boolean; msg: string } | { loading: true }
   >({ loading: false, success: false, msg: "" });
 
-  async function handleLogin(e: any) {
+  async function handleLogin(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setFormState({ loading: true });
     const response = await login({
