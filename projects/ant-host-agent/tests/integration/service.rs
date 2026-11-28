@@ -1,5 +1,5 @@
 use ant_host_agent::routes::service::{
-    EnableServiceRequest, GetServiceResponse, InstallServiceRequest,
+    BounceServiceRequest, EnableServiceRequest, GetServiceResponse, InstallServiceRequest,
 };
 use assertables::assert_contains;
 use hyper::StatusCode;
@@ -577,4 +577,39 @@ async fn disable_service_returns_400_path_traversal_service_id() {
         .await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[test]
+#[traced_test]
+async fn service_bounce_returns_400_path_traversal_service_id() {
+    let fixture = TestFixture::new(function_name!()).await;
+
+    let response = fixture
+        .client
+        .post("/service/bounce")
+        .json(&BounceServiceRequest {
+            service_id: "../escaped".to_string(),
+        })
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+/// Only an installed service can be restarted, nothing is asked of systemd otherwise.
+#[test]
+#[traced_test]
+async fn service_bounce_returns_404_not_installed() {
+    let fixture = TestFixture::new(function_name!()).await;
+
+    let response = fixture
+        .client
+        .post("/service/bounce")
+        .json(&BounceServiceRequest {
+            service_id: "ant-on-the-web".to_string(),
+        })
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }

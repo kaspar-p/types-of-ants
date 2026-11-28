@@ -44,6 +44,7 @@ async fn main() -> Result<(), anyhow::Error> {
 
     let engine = ant_zookeeper::pipeline_engine::engine::PipelineEngine::new(db.pool()).await?;
 
+    let renewal_root_dir = root_dir.clone();
     let state = AntZookeeperState {
         root_dir,
 
@@ -76,6 +77,19 @@ async fn main() -> Result<(), anyhow::Error> {
         .parse()?;
 
     let scheduler = JobScheduler::new().await.unwrap();
+    scheduler
+        .add(
+            Job::new_async("every 1 hour", move |_, _| {
+                let root_dir = renewal_root_dir.clone();
+                Box::pin(async move {
+                    ant_zookeeper::routes::cert::renew_gateway_certificate_if_due(&root_dir, port)
+                        .await;
+                })
+            })
+            .unwrap(),
+        )
+        .await
+        .unwrap();
     scheduler
         .add(
             Job::new_async("every 2 seconds", move |_, _| {

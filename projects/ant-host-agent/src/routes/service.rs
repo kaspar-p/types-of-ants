@@ -270,22 +270,11 @@ async fn enable_service(
         .context("ensure systemd")?;
 
     info!("Starting service...");
-    match restart_unit(&manager, &unit_name).await? {
-        // The new version is running, so older installations can go.
-        Ok(_) => crate::eviction::evict(&state, &req.service_id).await,
-        Err(SystemdUnitError::UnitTookTooLongToStart)
-        | Err(SystemdUnitError::UnitFailedToStart) => {
-            return Ok((StatusCode::UNPROCESSABLE_ENTITY, "Service failed to start."));
-        }
-        Err(SystemdUnitError::UnrecognizedState(loaded, active)) => {
-            return Err(AntHostAgentError::InternalServerError(
-                "ANT-ERR-114",
-                Some(anyhow::Error::msg(format!(
-                    "Unrecognized state, loaded: {loaded}, active: {active}"
-                ))),
-            ));
-        }
+    if !bounce(&manager, &unit_name).await? {
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, "Service failed to start."));
     }
+    // The new version is running, so older installations can go.
+    crate::eviction::evict(&state, &req.service_id).await;
 
     let mut attempts = 0;
     let mut healthy = state.sd.healthy().await;
@@ -303,6 +292,54 @@ async fn enable_service(
     }
 
     Ok((StatusCode::OK, "Service enabled."))
+}
+
+/// Restart a unit and wait until it's running, false when it failed to start. Enable bounces after
+/// switching `current`, `/service/bounce` without switching.
+async fn bounce(manager: &ManagerProxy<'_>, unit_name: &str) -> Result<bool, AntHostAgentError> {
+    match restart_unit(manager, unit_name).await? {
+        Ok(_) => Ok(true),
+        Err(SystemdUnitError::UnitTookTooLongToStart)
+        | Err(SystemdUnitError::UnitFailedToStart) => Ok(false),
+        Err(SystemdUnitError::UnrecognizedState(loaded, active)) => {
+            Err(AntHostAgentError::InternalServerError(
+                "ANT-ERR-114",
+                Some(anyhow::Error::msg(format!(
+                    "Unrecognized state, loaded: {loaded}, active: {active}"
+                ))),
+            ))
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct BounceServiceRequest {
+    pub service_id: String,
+}
+
+/// Restart an installed service as it is, without promoting a version: `current` and `previous`
+/// stay. The unit loads its credentials again on start, so this is how a pushed secret applies.
+async fn bounce_service(
+    State(state): State<AntHostAgentState>,
+    Json(req): Json<BounceServiceRequest>,
+) -> Result<impl IntoResponse, AntHostAgentError> {
+    validate_path_component("service_id", &req.service_id)?;
+
+    let current = state.install_root_dir.join(&req.service_id).join("current");
+    if std::fs::symlink_metadata(&current).is_err() {
+        return Ok((StatusCode::NOT_FOUND, "Service is not installed."));
+    }
+
+    let conn = zbus::Connection::system()
+        .await
+        .context("systemd connection")?;
+    let manager = ManagerProxy::new(&conn).await.context("manager init")?;
+
+    info!("Bouncing {}...", req.service_id);
+    if !bounce(&manager, &unit_name(&req.service_id)).await? {
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, "Service failed to start."));
+    }
+    Ok((StatusCode::OK, "Service bounced."))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -756,6 +793,7 @@ pub fn routes() -> Routes<AntHostAgentState> {
     Routes::new()
         .get("/service", get(get_service))
         .post("/service", post(enable_service))
+        .post("/bounce", post(bounce_service))
         .delete("/service", delete(disable_service))
         .post("/service-installation", post(install_service))
         .post(

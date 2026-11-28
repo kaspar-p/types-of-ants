@@ -1,13 +1,14 @@
 //! The route_dns_update step: points each of a project's route domains at the gateway, as a CNAME
-//! to a name that's kept current elsewhere, so no IP is ever written here. A TXT marker next to
-//! each name says which project's route steps own it, nothing else is ever changed.
+//! to a name kept current elsewhere. Public names go to the home IP, internal ones to "the gateway"
+//! on the LAN, `_gateway.typesofants.org`, the only record that names a host. TXT markers next to
+//! the records say the route steps own them, nothing else is ever changed.
 
 use ant_gateway_config::route::Visibility;
 use anyhow::Context;
 use tracing::info;
 
 use crate::{
-    dns::{DnsRecord, RecordContent},
+    dns::{Dns, DnsRecord, RecordContent},
     event_loop::routes::{declared_routes, hosts_running},
     state::AntZookeeperState,
 };
@@ -16,12 +17,23 @@ use crate::{
 const PUBLIC_TARGET: &str = "ip.typesofants.org";
 const MARKER_PREFIX: &str = "_ant-route.";
 
+/// The LAN name of an environment's gateway, named like routes are: prod's is
+/// `_gateway.typesofants.org`, beta's `_gateway.beta.typesofants.org`.
+pub(crate) fn gateway_name(env: &str) -> String {
+    if env == "prod" {
+        "_gateway.typesofants.org".to_string()
+    } else {
+        format!("_gateway.{env}.typesofants.org")
+    }
+}
+
 /// Where a route's name points, and whether Cloudflare proxies it. Public prod names go through
-/// Cloudflare, whose free certificate doesn't cover *.beta.typesofants.org. Internal names point at
-/// the gateway's LAN address, `{host}.hosts.typesofants.org`.
-pub(crate) fn record_for(visibility: Visibility, env: &str, gateway_host: &str) -> (String, bool) {
+/// Cloudflare, whose free certificate doesn't cover *.beta.typesofants.org. Internal names only
+/// resolve to the LAN: the router rewrites the source of LAN requests sent to the public IP, so the
+/// gateway couldn't tell them apart from the internet.
+pub(crate) fn record_for(visibility: Visibility, env: &str) -> (String, bool) {
     match visibility {
-        Visibility::Internal => (format!("{gateway_host}.hosts.typesofants.org"), false),
+        Visibility::Internal => (gateway_name(env), false),
         Visibility::Public => (PUBLIC_TARGET.to_string(), env == "prod"),
     }
 }
@@ -30,8 +42,46 @@ fn marker_name(domain: &str) -> String {
     format!("{MARKER_PREFIX}{domain}")
 }
 
+/// Whether `name` is free, or already owned by the route steps with `marker`.
+fn may_write(records: &[DnsRecord], name: &str, marker: &RecordContent) -> bool {
+    let owned = records
+        .iter()
+        .any(|r| r.name == marker_name(name) && &r.content == marker);
+    owned
+        || !records
+            .iter()
+            .any(|r| r.name == name || r.name == marker_name(name))
+}
+
+/// Make `name` a CNAME to `target` with its marker, replacing what the route steps wrote before.
+async fn write_cname(
+    dns: &mut (dyn Dns + Send),
+    records: &[DnsRecord],
+    name: &str,
+    target: String,
+    proxied: bool,
+    marker: &RecordContent,
+) -> Result<(), anyhow::Error> {
+    let wanted = RecordContent::Cname(target);
+    let existing: Vec<&DnsRecord> = records.iter().filter(|r| r.name == name).collect();
+    match existing.first() {
+        Some(r) if r.content == wanted && r.proxied == proxied => {}
+        Some(r) => dns.update_record(&r.id, name, wanted, proxied).await?,
+        None => dns.create_record(name, wanted, proxied).await?,
+    }
+    // A CNAME can't share its name with other records.
+    for extra in existing.iter().skip(1) {
+        dns.delete_record(&extra.id).await?;
+    }
+    if !records.iter().any(|r| r.name == marker_name(name)) {
+        dns.create_record(&marker_name(name), marker.clone(), false)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Make DNS hold exactly the names `revision` routes for `project` in `environment`, no revision
-/// meaning none.
+/// meaning none, plus the gateway's name when an internal route needs it.
 pub async fn push_route_dns_step(
     state: &AntZookeeperState,
     revision: Option<&str>,
@@ -42,69 +92,71 @@ pub async fn push_route_dns_step(
         Some(revision) => declared_routes(state, revision, project, environment).await?,
         None => vec![],
     };
-    let gateway = hosts_running(state, "ant-gateway", environment)
-        .into_iter()
-        .next();
     let ours = RecordContent::Txt(format!("project={project} env={environment}"));
-
-    let dns = state.dns.lock().await;
-    let records = dns.list_records().await?;
-    let at =
-        |name: &str| -> Vec<&DnsRecord> { records.iter().filter(|r| r.name == name).collect() };
-    let owned: Vec<String> = records
+    let gateway_marker = RecordContent::Txt(format!("gateway env={environment}"));
+    let needs_gateway = declared
         .iter()
-        .filter(|r| r.content == ours)
-        .filter_map(|r| r.name.strip_prefix(MARKER_PREFIX))
-        .map(str::to_string)
-        .collect();
+        .any(|r| r.visibility == Visibility::Internal);
+
+    let mut dns = state.dns.lock().await;
+    let records = dns.list_records().await?;
 
     // Check every name first, so a name owned by something else changes nothing at all.
     for route in &declared {
-        let name = &route.domain;
-        if !owned.contains(name) && !(at(name).is_empty() && at(&marker_name(name)).is_empty()) {
+        if !may_write(&records, &route.domain, &ours) {
             anyhow::bail!(
-                "{name} has DNS records {project}'s routes in {environment} didn't make, \
-                 refusing to change them"
+                "{} has DNS records {project}'s routes in {environment} didn't make, \
+                 refusing to change them",
+                route.domain
             );
         }
     }
+    let gateway = gateway_name(environment);
+    if needs_gateway && !may_write(&records, &gateway, &gateway_marker) {
+        anyhow::bail!(
+            "{gateway} has DNS records the route steps didn't make, refusing to change them"
+        );
+    }
 
+    let owned: Vec<&str> = records
+        .iter()
+        .filter(|r| r.content == ours)
+        .filter_map(|r| r.name.strip_prefix(MARKER_PREFIX))
+        .collect();
     for name in owned
         .iter()
         .filter(|n| !declared.iter().any(|r| &r.domain == *n))
     {
-        for record in at(name).into_iter().chain(at(&marker_name(name))) {
+        for record in records
+            .iter()
+            .filter(|r| r.name == *name || r.name == marker_name(name))
+        {
             dns.delete_record(&record.id).await?;
         }
         info!("Removed DNS for {name}");
     }
 
-    for route in &declared {
-        let name = &route.domain;
-        let gateway_host = match route.visibility {
-            Visibility::Internal => {
-                gateway.with_context(|| format!("no ant-gateway in {environment} for {name}"))?
-            }
-            Visibility::Public => "",
-        };
-        let (target, proxied) = record_for(route.visibility, environment, gateway_host);
-        let wanted = RecordContent::Cname(target);
+    if needs_gateway {
+        let host = hosts_running(state, "ant-gateway", environment)
+            .into_iter()
+            .next()
+            .with_context(|| format!("no ant-gateway in {environment}"))?;
+        let target = format!("{host}.hosts.typesofants.org");
+        write_cname(
+            &mut *dns,
+            &records,
+            &gateway,
+            target,
+            false,
+            &gateway_marker,
+        )
+        .await?;
+    }
 
-        let existing = at(name);
-        match existing.first() {
-            Some(r) if r.content == wanted && r.proxied == proxied => {}
-            Some(r) => dns.update_record(&r.id, name, wanted, proxied).await?,
-            None => dns.create_record(name, wanted, proxied).await?,
-        }
-        // A CNAME can't share its name with other records.
-        for extra in existing.iter().skip(1) {
-            dns.delete_record(&extra.id).await?;
-        }
-        if at(&marker_name(name)).is_empty() {
-            dns.create_record(&marker_name(name), ours.clone(), false)
-                .await?;
-        }
-        info!("DNS for {name} is current");
+    for route in &declared {
+        let (target, proxied) = record_for(route.visibility, environment);
+        write_cname(&mut *dns, &records, &route.domain, target, proxied, &ours).await?;
+        info!("DNS for {} is current", route.domain);
     }
 
     Ok(())
@@ -114,12 +166,12 @@ pub async fn push_route_dns_step(
 mod test {
     use ant_gateway_config::route::Visibility;
 
-    use super::record_for;
+    use super::{gateway_name, record_for};
 
     #[test]
     fn record_for_public_prod_routes_goes_through_cloudflare() {
         assert_eq!(
-            record_for(Visibility::Public, "prod", "antworker001"),
+            record_for(Visibility::Public, "prod"),
             ("ip.typesofants.org".to_string(), true)
         );
     }
@@ -128,17 +180,27 @@ mod test {
     #[test]
     fn record_for_public_beta_routes_skips_cloudflare() {
         assert_eq!(
-            record_for(Visibility::Public, "beta", "antworker002"),
+            record_for(Visibility::Public, "beta"),
             ("ip.typesofants.org".to_string(), false)
         );
     }
 
-    /// Only resolves to something reachable from inside the LAN.
+    /// Internal names point at "the gateway", never at a host.
     #[test]
-    fn record_for_internal_routes_points_at_the_gateway_on_the_lan() {
+    fn record_for_internal_routes_points_at_the_gateway() {
         assert_eq!(
-            record_for(Visibility::Internal, "prod", "antworker001"),
-            ("antworker001.hosts.typesofants.org".to_string(), false)
+            record_for(Visibility::Internal, "prod"),
+            ("_gateway.typesofants.org".to_string(), false)
         );
+        assert_eq!(
+            record_for(Visibility::Internal, "beta"),
+            ("_gateway.beta.typesofants.org".to_string(), false)
+        );
+    }
+
+    #[test]
+    fn gateway_name_follows_the_route_naming_rule() {
+        assert_eq!(gateway_name("prod"), "_gateway.typesofants.org");
+        assert_eq!(gateway_name("beta"), "_gateway.beta.typesofants.org");
     }
 }

@@ -1,48 +1,28 @@
 # Rotating TLS Certs
 
-Start the `ant-zookeeper` project if it isn't already:
+ant-gateway serves one certificate for every name: `typesofants.org`,
+`*.typesofants.org` and `*.beta.typesofants.org`. It reaches the gateway as the
+`tls_cert` and `tls_key` secrets.
 
-```bash
-./scripts/run-dev.sh ant-zookeeper
-```
-
-For the domains you want to request, make the CURL request:
+With `ant-zookeeper` running, request the certificate for the environments whose
+gateway uses it:
 
 ```bash
 curl \
   -X POST \
   -H 'Content-Type: application/json' \
-  -d '{"domains": ["beta.typesofants.org"], "environment": "beta"}' \
+  -d '{"domains": ["typesofants.org", "*.typesofants.org", "*.beta.typesofants.org"], "environments": ["prod", "beta"]}' \
   http://localhost:3235/cert/cert
 ```
 
-Make sure not to spam this request, the TPS is _very_ low for this service. It
-will create files in the local directory, likely
-`projects/ant-zookeeper/dev-fs/...`. The one named `.crt` is the cert, copy that
-to secrets:
+Don't repeat it often: Let's Encrypt allows 5 identical certificates a week.
+ant-zookeeper answers the DNS challenge through Cloudflare, then writes the
+certificate and key to `secrets-db/{env}/tls_cert.secret` and `tls_key.secret`
+for each environment. acme-lib also keeps its own copy in `certs-db/`.
+
+Then install it the regular way, the deploy pushes the new secrets and restarts
+the gateway with them:
 
 ```bash
-cp \
-  projects/ant-zookeeper/dev-fs/dev-fs/certs-db/15354801451977472747_crt_beta_typesofants_org.crt \
-  projects/ant-zookeeper/dev-fs/dev-fs/secrets-db/beta/tls_cert.secret
-
-cp \
-  projects/ant-zookeeper/dev-fs/dev-fs/certs-db/15354801451977472747_crt_beta_typesofants_org.crt \
-  secrets/beta/tls_cert.secret
-
-cp \
-  projects/ant-zookeeper/dev-fs/dev-fs/certs-db/15354801451977472747_key_beta_typesofants_org.key \
-  projects/ant-zookeeper/dev-fs/dev-fs/secrets-db/beta/tls_key.secret
-
-cp \
-  projects/ant-zookeeper/dev-fs/dev-fs/certs-db/15354801451977472747_key_beta_typesofants_org.key \
-  secrets/beta/tls_key.secret
+ah deploy ant-gateway
 ```
-
-and finally, bounce the `ant-gateway` service to reload its secrets:
-
-```sh
-./scripts/build.sh ant-gateway
-```
-
-That's it!

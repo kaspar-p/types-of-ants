@@ -555,8 +555,8 @@ async fn create_record(fixture: &Fixture, name: &str, content: RecordContent) {
         .unwrap();
 }
 
-/// An internal route's name points at its environment's gateway on the LAN, and carries the
-/// marker that says the route steps own it.
+/// An internal route's name points at "the gateway", whose own record is the only one naming the
+/// host. Both carry markers that say the route steps own them.
 #[test]
 #[traced_test]
 async fn dispatch_route_dns_update_points_internal_routes_at_the_gateway() {
@@ -574,13 +574,23 @@ async fn dispatch_route_dns_update_points_internal_routes_at_the_gateway() {
         dns_records(&fixture).await,
         vec![
             (
+                "_ant-route._gateway.typesofants.org".to_string(),
+                RecordContent::Txt("gateway env=prod".to_string()),
+                false
+            ),
+            (
                 "_ant-route.ant-host-agent.typesofants.org".to_string(),
                 RecordContent::Txt("project=ant-host-agent env=prod".to_string()),
                 false
             ),
             (
-                "ant-host-agent.typesofants.org".to_string(),
+                "_gateway.typesofants.org".to_string(),
                 RecordContent::Cname("antworker002.hosts.typesofants.org".to_string()),
+                false
+            ),
+            (
+                "ant-host-agent.typesofants.org".to_string(),
+                RecordContent::Cname("_gateway.typesofants.org".to_string()),
                 false
             ),
         ]
@@ -656,15 +666,18 @@ async fn dispatch_route_dns_update_removes_names_the_manifest_dropped() {
     assert_eq!(
         names,
         vec![
+            "_ant-route._gateway.typesofants.org",
             "_ant-route.ant-host-agent.typesofants.org",
             "_ant-route.ant-monitor.typesofants.org",
+            "_gateway.typesofants.org",
             "ant-host-agent.typesofants.org",
             "ant-monitor.typesofants.org",
         ]
     );
 }
 
-/// Rolling back past a project's first revision removes its names.
+/// Rolling back past a project's first revision removes its names. The gateway's name is shared,
+/// it stays.
 #[test]
 #[traced_test]
 async fn dispatch_route_dns_update_unwind_without_previous_revision_removes_the_names() {
@@ -690,5 +703,44 @@ async fn dispatch_route_dns_update_unwind_without_previous_revision_removes_the_
     .await
     .unwrap();
 
-    assert!(dns_records(&fixture).await.is_empty());
+    let names: Vec<String> = dns_records(&fixture)
+        .await
+        .into_iter()
+        .map(|r| r.0)
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "_ant-route._gateway.typesofants.org",
+            "_gateway.typesofants.org"
+        ]
+    );
+}
+
+/// _gateway.typesofants.org made by hand isn't taken over, and nothing points at it.
+#[test]
+#[traced_test]
+async fn dispatch_route_dns_update_refuses_a_gateway_name_it_does_not_own() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = routed_revision(&fixture).await;
+    create_record(
+        &fixture,
+        "_gateway.typesofants.org",
+        RecordContent::Cname("somewhere.else".to_string()),
+    )
+    .await;
+
+    let result = dispatch(
+        fixture.state.clone(),
+        route_dispatch("route_dns_update", &revision_id, DispatchDirection::Deploy),
+    )
+    .await;
+
+    assert!(result.is_err());
+    let names: Vec<String> = dns_records(&fixture)
+        .await
+        .into_iter()
+        .map(|r| r.0)
+        .collect();
+    assert_eq!(names, vec!["_gateway.typesofants.org"]);
 }

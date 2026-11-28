@@ -1132,3 +1132,37 @@ fn beta_installation(fixture: &Fixture, service: &str) -> std::path::PathBuf {
             )
         })
 }
+
+#[test]
+#[traced_test]
+async fn cert_cert_returns_400_no_environments() {
+    let fixture = Fixture::new(function_name!()).await;
+
+    let res = fixture
+        .client
+        .post("/cert/cert")
+        .json(&serde_json::json!({ "domains": ["typesofants.org"], "environments": [] }))
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+}
+
+/// Let's Encrypt allows few certificates a week: within a day of the last attempt, nothing is asked.
+#[test]
+#[traced_test]
+async fn cert_cert_returns_429_attempted_within_a_day() {
+    let fixture = Fixture::new(function_name!()).await;
+    let certs = fixture.state.root_dir.join("certs-db");
+    std::fs::create_dir_all(&certs).unwrap();
+    std::fs::write(certs.join("last-attempt"), chrono::Utc::now().to_rfc3339()).unwrap();
+
+    let res = fixture
+        .client
+        .post("/cert/cert")
+        .json(&serde_json::json!({ "domains": ["typesofants.org"], "environments": ["prod"] }))
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+}
