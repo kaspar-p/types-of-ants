@@ -10,6 +10,7 @@
 
 use std::{
     net::SocketAddr,
+    panic::AssertUnwindSafe,
     pin::Pin,
     sync::{Arc, RwLock},
     task::{Context as TaskContext, Poll},
@@ -25,6 +26,7 @@ use axum::{
     routing::get,
     Router,
 };
+use futures_util::FutureExt;
 use http::{header::CONTENT_TYPE, StatusCode};
 use http_body::{Frame, SizeHint};
 use prometheus_client::{
@@ -319,17 +321,29 @@ async fn record_request(State(http): State<HttpMetrics>, req: Request, next: Nex
     let _in_flight = InFlight(in_flight);
     let start = Instant::now();
 
-    let response = next.run(req).await;
-
-    let labels = RequestLabels {
-        method,
-        route,
-        status: response.status().as_u16(),
+    let record = |status: StatusCode| {
+        let labels = RequestLabels {
+            method,
+            route,
+            status: status.as_u16(),
+        };
+        http.requests.get_or_create(&labels).inc();
+        http.duration
+            .get_or_create(&labels)
+            .observe(start.elapsed().as_secs_f64());
+        labels
     };
-    http.requests.get_or_create(&labels).inc();
-    http.duration
-        .get_or_create(&labels)
-        .observe(start.elapsed().as_secs_f64());
+
+    // A panic becomes a 500 in the service's CatchPanicLayer, outside this layer, so it's
+    // counted here and passed on for that layer to answer.
+    let response = match AssertUnwindSafe(next.run(req)).catch_unwind().await {
+        Ok(response) => response,
+        Err(panic) => {
+            record(StatusCode::INTERNAL_SERVER_ERROR);
+            std::panic::resume_unwind(panic)
+        }
+    };
+    let labels = record(response.status());
 
     let size = http.response_size.get_or_create(&labels).clone();
     let (parts, body) = response.into_parts();
@@ -459,6 +473,37 @@ mod test {
             "http_request_duration_seconds_count{method=\"GET\",route=\"/ants/{id}\",status=\"200\"} 2"
         ));
         assert!(!text.contains("/ants/1"));
+    }
+
+    /// A panicking handler answers 500 through the service's CatchPanicLayer, which wraps the
+    /// router, so the request must count as a 500 or a success rate would miss every crash.
+    #[tokio::test]
+    async fn http_requests_that_panic_are_counted_as_500() {
+        async fn backup() -> &'static str {
+            panic!("ant-archive unreachable")
+        }
+        let telemetry = Telemetry::new("ant-backing-it-up");
+        let app = telemetry
+            .instrument(Router::new().route("/backup", get(backup)))
+            .layer(tower_http::catch_panic::CatchPanicLayer::custom(
+                crate::middleware::catch_panic,
+            ));
+
+        let res = app
+            .oneshot(Request::get("/backup").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        let text = scrape(&telemetry).await;
+        assert!(
+            text.contains("http_requests_total{method=\"GET\",route=\"/backup\",status=\"500\"} 1"),
+            "{text}"
+        );
+        assert!(text.contains(
+            "http_request_duration_seconds_count{method=\"GET\",route=\"/backup\",status=\"500\"} 1"
+        ));
+        assert!(text.contains("http_requests_in_flight{method=\"GET\",route=\"/backup\"} 0"));
     }
 
     #[tokio::test]

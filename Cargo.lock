@@ -300,6 +300,7 @@ dependencies = [
  "humansize",
  "postgresql_commands",
  "pretty_assertions",
+ "prometheus-client",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

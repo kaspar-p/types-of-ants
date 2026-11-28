@@ -1,7 +1,7 @@
 use std::format;
 
+use ant_archive_client::{AntArchiveClient, AntArchiveClientError};
 use ant_library::routes::Routes;
-use anyhow::Context;
 use axum::{extract::State, response::IntoResponse, routing::post, Json, Router};
 use bytes::Bytes;
 use chrono::{DateTime, Datelike, Timelike, Utc};
@@ -13,12 +13,14 @@ use tower_http::{catch_panic::CatchPanicLayer, cors::CorsLayer};
 use tracing::{debug, error, info, warn};
 
 use crate::{
+    metrics::Metrics,
     rotation::{backup_key_prefix, RotationError},
     state::AntBackingItUpState,
     storage_client::DatabaseParams,
 };
 
 pub mod crypto;
+pub mod metrics;
 mod rotation;
 mod slots;
 pub mod state;
@@ -41,6 +43,7 @@ async fn post_backup(
     State(AntBackingItUpState {
         root_dir,
         ant_archive,
+        metrics,
         ..
     }): State<AntBackingItUpState>,
     Json(req): Json<BackupRequest>,
@@ -137,11 +140,19 @@ async fn post_backup(
             now.second()
         );
 
-        ant_archive
-            .put_object("b-typesofants", &key, plaintext_bytes.clone())
-            .await
-            .context("ant-archive operation")
-            .unwrap();
+        rotation::save_backup(
+            &ant_archive,
+            &metrics,
+            "b-typesofants",
+            &req.source_project,
+            &key,
+            plaintext_bytes,
+        )
+        .await
+        .map_err(|e| {
+            error!("ANT-ERR-163: saving backup to ant-archive: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
     }
 
     info!("Removing backup SQL: {}", local_sql_path.display());
@@ -187,6 +198,14 @@ async fn clean_backups(
         })?;
 
     return Ok(StatusCode::OK);
+}
+
+/// Records the newest stored backup of each project, so its timestamp is there from startup.
+pub async fn record_latest_backups(
+    ant_archive: &AntArchiveClient,
+    metrics: &Metrics,
+) -> Result<(), AntArchiveClientError> {
+    rotation::record_latest_backups(ant_archive, metrics, "b-typesofants").await
 }
 
 pub fn make_routes(s: AntBackingItUpState) -> Result<Router, anyhow::Error> {

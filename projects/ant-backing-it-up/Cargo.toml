@@ -9,6 +9,7 @@ path = "src/bin/fetch.rs"
 
 [dependencies]
 ant-library = { version = "1.0.0", path = "../ant-library" }
+prometheus-client = "0.26.0"
 anyhow = "1.0.99"
 axum = { version = "0.8.4", features = [
   "tracing",

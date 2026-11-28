@@ -2,7 +2,8 @@ use std::{fs::create_dir_all, net::SocketAddr, path::PathBuf, sync::Arc, time::D
 
 use ant_archive_client::AntArchiveClient;
 use ant_backing_it_up::{
-    state::AntBackingItUpState, storage_client::AntBackingItUpStorageClient, BackupRequest,
+    metrics::Metrics, record_latest_backups, state::AntBackingItUpState,
+    storage_client::AntBackingItUpStorageClient, BackupRequest,
 };
 use ant_fs_client::{AntFsClient, AntFsHostPorts};
 use ant_library::sd::reader::ServiceDiscovery;
@@ -69,17 +70,22 @@ async fn main() {
         .unwrap();
     let ant_archive = AntArchiveClient::new(sd.clone(), token);
 
+    let mut telemetry = ant_library::metrics::Telemetry::new("ant-backing-it-up");
+    let metrics = telemetry.register(Metrics::register);
+    if let Err(e) = record_latest_backups(&ant_archive, &metrics).await {
+        error!("ANT-ERR-164: no last backup timestamp until the next backup: {e}");
+    }
+
     let state = AntBackingItUpState {
         sd: sd.clone(),
         root_dir,
         db,
         ant_fs,
         ant_archive,
+        metrics,
     };
 
     let app = ant_backing_it_up::make_routes(state).expect("failed to init api");
-
-    let telemetry = ant_library::metrics::Telemetry::new("ant-backing-it-up");
     let app = telemetry.instrument(app);
     telemetry.serve().await.expect("failed to serve metrics");
 

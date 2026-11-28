@@ -1,7 +1,12 @@
 use ant_archive_client::{AntArchiveClient, AntArchiveClientError};
+use bytes::Bytes;
+use chrono::Utc;
 use tracing::info;
 
-use crate::slots::{SlotEntry, Slots};
+use crate::{
+    metrics::{BackupLabels, Metrics},
+    slots::{SlotEntry, Slots},
+};
 
 /// Projects with backups to rotate. Each project's backups are rotated on their own.
 const BACKUP_PROJECTS: [&str; 1] = ["ant-data-farm"];
@@ -28,6 +33,13 @@ pub(crate) trait BackupStore {
         key_prefix: &str,
     ) -> Result<Vec<SlotEntry>, AntArchiveClientError>;
 
+    async fn put_backup(
+        &self,
+        bucket: &str,
+        key: &str,
+        bytes: Bytes,
+    ) -> Result<(), AntArchiveClientError>;
+
     /// Returns false if there was no object at `key`.
     async fn delete_backup(&self, bucket: &str, key: &str) -> Result<bool, AntArchiveClientError>;
 }
@@ -51,9 +63,61 @@ impl BackupStore for AntArchiveClient {
             .collect())
     }
 
+    async fn put_backup(
+        &self,
+        bucket: &str,
+        key: &str,
+        bytes: Bytes,
+    ) -> Result<(), AntArchiveClientError> {
+        self.put_object(bucket, key, bytes).await
+    }
+
     async fn delete_backup(&self, bucket: &str, key: &str) -> Result<bool, AntArchiveClientError> {
         self.delete(bucket, key).await
     }
+}
+
+fn backup_labels(source_project: &str) -> BackupLabels {
+    BackupLabels {
+        source_project: source_project.to_string(),
+    }
+}
+
+/// Stores a backup of `source_project`, then records it as the project's newest.
+pub(crate) async fn save_backup(
+    store: &impl BackupStore,
+    metrics: &Metrics,
+    bucket: &str,
+    source_project: &str,
+    key: &str,
+    bytes: Bytes,
+) -> Result<(), AntArchiveClientError> {
+    store.put_backup(bucket, key, bytes).await?;
+    metrics
+        .last_backup_timestamp_seconds
+        .get_or_create(&backup_labels(source_project))
+        .set(Utc::now().timestamp());
+    Ok(())
+}
+
+/// Records the newest stored backup of each project, so the timestamp survives a restart.
+pub(crate) async fn record_latest_backups(
+    store: &impl BackupStore,
+    metrics: &Metrics,
+    bucket: &str,
+) -> Result<(), AntArchiveClientError> {
+    for project in BACKUP_PROJECTS {
+        let backups = store
+            .list_backups(bucket, &backup_key_prefix(project))
+            .await?;
+        if let Some(newest) = backups.iter().map(|b| b.created).max() {
+            metrics
+                .last_backup_timestamp_seconds
+                .get_or_create(&backup_labels(project))
+                .set(newest.timestamp());
+        }
+    }
+    Ok(())
 }
 
 /// Ends in a slash, so one project's prefix never matches another project whose name starts
@@ -102,11 +166,16 @@ mod test {
     use std::sync::Mutex;
 
     use ant_archive_client::AntArchiveClientError;
+    use bytes::Bytes;
     use chrono::{DateTime, Duration, Utc};
     use pretty_assertions::assert_eq;
+    use prometheus_client::registry::Registry;
 
     use crate::{
-        rotation::{rotate_backups, BackupStore, RotationError},
+        metrics::{BackupLabels, Metrics},
+        rotation::{
+            record_latest_backups, rotate_backups, save_backup, BackupStore, RotationError,
+        },
         slots::{SlotEntry, Slots},
     };
 
@@ -155,6 +224,20 @@ mod test {
                 .collect())
         }
 
+        async fn put_backup(
+            &self,
+            _bucket: &str,
+            key: &str,
+            _bytes: Bytes,
+        ) -> Result<(), AntArchiveClientError> {
+            self.objects.lock().unwrap().push(SlotEntry {
+                id: format!("object-{key}"),
+                key: key.to_string(),
+                created: Utc::now(),
+            });
+            Ok(())
+        }
+
         async fn delete_backup(
             &self,
             _bucket: &str,
@@ -194,6 +277,70 @@ mod test {
             .collect();
         keys.sort();
         keys
+    }
+
+    fn last_backup(metrics: &Metrics, project: &str) -> Option<i64> {
+        metrics
+            .last_backup_timestamp_seconds
+            .get(&BackupLabels {
+                source_project: project.to_string(),
+            })
+            .map(|g| g.get())
+    }
+
+    #[tokio::test]
+    async fn saved_backups_record_when_they_were_saved() {
+        let archive = FakeArchive::new(vec![]);
+        let metrics = Metrics::register(&mut Registry::default());
+        let before = Utc::now().timestamp();
+
+        save_backup(
+            &archive,
+            &metrics,
+            "b-typesofants",
+            "ant-data-farm",
+            "ant-backing-it-up/backups/ant-data-farm/pgdumpbackup.0.bak.sql",
+            Bytes::from_static(b"dump"),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(archive.keys().len(), 1);
+        let last = last_backup(&metrics, "ant-data-farm").expect("no last backup");
+        assert!(last >= before && last <= Utc::now().timestamp());
+    }
+
+    /// After a restart the gauge starts at the newest stored backup, not empty until the next
+    /// one an hour later.
+    #[tokio::test]
+    async fn latest_backups_are_recorded_from_the_archive() {
+        let mut backups = hourly_backups("ant-data-farm", 5);
+        backups.reverse();
+        let archive = FakeArchive::new(backups);
+        let metrics = Metrics::register(&mut Registry::default());
+
+        record_latest_backups(&archive, &metrics, "b-typesofants")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            last_backup(&metrics, "ant-data-farm"),
+            Some((t0() + Duration::hours(4)).timestamp())
+        );
+    }
+
+    /// A project without backups has no timestamp, so an absent() alert fires instead of the age
+    /// of a backup that never happened.
+    #[tokio::test]
+    async fn latest_backups_skip_projects_without_backups() {
+        let archive = FakeArchive::new(vec![]);
+        let metrics = Metrics::register(&mut Registry::default());
+
+        record_latest_backups(&archive, &metrics, "b-typesofants")
+            .await
+            .unwrap();
+
+        assert_eq!(last_backup(&metrics, "ant-data-farm"), None);
     }
 
     #[tokio::test]

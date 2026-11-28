@@ -51,14 +51,14 @@ tokio = "1.45.0"
 tokio-postgres = "0.7.15"
 tower = { version = "0.5", features = ["util"] }
 prometheus-client = "0.26.0"
-tower-http = { version = "0.6.8", features = ["trace"] }
+futures-util = "0.3"
+tower-http = { version = "0.6.8", features = ["catch-panic", "trace"] }
 tracing = { version = "0.1.41", features = ["max_level_debug"] }
 tracing-appender = "0.2.3"
 tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
 ant-library-db = { version = "0.1.0", path = "../ant-library-db" }
 
 [dev-dependencies]
-futures-util = "0.3"
 ant-library-test = { path = "../ant-library-test" }
 serde = { version = "1.0.219", features = ["serde_derive"] }
 tokio = { version = "1.45.0", features = ["full"] }
