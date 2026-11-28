@@ -140,6 +140,8 @@ services:
     restart: always
     environment:
       VERSION: "{{VERSION}}"
+      # Served through ant-gateway, Grafana builds its redirects and links from this.
+      GF_SERVER_ROOT_URL: "https://ant-monitor-fe.typesofants.org"
     ports:
       - "{{PORT}}:3000"
     user: "0:0"

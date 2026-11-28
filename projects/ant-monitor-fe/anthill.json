@@ -2,6 +2,10 @@
   "project": "ant-monitor-fe",
   "description": "the typesofants monitoring frontend",
   "build": "docker",
+  "routing": {
+    "domain": "ant-monitor-fe.typesofants.org",
+    "visibility": "internal"
+  },
   "ports": {
     "primary": 3243
   }
