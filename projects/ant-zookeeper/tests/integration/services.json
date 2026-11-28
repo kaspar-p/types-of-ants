@@ -25,6 +25,10 @@
             "ADDITIONAL_KEY_3": "a b=c",
             "ANT_GATEWAY_FLAGS_FROM_ADDITIONAL": "--some_flag=val1 --other_flag=val2"
           }
+        },
+        {
+          "env": "prod",
+          "project": "ant-gateway-config"
         }
       ]
     }

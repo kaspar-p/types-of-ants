@@ -2,6 +2,10 @@
   "project": "ant-monitor",
   "description": "the typesofants monitoring aggregator and storage server",
   "build": "makefile",
+  "routing": {
+    "domain": "ant-monitor.typesofants.org",
+    "visibility": "internal"
+  },
   "ports": {
     "primary": 3242
   }

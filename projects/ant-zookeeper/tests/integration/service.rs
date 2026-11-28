@@ -1125,5 +1125,10 @@ fn beta_installation(fixture: &Fixture, service: &str) -> std::path::PathBuf {
                 .map(|env| env.contains("TYPESOFANTS_ENV=\"beta\""))
                 .unwrap_or(false)
         })
-        .unwrap_or_else(|| panic!("no beta installation of {service} in {}", service_dir.display()))
+        .unwrap_or_else(|| {
+            panic!(
+                "no beta installation of {service} in {}",
+                service_dir.display()
+            )
+        })
 }

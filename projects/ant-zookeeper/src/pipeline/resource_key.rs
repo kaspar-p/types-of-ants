@@ -64,6 +64,8 @@ pub enum DeploymentResource {
     },
     /// nginx routing config on the gateway for an environment.
     GatewayRouting { environment: Identifier },
+    /// The DNS records of an environment's routes.
+    RouteDns { environment: Identifier },
     /// Prometheus alert rules for a service.
     AlertRules { service_id: Identifier },
     /// Promtail log pipeline rules for a service on a specific host.
@@ -86,6 +88,9 @@ impl Display for DeploymentResource {
             } => write!(f, "database_migration:{service_id}:{environment}"),
             DeploymentResource::GatewayRouting { environment } => {
                 write!(f, "gateway_routing:{environment}")
+            }
+            DeploymentResource::RouteDns { environment } => {
+                write!(f, "route_dns:{environment}")
             }
             DeploymentResource::AlertRules { service_id } => {
                 write!(f, "alert_rules:{service_id}")
@@ -135,6 +140,9 @@ impl FromStr for DeploymentResource {
             "gateway_routing" => Ok(DeploymentResource::GatewayRouting {
                 environment: Identifier::new(rest)?,
             }),
+            "route_dns" => Ok(DeploymentResource::RouteDns {
+                environment: Identifier::new(rest)?,
+            }),
             "alert_rules" => Ok(DeploymentResource::AlertRules {
                 service_id: Identifier::new(rest)?,
             }),
@@ -173,6 +181,9 @@ mod tests {
                 environment: id("beta"),
             },
             DeploymentResource::GatewayRouting {
+                environment: id("prod"),
+            },
+            DeploymentResource::RouteDns {
                 environment: id("prod"),
             },
             DeploymentResource::AlertRules {

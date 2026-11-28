@@ -11,6 +11,8 @@ pub(crate) mod deploy;
 pub(crate) mod migrate_db;
 pub mod perform;
 pub(crate) mod replicate;
+pub(crate) mod route_dns;
+pub(crate) mod routes;
 pub mod transition;
 
 pub async fn drive_revisions(

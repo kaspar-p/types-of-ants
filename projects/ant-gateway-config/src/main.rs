@@ -1,0 +1,64 @@
+use std::{net::SocketAddr, path::PathBuf, sync::Arc};
+
+use ant_gateway_config::{
+    make_routes, nginx::CommandNginx, render::RenderConfig, state::AntGatewayConfigState,
+};
+use tracing::{error, info};
+
+/// Where ant-gateway's container mounts routes.d from, see its volume in docker-compose.yml.
+const NGINX_CONF: &str = "/home/ant/persist/ant-gateway/routes.d/routes.conf";
+/// nginx runs in ant-gateway's container. Units' PATH has no /snap/bin, where docker is.
+const NGINX_TEST: [&str; 5] = ["/snap/bin/docker", "exec", "ant-gateway", "nginx", "-t"];
+const NGINX_RELOAD: [&str; 6] = [
+    "/snap/bin/docker",
+    "exec",
+    "ant-gateway",
+    "nginx",
+    "-s",
+    "reload",
+];
+/// The certificate as the container sees it, ant-gateway's compose secrets.
+const CERTIFICATE: &str = "/run/secrets/tls_cert";
+const CERTIFICATE_KEY: &str = "/run/secrets/tls_key";
+/// The only sources an internal route accepts.
+const LAN_CIDRS: [&str; 1] = ["192.168.1.0/24"];
+
+fn var(name: &str) -> String {
+    dotenv::var(name).unwrap_or_else(|_| panic!("No {name} variable."))
+}
+
+fn strings(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|p| p.to_string()).collect()
+}
+
+#[tokio::main]
+async fn main() {
+    ant_library::set_global_logs("ant-gateway-config");
+
+    let state = AntGatewayConfigState::new(
+        PathBuf::from(var("PERSIST_DIR")).join("routes.json"),
+        PathBuf::from(NGINX_CONF),
+        RenderConfig {
+            certificate: CERTIFICATE.to_string(),
+            certificate_key: CERTIFICATE_KEY.to_string(),
+            lan_cidrs: strings(&LAN_CIDRS),
+        },
+        Arc::new(CommandNginx {
+            test: strings(&NGINX_TEST),
+            reload: strings(&NGINX_RELOAD),
+        }),
+    )
+    .expect("load stored routes");
+
+    // The config file may be gone, e.g. a new gateway container. nginx may not be up yet either,
+    // the next route change applies everything again.
+    if let Err(e) = state.apply_stored().await {
+        error!("ANT-ERR-159: Failed to apply the stored routes on startup: {e}");
+    }
+
+    let port: u16 = var("PORT").parse().expect("PORT was not u16");
+    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    info!("Listening on {addr}");
+    let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+    axum::serve(listener, make_routes(state)).await.unwrap();
+}

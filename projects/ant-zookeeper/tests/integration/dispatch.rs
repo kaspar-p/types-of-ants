@@ -2,6 +2,7 @@ use std::fs::{self, File};
 use std::io::Write;
 
 use ant_zookeeper::{
+    dns::RecordContent,
     pipeline::dispatch::dispatch,
     pipeline_engine::engine::{Dispatch, DispatchDirection, Node},
     routes::service::{UpsertRevisionRequest, UpsertRevisionResponse},
@@ -14,7 +15,18 @@ use tracing_test::traced_test;
 use crate::fixture::Fixture;
 
 async fn upload_artifact(fixture: &Fixture, rev_id: &str, arch: &str, version: &str) {
-    let archive = fixture.make_tarfile_fixture("ant-host-agent-and-proj1-v1");
+    upload_archive(
+        fixture,
+        "ant-host-agent-and-proj1-v1",
+        rev_id,
+        arch,
+        version,
+    )
+    .await
+}
+
+async fn upload_archive(fixture: &Fixture, archive: &str, rev_id: &str, arch: &str, version: &str) {
+    let archive = fixture.make_tarfile_fixture(archive);
     let req = reqwest::multipart::Form::new()
         .file("file", archive.path())
         .await
@@ -149,31 +161,6 @@ async fn dispatch_deployment_verification_returns_ok() {
 
 #[test]
 #[traced_test]
-async fn dispatch_route_update_returns_ok() {
-    let fixture = Fixture::new(function_name!()).await;
-
-    let node = Node {
-        node_id: "test-node-ru".to_string(),
-        revision_id: "rev-test".to_string(),
-        event: serde_json::json!({
-            "type": "route_update",
-            "environment": "beta",
-        })
-        .to_string(),
-        state: "executable".to_string(),
-        resource_key: None,
-    };
-    let d = Dispatch {
-        direction: DispatchDirection::Deploy,
-        revision_id: "rev-test".to_string(),
-        node,
-    };
-
-    dispatch(fixture.state.clone(), d).await.unwrap();
-}
-
-#[test]
-#[traced_test]
 async fn dispatch_alert_configuration_returns_ok() {
     let fixture = Fixture::new(function_name!()).await;
 
@@ -253,6 +240,12 @@ async fn dispatch_database_migration_returns_ok() {
 /// Writes the "jwt" secret that ant-host-agent-and-proj1-v1/anthill.json requires, then uploads
 /// that artifact. Returns the revision.
 async fn revision_with_secret(fixture: &Fixture, value: &[u8]) -> String {
+    revision_of_archive(fixture, "ant-host-agent-and-proj1-v1", value).await
+}
+
+/// Writes the "jwt" secret the test archives' anthill.json require, then uploads `archive` as the
+/// revision's only artifact.
+async fn revision_of_archive(fixture: &Fixture, archive: &str, value: &[u8]) -> String {
     tokio::fs::create_dir_all(fixture.state.root_dir.join("tmp"))
         .await
         .unwrap();
@@ -271,7 +264,7 @@ async fn revision_with_secret(fixture: &Fixture, value: &[u8]) -> String {
     }
 
     let revision_id = upsert_revision(fixture).await;
-    upload_artifact(fixture, &revision_id, "aarch64", "v1").await;
+    upload_archive(fixture, archive, &revision_id, "aarch64", "v1").await;
     revision_id
 }
 
@@ -361,3 +354,341 @@ async fn dispatch_secret_push_writes_binary_secrets() {
     assert_eq!(fs::read(pushed).unwrap(), key);
 }
 
+fn route_dispatch(step: &str, revision_id: &str, direction: DispatchDirection) -> Dispatch {
+    Dispatch {
+        direction,
+        revision_id: revision_id.to_string(),
+        node: Node {
+            node_id: "test-node-routes".to_string(),
+            revision_id: revision_id.to_string(),
+            event: serde_json::json!({
+                "type": step,
+                "service_id": "ant-host-agent",
+                "environment": "prod",
+            })
+            .to_string(),
+            state: "executable".to_string(),
+            resource_key: None,
+        },
+    }
+}
+
+/// A revision whose anthill.json routes ant-host-agent.typesofants.org, internally.
+async fn routed_revision(fixture: &Fixture) -> String {
+    revision_of_archive(fixture, "ant-host-agent-routed-v1", b"hunter2").await
+}
+
+fn gateway_route(project: &str, domain: &str) -> ant_gateway_config::route::Route {
+    ant_gateway_config::route::Route {
+        project: project.to_string(),
+        env: "prod".to_string(),
+        domain: domain.to_string(),
+        paths: vec![],
+        visibility: ant_gateway_config::route::Visibility::Public,
+        upstreams: vec![ant_gateway_config::route::Upstream {
+            host: "antworker001.hosts.typesofants.org".to_string(),
+            port: 3232,
+        }],
+    }
+}
+
+/// The manifest's route, with the hosts that run the project in that environment as upstreams.
+#[test]
+#[traced_test]
+async fn dispatch_route_proxy_update_pushes_the_manifest_routes() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = routed_revision(&fixture).await;
+
+    dispatch(
+        fixture.state.clone(),
+        route_dispatch(
+            "route_proxy_update",
+            &revision_id,
+            DispatchDirection::Deploy,
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        fixture.ant_gateway_config_state.routes().await,
+        vec![ant_gateway_config::route::Route {
+            visibility: ant_gateway_config::route::Visibility::Internal,
+            ..gateway_route("ant-host-agent", "ant-host-agent.typesofants.org")
+        }]
+    );
+}
+
+/// A route the manifest no longer has goes, other projects' routes stay.
+#[test]
+#[traced_test]
+async fn dispatch_route_proxy_update_removes_routes_the_manifest_dropped() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = routed_revision(&fixture).await;
+    let gateway = &fixture.ant_gateway_config_state;
+    gateway
+        .put(gateway_route(
+            "ant-host-agent",
+            "old-ant-host-agent.typesofants.org",
+        ))
+        .await
+        .unwrap();
+    gateway
+        .put(gateway_route("ant-monitor", "ant-monitor.typesofants.org"))
+        .await
+        .unwrap();
+
+    dispatch(
+        fixture.state.clone(),
+        route_dispatch(
+            "route_proxy_update",
+            &revision_id,
+            DispatchDirection::Deploy,
+        ),
+    )
+    .await
+    .unwrap();
+
+    let mut domains: Vec<String> = gateway
+        .routes()
+        .await
+        .into_iter()
+        .map(|r| r.domain)
+        .collect();
+    domains.sort();
+    assert_eq!(
+        domains,
+        vec![
+            "ant-host-agent.typesofants.org",
+            "ant-monitor.typesofants.org"
+        ]
+    );
+}
+
+/// Rolling back past a project's first revision leaves it without routes.
+#[test]
+#[traced_test]
+async fn dispatch_route_proxy_update_unwind_without_previous_revision_removes_the_routes() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = routed_revision(&fixture).await;
+    dispatch(
+        fixture.state.clone(),
+        route_dispatch(
+            "route_proxy_update",
+            &revision_id,
+            DispatchDirection::Deploy,
+        ),
+    )
+    .await
+    .unwrap();
+
+    dispatch(
+        fixture.state.clone(),
+        route_dispatch(
+            "route_proxy_update",
+            &revision_id,
+            DispatchDirection::Unwind {
+                restore_revision_id: None,
+            },
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert!(fixture.ant_gateway_config_state.routes().await.is_empty());
+}
+
+/// A project whose anthill.json has routes gets both route steps in its pipeline.
+#[test]
+#[traced_test]
+async fn service_artifact_returns_200_routed_project_gets_route_steps() {
+    let fixture = Fixture::new(function_name!()).await;
+
+    routed_revision(&fixture).await;
+
+    let pipelines = fixture
+        .state
+        .engine
+        .active_pipelines("ant-host-agent")
+        .await
+        .unwrap();
+    assert_eq!(pipelines.len(), 1);
+    let nodes = fixture
+        .state
+        .engine
+        .nodes(&pipelines[0].pipeline_id)
+        .await
+        .unwrap();
+    assert!(
+        nodes.iter().any(|n| n.event.contains("route_proxy_update"))
+            && nodes.iter().any(|n| n.event.contains("route_dns_update")),
+        "no route steps in {:?}",
+        nodes.iter().map(|n| &n.event).collect::<Vec<_>>()
+    );
+}
+
+/// Every record in the zone, as (name, content, proxied).
+async fn dns_records(fixture: &Fixture) -> Vec<(String, RecordContent, bool)> {
+    let mut records: Vec<(String, RecordContent, bool)> = fixture
+        .state
+        .dns
+        .lock()
+        .await
+        .list_records()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.name, r.content, r.proxied))
+        .collect();
+    records.sort_by(|a, b| a.0.cmp(&b.0));
+    records
+}
+
+async fn create_record(fixture: &Fixture, name: &str, content: RecordContent) {
+    fixture
+        .state
+        .dns
+        .lock()
+        .await
+        .create_record(name, content, false)
+        .await
+        .unwrap();
+}
+
+/// An internal route's name points at its environment's gateway on the LAN, and carries the
+/// marker that says the route steps own it.
+#[test]
+#[traced_test]
+async fn dispatch_route_dns_update_points_internal_routes_at_the_gateway() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = routed_revision(&fixture).await;
+
+    dispatch(
+        fixture.state.clone(),
+        route_dispatch("route_dns_update", &revision_id, DispatchDirection::Deploy),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        dns_records(&fixture).await,
+        vec![
+            (
+                "_ant-route.ant-host-agent.typesofants.org".to_string(),
+                RecordContent::Txt("project=ant-host-agent env=prod".to_string()),
+                false
+            ),
+            (
+                "ant-host-agent.typesofants.org".to_string(),
+                RecordContent::Cname("antworker002.hosts.typesofants.org".to_string()),
+                false
+            ),
+        ]
+    );
+}
+
+/// A name with records the route steps didn't make, like www or ip, is never touched.
+#[test]
+#[traced_test]
+async fn dispatch_route_dns_update_refuses_a_name_it_does_not_own() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = routed_revision(&fixture).await;
+    create_record(
+        &fixture,
+        "ant-host-agent.typesofants.org",
+        RecordContent::Cname("somewhere.else".to_string()),
+    )
+    .await;
+
+    let result = dispatch(
+        fixture.state.clone(),
+        route_dispatch("route_dns_update", &revision_id, DispatchDirection::Deploy),
+    )
+    .await;
+
+    assert!(result.is_err());
+    assert_eq!(
+        dns_records(&fixture).await,
+        vec![(
+            "ant-host-agent.typesofants.org".to_string(),
+            RecordContent::Cname("somewhere.else".to_string()),
+            false
+        )]
+    );
+}
+
+/// The project's names its manifest dropped go, other projects' names stay.
+#[test]
+#[traced_test]
+async fn dispatch_route_dns_update_removes_names_the_manifest_dropped() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = routed_revision(&fixture).await;
+    for (project, name) in [
+        ("ant-host-agent", "old-ant-host-agent.typesofants.org"),
+        ("ant-monitor", "ant-monitor.typesofants.org"),
+    ] {
+        create_record(
+            &fixture,
+            &format!("_ant-route.{name}"),
+            RecordContent::Txt(format!("project={project} env=prod")),
+        )
+        .await;
+        create_record(
+            &fixture,
+            name,
+            RecordContent::Cname("ip.typesofants.org".to_string()),
+        )
+        .await;
+    }
+
+    dispatch(
+        fixture.state.clone(),
+        route_dispatch("route_dns_update", &revision_id, DispatchDirection::Deploy),
+    )
+    .await
+    .unwrap();
+
+    let names: Vec<String> = dns_records(&fixture)
+        .await
+        .into_iter()
+        .map(|r| r.0)
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "_ant-route.ant-host-agent.typesofants.org",
+            "_ant-route.ant-monitor.typesofants.org",
+            "ant-host-agent.typesofants.org",
+            "ant-monitor.typesofants.org",
+        ]
+    );
+}
+
+/// Rolling back past a project's first revision removes its names.
+#[test]
+#[traced_test]
+async fn dispatch_route_dns_update_unwind_without_previous_revision_removes_the_names() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = routed_revision(&fixture).await;
+    dispatch(
+        fixture.state.clone(),
+        route_dispatch("route_dns_update", &revision_id, DispatchDirection::Deploy),
+    )
+    .await
+    .unwrap();
+
+    dispatch(
+        fixture.state.clone(),
+        route_dispatch(
+            "route_dns_update",
+            &revision_id,
+            DispatchDirection::Unwind {
+                restore_revision_id: None,
+            },
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert!(dns_records(&fixture).await.is_empty());
+}

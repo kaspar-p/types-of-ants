@@ -63,6 +63,9 @@ async fn main() -> Result<(), anyhow::Error> {
             .context("ANT_ZOOKEEPER_ACME_CONTACT_EMAIL")?,
 
         ant_host_agent_factory: Arc::new(Mutex::new(RemoteAntHostAgentClientFactory)),
+        ant_gateway_config_factory: Arc::new(
+            ant_gateway_config::client::RemoteAntGatewayConfigClientFactory,
+        ),
     };
 
     let app = ant_zookeeper::make_routes(state)?;

@@ -4,11 +4,24 @@ use crate::{
     event_loop::{
         deploy::deploy_artifact,
         replicate::{push_secrets_step, replicate_artifact_step},
+        route_dns::push_route_dns_step,
+        routes::push_routes_step,
     },
     pipeline::deployment_event::DeploymentEvent,
     pipeline_engine::engine::{Dispatch, DispatchDirection},
     state::AntZookeeperState,
 };
+
+/// The revision whose routes a route step applies: a rollback restores the routes of the revision
+/// it goes back to, none if there's none.
+fn routed_revision(d: &Dispatch) -> Option<&str> {
+    match &d.direction {
+        DispatchDirection::Deploy => Some(d.revision_id.as_str()),
+        DispatchDirection::Unwind {
+            restore_revision_id,
+        } => restore_revision_id.as_deref(),
+    }
+}
 
 pub async fn dispatch(state: AntZookeeperState, d: Dispatch) -> Result<(), anyhow::Error> {
     let event: DeploymentEvent = serde_json::from_str(&d.node.event)?;
@@ -36,8 +49,7 @@ pub async fn dispatch(state: AntZookeeperState, d: Dispatch) -> Result<(), anyho
             environment,
         } => match &d.direction {
             DispatchDirection::Deploy => {
-                push_secrets_step(&state, &d.revision_id, &service_id, &environment, &host_id)
-                    .await
+                push_secrets_step(&state, &d.revision_id, &service_id, &environment, &host_id).await
             }
             // The previous revision's secrets have the same names, a rollback keeps what's there.
             DispatchDirection::Unwind { .. } => Ok(()),
@@ -92,10 +104,15 @@ pub async fn dispatch(state: AntZookeeperState, d: Dispatch) -> Result<(), anyho
             Ok(())
         }
 
-        DeploymentEvent::RouteUpdate { environment } => {
-            info!(environment = %environment, "RouteUpdate: not yet implemented");
-            Ok(())
-        }
+        DeploymentEvent::RouteProxyUpdate {
+            service_id,
+            environment,
+        } => push_routes_step(&state, routed_revision(&d), &service_id, &environment).await,
+
+        DeploymentEvent::RouteDnsUpdate {
+            service_id,
+            environment,
+        } => push_route_dns_step(&state, routed_revision(&d), &service_id, &environment).await,
 
         DeploymentEvent::AlertConfiguration {
             service_id,

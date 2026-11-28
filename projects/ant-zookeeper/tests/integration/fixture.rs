@@ -1,5 +1,11 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
+use ant_gateway_config::{
+    client::{AntGatewayConfigClient, AntGatewayConfigClientFactory},
+    nginx::Nginx,
+    render::RenderConfig,
+    state::AntGatewayConfigState,
+};
 use ant_host_agent::{
     client::{AntHostAgentClient, AntHostAgentClientConfig, AntHostAgentClientFactory},
     state::AntHostAgentState,
@@ -11,7 +17,7 @@ use ant_library_test::{
     axum_test_client::TestClient, consul_fixture::ConsulFixture, db::TestDatabase,
 };
 use ant_zookeeper::{
-    dns::{Dns, TxtRecord},
+    dns::{Dns, DnsRecord, RecordContent, TxtRecord},
     make_routes,
     state::AntZookeeperState,
 };
@@ -47,18 +53,69 @@ async fn fake_systemd_enable(
 
 struct TestDns {
     records: Mutex<HashMap<String, Vec<TxtRecord>>>,
+    /// The zone's other records, kept apart from the TXT challenge records above.
+    zone: Mutex<Vec<DnsRecord>>,
+    next_id: std::sync::atomic::AtomicU64,
 }
 
 impl TestDns {
     pub fn new() -> Self {
         TestDns {
             records: Mutex::new(HashMap::new()),
+            zone: Mutex::new(vec![]),
+            next_id: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
 
 #[async_trait]
 impl Dns for TestDns {
+    async fn list_records(&self) -> Result<Vec<DnsRecord>, anyhow::Error> {
+        Ok(self.zone.lock().await.clone())
+    }
+
+    async fn create_record(
+        &self,
+        name: &str,
+        content: RecordContent,
+        proxied: bool,
+    ) -> Result<(), anyhow::Error> {
+        let id = self
+            .next_id
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            .to_string();
+        self.zone.lock().await.push(DnsRecord {
+            id,
+            name: name.to_string(),
+            content,
+            proxied,
+        });
+        Ok(())
+    }
+
+    async fn update_record(
+        &self,
+        id: &str,
+        name: &str,
+        content: RecordContent,
+        proxied: bool,
+    ) -> Result<(), anyhow::Error> {
+        let mut zone = self.zone.lock().await;
+        let record = zone
+            .iter_mut()
+            .find(|r| r.id == id)
+            .ok_or_else(|| anyhow::anyhow!("no record {id}"))?;
+        record.name = name.to_string();
+        record.content = content;
+        record.proxied = proxied;
+        Ok(())
+    }
+
+    async fn delete_record(&self, id: &str) -> Result<(), anyhow::Error> {
+        self.zone.lock().await.retain(|r| r.id != id);
+        Ok(())
+    }
+
     async fn put_txt_record(
         &self,
         domain: &str,
@@ -112,9 +169,52 @@ pub struct Fixture {
     pub client: TestClient,
     pub state: AntZookeeperState,
     pub ant_host_agent_state: AntHostAgentState,
+    /// The ant-gateway-config every host's client reaches, nginx stubbed out.
+    pub ant_gateway_config_state: AntGatewayConfigState,
 
     _guard: TestDatabase,
     _consul: ConsulFixture,
+}
+
+/// Accepts every config: what nginx makes of it is ant-gateway-config's own tests' business.
+struct AcceptingNginx;
+
+#[async_trait]
+impl Nginx for AcceptingNginx {
+    async fn test(&self) -> Result<(), anyhow::Error> {
+        Ok(())
+    }
+
+    async fn reload(&self) -> Result<(), anyhow::Error> {
+        Ok(())
+    }
+}
+
+/// Every host's ant-gateway-config is the one local server.
+struct TestAntGatewayConfigService {
+    endpoint: String,
+    _handle: JoinHandle<()>,
+}
+
+impl TestAntGatewayConfigService {
+    async fn new(state: AntGatewayConfigState) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let app = ant_gateway_config::make_routes(state);
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("server error");
+        });
+        Self {
+            endpoint,
+            _handle: handle,
+        }
+    }
+}
+
+impl AntGatewayConfigClientFactory for TestAntGatewayConfigService {
+    fn new_client(&self, _host: &str) -> AntGatewayConfigClient {
+        AntGatewayConfigClient::new(self.endpoint.clone())
+    }
 }
 
 impl Drop for Fixture {
@@ -300,6 +400,21 @@ impl Fixture {
                 .unwrap(),
         );
 
+        let ant_gateway_config_state = AntGatewayConfigState::new(
+            root_dir.join("gateway-config").join("routes.json"),
+            root_dir
+                .join("gateway-config")
+                .join("routes.d")
+                .join("routes.conf"),
+            RenderConfig {
+                certificate: "/run/secrets/tls_cert".to_string(),
+                certificate_key: "/run/secrets/tls_key".to_string(),
+                lan_cidrs: vec!["192.168.1.0/24".to_string()],
+            },
+            Arc::new(AcceptingNginx),
+        )
+        .unwrap();
+
         let state = AntZookeeperState {
             dns: Arc::new(Mutex::new(TestDns::new())),
             rng: OsRng,
@@ -314,6 +429,9 @@ impl Fixture {
                     .await
                     .unwrap(),
             )),
+            ant_gateway_config_factory: Arc::new(
+                TestAntGatewayConfigService::new(ant_gateway_config_state.clone()).await,
+            ),
         };
 
         let routes = make_routes(state.clone()).unwrap();
@@ -324,6 +442,7 @@ impl Fixture {
             client,
             state,
             ant_host_agent_state,
+            ant_gateway_config_state,
             _consul: consul,
             _guard,
         }

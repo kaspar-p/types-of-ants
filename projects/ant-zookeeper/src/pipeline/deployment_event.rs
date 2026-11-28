@@ -24,7 +24,14 @@ pub enum DeploymentEvent {
         service_id: String,
         environment: String,
     },
-    RouteUpdate {
+    /// Send the project's anthill.json routes to the environment's ant-gateway-config.
+    RouteProxyUpdate {
+        service_id: String,
+        environment: String,
+    },
+    /// Point the project's route domains at the gateway in DNS.
+    RouteDnsUpdate {
+        service_id: String,
         environment: String,
     },
     AlertConfiguration {

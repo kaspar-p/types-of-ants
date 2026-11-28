@@ -144,6 +144,35 @@ pub struct Route {
     /// If specified, domain must also be specified.
     #[serde(default)]
     pub paths: Vec<String>,
+
+    /// Who may reach the route, required: "public" is the internet, "internal" only the LAN, for
+    /// tools like Prometheus.
+    pub visibility: RouteVisibility,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteVisibility {
+    Public,
+    Internal,
+}
+
+impl Route {
+    /// The route's domain in `env`. `domain` is prod's, other environments add their name after
+    /// the first label: ant-monitor.typesofants.org is ant-monitor.beta.typesofants.org in beta,
+    /// and typesofants.org is beta.typesofants.org.
+    pub fn domain_in(&self, env: &str) -> Option<String> {
+        let domain = self.domain.as_deref()?;
+        if env == "prod" {
+            return Some(domain.to_string());
+        }
+        let labels: Vec<&str> = domain.split('.').collect();
+        if labels.len() <= 2 {
+            Some(format!("{env}.{domain}"))
+        } else {
+            Some(format!("{}.{env}.{}", labels[0], labels[1..].join(".")))
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -379,7 +408,53 @@ impl AnthillManifest {
 mod test {
     use std::path::PathBuf;
 
-    use crate::{AnthillArchetype, AnthillManifest};
+    use crate::{AnthillArchetype, AnthillManifest, Route, RouteVisibility};
+
+    fn route(domain: &str) -> Route {
+        serde_json::from_value(serde_json::json!({ "domain": domain, "visibility": "public" }))
+            .unwrap()
+    }
+
+    /// Whether a route is on the internet has to be a decision, never a default.
+    #[test]
+    fn route_without_visibility_is_invalid() {
+        let route: Result<Route, _> =
+            serde_json::from_value(serde_json::json!({ "domain": "ant-monitor.typesofants.org" }));
+
+        assert!(route.is_err());
+    }
+
+    #[test]
+    fn route_visibility_is_read() {
+        let route: Route = serde_json::from_value(serde_json::json!({
+            "domain": "ant-monitor.typesofants.org",
+            "visibility": "internal"
+        }))
+        .unwrap();
+
+        assert_eq!(route.visibility, RouteVisibility::Internal);
+    }
+
+    #[test]
+    fn route_domain_in_prod_is_the_manifests() {
+        assert_eq!(
+            route("ant-monitor.typesofants.org").domain_in("prod").as_deref(),
+            Some("ant-monitor.typesofants.org")
+        );
+    }
+
+    /// {project}.typesofants.org in beta is {project}.beta.typesofants.org.
+    #[test]
+    fn route_domain_in_another_environment_gains_its_name() {
+        assert_eq!(
+            route("ant-monitor.typesofants.org").domain_in("beta").as_deref(),
+            Some("ant-monitor.beta.typesofants.org")
+        );
+        assert_eq!(
+            route("typesofants.org").domain_in("beta").as_deref(),
+            Some("beta.typesofants.org")
+        );
+    }
 
     #[test]
     fn postgres_projects_have_their_migration_dir() {

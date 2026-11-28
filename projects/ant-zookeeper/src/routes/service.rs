@@ -254,6 +254,7 @@ async fn register_artifact(
 
     // From the manifest, which every artifact must contain.
     let mut global_infrastructure = false;
+    let mut has_routes = false;
     {
         std::io::Seek::seek(&mut temp_file, std::io::SeekFrom::Start(0))?;
         let gz = GzDecoder::new(&temp_file);
@@ -301,6 +302,7 @@ async fn register_artifact(
                 info!("Read manifest: {:?}", manifest);
                 global_infrastructure =
                     matches!(manifest.cluster, AnthillCluster::GlobalInfrastructure);
+                has_routes = manifest.routing.iter().next().is_some();
 
                 for secret in manifest.secrets {
                     validate_secret_exists(&state, &project_id, &secret)?;
@@ -462,7 +464,7 @@ async fn register_artifact(
             let config = crate::pipeline::dag::ProjectConfig {
                 project_id: project_id.clone(),
                 has_database: false,
-                has_routes: false,
+                has_routes,
                 has_alerts: false,
                 has_log_rules: false,
                 global_infrastructure,

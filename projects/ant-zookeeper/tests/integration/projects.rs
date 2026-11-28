@@ -265,7 +265,10 @@ async fn deployment_deployments_returns_200_no_deployments() {
         .iter()
         .map(|s| s.service_id.as_str())
         .collect();
-    assert_eq!(service_ids, vec!["ant-gateway", "ant-host-agent"]);
+    assert_eq!(
+        service_ids,
+        vec!["ant-gateway", "ant-gateway-config", "ant-host-agent"]
+    );
     for service in &body.services {
         assert!(service.latest_finished.is_none());
         assert!(service.active.is_empty());

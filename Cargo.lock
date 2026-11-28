@@ -377,6 +377,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant-gateway-config"
+version = "0.1.0"
+dependencies = [
+ "ant-library",
+ "ant-library-test",
+ "anyhow",
+ "async-trait",
+ "axum",
+ "dotenv",
+ "hyper 1.9.0",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "stdext",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-test",
+]
+
+[[package]]
 name = "ant-host-agent"
 version = "0.1.0"
 dependencies = [
@@ -586,6 +610,7 @@ name = "ant-zookeeper"
 version = "1.0.0"
 dependencies = [
  "acme-lib",
+ "ant-gateway-config",
  "ant-host-agent",
  "ant-library",
  "ant-library-test",

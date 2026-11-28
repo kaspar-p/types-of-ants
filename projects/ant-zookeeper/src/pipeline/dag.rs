@@ -232,27 +232,6 @@ async fn build_env_dag(
 ) -> Result<Vec<String>, anyhow::Error> {
     let mut chain_tip: Vec<String> = previous_node_ids;
 
-    if config.has_routes {
-        let n = engine
-            .add_node(
-                pipeline_id,
-                node(
-                    DeploymentEvent::RouteUpdate {
-                        environment: environment.to_string(),
-                    },
-                    Some(DeploymentResource::GatewayRouting {
-                        environment: id(&environment.to_string()),
-                    }),
-                    no_unwind(),
-                ),
-            )
-            .await?;
-        for prev in &chain_tip {
-            engine.add_edge(prev, &n).await?;
-        }
-        chain_tip = vec![n];
-    }
-
     if config.has_alerts {
         let n = engine
             .add_node(
@@ -358,6 +337,48 @@ async fn build_env_dag(
         }
 
         chain_tip = wave_terminal_nodes;
+    }
+
+    // Last: the gateway only sends traffic to hosts that already serve the new version, and DNS
+    // only points at the gateway once it serves the name. Separate steps, separate failures: the
+    // gateway and Cloudflare.
+    if config.has_routes {
+        let proxy = engine
+            .add_node(
+                pipeline_id,
+                node(
+                    DeploymentEvent::RouteProxyUpdate {
+                        service_id: config.project_id.clone(),
+                        environment: environment.to_string(),
+                    },
+                    Some(DeploymentResource::GatewayRouting {
+                        environment: id(&environment.to_string()),
+                    }),
+                    no_unwind(),
+                ),
+            )
+            .await?;
+        for prev in &chain_tip {
+            engine.add_edge(prev, &proxy).await?;
+        }
+
+        let dns = engine
+            .add_node(
+                pipeline_id,
+                node(
+                    DeploymentEvent::RouteDnsUpdate {
+                        service_id: config.project_id.clone(),
+                        environment: environment.to_string(),
+                    },
+                    Some(DeploymentResource::RouteDns {
+                        environment: id(&environment.to_string()),
+                    }),
+                    no_unwind(),
+                ),
+            )
+            .await?;
+        engine.add_edge(&proxy, &dns).await?;
+        chain_tip = vec![dns];
     }
 
     Ok(chain_tip)
@@ -540,26 +561,38 @@ mod tests {
         let nodes = f.engine.nodes(&pipeline_id).await.unwrap();
         let edges = f.engine.edges(&pipeline_id).await.unwrap();
 
-        // Per env: route_update → alert_config → log_rule_config → db_migration → host steps
-        // Beta: 4 config + 4 host = 8
+        // Per env: alert_config → log_rule_config → db_migration → host steps
+        //   → route_proxy_update → route_dns_update
+        // Beta: 3 config + 4 host + 2 route = 9
         // Gate: 1
-        // Prod: 4 config + 4 host = 8
-        // Total: 17
-        assert_eq!(nodes.len(), 17);
+        // Prod: 3 config + 4 host + 2 route = 9
+        // Total: 19
+        assert_eq!(nodes.len(), 19);
 
-        // Verify serial ordering in beta: route → alerts → log_rules → migration → replicate
-        let beta_route = nodes
-            .iter()
-            .find(|n| n.event.contains("route_update") && n.event.contains("beta"))
-            .unwrap();
-        let alerts = nodes
-            .iter()
-            .find(|n| n.event.contains("alert_configuration"))
-            .unwrap();
-
-        assert!(edges
-            .iter()
-            .any(|e| { e.from_node_id == beta_route.node_id && e.to_node_id == alerts.node_id }));
+        // Routes go out once the hosts serve the new version, and before beta is promoted.
+        let find = |ty: &str, env: &str| {
+            nodes
+                .iter()
+                .find(|n| n.event.contains(ty) && n.event.contains(env))
+                .unwrap()
+                .node_id
+                .clone()
+        };
+        let edge = |from: &str, to: &str| {
+            edges
+                .iter()
+                .any(|e| e.from_node_id == from && e.to_node_id == to)
+        };
+        // The gateway serves a name before DNS points at it.
+        let beta_proxy = find("route_proxy_update", "beta");
+        let beta_dns = find("route_dns_update", "beta");
+        assert!(edge(&find("deployment_verification", "w2"), &beta_proxy));
+        assert!(edge(&beta_proxy, &beta_dns));
+        assert!(edge(&beta_dns, &find("environment_gate", "")));
+        assert!(edge(
+            &find("alert_configuration", "beta"),
+            &find("log_rule_configuration", "w2")
+        ));
     }
 
     #[tokio::test]
@@ -583,15 +616,19 @@ mod tests {
 
         let nodes = f.engine.nodes(&pipeline_id).await.unwrap();
 
-        // route_update(prod) + 4 host nodes = 5
-        assert_eq!(nodes.len(), 5);
+        // 4 host nodes + route_proxy_update + route_dns_update = 6
+        assert_eq!(nodes.len(), 6);
 
-        // First node should be route update (root after seal)
-        let route_node = nodes
+        // The hosts go first, the routes last.
+        for route_step in ["route_proxy_update", "route_dns_update"] {
+            let route_node = nodes.iter().find(|n| n.event.contains(route_step)).unwrap();
+            assert_eq!(route_node.state, "pending");
+        }
+        let replicate = nodes
             .iter()
-            .find(|n| n.event.contains("route_update"))
+            .find(|n| n.event.contains("artifact_replication"))
             .unwrap();
-        assert_eq!(route_node.state, "executable");
+        assert_eq!(replicate.state, "executable");
     }
 
     /// Global infrastructure runs on every host and doesn't serve users, so one broken host
@@ -683,4 +720,3 @@ mod tests {
         assert!(!edge(&replicate, &deploy));
     }
 }
-

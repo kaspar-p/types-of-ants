@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// The manifest inside an artifact, read without unpacking the rest of it.
-fn artifact_manifest(artifact_path: &PathBuf) -> Result<AnthillManifest, anyhow::Error> {
+pub(crate) fn artifact_manifest(artifact_path: &PathBuf) -> Result<AnthillManifest, anyhow::Error> {
     let artifact = File::open(artifact_path)?;
     let mut archive = Archive::new(GzDecoder::new(artifact));
     for entry in archive.entries()? {
@@ -66,14 +66,15 @@ pub async fn push_secrets_step(
         tokio::task::spawn_blocking(move || artifact_manifest(&artifact_path)).await??
     };
 
-    let ant_host_agent = state
-        .ant_host_agent_factory
-        .lock()
-        .await
-        .new_client(AntHostAgentClientConfig {
-            endpoint: host.to_string(),
-            port: 3232,
-        });
+    let ant_host_agent =
+        state
+            .ant_host_agent_factory
+            .lock()
+            .await
+            .new_client(AntHostAgentClientConfig {
+                endpoint: host.to_string(),
+                port: 3232,
+            });
 
     for secret in manifest.secrets {
         let src_file = if secret.is_host_specific() {

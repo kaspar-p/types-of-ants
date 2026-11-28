@@ -1,6 +1,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use acme_lib::DirectoryUrl;
+use ant_gateway_config::client::AntGatewayConfigClientFactory;
 use ant_host_agent::client::AntHostAgentClientFactory;
 use ant_library::services::Services;
 use ant_zookeeper_db::AntZooStorageClient;
@@ -25,4 +26,5 @@ pub struct AntZookeeperState {
     pub rng: rsa::rand_core::OsRng,
 
     pub ant_host_agent_factory: Arc<Mutex<dyn AntHostAgentClientFactory>>,
+    pub ant_gateway_config_factory: Arc<dyn AntGatewayConfigClientFactory>,
 }

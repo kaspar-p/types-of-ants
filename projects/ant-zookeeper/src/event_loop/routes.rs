@@ -1,0 +1,134 @@
+//! The route_update step: tells an environment's ant-gateway-config where a project is reachable,
+//! from the routes in its anthill.json.
+
+use ant_gateway_config::{
+    api::DeleteRouteRequest,
+    route::{Route, Upstream, Visibility},
+};
+use anthill_manifest::RouteVisibility;
+use anyhow::Context;
+use tracing::info;
+
+use crate::{
+    event_loop::replicate::artifact_manifest, fs::artifact_persist_dir, state::AntZookeeperState,
+};
+
+/// The hosts in `environment` that run `project`, by services.json.
+pub(crate) fn hosts_running<'a>(
+    state: &'a AntZookeeperState,
+    project: &str,
+    environment: &str,
+) -> Vec<&'a str> {
+    state
+        .services
+        .list_hosts_with_service(project)
+        .into_iter()
+        .filter(|(_, instance)| instance.env.to_string() == environment)
+        .map(|(host, _)| host)
+        .collect()
+}
+
+/// The routes `revision`'s anthill.json declares for `project` in `environment`.
+pub(crate) async fn declared_routes(
+    state: &AntZookeeperState,
+    revision: &str,
+    project: &str,
+    environment: &str,
+) -> Result<Vec<Route>, anyhow::Error> {
+    // Every architecture's build has the same anthill.json, any of them will do.
+    let arch = state
+        .db
+        .list_artifacts_for_revision_id(revision)
+        .await?
+        .into_iter()
+        .find(|(_, artifact_project, ..)| artifact_project == project)
+        .map(|(_, _, arch, ..)| arch)
+        .with_context(|| format!("no artifact of {project} for {revision}"))?;
+    let (_, _, artifact) = state
+        .db
+        .get_artifact_by_revision(revision, project, Some(&arch))
+        .await?
+        .with_context(|| format!("no {arch:?} artifact of {project} for {revision}"))?;
+    let artifact = artifact_persist_dir(&state.root_dir).join(artifact);
+    let manifest = tokio::task::spawn_blocking(move || artifact_manifest(&artifact)).await??;
+
+    let routes: Vec<&anthill_manifest::Route> = manifest.routing.iter().collect();
+    if routes.is_empty() {
+        return Ok(vec![]);
+    }
+    let port = manifest
+        .ports
+        .as_ref()
+        .and_then(|p| p.primary)
+        .with_context(|| format!("{project} has routes but no primary port"))?;
+    let upstreams: Vec<Upstream> = hosts_running(state, project, environment)
+        .into_iter()
+        .map(|host| Upstream {
+            host: format!("{host}.hosts.typesofants.org"),
+            port,
+        })
+        .collect();
+
+    routes
+        .into_iter()
+        .map(|route| {
+            Ok(Route {
+                project: project.to_string(),
+                env: environment.to_string(),
+                domain: route
+                    .domain_in(environment)
+                    .with_context(|| format!("a route of {project} has no domain"))?,
+                paths: route.paths.clone(),
+                visibility: match route.visibility {
+                    RouteVisibility::Public => Visibility::Public,
+                    RouteVisibility::Internal => Visibility::Internal,
+                },
+                upstreams: upstreams.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Make every ant-gateway-config in `environment` serve exactly the routes `revision` declares for
+/// `project`: no revision means none. Routes of other projects aren't touched.
+pub async fn push_routes_step(
+    state: &AntZookeeperState,
+    revision: Option<&str>,
+    project: &str,
+    environment: &str,
+) -> Result<(), anyhow::Error> {
+    let declared = match revision {
+        Some(revision) => declared_routes(state, revision, project, environment).await?,
+        None => vec![],
+    };
+
+    let gateways = hosts_running(state, "ant-gateway-config", environment);
+    if gateways.is_empty() && !declared.is_empty() {
+        anyhow::bail!("no ant-gateway-config in {environment} to send {project}'s routes to");
+    }
+
+    for gateway in gateways {
+        let client = state.ant_gateway_config_factory.new_client(gateway);
+
+        for stale in client.list_routes().await? {
+            let ours = stale.project == project && stale.env == environment;
+            if ours && !declared.iter().any(|r| r.domain == stale.domain) {
+                info!("Removing route {} from {gateway}", stale.domain);
+                client
+                    .delete_route(&DeleteRouteRequest {
+                        project: stale.project,
+                        env: stale.env,
+                        domain: stale.domain,
+                    })
+                    .await?;
+            }
+        }
+
+        for route in &declared {
+            info!("Sending route {} to {gateway}", route.domain);
+            client.put_route(route).await?;
+        }
+    }
+
+    Ok(())
+}

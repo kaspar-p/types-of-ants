@@ -1,0 +1,10 @@
+{
+  "project": "ant-gateway-config",
+  "description": "the typesofants ingress routes, written into ant-gateway's nginx config",
+  "build": "makefile",
+  "cluster": "global_infrastructure",
+  "secrets": [],
+  "ports": {
+    "primary": 3261
+  }
+}

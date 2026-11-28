@@ -121,6 +121,9 @@ services:
     ports:
       - "80:80"
       - "443:443"
+    volumes:
+      # ant-gateway-config writes the routes here, a directory so its renames show up.
+      - "{{PERSIST_DIR}}/routes.d:/etc/nginx/routes.d:ro"
     secrets:
       - tls_cert
       - tls_key
