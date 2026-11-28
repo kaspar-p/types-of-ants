@@ -378,6 +378,12 @@ async fn routed_revision(fixture: &Fixture) -> String {
     revision_of_archive(fixture, "ant-host-agent-routed-v1", b"hunter2").await
 }
 
+/// A revision whose anthill.json routes typesofants.org/api publicly, with DNS kept elsewhere like
+/// the main site's.
+async fn site_revision(fixture: &Fixture) -> String {
+    revision_of_archive(fixture, "ant-host-agent-site-v1", b"hunter2").await
+}
+
 fn gateway_route(project: &str, domain: &str) -> ant_gateway_config::route::Route {
     ant_gateway_config::route::Route {
         project: project.to_string(),
@@ -415,6 +421,33 @@ async fn dispatch_route_proxy_update_pushes_the_manifest_routes() {
         vec![ant_gateway_config::route::Route {
             visibility: ant_gateway_config::route::Visibility::Internal,
             ..gateway_route("ant-host-agent", "ant-host-agent.typesofants.org")
+        }]
+    );
+}
+
+/// A route whose DNS is kept elsewhere is still served by the gateway.
+#[test]
+#[traced_test]
+async fn dispatch_route_proxy_update_pushes_routes_with_external_dns() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = site_revision(&fixture).await;
+
+    dispatch(
+        fixture.state.clone(),
+        route_dispatch(
+            "route_proxy_update",
+            &revision_id,
+            DispatchDirection::Deploy,
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        fixture.ant_gateway_config_state.routes().await,
+        vec![ant_gateway_config::route::Route {
+            paths: vec!["/api".to_string()],
+            ..gateway_route("ant-host-agent", "typesofants.org")
         }]
     );
 }
@@ -625,6 +658,31 @@ async fn dispatch_route_dns_update_refuses_a_name_it_does_not_own() {
             false
         )]
     );
+}
+
+/// typesofants.org's records are kept by hand and by ant-naming-domains, with mail records next to
+/// them. A route with external DNS leaves them exactly as they are.
+#[test]
+#[traced_test]
+async fn dispatch_route_dns_update_leaves_external_names_alone() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = site_revision(&fixture).await;
+    for content in [
+        RecordContent::Cname("prod-v2.typesofants.org".to_string()),
+        RecordContent::Txt("v=spf1 -all".to_string()),
+    ] {
+        create_record(&fixture, "typesofants.org", content).await;
+    }
+    let before = dns_records(&fixture).await;
+
+    dispatch(
+        fixture.state.clone(),
+        route_dispatch("route_dns_update", &revision_id, DispatchDirection::Deploy),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(dns_records(&fixture).await, before);
 }
 
 /// The project's names its manifest dropped go, other projects' names stay.

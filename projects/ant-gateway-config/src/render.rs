@@ -57,6 +57,7 @@ pub fn render(routes: &[Route], config: &RenderConfig) -> String {
         writeln!(conf, "\nserver {{").unwrap();
         writeln!(conf, "    listen 443 ssl;").unwrap();
         writeln!(conf, "    listen [::]:443 ssl;").unwrap();
+        writeln!(conf, "    http2 on;").unwrap();
         writeln!(conf, "    server_name {domain};").unwrap();
         writeln!(conf, "    ssl_certificate {};", config.certificate).unwrap();
         writeln!(conf, "    ssl_certificate_key {};", config.certificate_key).unwrap();
@@ -74,12 +75,14 @@ pub fn render(routes: &[Route], config: &RenderConfig) -> String {
             writeln!(conf, "        proxy_set_header Upgrade $http_upgrade;").unwrap();
             writeln!(conf, "        proxy_set_header Connection $ant_route_connection;").unwrap();
             writeln!(conf, "        proxy_set_header Host $host;").unwrap();
+            writeln!(conf, "        proxy_set_header X-Real-IP $remote_addr;").unwrap();
             writeln!(
                 conf,
                 "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;"
             )
             .unwrap();
             writeln!(conf, "        proxy_set_header X-Forwarded-Proto $scheme;").unwrap();
+            writeln!(conf, "        proxy_redirect off;").unwrap();
             writeln!(conf, "    }}").unwrap();
         }
         writeln!(conf, "}}").unwrap();
@@ -242,6 +245,33 @@ mod test {
         assert!(location.contains("proxy_set_header Upgrade $http_upgrade;"));
         assert!(location.contains("proxy_set_header Connection $ant_route_connection;"));
         assert!(location.contains("proxy_http_version 1.1;"));
+    }
+
+    /// The upstream sees the client like the main site's hand-written config showed it:
+    /// ant-on-the-web throttles by X-Real-IP and X-Forwarded-For, and its redirects pass unchanged.
+    #[test]
+    fn render_passes_the_client_through() {
+        let conf = render(
+            &[route("ant-on-the-web", "prod", "typesofants.org", &["/api"])],
+            &config(),
+        );
+
+        let location = block(&conf, "location /api {");
+        assert!(location.contains("proxy_set_header X-Real-IP $remote_addr;"));
+        assert!(
+            location.contains("proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;")
+        );
+        assert!(location.contains("proxy_redirect off;"));
+    }
+
+    #[test]
+    fn render_serves_http2() {
+        let conf = render(
+            &[route("ant-on-the-web", "prod", "typesofants.org", &["/api"])],
+            &config(),
+        );
+
+        assert!(block(&conf, "server {").contains("http2 on;"));
     }
 
     /// The map is defined once, a second definition of a variable stops nginx from loading.

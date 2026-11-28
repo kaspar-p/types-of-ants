@@ -235,17 +235,17 @@ async fn route_returns_200_creates_the_config_directory() {
     assert!(conf_path.exists());
 }
 
-/// typesofants.org and beta.typesofants.org are ant-gateway's own servers in its nginx.conf, a
-/// generated server for them would come first and take them over.
+/// The main site is a route like any other. While ant-gateway's nginx.conf still serves it, its own
+/// server comes first and wins, the route's waits behind it.
 #[tokio::test]
 #[traced_test]
-async fn route_returns_409_domain_served_by_the_gateway_itself() {
+async fn route_returns_200_main_site() {
     let fixture = TestFixture::new().await;
 
     for domain in ["typesofants.org", "beta.typesofants.org"] {
         let status = put(&fixture, &route("ant-on-the-web", domain, &["/api"], 3231)).await;
 
-        assert_eq!(status, StatusCode::CONFLICT, "{domain}");
+        assert_eq!(status, StatusCode::OK, "{domain}");
+        assert!(fixture.conf().contains(&format!("server_name {domain};")));
     }
-    assert!(list(&fixture).await.is_empty());
 }

@@ -5,7 +5,7 @@ use ant_gateway_config::{
     api::DeleteRouteRequest,
     route::{Route, Upstream, Visibility},
 };
-use anthill_manifest::RouteVisibility;
+use anthill_manifest::{RouteDns, RouteVisibility};
 use anyhow::Context;
 use tracing::info;
 
@@ -28,13 +28,14 @@ pub(crate) fn hosts_running<'a>(
         .collect()
 }
 
-/// The routes `revision`'s anthill.json declares for `project` in `environment`.
+/// The routes `revision`'s anthill.json declares for `project` in `environment`, each with who
+/// keeps its DNS.
 pub(crate) async fn declared_routes(
     state: &AntZookeeperState,
     revision: &str,
     project: &str,
     environment: &str,
-) -> Result<Vec<Route>, anyhow::Error> {
+) -> Result<Vec<(Route, RouteDns)>, anyhow::Error> {
     // Every architecture's build has the same anthill.json, any of them will do.
     let arch = state
         .db
@@ -72,7 +73,7 @@ pub(crate) async fn declared_routes(
     routes
         .into_iter()
         .map(|route| {
-            Ok(Route {
+            let gateway_route = Route {
                 project: project.to_string(),
                 env: environment.to_string(),
                 domain: route
@@ -84,7 +85,8 @@ pub(crate) async fn declared_routes(
                     RouteVisibility::Internal => Visibility::Internal,
                 },
                 upstreams: upstreams.clone(),
-            })
+            };
+            Ok((gateway_route, route.dns))
         })
         .collect()
 }
@@ -98,7 +100,11 @@ pub async fn push_routes_step(
     environment: &str,
 ) -> Result<(), anyhow::Error> {
     let declared = match revision {
-        Some(revision) => declared_routes(state, revision, project, environment).await?,
+        Some(revision) => declared_routes(state, revision, project, environment)
+            .await?
+            .into_iter()
+            .map(|(route, _)| route)
+            .collect(),
         None => vec![],
     };
 

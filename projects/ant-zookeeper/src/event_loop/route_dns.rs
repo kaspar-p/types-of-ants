@@ -3,7 +3,8 @@
 //! on the LAN, `_gateway.typesofants.org`, the only record that names a host. TXT markers next to
 //! the records say the route steps own them, nothing else is ever changed.
 
-use ant_gateway_config::route::Visibility;
+use ant_gateway_config::route::{Route, Visibility};
+use anthill_manifest::RouteDns;
 use anyhow::Context;
 use tracing::info;
 
@@ -88,8 +89,14 @@ pub async fn push_route_dns_step(
     project: &str,
     environment: &str,
 ) -> Result<(), anyhow::Error> {
-    let declared = match revision {
-        Some(revision) => declared_routes(state, revision, project, environment).await?,
+    // An external name's records are kept elsewhere, the route steps neither write nor own them.
+    let declared: Vec<Route> = match revision {
+        Some(revision) => declared_routes(state, revision, project, environment)
+            .await?
+            .into_iter()
+            .filter(|(_, dns)| *dns == RouteDns::Managed)
+            .map(|(route, _)| route)
+            .collect(),
         None => vec![],
     };
     let ours = RecordContent::Txt(format!("project={project} env={environment}"));

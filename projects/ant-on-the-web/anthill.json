@@ -2,6 +2,20 @@
   "project": "ant-on-the-web",
   "description": "the typesofants web server",
   "build": "makefile",
+  "routing": [
+    {
+      "domain": "typesofants.org",
+      "paths": ["/api"],
+      "visibility": "public",
+      "dns": "external"
+    },
+    {
+      "domain": "www.typesofants.org",
+      "paths": ["/api"],
+      "visibility": "public",
+      "dns": "external"
+    }
+  ],
   "ports": {
     "primary": 3231,
     "metrics": 3262

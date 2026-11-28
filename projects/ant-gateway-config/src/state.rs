@@ -27,10 +27,6 @@ pub enum RouteError {
     Internal(#[from] anyhow::Error),
 }
 
-/// The domains ant-gateway's nginx.conf serves itself. A generated server for one would be defined
-/// first and take it over, so their routes stay there until they move into routes.
-const GATEWAY_DOMAINS: [&str; 2] = ["typesofants.org", "beta.typesofants.org"];
-
 struct Inner {
     store_path: PathBuf,
     conf_path: PathBuf,
@@ -100,13 +96,6 @@ impl AntGatewayConfigState {
         route
             .validate()
             .map_err(|e| RouteError::Invalid(format!("{e:#}")))?;
-
-        if GATEWAY_DOMAINS.contains(&route.domain.as_str()) {
-            return Err(RouteError::Conflict(format!(
-                "{} is served by ant-gateway's own nginx.conf",
-                route.domain
-            )));
-        }
 
         let mut routes = self.inner.routes.lock().await;
         if let Some(other) = routes.iter().find(|r| route.conflicts_with(r)) {

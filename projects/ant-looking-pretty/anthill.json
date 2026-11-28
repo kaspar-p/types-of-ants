@@ -3,6 +3,18 @@
   "description": "the typesofants frontend",
   "build": "makefile",
   "build_parallelism": "serial",
+  "routing": [
+    {
+      "domain": "typesofants.org",
+      "visibility": "public",
+      "dns": "external"
+    },
+    {
+      "domain": "www.typesofants.org",
+      "visibility": "public",
+      "dns": "external"
+    }
+  ],
   "ports": {
     "primary": 3240
   }

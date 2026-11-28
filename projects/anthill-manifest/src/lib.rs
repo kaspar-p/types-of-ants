@@ -148,6 +148,20 @@ pub struct Route {
     /// Who may reach the route, required: "public" is the internet, "internal" only the LAN, for
     /// tools like Prometheus.
     pub visibility: RouteVisibility,
+
+    /// Who keeps the domain's DNS records. "managed", the default, has the deploy point the domain
+    /// at the gateway. "external" leaves its records alone, for typesofants.org, whose records
+    /// ant-naming-domains and hand-made mail records keep.
+    #[serde(default)]
+    pub dns: RouteDns,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteDns {
+    #[default]
+    Managed,
+    External,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
