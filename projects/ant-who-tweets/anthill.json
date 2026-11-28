@@ -3,7 +3,7 @@
   "description": "the @typesofants twitter bot",
   "build": "makefile",
   "ports": {
-    "metrics": 3246
+    "metrics": 3266
   },
   "secrets": [
     "twitter_consumer_key",

@@ -445,12 +445,3 @@ impl AntsDao {
         Ok(ant)
     }
 }
-
-#[cfg(test)]
-mod tests {
-
-    #[test]
-    fn test_ant_tweeted() {
-        assert_eq!(1, 1)
-    }
-}

@@ -3,9 +3,11 @@ use ant_library::db::{DatabaseConfig, TypesOfAntsDatabase};
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use rand::seq::IteratorRandom;
-use tracing::info;
+use tracing::{error, info};
 use twitter_v2::authorization::Oauth1aToken;
 use twitter_v2::TwitterApi;
+
+pub mod metrics;
 
 #[derive(Debug, Clone)]
 pub struct TwitterCredentials {
@@ -20,7 +22,7 @@ async fn post_tweet(
     creds: TwitterCredentials,
     tweet_content: String,
     comments: Vec<String>,
-) -> Vec<twitter_v2::Tweet> {
+) -> Result<Vec<twitter_v2::Tweet>, anyhow::Error> {
     info!(
         "Tweeting from @{}, content: {} and comments {}",
         creds.handle,
@@ -43,9 +45,9 @@ async fn post_tweet(
         .text(tweet_content)
         .send()
         .await
-        .expect("posting tweet")
+        .context("posting tweet")?
         .into_data()
-        .expect("no tweet payload");
+        .context("no tweet payload")?;
 
     info!("tweeted: {:?}", tweet);
     let orig_tweet = tweet.clone();
@@ -58,15 +60,15 @@ async fn post_tweet(
             .in_reply_to_tweet_id(orig_tweet.id)
             .send()
             .await
-            .expect("posting comment")
+            .context("posting comment")?
             .into_data()
-            .expect("no comment payload");
+            .context("no comment payload")?;
 
         info!("commented: {:?}", comment_tweet);
         tweets.push(comment_tweet);
     }
 
-    return tweets;
+    return Ok(tweets);
 }
 
 /// Check if there is a scheduled ant within 24 hours that needs to be tweeted instead. If so, tweet that.
@@ -136,7 +138,7 @@ pub async fn cron_tweet(config: Config) -> Result<Vec<twitter_v2::Tweet>, anyhow
                 tweet.scheduled_by_user_name
             )],
         )
-        .await;
+        .await?;
 
         for ant in tweet.ants_to_tweet.iter() {
             info!("Saving ant content '{}' as tweeted...", ant.ant_content);
@@ -155,12 +157,24 @@ pub async fn cron_tweet(config: Config) -> Result<Vec<twitter_v2::Tweet>, anyhow
         let random_ant = choose_random_ant(&client).await?;
 
         info!("Tweeting...");
-        let tweets = post_tweet(config.twitter, random_ant.ant_name, vec![]).await;
+        let tweets = post_tweet(config.twitter, random_ant.ant_name, vec![]).await?;
 
         info!("Saving result to DB...");
         client.ants.add_ant_tweet(&random_ant.ant_id).await?;
         info!("Cron tasks done, exiting...");
         return Ok(tweets);
+    }
+}
+
+/// Runs one scheduled tweet. A failure is logged and counted instead of a panic, the next tweet
+/// still goes out on schedule.
+pub async fn scheduled_tweet<T>(
+    metrics: &metrics::Metrics,
+    tweet: impl std::future::Future<Output = Result<T, anyhow::Error>>,
+) {
+    if let Err(e) = tweet.await {
+        error!("ANT-ERR-166: scheduled tweet failed: {e:#}");
+        metrics.tweets_failed.inc();
     }
 }
 
@@ -198,4 +212,32 @@ pub fn get_config() -> Result<Config, anyhow::Error> {
 
     info!("Config constructed successfully.");
     return Ok(config);
+}
+
+#[cfg(test)]
+mod test {
+    use ant_library::metrics::Registry;
+
+    use crate::{metrics::Metrics, scheduled_tweet};
+
+    #[tokio::test]
+    async fn scheduled_tweet_counts_a_failure() {
+        let metrics = Metrics::register(&mut Registry::default());
+
+        scheduled_tweet(&metrics, async {
+            Err::<(), _>(anyhow::anyhow!("rate limited"))
+        })
+        .await;
+
+        assert_eq!(metrics.tweets_failed.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn scheduled_tweet_does_not_count_a_success() {
+        let metrics = Metrics::register(&mut Registry::default());
+
+        scheduled_tweet(&metrics, async { Ok(()) }).await;
+
+        assert_eq!(metrics.tweets_failed.get(), 0);
+    }
 }

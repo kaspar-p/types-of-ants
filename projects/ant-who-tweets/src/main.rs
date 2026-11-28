@@ -1,6 +1,6 @@
 use ant_data_farm::AntDataFarmClient;
 use ant_library::{db::TypesOfAntsDatabase, set_global_logs};
-use ant_who_tweets::{cron_tweet, get_config};
+use ant_who_tweets::{cron_tweet, get_config, metrics::Metrics, scheduled_tweet};
 use chrono::Timelike;
 use std::time::Duration;
 use tokio_cron_scheduler::{Job, JobScheduler};
@@ -9,6 +9,10 @@ use tracing::info;
 #[tokio::main]
 async fn main() -> Result<(), anyhow::Error> {
     set_global_logs("ant-who-tweets");
+
+    let mut telemetry = ant_library::metrics::Telemetry::new("ant-who-tweets");
+    let metrics = telemetry.register(Metrics::register);
+    telemetry.serve().await?;
 
     let scheduler = JobScheduler::new().await?;
 
@@ -32,12 +36,11 @@ async fn main() -> Result<(), anyhow::Error> {
             // 6pm MST is midnight UTC
             Job::new_async(
                 format!("0 0 {} * * *", utc_hour_to_tweet).as_str(),
-                |_, __| {
+                move |_, __| {
+                    let metrics = metrics.clone();
                     Box::pin(async move {
                         info!("Entering cron_tweet()...");
-                        cron_tweet(get_config().expect("environment"))
-                            .await
-                            .expect("Cron tweet failed!");
+                        scheduled_tweet(&metrics, async { cron_tweet(get_config()?).await }).await;
                     })
                 },
             )?,
