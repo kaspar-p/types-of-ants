@@ -1,0 +1,559 @@
+//! Prometheus metrics for every long-running service. A service declares its metrics as a typed
+//! struct with `metrics!`, keeps it in its state, and records with plain calls:
+//!
+//! ```rust,ignore
+//! state.metrics.ants_suggested.inc();
+//! ```
+//!
+//! `Telemetry` registers them next to the metrics every service gets (HTTP requests by route,
+//! start time, build) and serves all of it at `/metrics` on `METRICS_PORT`.
+
+use std::{
+    net::SocketAddr,
+    pin::Pin,
+    sync::{Arc, RwLock},
+    task::{Context as TaskContext, Poll},
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::Context;
+use axum::{
+    body::{Body, Bytes},
+    extract::{MatchedPath, Request, State},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::get,
+    Router,
+};
+use http::{header::CONTENT_TYPE, StatusCode};
+use http_body::{Frame, SizeHint};
+use prometheus_client::{
+    encoding::{text::encode, EncodeLabelSet},
+    metrics::histogram::exponential_buckets,
+};
+use tracing::info;
+
+pub use prometheus_client::{
+    metrics::{counter::Counter, family::Family, gauge::Gauge, histogram::Histogram},
+    registry::Registry,
+};
+
+/// Declare a service's metrics as a struct of typed fields. Each field is registered under its
+/// name, prefixed with the service's, and its doc comment is the metric's help text. A field is
+/// made with `Default`, or with the expression after `=`:
+///
+/// ```rust,ignore
+/// ant_library::metrics! {
+///     pub struct Metrics {
+///         /// Ants suggested by users.
+///         ants_suggested: Counter,
+///         /// Seconds an import took.
+///         import_seconds: Histogram = Histogram::new([0.1, 1.0, 10.0]),
+///     }
+/// }
+/// ```
+#[macro_export]
+macro_rules! metrics {
+    (
+        $(#[$meta:meta])*
+        $vis:vis struct $name:ident {
+            $(
+                $(#[doc = $doc:literal])*
+                $field:ident : $ty:ty $(= $init:expr)?
+            ),* $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Clone, Debug)]
+        $vis struct $name {
+            $( pub $field: $ty, )*
+        }
+
+        impl $name {
+            /// Register every metric, named after its field, with its doc comment as help.
+            pub fn register(registry: &mut $crate::metrics::Registry) -> Self {
+                $(
+                    let $field: $ty = $crate::__metric_init!($($init)?);
+                    registry.register(
+                        stringify!($field),
+                        concat!($($doc),*).trim(),
+                        $field.clone(),
+                    );
+                )*
+                Self { $( $field, )* }
+            }
+        }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __metric_init {
+    () => {
+        Default::default()
+    };
+    ($init:expr) => {
+        $init
+    };
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct RequestLabels {
+    method: String,
+    route: String,
+    status: u16,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct RouteLabels {
+    method: String,
+    route: String,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct BuildLabels {
+    version: String,
+}
+
+/// Every service's HTTP metrics, named the same everywhere so one query covers all of them.
+#[derive(Clone)]
+struct HttpMetrics {
+    requests: Family<RequestLabels, Counter>,
+    duration: Family<RequestLabels, Histogram, fn() -> Histogram>,
+    in_flight: Family<RouteLabels, Gauge>,
+    response_size: Family<RequestLabels, Histogram, fn() -> Histogram>,
+}
+
+fn response_size_buckets() -> Histogram {
+    // 64 bytes to 1GiB, archive blobs are large.
+    Histogram::new(exponential_buckets(64.0, 4.0, 13))
+}
+
+/// A response body that records how many bytes went out, once it's finished or dropped, so
+/// streamed bodies and responses cut short count too.
+struct SizedBody {
+    inner: Body,
+    bytes: u64,
+    size: Histogram,
+}
+
+impl http_body::Body for SizedBody {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+        let polled = Pin::new(&mut self.inner).poll_frame(cx);
+        if let Poll::Ready(Some(Ok(frame))) = &polled {
+            if let Some(data) = frame.data_ref() {
+                self.bytes += data.len() as u64;
+            }
+        }
+        polled
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+impl Drop for SizedBody {
+    fn drop(&mut self) {
+        self.size.observe(self.bytes as f64);
+    }
+}
+
+/// Counts a request as in flight until it's dropped, also when the client gives up early.
+struct InFlight(Gauge);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.dec();
+    }
+}
+
+fn request_buckets() -> Histogram {
+    // 5ms to about 10s.
+    Histogram::new(exponential_buckets(0.005, 2.0, 12))
+}
+
+/// A service's metrics, served at `/metrics`.
+pub struct Telemetry {
+    service_prefix: String,
+    registry: Arc<RwLock<Registry>>,
+    http: HttpMetrics,
+}
+
+impl Telemetry {
+    /// A registry for `service` (like "ant-on-the-web"), with the metrics every service has.
+    pub fn new(service: &str) -> Self {
+        let mut registry = Registry::default();
+
+        let http = HttpMetrics {
+            requests: Family::default(),
+            duration: Family::new_with_constructor(request_buckets),
+            in_flight: Family::default(),
+            response_size: Family::new_with_constructor(response_size_buckets),
+        };
+        registry.register(
+            "http_requests",
+            "HTTP requests, by method, matched route and status.",
+            http.requests.clone(),
+        );
+        registry.register(
+            "http_request_duration_seconds",
+            "Seconds to answer an HTTP request, by method, matched route and status.",
+            http.duration.clone(),
+        );
+        registry.register(
+            "http_requests_in_flight",
+            "HTTP requests being answered right now, by method and matched route.",
+            http.in_flight.clone(),
+        );
+        registry.register(
+            "http_response_size_bytes",
+            "Bytes sent per HTTP response, by method, matched route and status.",
+            http.response_size.clone(),
+        );
+
+        let start_time: Gauge<f64, std::sync::atomic::AtomicU64> = Gauge::default();
+        start_time.set(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or_default(),
+        );
+        registry.register(
+            "process_start_time_seconds",
+            "When the process started, as a Unix timestamp.",
+            start_time,
+        );
+
+        let build: Family<BuildLabels, Gauge> = Family::default();
+        build
+            .get_or_create(&BuildLabels {
+                version: std::env::var("VERSION").unwrap_or_else(|_| "unknown".to_string()),
+            })
+            .set(1);
+        registry.register("build_info", "The running build.", build);
+
+        Self {
+            service_prefix: service.replace('-', "_"),
+            registry: Arc::new(RwLock::new(registry)),
+            http,
+        }
+    }
+
+    /// Register a service's `metrics!` struct, named under the service: `Metrics::register`.
+    pub fn register<M>(&mut self, register: impl FnOnce(&mut Registry) -> M) -> M {
+        let mut registry = self.registry.write().expect("metrics registry poisoned");
+        register(registry.sub_registry_with_prefix(&self.service_prefix))
+    }
+
+    /// Count and time every request `router` answers, by its matched route.
+    pub fn instrument<S: Clone + Send + Sync + 'static>(&self, router: Router<S>) -> Router<S> {
+        router.route_layer(middleware::from_fn_with_state(
+            self.http.clone(),
+            record_request,
+        ))
+    }
+
+    /// `GET /metrics`, everything registered in the Prometheus text format.
+    pub fn metrics_router(&self) -> Router {
+        Router::new()
+            .route("/metrics", get(render))
+            .with_state(self.registry.clone())
+    }
+
+    /// Serve `/metrics` on `METRICS_PORT`, its own listener: gateway routes only ever point at
+    /// a service's primary port, so metrics are never public.
+    pub async fn serve(self) -> Result<tokio::task::JoinHandle<()>, anyhow::Error> {
+        let port = match std::env::var("METRICS_PORT") {
+            Ok(port) => Some(port.parse().context("METRICS_PORT was not u16")?),
+            Err(_) => None,
+        };
+        self.serve_on(port).await
+    }
+
+    pub async fn serve_on(
+        self,
+        port: Option<u16>,
+    ) -> Result<tokio::task::JoinHandle<()>, anyhow::Error> {
+        let port =
+            port.context("no METRICS_PORT, declare ports.metrics in the project's anthill.json")?;
+        let addr = SocketAddr::from(([0, 0, 0, 0], port));
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .with_context(|| format!("bind metrics on {addr}"))?;
+        info!("Serving metrics on {addr}");
+        let router = self.metrics_router();
+        Ok(tokio::spawn(async move {
+            if let Err(e) = axum::serve(listener, router).await {
+                tracing::error!("ANT-ERR-162: Metrics server stopped: {e}");
+            }
+        }))
+    }
+}
+
+async fn record_request(State(http): State<HttpMetrics>, req: Request, next: Next) -> Response {
+    let method = req.method().to_string();
+    let route = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|p| p.as_str().to_string())
+        .unwrap_or_else(|| "unmatched".to_string());
+    let in_flight = http
+        .in_flight
+        .get_or_create(&RouteLabels {
+            method: method.clone(),
+            route: route.clone(),
+        })
+        .clone();
+    in_flight.inc();
+    let _in_flight = InFlight(in_flight);
+    let start = Instant::now();
+
+    let response = next.run(req).await;
+
+    let labels = RequestLabels {
+        method,
+        route,
+        status: response.status().as_u16(),
+    };
+    http.requests.get_or_create(&labels).inc();
+    http.duration
+        .get_or_create(&labels)
+        .observe(start.elapsed().as_secs_f64());
+
+    let size = http.response_size.get_or_create(&labels).clone();
+    let (parts, body) = response.into_parts();
+    Response::from_parts(
+        parts,
+        Body::new(SizedBody {
+            inner: body,
+            bytes: 0,
+            size,
+        }),
+    )
+}
+
+async fn render(State(registry): State<Arc<RwLock<Registry>>>) -> Response {
+    let mut text = String::new();
+    let encoded = {
+        let registry = registry.read().expect("metrics registry poisoned");
+        encode(&mut text, &registry)
+    };
+    match encoded {
+        Ok(()) => (
+            [(
+                CONTENT_TYPE,
+                "application/openmetrics-text; version=1.0.0; charset=utf-8",
+            )],
+            text,
+        )
+            .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use axum::{body::Body, routing::get, Router};
+    use http::{Request, StatusCode};
+    use prometheus_client::encoding::EncodeLabelSet;
+    use tower::ServiceExt;
+
+    use super::{Counter, Family, Gauge, Histogram, Telemetry};
+
+    #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+    struct EmailLabels {
+        provider: String,
+    }
+
+    crate::metrics! {
+        struct TestMetrics {
+            /// Ants suggested by users.
+            ants_suggested: Counter,
+            /// When the last tweet went out, as a Unix timestamp.
+            last_tweet: Gauge,
+            /// Emails sent, by provider.
+            emails_sent: Family<EmailLabels, Counter>,
+            /// Seconds an import took.
+            import_seconds: Histogram = Histogram::new([0.1, 1.0, 10.0]),
+        }
+    }
+
+    async fn scrape(telemetry: &Telemetry) -> String {
+        let res = telemetry
+            .metrics_router()
+            .oneshot(Request::get("/metrics").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        String::from_utf8(body.to_vec()).unwrap()
+    }
+
+    /// Fields are typed, readable in tests, and named after the service, with their doc comment
+    /// as the help text.
+    #[tokio::test]
+    async fn metrics_are_served_under_the_service_name() {
+        let mut telemetry = Telemetry::new("ant-on-the-web");
+        let metrics = telemetry.register(TestMetrics::register);
+
+        metrics.ants_suggested.inc();
+        metrics.last_tweet.set(1_700_000_000);
+        metrics
+            .emails_sent
+            .get_or_create(&EmailLabels {
+                provider: "mailjet".to_string(),
+            })
+            .inc();
+        metrics.import_seconds.observe(0.5);
+
+        assert_eq!(metrics.ants_suggested.get(), 1);
+        let text = scrape(&telemetry).await;
+        assert!(text.contains("# HELP ant_on_the_web_ants_suggested Ants suggested by users."));
+        assert!(text.contains("ant_on_the_web_ants_suggested_total 1"));
+        assert!(text.contains("ant_on_the_web_last_tweet 1700000000"));
+        assert!(text.contains("ant_on_the_web_emails_sent_total{provider=\"mailjet\"} 1"));
+        assert!(text.contains("ant_on_the_web_import_seconds_bucket{le=\"1.0\"} 1"));
+    }
+
+    /// Requests are counted by the matched route, never the raw path, so ids don't each make a
+    /// series. The HTTP metrics have the same names in every service.
+    #[tokio::test]
+    async fn http_requests_are_counted_by_route() {
+        let telemetry = Telemetry::new("ant-on-the-web");
+        let app = telemetry.instrument(Router::new().route("/ants/{id}", get(|| async { "ant" })));
+
+        for id in ["1", "2"] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::get(format!("/ants/{id}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+        }
+
+        let text = scrape(&telemetry).await;
+        assert!(
+            text.contains(
+                "http_requests_total{method=\"GET\",route=\"/ants/{id}\",status=\"200\"} 2"
+            ),
+            "{text}"
+        );
+        assert!(text.contains(
+            "http_request_duration_seconds_count{method=\"GET\",route=\"/ants/{id}\",status=\"200\"} 2"
+        ));
+        assert!(!text.contains("/ants/1"));
+    }
+
+    #[tokio::test]
+    async fn metrics_include_the_build() {
+        let telemetry = Telemetry::new("ant-on-the-web");
+
+        let text = scrape(&telemetry).await;
+
+        assert!(text.contains("process_start_time_seconds "));
+        assert!(text.contains("build_info{"));
+    }
+
+    /// A service recording metrics must declare where they're served.
+    #[tokio::test]
+    async fn serve_without_metrics_port_is_an_error() {
+        let telemetry = Telemetry::new("ant-on-the-web");
+
+        assert!(telemetry.serve_on(None).await.is_err());
+    }
+
+    /// Requests being answered right now, by route: 1 while the handler runs, 0 after.
+    #[tokio::test]
+    async fn http_requests_in_flight_are_counted() {
+        use std::sync::Arc;
+        use tokio::sync::Notify;
+
+        let telemetry = Telemetry::new("ant-on-the-web");
+        let release = Arc::new(Notify::new());
+        let entered = Arc::new(Notify::new());
+        let app = {
+            let (release, entered) = (release.clone(), entered.clone());
+            telemetry.instrument(Router::new().route(
+                "/slow",
+                get(move || async move {
+                    entered.notify_one();
+                    release.notified().await;
+                    "done"
+                }),
+            ))
+        };
+
+        let request = tokio::spawn(app.oneshot(Request::get("/slow").body(Body::empty()).unwrap()));
+        entered.notified().await;
+        let during = scrape(&telemetry).await;
+        release.notify_one();
+        request.await.unwrap().unwrap();
+        let after = scrape(&telemetry).await;
+
+        let in_flight = "http_requests_in_flight{method=\"GET\",route=\"/slow\"}";
+        assert!(during.contains(&format!("{in_flight} 1")), "{during}");
+        assert!(after.contains(&format!("{in_flight} 0")), "{after}");
+    }
+
+    /// Bytes sent per response, by route, counted as the body goes out: streamed bodies without
+    /// a Content-Length count too.
+    #[tokio::test]
+    async fn http_response_sizes_are_recorded_by_route() {
+        let telemetry = Telemetry::new("ant-on-the-web");
+        let app = telemetry.instrument(
+            Router::new()
+                .route("/hello", get(|| async { "hello world" }))
+                .route(
+                    "/stream",
+                    get(|| async {
+                        let chunks = futures_util::stream::iter(["ab", "cde"].map(|c| {
+                            Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(c))
+                        }));
+                        Body::from_stream(chunks)
+                    }),
+                ),
+        );
+
+        for path in ["/hello", "/stream"] {
+            let res = app
+                .clone()
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            axum::body::to_bytes(res.into_body(), usize::MAX)
+                .await
+                .unwrap();
+        }
+
+        let text = scrape(&telemetry).await;
+        assert!(
+            text.contains(
+                "http_response_size_bytes_sum{method=\"GET\",route=\"/hello\",status=\"200\"} 11.0"
+            ),
+            "{text}"
+        );
+        assert!(text.contains(
+            "http_response_size_bytes_sum{method=\"GET\",route=\"/stream\",status=\"200\"} 5.0"
+        ));
+        assert!(text.contains(
+            "http_response_size_bytes_count{method=\"GET\",route=\"/stream\",status=\"200\"} 1"
+        ));
+    }
+}

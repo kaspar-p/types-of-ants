@@ -20,27 +20,12 @@ async fn main() {
         .parse()
         .expect("PORT was not u16");
 
-    let metrics_port: u16 = dotenv::var("METRICS_PORT")
-        .expect("METRICS_PORT environment variable not found")
-        .parse()
-        .expect("METRICS_PORT was not u16");
+    let mut telemetry = ant_library::metrics::Telemetry::new("ant-archive-storage");
+    let metrics = telemetry.register(ant_archive_storage::metrics::Metrics::register);
+    let state = ant_archive_storage::AntArchiveStorageState::new(root_dir, metrics);
 
-    let (metric_layer, handle) = ant_archive_storage::build_metric_layer();
-    let state = ant_archive_storage::AntArchiveStorageState::new(root_dir, handle);
-
-    let metrics_app = ant_archive_storage::make_metrics_routes(state.clone());
-    tokio::spawn(async move {
-        let addr = SocketAddr::from(([0, 0, 0, 0], metrics_port));
-        debug!("Starting metrics server on [{addr}]...");
-        let listener = tokio::net::TcpListener::bind(addr)
-            .await
-            .expect(format!("failed to bind metrics server to {metrics_port}").as_str());
-        axum::serve(listener, metrics_app)
-            .await
-            .expect("metrics server failed");
-    });
-
-    let app = ant_archive_storage::make_routes(state, metric_layer).expect("failed to init api");
+    let app = ant_archive_storage::make_routes(state, &telemetry).expect("failed to init api");
+    telemetry.serve().await.expect("failed to serve metrics");
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     debug!(
         "Starting [{}] server on [{addr}]...",

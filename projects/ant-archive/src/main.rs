@@ -58,6 +58,10 @@ async fn main() {
     });
 
     let app = ant_archive::make_routes(state);
+
+    let telemetry = ant_library::metrics::Telemetry::new("ant-archive");
+    let app = telemetry.instrument(app);
+    telemetry.serve().await.expect("failed to serve metrics");
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     debug!(
         "Starting [{}] server on [{addr}]...",

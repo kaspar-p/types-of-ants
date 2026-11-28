@@ -60,5 +60,8 @@ async fn main() {
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     info!("Listening on {addr}");
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
-    axum::serve(listener, make_routes(state)).await.unwrap();
+    let telemetry = ant_library::metrics::Telemetry::new("ant-gateway-config");
+    let app = telemetry.instrument(make_routes(state));
+    telemetry.serve().await.expect("failed to serve metrics");
+    axum::serve(listener, app).await.unwrap();
 }

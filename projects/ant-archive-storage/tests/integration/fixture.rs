@@ -8,7 +8,8 @@ use aes_gcm::{
     aead::{Aead, AeadCore, KeyInit, OsRng},
     Aes256Gcm, Key,
 };
-use ant_archive_storage::{build_metric_layer, make_routes, AntArchiveStorageState};
+use ant_archive_storage::{make_routes, metrics::Metrics, AntArchiveStorageState};
+use ant_library::metrics::Telemetry;
 use ant_library_test::axum_test_client::TestClient;
 
 const TEST_TEK: [u8; 32] = [42u8; 32];
@@ -16,6 +17,8 @@ const TEST_TEK: [u8; 32] = [42u8; 32];
 pub struct TestFixture {
     pub root: PathBuf,
     pub client: TestClient,
+    /// `/metrics`, served apart from the API like in prod.
+    pub metrics: TestClient,
     pub state: AntArchiveStorageState,
 }
 
@@ -73,12 +76,14 @@ pub async fn test_router_no_auth(name: &str) -> TestFixture {
         .join(name);
     create_dir_all(&root).unwrap();
 
-    let (metric_layer, handle) = build_metric_layer();
-    let state = AntArchiveStorageState::new(root.clone(), handle);
-    let api = make_routes(state.clone(), metric_layer).unwrap();
+    let mut telemetry = Telemetry::new("ant-archive-storage");
+    let metrics = telemetry.register(Metrics::register);
+    let state = AntArchiveStorageState::new(root.clone(), metrics);
+    let api = make_routes(state.clone(), &telemetry).unwrap();
 
     TestFixture {
         client: TestClient::new(api).await,
+        metrics: TestClient::new(telemetry.metrics_router()).await,
         state,
         root,
     }

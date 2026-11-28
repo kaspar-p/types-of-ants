@@ -41,6 +41,10 @@ async fn main() {
     let app =
         ant_on_the_web::make_routes(&state, ApiOptions { tps: 250 }).expect("route init failed");
 
+    let telemetry = ant_library::metrics::Telemetry::new("ant-on-the-web");
+    let app = telemetry.instrument(app);
+    telemetry.serve().await.expect("failed to serve metrics");
+
     let port: u16 = dotenv::var("ANT_ON_THE_WEB_PORT")
         .expect("ANT_ON_THE_WEB_PORT environment variable not found")
         .parse()

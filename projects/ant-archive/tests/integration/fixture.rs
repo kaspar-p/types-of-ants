@@ -11,7 +11,7 @@ use serde::Deserialize;
 use ant_archive::{AntArchiveDb, AntArchiveState, make_routes};
 use ant_archive_db::ClientCapabilities;
 use ant_archive_storage::{
-    AntArchiveStorageState, build_metric_layer, make_routes as make_storage_routes,
+    AntArchiveStorageState, make_routes as make_storage_routes, metrics::Metrics,
 };
 use ant_library::{
     db::TypesOfAntsDatabase as _,
@@ -80,9 +80,10 @@ impl StorageNode {
             .expect(&format!("could not bind ephemeral storage socket: {addr}"));
         let port = listener.local_addr().unwrap().port();
 
-        let (metric_layer, handle) = build_metric_layer();
-        let state = AntArchiveStorageState::new(root.clone(), handle);
-        let app = make_storage_routes(state, metric_layer).unwrap();
+        let mut telemetry = ant_library::metrics::Telemetry::new("ant-archive-storage");
+        let metrics = telemetry.register(Metrics::register);
+        let state = AntArchiveStorageState::new(root.clone(), metrics);
+        let app = make_storage_routes(state, &telemetry).unwrap();
 
         let join = tokio::spawn(async move {
             axum::serve(listener, app)

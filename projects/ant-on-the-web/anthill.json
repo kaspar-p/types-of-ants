@@ -3,7 +3,8 @@
   "description": "the typesofants web server",
   "build": "makefile",
   "ports": {
-    "primary": 3231
+    "primary": 3231,
+    "metrics": 3262
   },
   "secrets": [
     "mailjet_api_key",

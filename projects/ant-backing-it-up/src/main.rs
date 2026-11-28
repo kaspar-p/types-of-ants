@@ -79,6 +79,10 @@ async fn main() {
 
     let app = ant_backing_it_up::make_routes(state).expect("failed to init api");
 
+    let telemetry = ant_library::metrics::Telemetry::new("ant-backing-it-up");
+    let app = telemetry.instrument(app);
+    telemetry.serve().await.expect("failed to serve metrics");
+
     let primary_port: u16 = dotenv::var("PRIMARY_PORT")
         .expect("PRIMARY_PORT environment variable not found")
         .parse()

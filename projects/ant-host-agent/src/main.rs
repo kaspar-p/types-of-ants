@@ -38,6 +38,10 @@ async fn main() {
     info!("Initializing routes...");
     let api = make_routes(state.clone()).expect("init api");
 
+    let telemetry = ant_library::metrics::Telemetry::new("ant-host-agent");
+    let api = telemetry.instrument(api);
+    telemetry.serve().await.expect("failed to serve metrics");
+
     info!("Evicting old installations...");
     ant_host_agent::eviction::evict_all(&state).await;
 

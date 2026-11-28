@@ -1,4 +1,4 @@
-use ant_archive_storage::{make_metrics_routes, ListBlobsResponse};
+use ant_archive_storage::ListBlobsResponse;
 use ant_library_test::axum_test_client::TestClient;
 use http::StatusCode;
 use stdext::function_name;
@@ -489,7 +489,7 @@ async fn get_blob_returns_404_after_delete() {
 #[traced_test]
 async fn metrics_returns_200_with_prometheus_content() {
     let (fixture, _auth) = test_router_auth(function_name!()).await;
-    let metrics = TestClient::new(make_metrics_routes(fixture.state.clone())).await;
+    let metrics = &fixture.metrics;
 
     let body = {
         let res = metrics.get("/metrics").send().await;
@@ -506,7 +506,7 @@ async fn metrics_returns_200_with_prometheus_content() {
 #[traced_test]
 async fn metrics_increments_counter_on_put_and_get() {
     let (fixture, auth) = test_router_auth(function_name!()).await;
-    let metrics = TestClient::new(make_metrics_routes(fixture.state.clone())).await;
+    let metrics = &fixture.metrics;
 
     let (outer, tek) = fixture.make_outer_blob(b"data");
     {
@@ -537,16 +537,12 @@ async fn metrics_increments_counter_on_put_and_get() {
         res.text().await
     };
     assert!(
-        body.contains("ant_archive_storage_http_requests_total"),
-        "requests counter missing from metrics: {body}"
+        body.contains(r#"http_requests_total{method="PUT",route="/{storage_key}",status="201"} 1"#),
+        "PUT missing from metrics: {body}"
     );
     assert!(
-        body.contains(r#"method="PUT""#),
-        "PUT method label missing from metrics: {body}"
-    );
-    assert!(
-        body.contains(r#"method="GET""#),
-        "GET method label missing from metrics: {body}"
+        body.contains(r#"http_requests_total{method="GET",route="/{storage_key}",status="200"} 1"#),
+        "GET missing from metrics: {body}"
     );
 }
 
@@ -554,7 +550,7 @@ async fn metrics_increments_counter_on_put_and_get() {
 #[traced_test]
 async fn metrics_records_request_duration_histogram() {
     let (fixture, auth) = test_router_auth(function_name!()).await;
-    let metrics = TestClient::new(make_metrics_routes(fixture.state.clone())).await;
+    let metrics = &fixture.metrics;
 
     let (outer, tek) = fixture.make_outer_blob(b"data");
     {
@@ -575,7 +571,7 @@ async fn metrics_records_request_duration_histogram() {
         res.text().await
     };
     assert!(
-        body.contains("ant_archive_storage_http_requests_duration_seconds"),
+        body.contains(r#"http_request_duration_seconds_count{method="PUT",route="/{storage_key}",status="201"} 1"#),
         "duration histogram missing from metrics: {body}"
     );
 }
@@ -584,7 +580,7 @@ async fn metrics_records_request_duration_histogram() {
 #[traced_test]
 async fn metrics_bytes_stored_increases_on_put() {
     let (fixture, auth) = test_router_auth(function_name!()).await;
-    let metrics = TestClient::new(make_metrics_routes(fixture.state.clone())).await;
+    let metrics = &fixture.metrics;
 
     let (outer, tek) = fixture.make_outer_blob(b"hello");
     let expected_bytes = outer.len();
@@ -617,7 +613,7 @@ async fn metrics_bytes_stored_increases_on_put() {
 #[traced_test]
 async fn metrics_bytes_stored_decreases_on_delete() {
     let (fixture, auth) = test_router_auth(function_name!()).await;
-    let metrics = TestClient::new(make_metrics_routes(fixture.state.clone())).await;
+    let metrics = &fixture.metrics;
 
     let (outer, tek) = fixture.make_outer_blob(b"hello");
     {
@@ -657,7 +653,7 @@ async fn metrics_bytes_stored_decreases_on_delete() {
 #[traced_test]
 async fn metrics_bytes_stored_adjusts_on_overwrite() {
     let (fixture, auth) = test_router_auth(function_name!()).await;
-    let metrics = TestClient::new(make_metrics_routes(fixture.state.clone())).await;
+    let metrics = &fixture.metrics;
 
     let (outer, tek) = fixture.make_outer_blob(b"hello");
     {
@@ -965,7 +961,7 @@ async fn delete_blob_by_hash_returns_400_malformed_hash() {
 #[traced_test]
 async fn metrics_bytes_stored_decreases_on_delete_by_hash() {
     let (fixture, auth) = test_router_auth(function_name!()).await;
-    let metrics = TestClient::new(make_metrics_routes(fixture.state.clone())).await;
+    let metrics = &fixture.metrics;
 
     put_blobs(&fixture, &auth, &["counted"]).await;
 

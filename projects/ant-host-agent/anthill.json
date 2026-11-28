@@ -6,6 +6,6 @@
   "secrets": [],
   "ports": {
     "primary": 3232,
-    "metrics": 3232
+    "metrics": 3263
   }
 }

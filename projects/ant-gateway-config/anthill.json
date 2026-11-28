@@ -5,6 +5,7 @@
   "cluster": "global_infrastructure",
   "secrets": [],
   "ports": {
-    "primary": 3261
+    "primary": 3261,
+    "metrics": 3265
   }
 }

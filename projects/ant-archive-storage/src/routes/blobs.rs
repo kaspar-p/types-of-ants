@@ -7,7 +7,7 @@ use aes_gcm::{
     aead::{Aead, KeyInit},
     Aes256Gcm, Key, Nonce,
 };
-use ant_library::routes::Routes;
+use ant_library::{metrics::Telemetry, routes::Routes};
 use anyhow::Context;
 use axum::{
     body::Body,
@@ -21,7 +21,6 @@ use axum_extra::{
     headers::{authorization::Basic, Authorization},
     TypedHeader,
 };
-use axum_prometheus::PrometheusMetricLayer;
 use base64ct::{Base64, Encoding};
 use chrono::{DateTime, Utc};
 use http::request::Parts;
@@ -264,9 +263,9 @@ async fn put_blob(
         .context("Failed to persist blob")?;
 
     if let Some(old) = old_size {
-        state.adjust_bytes(-(old as i64));
+        state.metrics.bytes_stored.dec_by(old as i64);
     }
-    state.adjust_bytes(new_size as i64);
+    state.metrics.bytes_stored.inc_by(new_size as i64);
     Ok(StatusCode::CREATED)
 }
 
@@ -377,7 +376,7 @@ async fn remove_blob(
             _ => AntArchiveStorageError::InternalServerError("ANT-ERR-112", Some(e.into())),
         })?;
 
-    state.adjust_bytes(-(size as i64));
+    state.metrics.bytes_stored.dec_by(size as i64);
     Ok(StatusCode::OK)
 }
 
@@ -482,32 +481,31 @@ async fn list_blobs(
     Ok(Json(ListBlobsResponse { blobs, next }))
 }
 
+/// The API, its requests counted and timed in `telemetry`.
 pub fn make_routes(
     state: AntArchiveStorageState,
-    metric_layer: PrometheusMetricLayer<'static>,
+    telemetry: &Telemetry,
 ) -> Result<Router, anyhow::Error> {
-    let app = Routes::new()
+    let routes = Routes::new()
         .get("/", get(list_blobs))
         .delete("/blobs/{hash}", delete(delete_blob_by_hash))
         .put("/{storage_key}", put(put_blob))
         .get("/{storage_key}", get(get_blob))
         .head("/{storage_key}", head(head_blob))
         .delete("/{storage_key}", delete(delete_blob))
-        .build()
-        .with_state(state)
-        .layer(
-            ServiceBuilder::new()
-                .layer(metric_layer)
-                .layer(ant_library::middleware::http_log_layer())
-                .layer(CatchPanicLayer::custom(
-                    ant_library::middleware::catch_panic,
-                ))
-                .layer(ServiceBuilder::new().layer(axum::middleware::from_fn(
-                    ant_library::middleware::print_request_response,
-                )))
-                .layer(DefaultBodyLimit::disable())
-                .layer(RequestBodyLimitLayer::new(1024 * 1024 * 1024)),
-        );
+        .build();
+    let app = telemetry.instrument(routes).with_state(state).layer(
+        ServiceBuilder::new()
+            .layer(ant_library::middleware::http_log_layer())
+            .layer(CatchPanicLayer::custom(
+                ant_library::middleware::catch_panic,
+            ))
+            .layer(ServiceBuilder::new().layer(axum::middleware::from_fn(
+                ant_library::middleware::print_request_response,
+            )))
+            .layer(DefaultBodyLimit::disable())
+            .layer(RequestBodyLimitLayer::new(1024 * 1024 * 1024)),
+    );
 
     Ok(app)
 }

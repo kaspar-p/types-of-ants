@@ -12,6 +12,10 @@ async fn main() {
 
     let app = ant_printing_press::make_routes(&state).expect("api init");
 
+    let telemetry = ant_library::metrics::Telemetry::new("ant-printing-press");
+    let app = telemetry.instrument(app);
+    telemetry.serve().await.expect("failed to serve metrics");
+
     let port = dotenv::var("PRIMARY_PORT")
         .expect("No PRIMARY_PORT variable!")
         .parse::<u16>()
