@@ -35,14 +35,8 @@ ant-zookeeper-fe running locally on 2026-11-15. Most impactful first.
       Want: `ah dev ant-zookeeper-db --ephemeral --port N`.
 - [ ] **No seed data for UI states.** Showing in-progress, failed and finished
       states meant reading engine internals: the byte-exact serde JSON of
-      events, and that a failure only shows when a successful job produced the
-      `*Started` event. Then hand-written SQL.
-      Want: a demo seed (`ah seed ant-zookeeper --demo`) covering every state,
-      for both engines.
-- [ ] **`init-pipelines` stops partway** with "No such host.", because the seed
-      in `ant-zookeeper-db/seed-data` has no rows for antworker008 or 009. The
-      real database is missing them too.
-      Want: seed hosts generated from `services.json`.
+      events. Then hand-written SQL.
+      Want: a demo seed (`ah seed ant-zookeeper --demo`) covering every state.
 - [ ] **No quick `psql`.** Queries went through
       `docker exec … psql -U "$(cat /run/secrets/…)"`.
       `connect_monitoring.sh` only connects as the monitoring user.

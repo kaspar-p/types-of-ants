@@ -31,12 +31,7 @@ export default async function Home() {
 
   return (
     <div className="flex flex-col space-y-4 p-2">
-      <div className="flex flex-row space-x-4 items-baseline">
-        <h1>zoo.typesofants.org</h1>
-        <Link href="/v-old" className="underline text-sm">
-          old pipelines view
-        </Link>
-      </div>
+      <h1>zoo.typesofants.org</h1>
       <RefreshCounter />
 
       <div className="border rounded-2xl w-fit">

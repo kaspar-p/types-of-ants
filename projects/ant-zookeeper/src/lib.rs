@@ -42,7 +42,6 @@ pub fn make_routes(s: AntZookeeperState) -> Result<Router, anyhow::Error> {
 
     debug!("Initializing site routes...");
     let app = Routes::new()
-        .nest_routes("/pipeline", routes::pipeline::routes())
         .nest_routes("/deployment", routes::deployment::routes())
         .nest_routes("/service", routes::service::routes())
         .nest_routes("/cert", routes::cert::routes())

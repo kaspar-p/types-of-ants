@@ -4,16 +4,7 @@ use std::{
     path::Path,
 };
 
-use ant_zookeeper::{
-    event_loop::transition::Event as E,
-    routes::{
-        pipeline::{
-            AddHostToHostGroupRequest, CreateHostGroupRequest, CreateHostGroupResponse,
-            PutPipelineRequest, PutPipelineStage,
-        },
-        service::{UpsertRevisionRequest, UpsertRevisionResponse},
-    },
-};
+use ant_zookeeper::routes::service::{UpsertRevisionRequest, UpsertRevisionResponse};
 use assertables::assert_contains;
 use http::StatusCode;
 use stdext::function_name;
@@ -259,64 +250,6 @@ async fn service_artifact_includes_env_file() {
 
     // REPLICATE
     {
-        // Create host group
-        let host_group_id = {
-            let req = CreateHostGroupRequest {
-                name: "hg".to_string(),
-                project: "ant-host-agent".to_string(),
-                environment: "beta".to_string(),
-            };
-
-            let res = fixture
-                .client
-                .post("/pipeline/host-group/host-group")
-                .json(&req)
-                .send()
-                .await;
-
-            assert_eq!(res.status(), StatusCode::OK);
-
-            let body: CreateHostGroupResponse = res.json().await;
-
-            body.id
-        };
-
-        // Add 001 (aarch64) to hg
-        {
-            let req = AddHostToHostGroupRequest {
-                host_group_id: host_group_id.clone(),
-                host_id: "antworker001".to_string(),
-            };
-            let res = fixture
-                .client
-                .post("/pipeline/host-group/host")
-                .json(&req)
-                .send()
-                .await;
-
-            assert_eq!(res.status(), StatusCode::OK);
-        }
-
-        // Create beta stage
-        {
-            let req = PutPipelineRequest {
-                name: "agents".to_string(),
-                stages: vec![vec![PutPipelineStage {
-                    name: "beta-deployment".to_string(),
-                    host_group_ids: vec![host_group_id.clone()],
-                }]],
-            };
-
-            let res = fixture
-                .client
-                .post("/pipeline/pipeline")
-                .json(&req)
-                .send()
-                .await;
-
-            assert_eq!(res.status(), StatusCode::OK);
-        }
-
         // REGISTER
         let (archive, revision) = {
             // Create revision
@@ -439,39 +372,19 @@ async fn service_artifact_includes_env_file() {
             assert_eq!(res.status(), StatusCode::OK);
         }
 
-        let revisions = fixture.state.db.list_revisions().await.unwrap();
-        let rev = &revisions[0];
-        assert_eq!(revisions.len(), 1);
-        let revision_id = rev.id.clone();
-
-        let get_events = || async { crate::deployment::get_events(&fixture, &revision_id).await };
-
         for _ in 0..4 {
             let res = fixture.client.post("/deployment/iteration").send().await;
             assert_eq!(res.status(), StatusCode::OK);
         }
 
-        let e = get_events().await;
-        assert!(matches!(e[0].1, E::PipelineStarted { .. }));
-        assert!(matches!(e[1].1, E::StageStarted { .. }));
-        assert!(matches!(e[2].1, E::ArtifactRegistered { .. }));
-        assert!(matches!(e[3].1, E::ArtifactRegistered { .. }));
-        assert!(matches!(e[4].1, E::ArtifactRegistered { .. }));
-        assert!(matches!(e[5].1, E::StageFinished { .. }));
-        assert!(matches!(e[6].1, E::StageStarted { .. }));
-        assert!(matches!(e[7].1, E::HostGroupStarted { .. }));
-        assert!(matches!(e[8].1, E::HostStarted { .. }));
-        assert!(matches!(e[9].1, E::HostArtifactReplicated { .. }));
-        assert_eq!(e.len(), 10);
-
-        // FINALLY, assert that the replication of the artifact on the host contains a .env file containing the "beta" fields
-        let dir = beta_installation(&fixture, "ant-host-agent");
+        // The replication onto the prod host carries a .env file with the prod fields.
+        let dir = installation(&fixture, "ant-host-agent", "prod");
 
         assert!(std::fs::exists(dir.join("ant-host-agent")).unwrap());
         assert!(std::fs::exists(dir.join("ant-host-agent.service")).unwrap());
         assert!(std::fs::exists(dir.join(".env")).unwrap());
         let env_file_content = std::fs::read_to_string(dir.join(".env")).unwrap();
-        assert!(env_file_content.contains("TYPESOFANTS_ENV=\"beta\""));
+        assert!(env_file_content.contains("TYPESOFANTS_ENV=\"prod\""));
         assert!(env_file_content.contains("PERSIST_DIR=\"/home/ant/persist/ant-host-agent\""));
         assert!(env_file_content.contains("ANT_HOST_AGENT_PORT=\"3232\""));
         assert!(env_file_content.contains(
@@ -504,63 +417,6 @@ async fn service_artifact_docker_compose_includes_variables() {
 
     // REPLICATE
     {
-        // Create host group
-        let host_group_id = {
-            let req = CreateHostGroupRequest {
-                name: "hg".to_string(),
-                project: "ant-gateway".to_string(),
-                environment: "beta".to_string(),
-            };
-
-            let res = fixture
-                .client
-                .post("/pipeline/host-group/host-group")
-                .json(&req)
-                .send()
-                .await;
-
-            assert_eq!(res.status(), StatusCode::OK);
-
-            let body: CreateHostGroupResponse = res.json().await;
-            body.id
-        };
-
-        // Add 001 (aarch64) to hg
-        {
-            let req = AddHostToHostGroupRequest {
-                host_group_id: host_group_id.clone(),
-                host_id: "antworker002".to_string(),
-            };
-            let res = fixture
-                .client
-                .post("/pipeline/host-group/host")
-                .json(&req)
-                .send()
-                .await;
-
-            assert_eq!(res.status(), StatusCode::OK);
-        }
-
-        // Create beta stage
-        {
-            let req = PutPipelineRequest {
-                name: "proxy".to_string(),
-                stages: vec![vec![PutPipelineStage {
-                    name: "beta-deployment".to_string(),
-                    host_group_ids: vec![host_group_id.clone()],
-                }]],
-            };
-
-            let res = fixture
-                .client
-                .post("/pipeline/pipeline")
-                .json(&req)
-                .send()
-                .await;
-
-            assert_eq!(res.status(), StatusCode::OK);
-        }
-
         // REGISTER
         let (archive, revision) = {
             // create revision
@@ -686,33 +542,13 @@ async fn service_artifact_docker_compose_includes_variables() {
             assert_eq!(res.status(), StatusCode::OK);
         }
 
-        let revisions = fixture.state.db.list_revisions().await.unwrap();
-        let rev = &revisions[0];
-        assert_eq!(revisions.len(), 1);
-        let revision_id = rev.id.clone();
-
-        let get_events = || async { crate::deployment::get_events(&fixture, &revision_id).await };
-
         for _ in 0..4 {
             let res = fixture.client.post("/deployment/iteration").send().await;
             assert_eq!(res.status(), StatusCode::OK);
         }
 
-        let e = get_events().await;
-        assert!(matches!(e[0].1, E::PipelineStarted { .. }));
-        assert!(matches!(e[1].1, E::StageStarted { .. }));
-        assert!(matches!(e[2].1, E::ArtifactRegistered { .. }));
-        assert!(matches!(e[3].1, E::ArtifactRegistered { .. }));
-        assert!(matches!(e[4].1, E::ArtifactRegistered { .. }));
-        assert!(matches!(e[5].1, E::StageFinished { .. }));
-        assert!(matches!(e[6].1, E::StageStarted { .. }));
-        assert!(matches!(e[7].1, E::HostGroupStarted { .. }));
-        assert!(matches!(e[8].1, E::HostStarted { .. }));
-        assert!(matches!(e[9].1, E::HostArtifactReplicated { .. }));
-        assert_eq!(e.len(), 10);
-
-        // FINALLY, assert that the replication of the artifact on the host contains a .env file containing the "beta" fields
-        let dir = beta_installation(&fixture, "ant-gateway");
+        // The replication onto the prod host carries a .env file with the prod fields.
+        let dir = installation(&fixture, "ant-gateway", "prod");
 
         assert!(std::fs::exists(dir.join("ant-gateway.service")).unwrap());
         // Secrets are pushed to the host separately, never inside the artifact.
@@ -741,7 +577,7 @@ async fn service_artifact_docker_compose_includes_variables() {
             env_file_content,
             r#"ANT_GATEWAY_JSON_DATA="{\"some\":\"data\"}""#
         );
-        assert_contains!(env_file_content, r#"TYPESOFANTS_ENV="beta""#);
+        assert_contains!(env_file_content, r#"TYPESOFANTS_ENV="prod""#);
         assert_contains!(
             env_file_content,
             r#"PERSIST_DIR="/home/ant/persist/ant-gateway""#
@@ -1112,22 +948,22 @@ async fn service_revision_returns_200_with_same_if_version_differs() {
     assert_ne!(revision3, revision1);
 }
 
-/// The installation of `service`'s version "v1" that was replicated for beta. A run replicates
-/// once per environment onto the one test host, as v1.1 and v1.2 in either order.
-fn beta_installation(fixture: &Fixture, service: &str) -> std::path::PathBuf {
+/// The installation of `service`'s version "v1" that was replicated for `environment`.
+fn installation(fixture: &Fixture, service: &str, environment: &str) -> std::path::PathBuf {
     let service_dir = fixture.ant_host_agent_state.install_root_dir.join(service);
+    let env_line = format!("TYPESOFANTS_ENV=\"{environment}\"");
     std::fs::read_dir(&service_dir)
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("v1."))
         .find(|p| {
             std::fs::read_to_string(p.join(".env"))
-                .map(|env| env.contains("TYPESOFANTS_ENV=\"beta\""))
+                .map(|env| env.contains(&env_line))
                 .unwrap_or(false)
         })
         .unwrap_or_else(|| {
             panic!(
-                "no beta installation of {service} in {}",
+                "no {environment} installation of {service} in {}",
                 service_dir.display()
             )
         })

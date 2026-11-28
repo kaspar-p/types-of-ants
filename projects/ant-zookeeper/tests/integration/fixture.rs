@@ -309,11 +309,14 @@ impl Fixture {
         {
             create_dir_all(root_dir.join("envs")).await.unwrap();
 
-            {
-                let mut ant_host_agent_env =
-                    File::create(root_dir.join("envs").join("ant-host-agent.beta.build.cfg"))
-                        .await
-                        .unwrap();
+            for environment in ["beta", "prod"] {
+                let mut ant_host_agent_env = File::create(
+                    root_dir
+                        .join("envs")
+                        .join(format!("ant-host-agent.{environment}.build.cfg")),
+                )
+                .await
+                .unwrap();
                 ant_host_agent_env
                 .write_all(
                     format!(
@@ -330,7 +333,6 @@ impl Fixture {
                     .await
                     .unwrap();
             }
-            // services.json places ant-gateway in prod, and pipelines also have a beta stage.
             for environment in ["beta", "prod"] {
                 let mut ant_gateway_env = File::create(
                     root_dir
@@ -372,16 +374,20 @@ impl Fixture {
 
                 inject_closure_handlebars_replacement(&mut ant_gateway_env).await;
             }
-            {
-                let mut beta_env = File::create(root_dir.join("envs").join("beta.build.cfg"))
-                    .await
-                    .unwrap();
-                beta_env
-                    .write_all("TYPESOFANTS_ENV=beta\n".as_bytes())
+            for environment in ["beta", "prod"] {
+                let mut global_env = File::create(
+                    root_dir
+                        .join("envs")
+                        .join(format!("{environment}.build.cfg")),
+                )
+                .await
+                .unwrap();
+                global_env
+                    .write_all(format!("TYPESOFANTS_ENV={environment}\n").as_bytes())
                     .await
                     .unwrap();
 
-                inject_closure_handlebars_replacement(&mut beta_env).await;
+                inject_closure_handlebars_replacement(&mut global_env).await;
             }
         }
 

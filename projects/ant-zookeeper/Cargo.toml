@@ -5,10 +5,6 @@ version = "1.0.0"
 edition = "2021"
 
 [[bin]]
-name = "init-pipelines"
-path = "src/bin/init_pipelines.rs"
-
-[[bin]]
 name = "stresstest"
 path = "src/bin/stresstest.rs"
 
