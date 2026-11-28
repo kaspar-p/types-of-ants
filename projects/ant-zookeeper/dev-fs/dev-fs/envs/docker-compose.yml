@@ -114,10 +114,6 @@ services:
     environment:
       VERSION: "{{VERSION}}"
       ANT_GATEWAY_FQDN: "{{ANT_GATEWAY_FQDN}}"
-      ANT_LOOKING_PRETTY_HOST: "{{ANT_LOOKING_PRETTY_HOST}}"
-      ANT_LOOKING_PRETTY_PORT: "{{ANT_LOOKING_PRETTY_PORT}}"
-      ANT_ON_THE_WEB_HOST: "{{ANT_ON_THE_WEB_HOST}}"
-      ANT_ON_THE_WEB_PORT: "{{ANT_ON_THE_WEB_PORT}}"
     ports:
       - "80:80"
       - "443:443"
