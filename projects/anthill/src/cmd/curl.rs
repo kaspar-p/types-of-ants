@@ -79,7 +79,8 @@ async fn resolve(service: &str, env: &str) -> Result<(String, u16), anyhow::Erro
     } else {
         (
             "ANT_MATCHMAKER_CLIENT_HTTP_PORT",
-            format!("run `ah dev ant-matchmaker client` first to connect to the {env} cluster"),
+            "run `ah dev ant-matchmaker client` first to connect to the typesofants cluster"
+                .to_string(),
         )
     };
 
@@ -88,7 +89,7 @@ async fn resolve(service: &str, env: &str) -> Result<(String, u16), anyhow::Erro
         .with_context(|| format!("{port_key} not set in build.cfg"))?
         .parse()?;
 
-    let sd = ServiceDiscovery::new(consul_port);
+    let sd = ServiceDiscovery::new(consul_port, env.parse()?);
     let endpoint = sd.resolve(service).await.ok_or_else(|| {
         anyhow::anyhow!("service '{service}' not found in {env} Consul — {not_running_hint}")
     })?;

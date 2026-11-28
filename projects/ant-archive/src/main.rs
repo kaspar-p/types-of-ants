@@ -22,7 +22,10 @@ async fn main() {
         .parse()
         .expect("ANT_MATCHMAKER_HTTP_PORT was not u16");
 
-    let sd = Arc::new(ServiceDiscovery::new(matchmaker_port));
+    let sd = Arc::new(ServiceDiscovery::new(
+        matchmaker_port,
+        ant_library::sd::Role::from_env().expect("role from TYPESOFANTS_ENV"),
+    ));
 
     let db = AntArchiveDb::connect_discovered(sd.clone())
         .await

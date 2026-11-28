@@ -25,10 +25,24 @@ set -o allexport
 
 secrets_dir="$(find_secrets_dir "$deploy_env")"
 
-# Local "ah run ant-matchmaker client"
-consul_res="$(curl "http://localhost:9990/v1/catalog/service/$project")"
+# Beta and prod share one Consul cluster, so only the instance registered with this environment's
+# role is the database to migrate. Dev has its own local agent, the others go through the laptop's
+# client of the cluster ("ah dev ant-matchmaker client").
+if [[ "$deploy_env" == "dev" ]]; then
+  consul_port="$ANT_MATCHMAKER_HTTP_PORT"
+else
+  consul_port="9990"
+fi
+role_filter="$(jq -rn --arg f "ServiceMeta.role == \"$deploy_env\"" '$f | @uri')"
+consul_res="$(curl --fail --silent --show-error "http://localhost:$consul_port/v1/catalog/service/$project?filter=$role_filter")"
 
 echo "$consul_res" | jq
+
+instances="$(echo "$consul_res" | jq length)"
+if [[ "$instances" != "1" ]]; then
+  echo "Expected exactly 1 $deploy_env instance of $project in Consul, found $instances." >&2
+  exit 1
+fi
 
 ip="$(echo "$consul_res" | jq -r '.[0].Address')"
 port="$(echo "$consul_res" | jq -r '.[0].ServicePort')"

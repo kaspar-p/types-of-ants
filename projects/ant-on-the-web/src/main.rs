@@ -14,6 +14,7 @@ async fn main() {
             .expect("No ANT_MATCHMAKER_HTTP_PORT variable!")
             .parse::<u16>()
             .expect("ANT_MATCHMAKER_HTTP_PORT was not u16!"),
+        ant_library::sd::Role::from_env().expect("role from TYPESOFANTS_ENV"),
     );
 
     let dao = AntDataFarmClient::connect_discovered(Arc::new(sd.clone()), vec![])

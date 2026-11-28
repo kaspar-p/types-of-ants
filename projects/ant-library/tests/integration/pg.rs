@@ -49,7 +49,7 @@ async fn pool_recycles_on_endpoint_change() {
             .unwrap();
     }
 
-    let sd = Arc::new(ServiceDiscovery::new(consul.port()));
+    let sd = Arc::new(ServiceDiscovery::new(consul.port(), Role::Prod));
     let manager = PostgresManager::new_dynamic(
         sd.clone(),
         "ant-data-farm",

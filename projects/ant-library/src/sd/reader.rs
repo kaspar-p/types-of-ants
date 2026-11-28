@@ -7,6 +7,8 @@ use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 use tracing::{error, info};
 
+use super::Role;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServiceEndpoint {
     pub node: String,
@@ -30,11 +32,32 @@ pub struct ServiceDiscovery {
 
     /// Map of service-id and service endpoints
     cache: Arc<RwLock<HashMap<String, Vec<ServiceEndpoint>>>>,
+
+    /// URL-encoded Consul filter: only instances of this caller's role, or infrastructure.
+    filter: Arc<String>,
+}
+
+/// Consul's filter expression for the instances `role` may use. rs-consul appends the filter to the
+/// URL as is, so it's encoded here.
+fn role_filter(role: Role) -> String {
+    let expression = format!(
+        "Service.Meta.role == \"{role}\" or Service.Meta.role == \"{}\"",
+        Role::Infra
+    );
+    expression
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-' | b'_' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 impl ServiceDiscovery {
-    pub fn new(ant_matchmaker_http_port: u16) -> Self {
-        info!("init service discovery on port {ant_matchmaker_http_port}");
+    /// Lookups only return instances registered with `role`, the caller's environment, or with
+    /// the infra role, which serves every environment.
+    pub fn new(ant_matchmaker_http_port: u16, role: Role) -> Self {
+        info!("init service discovery on port {ant_matchmaker_http_port} for role {role}");
         // rs-consul builds a hyper-rustls HTTPS connector even for HTTP addresses.
         // rustls 0.23 requires an explicit CryptoProvider; install ring here so any
         // caller doesn't need to know about this detail.
@@ -48,6 +71,7 @@ impl ServiceDiscovery {
             consul: Arc::new(consul),
             refreshers: Arc::new(RwLock::new(HashMap::new())),
             cache: Arc::new(RwLock::new(HashMap::new())),
+            filter: Arc::new(role_filter(role)),
         }
     }
 
@@ -58,6 +82,7 @@ impl ServiceDiscovery {
     async fn fetch_endpoints(
         consul: Arc<Consul>,
         cache: Arc<RwLock<HashMap<String, Vec<ServiceEndpoint>>>>,
+        filter: &str,
         service: &str,
         index: Option<u64>,
     ) -> Result<u64, ConsulError> {
@@ -66,6 +91,7 @@ impl ServiceDiscovery {
                 GetServiceNodesRequest {
                     service: service,
                     passing: true,
+                    filter: Some(filter),
                     ..Default::default()
                 },
                 Some(QueryOptions {
@@ -134,6 +160,7 @@ impl ServiceDiscovery {
         if let Err(e) = ServiceDiscovery::fetch_endpoints(
             self.consul.clone(),
             self.cache.clone(),
+            &self.filter,
             &service,
             None,
         )
@@ -146,6 +173,7 @@ impl ServiceDiscovery {
         // Spawn background watcher (blocking query loop)
         let consul = self.consul.clone();
         let cache = self.cache.clone();
+        let filter = self.filter.clone();
         let service2 = service.to_string().clone();
         let handle = tokio::spawn(async move {
             let service3 = service2.clone();
@@ -154,6 +182,7 @@ impl ServiceDiscovery {
                 match ServiceDiscovery::fetch_endpoints(
                     consul.clone(),
                     cache.clone(),
+                    &filter,
                     &service3,
                     Some(index),
                 )

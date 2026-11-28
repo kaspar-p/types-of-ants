@@ -187,7 +187,7 @@ impl Fixture {
             storages.push(sn);
         }
 
-        let storages2 = ServiceDiscovery::new(consul.port())
+        let storages2 = ServiceDiscovery::new(consul.port(), ant_library::sd::Role::Prod)
             .resolve_all("ant-archive-storage")
             .await;
         println!("ALL STORAGES: {:?}", storages2);
@@ -197,7 +197,7 @@ impl Fixture {
         let archive_db = AntArchiveDb::connect(&db.config).await.unwrap();
         seed_db(&archive_db, capacities).await;
 
-        let sd = Arc::new(ServiceDiscovery::new(consul.port()));
+        let sd = Arc::new(ServiceDiscovery::new(consul.port(), ant_library::sd::Role::Prod));
         let app = make_routes(make_state(&archive_db, &sd, vacuum_grace, "test-instance"));
 
         Fixture {

@@ -17,8 +17,13 @@ if [[ "$NODE_VARIANT" == "single" || "$NODE_VARIANT" == "node:1/1" ]]; then
   export ANT_MATCHMAKER_RETRY_JOIN_FLAGS=""
 
 elif [[ "$NODE_VARIANT" == "client" ]]; then
-  echo "Starting prod-connected client agent (port ${ANT_MATCHMAKER_CLIENT_HTTP_PORT})..."
+  # One cluster holds prod and beta, told apart by each service's role, so this one client reaches
+  # both: "ah curl ant-on-the-web:beta" and ":prod" filter by role.
+  echo "Starting a client of the typesofants cluster (port ${ANT_MATCHMAKER_CLIENT_HTTP_PORT})..."
   export TYPESOFANTS_SECRET_DIR="$repository_root/projects/ant-zookeeper/dev-fs/dev-fs/secrets-db/prod"
+  ANT_MATCHMAKER_RETRY_JOIN_FLAGS="$(sed -n 's/^ANT_MATCHMAKER_RETRY_JOIN_FLAGS="\(.*\)"$/\1/p' \
+    "$repository_root/projects/ant-zookeeper/dev-fs/dev-fs/envs/prod.build.cfg")"
+  export ANT_MATCHMAKER_RETRY_JOIN_FLAGS
   export ANT_MATCHMAKER_HTTP_PORT="$ANT_MATCHMAKER_CLIENT_HTTP_PORT"
   export ANT_MATCHMAKER_GOSSIP_PORT="9991"
   export ANT_MATCHMAKER_SERVER_PORT="9992"

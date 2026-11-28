@@ -115,7 +115,7 @@
           "env": "beta",
           "project": "ant-matchmaker",
           "additional_vars": {
-            "ANT_MATCHMAKER_SERVER_FLAGS": "-server -bootstrap-expect=1"
+            "ANT_MATCHMAKER_SERVER_FLAGS": ""
           }
         },
         {

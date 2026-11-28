@@ -30,6 +30,7 @@ async fn main() {
             .expect("No ANT_MATCHMAKER_HTTP_PORT variable.")
             .parse::<u16>()
             .expect("port was not u16"),
+        ant_library::sd::Role::from_env().expect("role from TYPESOFANTS_ENV"),
     ));
 
     let db = AntBackingItUpStorageClient::connect_discovered(&sd)

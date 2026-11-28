@@ -18,6 +18,13 @@ pub enum Role {
 }
 
 impl Role {
+    /// This process's role: the environment it was deployed for, from `TYPESOFANTS_ENV`.
+    pub fn from_env() -> Result<Self, anyhow::Error> {
+        dotenv::var("TYPESOFANTS_ENV")
+            .map_err(|e| anyhow::anyhow!("no TYPESOFANTS_ENV: {e}"))?
+            .parse()
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             Role::Prod => "prod",

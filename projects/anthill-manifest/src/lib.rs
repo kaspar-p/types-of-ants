@@ -63,7 +63,7 @@ pub enum AnthillCluster {
     GlobalInfrastructure,
 
     /// IsolatedEnvironment is the default.
-    /// Services are registered per-environment, meaning preproduction/beta services cannot find production services.
+    /// Services register with their environment as their role, and lookups only find their own role, meaning preproduction/beta services cannot find production services.
     #[serde(rename = "isolated_environment")]
     IsolatedEnvironment,
 }

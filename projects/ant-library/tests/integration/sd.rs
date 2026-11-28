@@ -10,7 +10,7 @@ use tracing_test::traced_test;
 async fn service_discovery_finds_no_service() {
     let consul = ConsulFixture::new().await;
 
-    let sd = ServiceDiscovery::new(consul.port());
+    let sd = ServiceDiscovery::new(consul.port(), Role::Prod);
 
     let endpoint = sd.resolve("ant-matchmaker").await;
 
@@ -29,7 +29,7 @@ async fn service_discovery_finds_service_if_writer_before_reader() {
         .await
         .unwrap();
 
-    let sd = ServiceDiscovery::new(consul.port());
+    let sd = ServiceDiscovery::new(consul.port(), Role::Prod);
 
     let endpoint = sd.resolve("ant-matchmaker").await.unwrap();
 
@@ -45,7 +45,7 @@ async fn service_discovery_finds_service_if_writer_before_reader() {
 async fn service_discovery_finds_if_reader_before_writer() {
     let consul = ConsulFixture::new().await;
 
-    let sd = ServiceDiscovery::new(consul.port());
+    let sd = ServiceDiscovery::new(consul.port(), Role::Prod);
 
     let endpoint = sd.resolve("ant-matchmaker").await;
     assert!(endpoint.is_none());
@@ -74,7 +74,7 @@ async fn service_discovery_finds_if_reader_before_writer() {
 async fn service_discovery_finds_nothing_when_removed() {
     let consul = ConsulFixture::new().await;
 
-    let sd = ServiceDiscovery::new(consul.port());
+    let sd = ServiceDiscovery::new(consul.port(), Role::Prod);
 
     let endpoint = sd.resolve("ant-matchmaker").await;
     assert!(endpoint.is_none());
@@ -109,7 +109,7 @@ async fn service_discovery_finds_nothing_when_removed() {
     assert!(endpoint.is_none());
 
     // Initialize a new writer so the previous cache is cleared, too.
-    let sd2 = ServiceDiscovery::new(consul.port());
+    let sd2 = ServiceDiscovery::new(consul.port(), Role::Prod);
     let endpoint = sd2.resolve("ant-matchmaker").await;
     assert!(endpoint.is_none());
 }
@@ -239,4 +239,52 @@ async fn deregister_local_service_that_is_not_registered_is_ok() {
         .deregister_local_service("ant-zookeeper")
         .await
         .unwrap();
+}
+
+fn node_names(endpoints: &[ant_library::sd::reader::ServiceEndpoint]) -> Vec<String> {
+    let mut names: Vec<String> = endpoints.iter().map(|e| e.node.clone()).collect();
+    names.sort();
+    names
+}
+
+/// Beta and prod share one Consul cluster, a lookup only finds its own role.
+#[test]
+#[traced_test]
+async fn service_discovery_finds_only_its_own_role() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+    sd_writer
+        .register_remote_service("ant-data-farm", "prod-node", "10.0.0.1", 7000, Role::Prod)
+        .await
+        .unwrap();
+    sd_writer
+        .register_remote_service("ant-data-farm", "beta-node", "10.0.0.2", 7000, Role::Beta)
+        .await
+        .unwrap();
+
+    let sd = ServiceDiscovery::new(consul.port(), Role::Beta);
+
+    assert_eq!(
+        node_names(&sd.resolve_all("ant-data-farm").await),
+        vec!["beta-node".to_string()]
+    );
+}
+
+/// Infrastructure serves every environment.
+#[test]
+#[traced_test]
+async fn service_discovery_finds_infra_services_from_any_role() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+    sd_writer
+        .register_remote_service("ant-monitor", "infra-node", "10.0.0.3", 3242, Role::Infra)
+        .await
+        .unwrap();
+
+    let sd = ServiceDiscovery::new(consul.port(), Role::Beta);
+
+    assert_eq!(
+        node_names(&sd.resolve_all("ant-monitor").await),
+        vec!["infra-node".to_string()]
+    );
 }
