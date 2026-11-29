@@ -141,6 +141,7 @@ services:
       VERSION: "{{VERSION}}"
       # Served through ant-gateway, Grafana builds its redirects and links from this.
       GF_SERVER_ROOT_URL: "https://ant-monitor-fe.typesofants.org"
+      ANT_SAWMILL_URL: "{{ANT_SAWMILL_URL}}"
     ports:
       - "{{PORT}}:3000"
     user: "0:0"

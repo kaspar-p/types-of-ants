@@ -1,0 +1,13 @@
+{
+  "project": "ant-sawmill",
+  "description": "the typesofants log storage, Loki, every environment's service logs",
+  "build": "makefile",
+  "routing": {
+    "domain": "ant-sawmill.typesofants.org",
+    "visibility": "internal"
+  },
+  "ports": {
+    "primary": 3270,
+    "metrics": 3270
+  }
+}

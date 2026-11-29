@@ -1,0 +1,47 @@
+# One Loki for every environment's logs, ant-lumberjack pushes them here. Runs as a single process
+# with its index and chunks on disk.
+auth_enabled: false
+
+server:
+  http_listen_port: ${ANT_SAWMILL_PRIMARY_PORT}
+  # Only Loki's own components talk gRPC, within this process.
+  grpc_listen_address: 127.0.0.1
+  grpc_listen_port: 3271
+
+# The query frontend tells the queriers where to answer it, over the same loopback gRPC.
+frontend:
+  address: 127.0.0.1
+
+common:
+  path_prefix: ${PERSIST_DIR}/loki
+  replication_factor: 1
+  ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: inmemory
+  storage:
+    filesystem:
+      chunks_directory: ${PERSIST_DIR}/loki/chunks
+      rules_directory: ${PERSIST_DIR}/loki/rules
+
+schema_config:
+  configs:
+    - from: 2026-11-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+# Without the compactor's retention, retention_period deletes nothing.
+compactor:
+  working_directory: ${PERSIST_DIR}/loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+limits_config:
+  retention_period: 30d
+
+analytics:
+  reporting_enabled: false

@@ -1,0 +1,9 @@
+# Every service's logs, from ant-sawmill (Loki). The URL is the environment's, see ANT_SAWMILL_URL.
+apiVersion: 1
+
+datasources:
+  - name: ant-sawmill
+    uid: ant-sawmill
+    type: loki
+    access: proxy
+    url: $ANT_SAWMILL_URL
