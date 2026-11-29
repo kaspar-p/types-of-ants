@@ -1,0 +1,85 @@
+# Run with tests/run.sh. The lines are ddclient 4.0.0's, as ant-naming-domains logs them.
+tests:
+  - name: a check that finds the IP unchanged is skipped
+    inputs:
+      - insert_at: ant_naming_domains_updates
+        type: log
+        log_fields:
+          app: ant-naming-domains
+          message:
+            "SUCCESS: [ip.typesofants.org]> skipped update because IPv4 address
+            is already set to 203.0.113.1"
+    outputs:
+      - extract_from: metrics_ant_naming_domains
+        conditions:
+          - type: vrl
+            source: |
+              .namespace == "ant_naming_domains" && .name == "updates_total" &&
+                .tags == {"domain": "ip.typesofants.org", "result": "skipped"}
+
+  - name: a check that sets a new IP is an update
+    inputs:
+      - insert_at: ant_naming_domains_updates
+        type: log
+        log_fields:
+          app: ant-naming-domains
+          message:
+            "SUCCESS: [cloudflare][prod-v2.typesofants.org]> IPv4 address set to
+            203.0.113.2"
+    outputs:
+      - extract_from: metrics_ant_naming_domains
+        conditions:
+          - type: vrl
+            source: |
+              .tags == {"domain": "prod-v2.typesofants.org", "result": "updated"}
+
+  - name: a rejected update fails, its domain after the provider
+    inputs:
+      - insert_at: ant_naming_domains_updates
+        type: log
+        log_fields:
+          app: ant-naming-domains
+          message: "FAILED:  [cloudflare][beta.typesofants.org]> 400"
+    outputs:
+      - extract_from: metrics_ant_naming_domains
+        conditions:
+          - type: vrl
+            source: |
+              .tags == {"domain": "beta.typesofants.org", "result": "failed"}
+
+  - name: an IP lookup that can't connect warns
+    inputs:
+      - insert_at: ant_naming_domains_updates
+        type: log
+        log_fields:
+          app: ant-naming-domains
+          message:
+            "WARNING: [ip.typesofants.org][use=web
+            web=https://cloudflare.com/cdn-cgi/trace][HTTP request]> CURL error
+            (6) Couldn't resolve host."
+    outputs:
+      - extract_from: metrics_ant_naming_domains
+        conditions:
+          - type: vrl
+            source: |
+              .tags == {"domain": "ip.typesofants.org", "result": "warning"}
+
+  - name: lines that aren't results make no metrics
+    inputs:
+      - insert_at: ant_naming_domains_updates
+        type: log
+        log_fields:
+          app: ant-naming-domains
+          message: "INFO:    [ip.typesofants.org]> checking IP address"
+    no_outputs_from:
+      - ant_naming_domains_updates
+
+  - name: other services' lines make no ddclient metrics
+    inputs:
+      - insert_at: ant_naming_domains_updates
+        type: log
+        log_fields:
+          app: ant-gateway
+          message: "FAILED:  [cloudflare][beta.typesofants.org]> 400"
+    no_outputs_from:
+      - ant_naming_domains_updates

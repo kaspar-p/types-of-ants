@@ -1,0 +1,47 @@
+# ant-naming-domains' DNS updates as a metric, from the result lines its ddclient logs for each
+# domain on every check. Transforms named metrics_* are served on ant-lumberjack's metrics port.
+transforms:
+  ant_naming_domains_updates:
+    type: remap
+    inputs: ["labeled"]
+    source: |
+      if .app != "ant-naming-domains" {
+        abort
+      }
+      # e.g. "SUCCESS: [ip.typesofants.org]> skipped update because ...",
+      # "FAILED:  [cloudflare][beta.typesofants.org]> 400".
+      line, err = parse_regex(to_string(.message) ?? "", r'^(?P<level>SUCCESS|WARNING|FAILED|FATAL):\s+(?P<sections>(\[[^\]]*\])+)>\s*(?P<text>.*)$')
+      if err != null {
+        abort
+      }
+      # The sections hold the provider and the strategy too, the domain is the first hostname.
+      level = string!(line.level)
+      text = string!(line.text)
+      domain = "none"
+      for_each(parse_regex_all!(string!(line.sections), r'\[(?P<section>[^\]]*)\]')) -> |_index, section| {
+        name = string!(section.section)
+        if domain == "none" && match(name, r'^[a-z0-9-]+(\.[a-z0-9-]+)+$') {
+          domain = name
+        }
+      }
+      result = if level == "SUCCESS" {
+        if contains(text, "skipped update") { "skipped" } else { "updated" }
+      } else if level == "WARNING" {
+        "warning"
+      } else {
+        "failed"
+      }
+      . = {"domain": domain, "result": result}
+
+  metrics_ant_naming_domains:
+    type: log_to_metric
+    inputs: ["ant_naming_domains_updates"]
+    metrics:
+      # skipped: the IP hadn't changed. updated: it had, and the record now has the new one.
+      - type: counter
+        field: result
+        namespace: ant_naming_domains
+        name: updates_total
+        tags:
+          domain: "{{ domain }}"
+          result: "{{ result }}"
