@@ -1,0 +1,4 @@
+sources:
+  # Docker's own log of every container, found as they start.
+  logs_docker:
+    type: docker_logs

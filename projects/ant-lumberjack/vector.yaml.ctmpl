@@ -1,0 +1,32 @@
+# Every host's service logs, labeled, to ant-sawmill. The sources are journald.yaml and docker.yaml,
+# the sink is sink.yaml. consul-template renders this file and the sink: Vector only reads
+# environment variables behind a flag.
+data_dir: "{{ env "PERSIST_DIR" }}/vector"
+
+transforms:
+  labeled:
+    type: remap
+    inputs: ["logs_*"]
+    source: |
+      # A service is its unit or container, both named after the project.
+      if exists(._SYSTEMD_UNIT) {
+        .app = replace(string!(._SYSTEMD_UNIT), r'\.service$', "")
+      } else if exists(.container_name) {
+        .app = string!(.container_name)
+      } else {
+        .app = "unknown"
+      }
+      .host = get_hostname!()
+      # tracing's lines start with a timestamp and the level, other formats have no level.
+      parsed, err = parse_regex(to_string(.message) ?? "", r'^\S+\s+(?P<level>TRACE|DEBUG|INFO|WARN|ERROR)\s')
+      .level = if err == null { downcase!(parsed.level) } else { "unknown" }
+
+sources:
+  vector_metrics:
+    type: internal_metrics
+
+sinks:
+  metrics:
+    type: prometheus_exporter
+    inputs: ["vector_metrics"]
+    address: "0.0.0.0:{{ env "METRICS_PORT" }}"

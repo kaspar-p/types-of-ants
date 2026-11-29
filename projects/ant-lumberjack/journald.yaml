@@ -1,0 +1,11 @@
+sources:
+  # Every typesofants unit runs in typesofants.slice. Containers' output isn't in the journal,
+  # docker.yaml reads it.
+  logs_journald:
+    type: journald
+    include_matches:
+      _SYSTEMD_SLICE: ["typesofants.slice"]
+    current_boot_only: false
+    # Loki rejects entries older than 7 days, so a fresh start reads no further back than that.
+    # A restart still resumes where it stopped.
+    extra_args: ["--since", "-6d"]

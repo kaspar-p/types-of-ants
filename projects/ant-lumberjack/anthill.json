@@ -1,0 +1,9 @@
+{
+  "project": "ant-lumberjack",
+  "description": "the typesofants log shipper, every service's logs to ant-sawmill",
+  "build": "makefile",
+  "cluster": "global_infrastructure",
+  "ports": {
+    "metrics": 3269
+  }
+}

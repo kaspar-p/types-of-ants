@@ -1,0 +1,23 @@
+{{- /* One ant-sawmill serves every environment, the role run.sh picks. Until one is found the
+       logs wait in the buffer, and are sent once it is. */ -}}
+{{- $endpoint := "http://127.0.0.1:1" -}}
+{{- range service "ant-sawmill|passing" -}}
+{{- if eq .ServiceMeta.role (env "SAWMILL_ROLE") -}}
+{{- $endpoint = printf "http://%s:%d" .Address .Port -}}
+{{- end -}}
+{{- end -}}
+sinks:
+  sawmill:
+    type: loki
+    inputs: ["labeled"]
+    endpoint: "{{ $endpoint }}"
+    encoding:
+      codec: text
+    labels:
+      app: "{{ "{{ app }}" }}"
+      host: "{{ "{{ host }}" }}"
+      level: "{{ "{{ level }}" }}"
+    buffer:
+      type: disk
+      max_size: 268435488
+      when_full: block
