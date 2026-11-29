@@ -1,0 +1,9 @@
+{
+  "project": "ant-gateway-metrics",
+  "description": "the typesofants gateway's request metrics, from nginx's access log",
+  "build": "makefile",
+  "ports": {
+    "primary": 3268,
+    "metrics": 3267
+  }
+}

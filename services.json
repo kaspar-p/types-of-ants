@@ -83,6 +83,10 @@
         },
         {
           "env": "prod",
+          "project": "ant-gateway-metrics"
+        },
+        {
+          "env": "prod",
           "project": "ant-looking-pretty"
         },
         {
@@ -149,6 +153,10 @@
         {
           "env": "beta",
           "project": "ant-gateway-config"
+        },
+        {
+          "env": "beta",
+          "project": "ant-gateway-metrics"
         },
         {
           "env": "beta",
