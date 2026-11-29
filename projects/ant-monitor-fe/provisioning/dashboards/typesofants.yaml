@@ -1,0 +1,10 @@
+# The dashboards in this project's dashboards/, loaded as they are in the repository: edit the
+# files, not the dashboards in Grafana.
+apiVersion: 1
+
+providers:
+  - name: typesofants
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

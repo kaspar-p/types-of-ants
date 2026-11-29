@@ -41,12 +41,31 @@ struct AgentService {
     tags: Vec<String>,
 }
 
+/// Where a service serves its Prometheus metrics, from its anthill.json's `ports.metrics`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetricsEndpoint {
+    pub port: u16,
+    /// None for the usual /metrics.
+    pub path: Option<String>,
+}
+
 /// `role` scopes lookups to a part of the fleet, `archetype` (e.g. "postgres") lets tooling like
-/// Prometheus find every service of a kind.
-fn service_meta(role: Role, archetype: Option<&str>) -> HashMap<String, String> {
+/// Prometheus find every service of a kind, and `metrics` tells Prometheus where to scrape: a
+/// service's port is the one its consumers use, which isn't always where its metrics are.
+fn service_meta(
+    role: Role,
+    archetype: Option<&str>,
+    metrics: Option<&MetricsEndpoint>,
+) -> HashMap<String, String> {
     let mut meta = HashMap::from([("role".to_string(), role.to_string())]);
     if let Some(archetype) = archetype {
         meta.insert("archetype".to_string(), archetype.to_string());
+    }
+    if let Some(metrics) = metrics {
+        meta.insert("metrics_port".to_string(), metrics.port.to_string());
+        if let Some(path) = &metrics.path {
+            meta.insert("metrics_path".to_string(), path.clone());
+        }
     }
     meta
 }
@@ -111,7 +130,7 @@ impl ServiceDiscoveryWriter {
                 ID: None,
                 TaggedAddresses: HashMap::new(),
                 Tags: vec![],
-                Meta: service_meta(role, None),
+                Meta: service_meta(role, None, None),
                 Port: Some(port),
             }),
             TaggedAddresses: HashMap::new(),
@@ -173,13 +192,14 @@ impl ServiceDiscoveryWriter {
         port: u16,
         role: Role,
         archetype: Option<&str>,
+        metrics: Option<&MetricsEndpoint>,
     ) -> Result<(), anyhow::Error> {
         let req = RegisterServiceRequest {
             address: None,
             name: service.to_string(),
             port,
             tags: vec![SERVICE_TAG.to_string()],
-            meta: service_meta(role, archetype),
+            meta: service_meta(role, archetype, metrics),
         };
 
         self.register_service(req).await

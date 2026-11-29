@@ -1,0 +1,10 @@
+# Every service's metrics, from ant-monitor (Prometheus). The URL is the environment's, see
+# ANT_MONITOR_URL.
+apiVersion: 1
+
+datasources:
+  - name: ant-monitor
+    uid: ant-monitor
+    type: prometheus
+    access: proxy
+    url: $ANT_MONITOR_URL

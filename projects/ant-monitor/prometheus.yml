@@ -1,54 +1,150 @@
 global:
   scrape_interval: 15s # By default, scrape targets every 15 seconds.
 
+# Targets come from the host's Consul agent (ant-matchmaker's http port). ant-host-agent registers
+# every deployed service with its anthill.json's ports, tagged typesofants:service: registrations
+# without the tag, like ant-archive's storage nodes outside the network, aren't scraped.
 scrape_configs:
-  - job_name: "node"
+  # Every service that declares ports.metrics, registered as Meta.metrics_port, and metrics_path
+  # when it isn't /metrics. Its job is its project, its instance the host it runs on.
+  - job_name: "services"
+    consul_sd_configs:
+      - server: "localhost:3245"
+        tags: ["typesofants:service"]
+    relabel_configs:
+      - source_labels: [__meta_consul_service_metadata_metrics_port]
+        regex: ".+"
+        action: keep
+      # Consul only answers with ?format=prometheus, see the ant-matchmaker job.
+      - source_labels: [__meta_consul_service]
+        regex: "ant-matchmaker"
+        action: drop
+      - source_labels:
+          [__meta_consul_address, __meta_consul_service_metadata_metrics_port]
+        separator: ":"
+        target_label: __address__
+      - source_labels: [__meta_consul_service_metadata_metrics_path]
+        regex: "(.+)"
+        target_label: __metrics_path__
+      - &job
+        source_labels: [__meta_consul_service]
+        target_label: job
+      - &instance
+        source_labels: [__meta_consul_node]
+        target_label: instance
+      - &role
+        source_labels: [__meta_consul_service_metadata_role]
+        target_label: role
 
-    # Override the global default and scrape targets from this job every 5 seconds.
-    scrape_interval: 5s
+  # The Consul agent on every host.
+  - job_name: "ant-matchmaker"
+    metrics_path: /v1/agent/metrics
+    params:
+      format: [prometheus]
+    consul_sd_configs:
+      - server: "localhost:3245"
+        services: ["ant-matchmaker"]
+        tags: ["typesofants:service"]
+    relabel_configs:
+      - source_labels: [__meta_consul_address, __meta_consul_service_port]
+        separator: ":"
+        target_label: __address__
+      - *instance
+      - *role
 
-    static_configs:
-      - targets:
-          # 3241 = ant-worker-node-metrics-exporter port
-          - "antworker001.hosts.typesofants.org:3241"
-          - "antworker003.hosts.typesofants.org:3241"
-          - "antworker004.hosts.typesofants.org:3241"
-          - "antworker005.hosts.typesofants.org:3241"
-          - "antworker006.hosts.typesofants.org:3241"
-          - "antworker007.hosts.typesofants.org:3241"
-        labels:
-          group: "production"
+  # Every postgres database (archetype postgres in its anthill.json), probed through the postgres
+  # exporter on its own host, ant-measuring-the-database, which runs on every host.
+  - job_name: "postgres"
+    metrics_path: /probe
+    params:
+      auth_module: [typesofants-monitoring]
+    consul_sd_configs:
+      - server: "localhost:3245"
+        tags: ["typesofants:service"]
+    relabel_configs:
+      - source_labels: [__meta_consul_service_metadata_archetype]
+        regex: "postgres"
+        action: keep
+      # The database as the exporter next to it reaches it.
+      - source_labels: [__meta_consul_service_port]
+        regex: "(.+)"
+        replacement: "127.0.0.1:$1"
+        target_label: __param_target
+      # ant-measuring-the-database's port, see its anthill.json.
+      - source_labels: [__meta_consul_address]
+        regex: "(.+)"
+        replacement: "$1:3244"
+        target_label: __address__
+      - *job
+      - *instance
+      - *role
 
-      - targets:
-          - "antworker002.hosts.typesofants.org:3241"
-        labels:
-          group: "beta"
-
-  - job_name: "blackbox-http"
+  # Each public URL, checked by ant-just-checking-in (the blackbox exporter) wherever Consul says it
+  # runs: Prometheus asks it at /probe?target=<url>, it makes the request to the URL and answers
+  # with the result. One job per URL, a job's target comes from Consul and its URL is a parameter.
+  - job_name: "blackbox typesofants.org"
     scrape_interval: 30s
     metrics_path: /probe
     params:
       module: [http_2xx]
-    static_configs:
-      - targets:
-          - https://typesofants.org
-          - https://www.typesofants.org
-          - https://beta.typesofants.org
-          - https://typeofants.org
-          - https://typesofant.org
-          - https://typeofant.org
-          - https://6krill.com
-          # Add each app's external URL as deployed
-    consul_sd_configs:
-      - server: "localhost:3245" # ant-matchmaker http port
+      target: ["https://typesofants.org"]
+    consul_sd_configs: &blackbox_exporter
+      - server: "localhost:3245"
         services: ["ant-just-checking-in"]
-    relabel_configs:
-      # Save the probe target URL before relabeling overwrites __address__
-      - source_labels: [__address__]
-        target_label: __param_target
-      - source_labels: [__address__]
-        target_label: instance
-      # Rewrite __address__ to the Consul-discovered blackbox_exporter host:port
+        tags: ["typesofants:service"]
+    relabel_configs: &blackbox_relabel
       - source_labels: [__meta_consul_address, __meta_consul_service_port]
         separator: ":"
         target_label: __address__
+      - target_label: job
+        replacement: "ant-just-checking-in"
+      - source_labels: [__param_target]
+        target_label: instance
+  - job_name: "blackbox www.typesofants.org"
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+      target: ["https://www.typesofants.org"]
+    consul_sd_configs: *blackbox_exporter
+    relabel_configs: *blackbox_relabel
+  - job_name: "blackbox beta.typesofants.org"
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+      target: ["https://beta.typesofants.org"]
+    consul_sd_configs: *blackbox_exporter
+    relabel_configs: *blackbox_relabel
+  - job_name: "blackbox typeofants.org"
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+      target: ["https://typeofants.org"]
+    consul_sd_configs: *blackbox_exporter
+    relabel_configs: *blackbox_relabel
+  - job_name: "blackbox typesofant.org"
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+      target: ["https://typesofant.org"]
+    consul_sd_configs: *blackbox_exporter
+    relabel_configs: *blackbox_relabel
+  - job_name: "blackbox typeofant.org"
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+      target: ["https://typeofant.org"]
+    consul_sd_configs: *blackbox_exporter
+    relabel_configs: *blackbox_relabel
+  - job_name: "blackbox 6krill.com"
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+      target: ["https://6krill.com"]
+    consul_sd_configs: *blackbox_exporter
+    relabel_configs: *blackbox_relabel

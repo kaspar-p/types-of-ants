@@ -3,7 +3,8 @@
   "description": "the typesofants endpoint health probe",
   "build": "makefile",
   "ports": {
-    "primary": 3250
+    "primary": 3250,
+    "metrics": 3250
   },
   "secrets": []
 }

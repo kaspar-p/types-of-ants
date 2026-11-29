@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use ant_library::sd::Role;
+use ant_library::sd::{writer::MetricsEndpoint, Role};
 use anthill_manifest::{AnthillCluster, AnthillManifest};
 use anyhow::Context;
 
@@ -20,7 +20,17 @@ pub fn role_for(manifest: &AnthillManifest, install_dir: &Path) -> Result<Role, 
         .parse()
 }
 
-/// Register an installed service with Consul, tagged with its role and archetype. Every service
+/// Where Prometheus scrapes the service, from its anthill.json's `ports.metrics`.
+pub fn metrics_endpoint(manifest: &AnthillManifest) -> Option<MetricsEndpoint> {
+    let metrics = manifest.ports.as_ref()?.metrics.as_ref()?;
+    Some(MetricsEndpoint {
+        port: metrics.port(),
+        path: metrics.path().map(str::to_string),
+    })
+}
+
+/// Register an installed service with Consul, tagged with its role, archetype and where its metrics
+/// are. Every service
 /// registers with the host's one Consul agent; the role tells global infrastructure apart.
 pub async fn register(
     state: &AntHostAgentState,
@@ -34,7 +44,13 @@ pub async fn register(
 
     state
         .sd
-        .register_local_service(service_id, port, role, archetype)
+        .register_local_service(
+            service_id,
+            port,
+            role,
+            archetype,
+            metrics_endpoint(manifest).as_ref(),
+        )
         .await
         .with_context(|| format!("register {service_id} as {role} with Consul"))
 }
@@ -43,11 +59,11 @@ pub async fn register(
 mod test {
     use std::fs;
 
-    use ant_library::sd::Role;
+    use ant_library::sd::{writer::MetricsEndpoint, Role};
     use anthill_manifest::AnthillManifest;
     use tempfile::TempDir;
 
-    use super::role_for;
+    use super::{metrics_endpoint, role_for};
 
     fn installation(manifest: &str, env: &str) -> (TempDir, AnthillManifest) {
         let dir = TempDir::new().unwrap();
@@ -85,5 +101,47 @@ mod test {
         );
 
         assert!(role_for(&manifest, dir.path()).is_err());
+    }
+
+    #[test]
+    fn metrics_endpoint_is_the_declared_metrics_port() {
+        let (_dir, manifest) = installation(
+            r#"{ "project": "ant-on-the-web", "build": "makefile", "ports": { "primary": 3231, "metrics": 3262 } }"#,
+            "",
+        );
+
+        assert_eq!(
+            metrics_endpoint(&manifest),
+            Some(MetricsEndpoint {
+                port: 3262,
+                path: None
+            })
+        );
+    }
+
+    #[test]
+    fn metrics_endpoint_keeps_a_declared_path() {
+        let (_dir, manifest) = installation(
+            r#"{ "project": "ant-matchmaker", "build": "makefile", "ports": { "primary": 3245, "metrics": { "port": 3245, "path": "/v1/agent/metrics" } } }"#,
+            "",
+        );
+
+        assert_eq!(
+            metrics_endpoint(&manifest),
+            Some(MetricsEndpoint {
+                port: 3245,
+                path: Some("/v1/agent/metrics".to_string())
+            })
+        );
+    }
+
+    #[test]
+    fn metrics_endpoint_is_none_without_a_metrics_port() {
+        let (_dir, manifest) = installation(
+            r#"{ "project": "ant-looking-pretty", "build": "makefile", "ports": { "primary": 3240 } }"#,
+            "",
+        );
+
+        assert_eq!(metrics_endpoint(&manifest), None);
     }
 }

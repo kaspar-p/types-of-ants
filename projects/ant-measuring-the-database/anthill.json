@@ -4,9 +4,8 @@
   "build": "makefile",
   "cluster": "global_infrastructure",
   "ports": {
-    "primary": 3244
+    "primary": 3244,
+    "metrics": 3244
   },
-  "secrets": [
-    "ant_db_monitoring_password"
-  ]
+  "secrets": ["ant_db_monitoring_password"]
 }

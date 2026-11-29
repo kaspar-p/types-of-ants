@@ -254,6 +254,14 @@ impl Metrics {
             Metrics::Port(port) => *port,
         }
     }
+
+    /// The declared path, None for the usual /metrics.
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Metrics::PortAndPath { path, .. } => Some(path),
+            Metrics::Port(_) => None,
+        }
+    }
 }
 
 impl Default for AnthillBuildParallelism {

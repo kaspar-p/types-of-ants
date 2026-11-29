@@ -5,4 +5,7 @@ auth_modules:
       username: monitoring
       password: to-be-replaced
     options:
+      # Without a database, Postgres connects to the one named after the user: "monitoring",
+      # which doesn't exist. The monitoring user may connect to typesofants.
+      dbname: typesofants
       sslmode: disable

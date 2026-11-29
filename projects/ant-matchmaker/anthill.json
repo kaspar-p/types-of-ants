@@ -6,10 +6,8 @@
     "primary": 3245,
     "metrics": {
       "port": 3245,
-      "path": "/v1/agent/metrics?format=prometheus"
+      "path": "/v1/agent/metrics"
     }
   },
-  "secrets": [
-    "consul_gossip_encryption_key"
-  ]
+  "secrets": ["consul_gossip_encryption_key"]
 }

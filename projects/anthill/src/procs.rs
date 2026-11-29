@@ -1,6 +1,9 @@
 use std::{collections::HashMap, path::PathBuf};
 
-use ant_library::sd::{writer::ServiceDiscoveryWriter, Role};
+use ant_library::sd::{
+    writer::{MetricsEndpoint, ServiceDiscoveryWriter},
+    Role,
+};
 use anthill_manifest::{AnthillCluster, AnthillManifest};
 use anyhow::Context;
 
@@ -66,7 +69,16 @@ pub async fn maybe_register(
         .get("ANT_MATCHMAKER_HTTP_PORT")
         .and_then(|p| p.parse().ok())?;
 
-    let primary_port: u16 = manifest.ports.as_ref()?.primary?;
+    // Like ant-host-agent: no primary port registers as 0, for services Prometheus only scrapes.
+    let ports = manifest.ports.as_ref()?;
+    let metrics = ports.metrics.as_ref().map(|m| MetricsEndpoint {
+        port: m.port(),
+        path: m.path().map(str::to_string),
+    });
+    if ports.primary.is_none() && metrics.is_none() {
+        return None;
+    }
+    let primary_port: u16 = ports.primary.unwrap_or(0);
 
     // The same rule ant-host-agent registers deployed services with.
     let role = match manifest.cluster {
@@ -103,6 +115,7 @@ pub async fn maybe_register(
             primary_port,
             role,
             manifest.archetype.as_ref().map(|a| a.name()),
+            metrics.as_ref(),
         )
         .await
     {

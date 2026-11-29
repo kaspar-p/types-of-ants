@@ -1,6 +1,10 @@
 use std::{collections::HashMap, time::Duration};
 
-use ant_library::sd::{reader::ServiceDiscovery, writer::ServiceDiscoveryWriter, Role};
+use ant_library::sd::{
+    reader::ServiceDiscovery,
+    writer::{MetricsEndpoint, ServiceDiscoveryWriter},
+    Role,
+};
 use ant_library_test::consul_fixture::ConsulFixture;
 use tokio::test;
 use tracing_test::traced_test;
@@ -25,7 +29,7 @@ async fn service_discovery_finds_service_if_writer_before_reader() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-matchmaker", 20012, Role::Prod, None)
+        .register_local_service("ant-matchmaker", 20012, Role::Prod, None, None)
         .await
         .unwrap();
 
@@ -53,7 +57,7 @@ async fn service_discovery_finds_if_reader_before_writer() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-matchmaker", 20013, Role::Prod, None)
+        .register_local_service("ant-matchmaker", 20013, Role::Prod, None, None)
         .await
         .unwrap();
 
@@ -82,7 +86,7 @@ async fn service_discovery_finds_nothing_when_removed() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-matchmaker", 20013, Role::Prod, None)
+        .register_local_service("ant-matchmaker", 20013, Role::Prod, None, None)
         .await
         .unwrap();
 
@@ -141,7 +145,7 @@ async fn register_local_service_sets_role_meta() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-on-the-web", 20014, Role::Beta, None)
+        .register_local_service("ant-on-the-web", 20014, Role::Beta, None, None)
         .await
         .unwrap();
 
@@ -158,7 +162,7 @@ async fn register_local_service_sets_archetype_meta() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-data-farm", 20015, Role::Prod, Some("postgres"))
+        .register_local_service("ant-data-farm", 20015, Role::Prod, Some("postgres"), None)
         .await
         .unwrap();
 
@@ -201,7 +205,7 @@ async fn list_local_services_skips_services_registered_by_hand() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-on-the-web", 20017, Role::Prod, None)
+        .register_local_service("ant-on-the-web", 20017, Role::Prod, None, None)
         .await
         .unwrap();
     // Like ant-fs-greg01 on the hosts: registered on the agent by hand, without the tag.
@@ -286,5 +290,56 @@ async fn service_discovery_finds_infra_services_from_any_role() {
     assert_eq!(
         node_names(&sd.resolve_all("ant-monitor").await),
         vec!["infra-node".to_string()]
+    );
+}
+
+/// Prometheus scrapes where the metrics are, which isn't always the port consumers use.
+#[test]
+#[traced_test]
+async fn register_local_service_sets_metrics_meta() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+
+    sd_writer
+        .register_local_service(
+            "ant-on-the-web",
+            20018,
+            Role::Prod,
+            None,
+            Some(&MetricsEndpoint {
+                port: 20019,
+                path: None,
+            }),
+        )
+        .await
+        .unwrap();
+    sd_writer
+        .register_local_service(
+            "ant-matchmaker",
+            20020,
+            Role::Prod,
+            None,
+            Some(&MetricsEndpoint {
+                port: 20020,
+                path: Some("/v1/agent/metrics".to_string()),
+            }),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        service_meta(&consul, "ant-on-the-web").await,
+        HashMap::from([
+            ("role".to_string(), "prod".to_string()),
+            ("metrics_port".to_string(), "20019".to_string()),
+        ])
+    );
+    assert_eq!(
+        service_meta(&consul, "ant-matchmaker").await,
+        HashMap::from([
+            ("role".to_string(), "prod".to_string()),
+            ("metrics_port".to_string(), "20020".to_string()),
+            ("metrics_path".to_string(), "/v1/agent/metrics".to_string()),
+        ])
     );
 }

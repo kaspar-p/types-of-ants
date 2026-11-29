@@ -7,6 +7,7 @@
     "visibility": "internal"
   },
   "ports": {
-    "primary": 3242
+    "primary": 3242,
+    "metrics": 3242
   }
 }
