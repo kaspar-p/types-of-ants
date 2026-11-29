@@ -17,6 +17,8 @@ if command -v journalctl >/dev/null; then
   configs+=(--config "$config_dir/journald.yaml")
 fi
 configs+=(--config "$PERSIST_DIR/sink.yaml")
+# Projects' logs that are metrics, one file each.
+configs+=(--config-dir "$config_dir/log-metrics")
 
 mkdir -p "$PERSIST_DIR/vector"
 

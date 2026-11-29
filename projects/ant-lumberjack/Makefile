@@ -26,7 +26,9 @@ CONFIGS=vector.yaml.ctmpl journald.yaml docker.yaml sink.yaml.ctmpl
 
 all: release
 
-release: $(BUILD_OUTPUT_DIR)/vector $(BUILD_OUTPUT_DIR)/consul-template $(addprefix $(BUILD_OUTPUT_DIR)/,$(CONFIGS))
+LOG_METRICS=$(wildcard log-metrics/*.yaml)
+
+release: $(BUILD_OUTPUT_DIR)/vector $(BUILD_OUTPUT_DIR)/consul-template $(addprefix $(BUILD_OUTPUT_DIR)/,$(CONFIGS) $(LOG_METRICS))
 	@echo "built" >> /dev/stderr
 
 clean:
@@ -60,6 +62,7 @@ $(BUILD_OUTPUT_DIR)/consul-template: build/.packaging/consul-template | $(BUILD_
 	@cp $< $@
 
 $(BUILD_OUTPUT_DIR)/%: % | $(BUILD_OUTPUT_DIR)
+	@mkdir -p $(dir $@)
 	@cp $< $@
 
 .PHONY: all clean release

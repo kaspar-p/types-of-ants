@@ -1,0 +1,69 @@
+# ant-gateway's requests as metrics, from the JSON line its nginx logs for each one. Transforms
+# named metrics_* are served on ant-lumberjack's metrics port.
+transforms:
+  ant_gateway_requests:
+    type: remap
+    inputs: ["labeled"]
+    source: |
+      if .app != "ant-gateway" {
+        abort
+      }
+      # nginx's error log goes to the same output, it isn't JSON.
+      request, err = parse_json(.message)
+      if err != null || !is_object(request) {
+        abort
+      }
+      # The route's upstream, e.g. ant_on_the_web_prod, none when nginx answered itself.
+      app = string(request.upstream) ?? ""
+      if app == "" {
+        app = "none"
+      }
+      . = {
+        "app": app,
+        "method": string(request.method) ?? "unknown",
+        "status": to_string(request.status) ?? "unknown",
+        "request_seconds": to_float(request.request_time) ?? 0.0,
+      }
+      # A retried request has one time per upstream tried, "0.010, 0.008": the last answered.
+      times = split(string(request.upstream_response_time) ?? "", ", ")
+      upstream_seconds, err = to_float(times[-1])
+      if err == null {
+        .upstream_seconds = upstream_seconds
+      }
+
+  metrics_ant_gateway:
+    type: log_to_metric
+    inputs: ["ant_gateway_requests"]
+    metrics:
+      - type: counter
+        field: status
+        namespace: gateway
+        name: http_requests_total
+        tags: &labels
+          app: "{{ app }}"
+          method: "{{ method }}"
+          status: "{{ status }}"
+      - type: histogram
+        field: request_seconds
+        namespace: gateway
+        name: http_request_duration_seconds
+        tags: *labels
+
+  # Only requests that reached an upstream have its time.
+  ant_gateway_upstream:
+    type: filter
+    inputs: ["ant_gateway_requests"]
+    condition: exists(.upstream_seconds)
+
+  metrics_ant_gateway_upstream:
+    type: log_to_metric
+    inputs: ["ant_gateway_upstream"]
+    metrics:
+      - type: histogram
+        field: upstream_seconds
+        namespace: gateway
+        name: http_upstream_duration_seconds
+        tags:
+          app: "{{ app }}"
+          method: "{{ method }}"
+          status: "{{ status }}"

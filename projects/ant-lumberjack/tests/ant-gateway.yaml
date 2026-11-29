@@ -1,0 +1,66 @@
+# Run with tests/run.sh. The lines are what ant-gateway's nginx logs.
+tests:
+  - name:
+      a proxied request is counted per upstream, with its time and the
+      upstream's
+    inputs:
+      - insert_at: ant_gateway_requests
+        type: log
+        log_fields:
+          app: ant-gateway
+          message: '{"time":"2026-11-29T19:00:00+00:00","host":"typesofants.org","method":"GET","uri":"/api/ants","status":502,"body_bytes_sent":157,"request_length":420,"request_time":0.012,"upstream":"ant_on_the_web_prod","upstream_response_time":"0.010"}'
+    outputs:
+      - extract_from: metrics_ant_gateway
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.namespace, "gateway")
+              .name == "http_requests_total" &&
+                .tags == {"app": "ant_on_the_web_prod", "method": "GET", "status": "502"}
+          - type: vrl
+            source: |
+              .name == "http_request_duration_seconds" &&
+                .tags == {"app": "ant_on_the_web_prod", "method": "GET", "status": "502"}
+      - extract_from: metrics_ant_gateway_upstream
+        conditions:
+          - type: vrl
+            source: |
+              .name == "http_upstream_duration_seconds" &&
+                .tags == {"app": "ant_on_the_web_prod", "method": "GET", "status": "502"}
+
+  - name: a request nginx answers itself has no upstream and no upstream time
+    inputs:
+      - insert_at: ant_gateway_requests
+        type: log
+        log_fields:
+          app: ant-gateway
+          message: '{"time":"2026-11-29T19:00:00+00:00","host":"typesofants.org","method":"GET","uri":"/","status":308,"body_bytes_sent":0,"request_length":80,"request_time":0.000,"upstream":"","upstream_response_time":""}'
+    outputs:
+      - extract_from: metrics_ant_gateway
+        conditions:
+          - type: vrl
+            source: |
+              .name == "http_requests_total" &&
+                .tags == {"app": "none", "method": "GET", "status": "308"}
+    no_outputs_from:
+      - metrics_ant_gateway_upstream
+
+  - name: lines that aren't requests, like nginx's error log, make no metrics
+    inputs:
+      - insert_at: ant_gateway_requests
+        type: log
+        log_fields:
+          app: ant-gateway
+          message: "2026/11/29 19:00:00 [notice] 1#1: start worker processes"
+    no_outputs_from:
+      - ant_gateway_requests
+
+  - name: other services' lines make no gateway metrics
+    inputs:
+      - insert_at: ant_gateway_requests
+        type: log
+        log_fields:
+          app: ant-on-the-web
+          message: '{"status":200}'
+    no_outputs_from:
+      - ant_gateway_requests

@@ -117,9 +117,6 @@ services:
     ports:
       - "80:80"
       - "443:443"
-    # nginx sends its access log to ant-gateway-metrics on the host.
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     volumes:
       # ant-gateway-config writes the routes here, a directory so its renames show up.
       - "{{PERSIST_DIR}}/routes.d:/etc/nginx/routes.d:ro"

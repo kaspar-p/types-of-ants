@@ -26,7 +26,11 @@ sources:
     type: internal_metrics
 
 sinks:
+  # Vector's own metrics, and every metrics_* transform in log-metrics/.
   metrics:
     type: prometheus_exporter
-    inputs: ["vector_metrics"]
+    inputs: ["vector_metrics", "metrics_*"]
     address: "0.0.0.0:{{ env "METRICS_PORT" }}"
+    # A metric not updated for this long is dropped. The default minute would drop a quiet app's
+    # counters between its requests, and break rate().
+    flush_period_secs: 86400
