@@ -6,6 +6,7 @@ sources:
     include_matches:
       _SYSTEMD_SLICE: ["typesofants.slice"]
     current_boot_only: false
-    # Loki rejects entries older than 7 days, so a fresh start reads no further back than that.
-    # A restart still resumes where it stopped.
-    extra_args: ["--since", "-6d"]
+    # Without a saved position, start at the newest entry instead of the whole journal, most of
+    # which Loki rejects as older than 7 days. With one, Vector resumes after it. Not through
+    # extra_args: journalctl refuses a --since next to the saved position's --after-cursor.
+    since_now: true
