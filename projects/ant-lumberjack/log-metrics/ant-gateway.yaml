@@ -37,7 +37,7 @@ transforms:
     metrics:
       - type: counter
         field: status
-        namespace: gateway
+        namespace: ant_gateway
         name: http_requests_total
         tags: &labels
           app: "{{ app }}"
@@ -45,7 +45,7 @@ transforms:
           status: "{{ status }}"
       - type: histogram
         field: request_seconds
-        namespace: gateway
+        namespace: ant_gateway
         name: http_request_duration_seconds
         tags: *labels
 
@@ -61,7 +61,7 @@ transforms:
     metrics:
       - type: histogram
         field: upstream_seconds
-        namespace: gateway
+        namespace: ant_gateway
         name: http_upstream_duration_seconds
         tags:
           app: "{{ app }}"

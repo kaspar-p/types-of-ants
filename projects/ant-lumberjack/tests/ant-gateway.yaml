@@ -14,7 +14,7 @@ tests:
         conditions:
           - type: vrl
             source: |
-              assert_eq!(.namespace, "gateway")
+              assert_eq!(.namespace, "ant_gateway")
               .name == "http_requests_total" &&
                 .tags == {"app": "ant_on_the_web_prod", "method": "GET", "status": "502"}
           - type: vrl

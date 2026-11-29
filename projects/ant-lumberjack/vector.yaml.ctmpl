@@ -22,8 +22,10 @@ transforms:
       .level = if err == null { downcase!(parsed.level) } else { "unknown" }
 
 sources:
+  # Named after the service like every metric, not Vector's default vector_*.
   vector_metrics:
     type: internal_metrics
+    namespace: ant_lumberjack
 
 sinks:
   # Vector's own metrics, and every metrics_* transform in log-metrics/.

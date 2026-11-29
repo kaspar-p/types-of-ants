@@ -537,11 +537,11 @@ async fn metrics_increments_counter_on_put_and_get() {
         res.text().await
     };
     assert!(
-        body.contains(r#"http_requests_total{method="PUT",route="/{storage_key}",status="201"} 1"#),
+        body.contains(r#"ant_archive_storage_http_requests_total{method="PUT",route="/{storage_key}",status="201"} 1"#),
         "PUT missing from metrics: {body}"
     );
     assert!(
-        body.contains(r#"http_requests_total{method="GET",route="/{storage_key}",status="200"} 1"#),
+        body.contains(r#"ant_archive_storage_http_requests_total{method="GET",route="/{storage_key}",status="200"} 1"#),
         "GET missing from metrics: {body}"
     );
 }
@@ -571,7 +571,7 @@ async fn metrics_records_request_duration_histogram() {
         res.text().await
     };
     assert!(
-        body.contains(r#"http_request_duration_seconds_count{method="PUT",route="/{storage_key}",status="201"} 1"#),
+        body.contains(r#"ant_archive_storage_http_request_duration_seconds_count{method="PUT",route="/{storage_key}",status="201"} 1"#),
         "duration histogram missing from metrics: {body}"
     );
 }

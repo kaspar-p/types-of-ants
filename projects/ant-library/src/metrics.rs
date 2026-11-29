@@ -185,9 +185,9 @@ fn request_buckets() -> Histogram {
     Histogram::new(exponential_buckets(0.005, 2.0, 12))
 }
 
-/// A service's metrics, served at `/metrics`.
+/// A service's metrics, served at `/metrics`. Every metric is named after the service, so the
+/// same names from two services never mix: ant-on-the-web's are ant_on_the_web_*.
 pub struct Telemetry {
-    service_prefix: String,
     registry: Arc<RwLock<Registry>>,
     http: HttpMetrics,
 }
@@ -195,7 +195,7 @@ pub struct Telemetry {
 impl Telemetry {
     /// A registry for `service` (like "ant-on-the-web"), with the metrics every service has.
     pub fn new(service: &str) -> Self {
-        let mut registry = Registry::default();
+        let mut registry = Registry::with_prefix(service.replace('-', "_"));
 
         let http = HttpMetrics {
             requests: Family::default(),
@@ -246,7 +246,6 @@ impl Telemetry {
         registry.register("build_info", "The running build.", build);
 
         Self {
-            service_prefix: service.replace('-', "_"),
             registry: Arc::new(RwLock::new(registry)),
             http,
         }
@@ -255,7 +254,7 @@ impl Telemetry {
     /// Register a service's `metrics!` struct, named under the service: `Metrics::register`.
     pub fn register<M>(&mut self, register: impl FnOnce(&mut Registry) -> M) -> M {
         let mut registry = self.registry.write().expect("metrics registry poisoned");
-        register(registry.sub_registry_with_prefix(&self.service_prefix))
+        register(&mut registry)
     }
 
     /// Count and time every request `router` answers, by its matched route.
@@ -443,7 +442,7 @@ mod test {
     }
 
     /// Requests are counted by the matched route, never the raw path, so ids don't each make a
-    /// series. The HTTP metrics have the same names in every service.
+    /// series.
     #[tokio::test]
     async fn http_requests_are_counted_by_route() {
         let telemetry = Telemetry::new("ant-on-the-web");
@@ -465,12 +464,12 @@ mod test {
         let text = scrape(&telemetry).await;
         assert!(
             text.contains(
-                "http_requests_total{method=\"GET\",route=\"/ants/{id}\",status=\"200\"} 2"
+                "ant_on_the_web_http_requests_total{method=\"GET\",route=\"/ants/{id}\",status=\"200\"} 2"
             ),
             "{text}"
         );
         assert!(text.contains(
-            "http_request_duration_seconds_count{method=\"GET\",route=\"/ants/{id}\",status=\"200\"} 2"
+            "ant_on_the_web_http_request_duration_seconds_count{method=\"GET\",route=\"/ants/{id}\",status=\"200\"} 2"
         ));
         assert!(!text.contains("/ants/1"));
     }
@@ -497,13 +496,15 @@ mod test {
 
         let text = scrape(&telemetry).await;
         assert!(
-            text.contains("http_requests_total{method=\"GET\",route=\"/backup\",status=\"500\"} 1"),
+            text.contains("ant_backing_it_up_http_requests_total{method=\"GET\",route=\"/backup\",status=\"500\"} 1"),
             "{text}"
         );
         assert!(text.contains(
-            "http_request_duration_seconds_count{method=\"GET\",route=\"/backup\",status=\"500\"} 1"
+            "ant_backing_it_up_http_request_duration_seconds_count{method=\"GET\",route=\"/backup\",status=\"500\"} 1"
         ));
-        assert!(text.contains("http_requests_in_flight{method=\"GET\",route=\"/backup\"} 0"));
+        assert!(text.contains(
+            "ant_backing_it_up_http_requests_in_flight{method=\"GET\",route=\"/backup\"} 0"
+        ));
     }
 
     #[tokio::test]
@@ -512,8 +513,8 @@ mod test {
 
         let text = scrape(&telemetry).await;
 
-        assert!(text.contains("process_start_time_seconds "));
-        assert!(text.contains("build_info{"));
+        assert!(text.contains("ant_on_the_web_process_start_time_seconds "));
+        assert!(text.contains("ant_on_the_web_build_info{"));
     }
 
     /// A service recording metrics must declare where they're served.
@@ -552,7 +553,7 @@ mod test {
         request.await.unwrap().unwrap();
         let after = scrape(&telemetry).await;
 
-        let in_flight = "http_requests_in_flight{method=\"GET\",route=\"/slow\"}";
+        let in_flight = "ant_on_the_web_http_requests_in_flight{method=\"GET\",route=\"/slow\"}";
         assert!(during.contains(&format!("{in_flight} 1")), "{during}");
         assert!(after.contains(&format!("{in_flight} 0")), "{after}");
     }
@@ -590,15 +591,15 @@ mod test {
         let text = scrape(&telemetry).await;
         assert!(
             text.contains(
-                "http_response_size_bytes_sum{method=\"GET\",route=\"/hello\",status=\"200\"} 11.0"
+                "ant_on_the_web_http_response_size_bytes_sum{method=\"GET\",route=\"/hello\",status=\"200\"} 11.0"
             ),
             "{text}"
         );
         assert!(text.contains(
-            "http_response_size_bytes_sum{method=\"GET\",route=\"/stream\",status=\"200\"} 5.0"
+            "ant_on_the_web_http_response_size_bytes_sum{method=\"GET\",route=\"/stream\",status=\"200\"} 5.0"
         ));
         assert!(text.contains(
-            "http_response_size_bytes_count{method=\"GET\",route=\"/stream\",status=\"200\"} 1"
+            "ant_on_the_web_http_response_size_bytes_count{method=\"GET\",route=\"/stream\",status=\"200\"} 1"
         ));
     }
 }
