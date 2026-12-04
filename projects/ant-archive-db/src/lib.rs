@@ -872,7 +872,7 @@ impl AntArchiveDb {
             .await?
             .query_opt(
                 "
-                with old as (
+                with previous as (
                     select current_object_id
                     from archive_key
                     where
@@ -884,11 +884,12 @@ impl AntArchiveDb {
                 set
                     current_object_id = null,
                     deleted_at = now()
+                from previous
                 where
-                    bucket_id = $1 and
-                    key = $2 and
-                    deleted_at is null
-                returning old.current_object_id as previous_object_id
+                    archive_key.bucket_id = $1 and
+                    archive_key.key = $2 and
+                    archive_key.deleted_at is null
+                returning previous.current_object_id as previous_object_id
                 ",
                 &[&bucket_id, &key],
             )

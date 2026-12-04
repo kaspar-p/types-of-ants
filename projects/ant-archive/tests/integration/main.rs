@@ -301,6 +301,7 @@ async fn delete_object_returns_200_success() {
             .header("Authorization", &format!("Bearer {TEST_BEARER_TOKEN}"))
             .send()
             .await;
+
         assert_eq!(res.status(), StatusCode::OK);
     }
 }
