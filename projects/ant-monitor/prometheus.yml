@@ -1,6 +1,14 @@
 global:
   scrape_interval: 15s # By default, scrape targets every 15 seconds.
 
+# Alerts go to ant-siren (Alertmanager) wherever Consul says it runs.
+alerting:
+  alertmanagers:
+    - consul_sd_configs:
+        - server: "localhost:3245"
+          services: ["ant-siren"]
+          tags: ["typesofants:service"]
+
 # Targets come from the host's Consul agent (ant-matchmaker's http port). ant-host-agent registers
 # every deployed service with its anthill.json's ports, tagged typesofants:service: registrations
 # without the tag, like ant-archive's storage nodes outside the network, aren't scraped.

@@ -283,6 +283,10 @@
         },
         {
           "env": "prod",
+          "project": "ant-siren"
+        },
+        {
+          "env": "prod",
           "project": "ant-printing-press"
         },
         {

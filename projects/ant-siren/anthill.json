@@ -1,0 +1,14 @@
+{
+  "project": "ant-siren",
+  "description": "the typesofants alert notifier, Alertmanager emailing what Prometheus alerts on",
+  "build": "makefile",
+  "routing": {
+    "domain": "ant-siren.typesofants.org",
+    "visibility": "internal"
+  },
+  "ports": {
+    "primary": 3272,
+    "metrics": 3272
+  },
+  "secrets": ["mailjet_api_key", "mailjet_secret_key"]
+}
