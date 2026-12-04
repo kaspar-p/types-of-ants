@@ -1,0 +1,12 @@
+# ant-on-the-web's alerts, from its request metrics. Tested by alerts.test.yaml.
+groups:
+  - name: http
+    rules:
+      # More than the odd one: a broken route or database answers every request with one.
+      - alert: ant-on-the-web.http.errors
+        expr: sum by (role) (increase(ant_on_the_web_http_requests_total{status=~"5.."}[10m])) > 5
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ant-on-the-web answered {{ $value | printf \"%.0f\" }} server errors in 10 minutes in {{ $labels.role }}"

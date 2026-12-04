@@ -13,5 +13,8 @@
     "ant_data_farm_db",
     "ant_data_farm_user",
     "ant_data_farm_password"
-  ]
+  ],
+  "observability": {
+    "alerts": "alerts.yaml"
+  }
 }

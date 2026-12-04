@@ -1,0 +1,11 @@
+# ant-who-tweets' alerts. A tweet goes out daily, tested by alerts.test.yaml. Whether one went out is
+# in the database, not a metric.
+groups:
+  - name: tweets
+    rules:
+      - alert: ant-who-tweets.tweet.failing
+        expr: increase(ant_who_tweets_tweets_failed_total[1h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "ant-who-tweets failed to tweet"

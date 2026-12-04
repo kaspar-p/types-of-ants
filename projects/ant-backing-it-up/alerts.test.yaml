@@ -1,0 +1,22 @@
+# Run with projects/ant-monitor/tests/run.sh. Backups run hourly.
+rule_files:
+  - alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: no backup for over 2 hours is stale
+    interval: 1m
+    input_series:
+      # The last backup was at time 0, nothing since.
+      - series: 'ant_backing_it_up_last_backup_timestamp_seconds{role="prod", source_project="ant-data-farm"}'
+        values: "0+0x180"
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ant-backing-it-up.backup.stale
+        exp_alerts: []
+      - eval_time: 2h30m
+        alertname: ant-backing-it-up.backup.stale
+        exp_alerts:
+          - exp_labels: {severity: critical, role: prod, source_project: ant-data-farm}
+            exp_annotations: {summary: "ant-data-farm hasn't been backed up in 2h 30m 0s"}

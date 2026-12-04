@@ -14,3 +14,77 @@ groups:
           severity: critical
         annotations:
           summary: "Prometheus can't load its config or a project's alert rules, see its log"
+
+  - name: hosts
+    rules:
+      # ant-siren's inhibition holds back the host's other alerts while it's down.
+      - alert: host.down
+        expr: up{job="ant-worker-node-metrics-exporter"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} is down"
+
+      - alert: host.disk_full
+        expr: node_filesystem_avail_bytes{fstype!~"tmpfs|vfat"} / node_filesystem_size_bytes < 0.10
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }}'s {{ $labels.mountpoint }} has {{ $value | humanizePercentage }} free"
+
+      - alert: host.memory_low
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} has {{ $value | humanizePercentage }} of its memory available"
+
+  - name: sites
+    rules:
+      # ant-just-checking-in's probes, from outside like a visitor.
+      - alert: site.down
+        expr: probe_success == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} is unreachable from outside"
+
+      - alert: cert.expiring
+        expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 7
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }}'s certificate expires in {{ $value | printf \"%.0f\" }} days"
+
+  - name: platform
+    rules:
+      - alert: scrape.target_down
+        expr: up == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus can't scrape {{ $labels.job }} on {{ $labels.instance }}"
+
+      # Email can't say email is broken: this shows in ant-siren and Grafana.
+      - alert: alerts.not_delivered
+        expr: sum by (integration) (increase(alertmanager_notifications_failed_total[10m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ant-siren can't send {{ $labels.integration }} notifications"
+
+      # Every database, probed by ant-measuring-the-database, whose own scrape has no database.
+      - alert: database.down
+        expr: pg_up{job!="ant-measuring-the-database"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }}'s database on {{ $labels.instance }} is down"

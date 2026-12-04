@@ -1,0 +1,18 @@
+# Run with projects/ant-monitor/tests/run.sh. A tweet goes out daily.
+rule_files:
+  - alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a failed tweet alerts
+    interval: 5m
+    input_series:
+      - series: 'ant_who_tweets_tweets_failed_total{role="prod"}'
+        values: "0 0 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-who-tweets.tweet.failing
+        exp_alerts:
+          - exp_labels: {severity: warning, role: prod}
+            exp_annotations: {summary: "ant-who-tweets failed to tweet"}

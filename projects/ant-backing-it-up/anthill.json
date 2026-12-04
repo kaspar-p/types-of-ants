@@ -16,5 +16,8 @@
     "ant_backing_it_up_key",
     "ant_fs_client_creds",
     "ant_archive_token"
-  ]
+  ],
+  "observability": {
+    "alerts": "alerts.yaml"
+  }
 }

@@ -1,0 +1,12 @@
+# ant-backing-it-up's alerts. Backups run hourly, tested by alerts.test.yaml.
+groups:
+  - name: backups
+    rules:
+      # Two missed in a row.
+      - alert: ant-backing-it-up.backup.stale
+        expr: time() - ant_backing_it_up_last_backup_timestamp_seconds > 7200
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.source_project }} hasn't been backed up in {{ $value | humanizeDuration }}"

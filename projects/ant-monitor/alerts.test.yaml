@@ -1,0 +1,113 @@
+# Run with projects/ant-monitor/tests/run.sh.
+rule_files:
+  - alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a host that stops answering is down
+    interval: 1m
+    input_series:
+      - series: 'up{job="ant-worker-node-metrics-exporter", instance="antworker003", role="infra"}'
+        values: "1 1 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: host.down
+        exp_alerts:
+          - exp_labels: {severity: critical, job: ant-worker-node-metrics-exporter, instance: antworker003, role: infra}
+            exp_annotations: {summary: "antworker003 is down"}
+
+  - name: a root disk under 10% free is full, other mounts don't count
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{instance="antworker003", mountpoint="/", fstype="btrfs"}'
+        values: "5+0x20"
+      - series: 'node_filesystem_size_bytes{instance="antworker003", mountpoint="/", fstype="btrfs"}'
+        values: "100+0x20"
+      - series: 'node_filesystem_avail_bytes{instance="antworker003", mountpoint="/run", fstype="tmpfs"}'
+        values: "0+0x20"
+      - series: 'node_filesystem_size_bytes{instance="antworker003", mountpoint="/run", fstype="tmpfs"}'
+        values: "100+0x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: host.disk_full
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: antworker003, mountpoint: /, fstype: btrfs}
+            exp_annotations: {summary: "antworker003's / has 5% free"}
+
+  - name: memory under 10% available is low
+    interval: 1m
+    input_series:
+      - series: 'node_memory_MemAvailable_bytes{instance="antworker005"}'
+        values: "5+0x20"
+      - series: 'node_memory_MemTotal_bytes{instance="antworker005"}'
+        values: "100+0x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: host.memory_low
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: antworker005}
+            exp_annotations: {summary: "antworker005 has 5% of its memory available"}
+
+  - name: a site the probe can't reach is down
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="ant-just-checking-in", instance="https://www.typesofants.org"}'
+        values: "1 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: site.down
+        exp_alerts:
+          - exp_labels: {severity: critical, job: ant-just-checking-in, instance: "https://www.typesofants.org"}
+            exp_annotations: {summary: "https://www.typesofants.org is unreachable from outside"}
+
+  - name: a certificate expiring within a week alerts
+    interval: 1m
+    input_series:
+      # Expires 5 days after time 0.
+      - series: 'probe_ssl_earliest_cert_expiry{job="ant-just-checking-in", instance="https://typesofants.org"}'
+        values: "432000+0x180"
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: cert.expiring
+        exp_alerts:
+          - exp_labels: {severity: critical, job: ant-just-checking-in, instance: "https://typesofants.org"}
+            exp_annotations: {summary: "https://typesofants.org's certificate expires in 5 days"}
+
+  - name: a target Prometheus can't scrape is down
+    interval: 1m
+    input_series:
+      - series: 'up{job="ant-archive", instance="antworker003", role="prod"}'
+        values: "0+0x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: scrape.target_down
+        exp_alerts:
+          - exp_labels: {severity: warning, job: ant-archive, instance: antworker003, role: prod}
+            exp_annotations: {summary: "Prometheus can't scrape ant-archive on antworker003"}
+
+  - name: emails ant-siren fails to send alert
+    interval: 1m
+    input_series:
+      - series: 'alertmanager_notifications_failed_total{job="ant-siren", instance="antworker005", integration="email", reason="other"}'
+        values: "0 1 2 3 4 5 6 7 8 9 10 11 12"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: alerts.not_delivered
+        exp_alerts:
+          - exp_labels: {severity: critical, integration: email}
+            exp_annotations: {summary: "ant-siren can't send email notifications"}
+
+  - name: a database the exporter can't reach is down, not the exporter's own scrape
+    interval: 1m
+    input_series:
+      - series: 'pg_up{job="ant-data-farm", instance="antworker006", role="prod"}'
+        values: "0+0x5"
+      - series: 'pg_up{job="ant-measuring-the-database", instance="antworker006", role="infra"}'
+        values: "0+0x5"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: database.down
+        exp_alerts:
+          - exp_labels: {severity: critical, job: ant-data-farm, instance: antworker006, role: prod}
+            exp_annotations: {summary: "ant-data-farm's database on antworker006 is down"}

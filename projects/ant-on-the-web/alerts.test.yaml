@@ -1,0 +1,30 @@
+# Run with projects/ant-monitor/tests/run.sh.
+rule_files:
+  - alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: server errors on every request alert
+    interval: 1m
+    input_series:
+      - series: 'ant_on_the_web_http_requests_total{role="prod", status="500", route="/api/ants"}'
+        values: "0+2x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-on-the-web.http.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, role: prod}
+            exp_annotations: {summary: "ant-on-the-web answered 20 server errors in 10 minutes in prod"}
+
+  - name: the odd server error doesn't alert
+    interval: 1m
+    input_series:
+      - series: 'ant_on_the_web_http_requests_total{role="prod", status="500", route="/api/ants"}'
+        values: "0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"
+      - series: 'ant_on_the_web_http_requests_total{role="prod", status="400", route="/api/ants"}'
+        values: "0+50x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-on-the-web.http.errors
+        exp_alerts: []

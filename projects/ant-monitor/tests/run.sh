@@ -7,6 +7,7 @@ set -euo pipefail
 
 projects_dir="$(cd "$(dirname "$0")/../.." && pwd)"
 
+failed=()
 for manifest in "$projects_dir"/*/anthill.json; do
   alerts="$(jq -r '.observability.alerts // empty' "$manifest")"
   tests="$(dirname "$manifest")/${alerts%.yaml}.test.yaml"
@@ -14,5 +15,10 @@ for manifest in "$projects_dir"/*/anthill.json; do
     continue
   fi
   echo "$(basename "$(dirname "$manifest")"): $alerts" >>/dev/stderr
-  promtool test rules "$tests"
+  promtool test rules "$tests" || failed+=("$(basename "$(dirname "$manifest")")")
 done
+
+if ((${#failed[@]})); then
+  echo "failed: ${failed[*]}" >>/dev/stderr
+  exit 1
+fi
