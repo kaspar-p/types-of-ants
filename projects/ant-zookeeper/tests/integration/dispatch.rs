@@ -211,32 +211,6 @@ async fn dispatch_log_rule_configuration_returns_ok() {
     dispatch(fixture.state.clone(), d).await.unwrap();
 }
 
-#[test]
-#[traced_test]
-async fn dispatch_database_migration_returns_ok() {
-    let fixture = Fixture::new(function_name!()).await;
-
-    let node = Node {
-        node_id: "test-node-dm".to_string(),
-        revision_id: "rev-test".to_string(),
-        event: serde_json::json!({
-            "type": "database_migration",
-            "service_id": "ant-host-agent",
-            "environment": "beta",
-        })
-        .to_string(),
-        state: "executable".to_string(),
-        resource_key: None,
-    };
-    let d = Dispatch {
-        direction: DispatchDirection::Deploy,
-        revision_id: "rev-test".to_string(),
-        node,
-    };
-
-    dispatch(fixture.state.clone(), d).await.unwrap();
-}
-
 /// Writes the "jwt" secret that ant-host-agent-and-proj1-v1/anthill.json requires, then uploads
 /// that artifact. Returns the revision.
 async fn revision_with_secret(fixture: &Fixture, value: &[u8]) -> String {
@@ -556,6 +530,40 @@ async fn service_artifact_returns_200_routed_project_gets_route_steps() {
         nodes.iter().any(|n| n.event.contains("route_proxy_update"))
             && nodes.iter().any(|n| n.event.contains("route_dns_update")),
         "no route steps in {:?}",
+        nodes.iter().map(|n| &n.event).collect::<Vec<_>>()
+    );
+}
+
+/// A postgres project (archetype postgres in its anthill.json) gets a migration step in each
+/// environment a host runs it in, prod in the test services.json.
+#[test]
+#[traced_test]
+async fn service_artifact_returns_200_database_project_gets_migration_steps() {
+    let fixture = Fixture::new(function_name!()).await;
+
+    revision_of_archive(&fixture, "ant-host-agent-database-v1", b"hunter2").await;
+
+    let pipelines = fixture
+        .state
+        .engine
+        .active_pipelines("ant-host-agent")
+        .await
+        .unwrap();
+    assert_eq!(pipelines.len(), 1);
+    let nodes = fixture
+        .state
+        .engine
+        .nodes(&pipelines[0].pipeline_id)
+        .await
+        .unwrap();
+    let migrations = nodes
+        .iter()
+        .filter(|n| n.event.contains("database_migration"))
+        .count();
+    assert_eq!(
+        migrations,
+        1,
+        "{:?}",
         nodes.iter().map(|n| &n.event).collect::<Vec<_>>()
     );
 }

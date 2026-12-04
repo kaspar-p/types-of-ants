@@ -132,6 +132,16 @@ async fn service_artifact_returns_400_if_no_headers() {
 #[traced_test]
 async fn service_artifact_returns_400_if_asking_for_unknown_secrets() {
     let fixture = fixture::Fixture::new(function_name!()).await;
+    let revision: UpsertRevisionResponse = fixture
+        .client
+        .post("/service/revision")
+        .json(&UpsertRevisionRequest {
+            project: "ant-gateway".to_string(),
+        })
+        .send()
+        .await
+        .json()
+        .await;
 
     let archive = fixture.make_tarfile_fixture("ant-gateway-v1");
 
@@ -143,6 +153,7 @@ async fn service_artifact_returns_400_if_asking_for_unknown_secrets() {
     let res = fixture
         .client
         .post("/service/artifact")
+        .header("X-Ant-Revision", &revision.revision)
         .header("X-Ant-Project", "ant-gateway")
         .header("X-Ant-Version", "v1")
         .header("X-Ant-Architecture", "aarch64")
@@ -151,6 +162,7 @@ async fn service_artifact_returns_400_if_asking_for_unknown_secrets() {
         .await;
 
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_contains!(res.text().await, "Secret 'tls_cert' is not present");
 }
 
 #[test]

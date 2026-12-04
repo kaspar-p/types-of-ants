@@ -292,7 +292,8 @@ pub enum AnthillArchetype {
         /// Password used to connect to the database.
         password_secret_name: String,
 
-        /// The directory containing migration .sql and .sh files, will be applied to the database pre-deployment, for each environment.
+        /// The directory containing migration .sql and .sh files, which ant-zookeeper applies to
+        /// the database after each environment's deployment.
         /// Defaults to "migrations"
         #[serde(default = "default_migration_dir")]
         migration_dir: String,

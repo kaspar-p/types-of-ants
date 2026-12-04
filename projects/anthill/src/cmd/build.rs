@@ -426,9 +426,10 @@ async fn build_artifact<'a>(
         }
     }
 
-    // .db-migrations: Copy database migrations if they are a db
+    // Migrations: a database's, at the path its anthill.json names, which ant-zookeeper applies
+    // after each environment's deployment.
     {
-        match anthill.archetype {
+        match &anthill.archetype {
             Some(AnthillArchetype::Postgres { migration_dir, .. }) => {
                 let migrations_path = project_src.join(migration_dir);
                 if !std::fs::exists(&migrations_path)? {
@@ -437,6 +438,11 @@ async fn build_artifact<'a>(
                         migrations_path.display()
                     ));
                 }
+                dircpy::copy_dir(
+                    &migrations_path,
+                    tmp_packaging_dir.path().join(migration_dir),
+                )
+                .context("copying migrations")?;
             }
             _ => {}
         }

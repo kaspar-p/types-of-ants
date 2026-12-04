@@ -281,31 +281,6 @@ async fn build_env_dag(
         chain_tip = log_rule_nodes;
     }
 
-    // Once per environment, before any host: each database has one host per environment, so the
-    // migration step can find it at run time through service discovery, like scripts/migrate.sh.
-    if config.has_database {
-        let n = engine
-            .add_node(
-                pipeline_id,
-                node(
-                    DeploymentEvent::DatabaseMigration {
-                        service_id: config.project_id.clone(),
-                        environment: environment.to_string(),
-                    },
-                    Some(DeploymentResource::DatabaseMigration {
-                        service_id: id(&config.project_id),
-                        environment: id(&environment.to_string()),
-                    }),
-                    no_unwind(),
-                ),
-            )
-            .await?;
-        for prev in &chain_tip {
-            engine.add_edge(prev, &n).await?;
-        }
-        chain_tip = vec![n];
-    }
-
     let (waves, unwind_on_failure) = if config.global_infrastructure {
         (vec![hosts.iter().collect()], false)
     } else {
@@ -337,6 +312,32 @@ async fn build_env_dag(
         }
 
         chain_tip = wave_terminal_nodes;
+    }
+
+    // Once per environment, after its host runs the new version: a migration may need what that
+    // version brings, and a new database's container applies every migration itself on first start,
+    // leaving none pending. Forward only, an unwind leaves applied migrations in place.
+    if config.has_database {
+        let n = engine
+            .add_node(
+                pipeline_id,
+                node(
+                    DeploymentEvent::DatabaseMigration {
+                        service_id: config.project_id.clone(),
+                        environment: environment.to_string(),
+                    },
+                    Some(DeploymentResource::DatabaseMigration {
+                        service_id: id(&config.project_id),
+                        environment: id(&environment.to_string()),
+                    }),
+                    no_unwind(),
+                ),
+            )
+            .await?;
+        for prev in &chain_tip {
+            engine.add_edge(prev, &n).await?;
+        }
+        chain_tip = vec![n];
     }
 
     // Last: the gateway only sends traffic to hosts that already serve the new version, and DNS
@@ -525,18 +526,28 @@ mod tests {
             .collect();
         assert_eq!(migrations.len(), 2);
 
-        // Migration should come before host deployment in each env
-        let beta_migration = nodes
-            .iter()
-            .find(|n| n.event.contains("database_migration") && n.event.contains("beta"))
-            .unwrap();
-        let beta_replicate = nodes
-            .iter()
-            .find(|n| n.event.contains("artifact_replication") && n.event.contains("w2"))
-            .unwrap();
-        assert!(edges.iter().any(|e| {
-            e.from_node_id == beta_migration.node_id && e.to_node_id == beta_replicate.node_id
-        }));
+        // Each environment migrates once its database runs the new version, a migration may
+        // need what that version brings. Beta migrates before it's promoted.
+        let find = |ty: &str, env: &str| {
+            nodes
+                .iter()
+                .find(|n| n.event.contains(ty) && n.event.contains(env))
+                .unwrap()
+                .node_id
+                .clone()
+        };
+        let edge = |from: &str, to: &str| {
+            edges
+                .iter()
+                .any(|e| e.from_node_id == from && e.to_node_id == to)
+        };
+        let beta_migration = find("database_migration", "beta");
+        assert!(edge(&find("deployment_verification", "w2"), &beta_migration));
+        assert!(edge(&beta_migration, &find("environment_gate", "")));
+        assert!(edge(
+            &find("deployment_verification", "w1"),
+            &find("database_migration", "prod")
+        ));
     }
 
     #[tokio::test]
@@ -561,7 +572,7 @@ mod tests {
         let nodes = f.engine.nodes(&pipeline_id).await.unwrap();
         let edges = f.engine.edges(&pipeline_id).await.unwrap();
 
-        // Per env: alert_config → log_rule_config → db_migration → host steps
+        // Per env: alert_config → log_rule_config → host steps → db_migration
         //   → route_proxy_update → route_dns_update
         // Beta: 3 config + 4 host + 2 route = 9
         // Gate: 1
@@ -586,7 +597,9 @@ mod tests {
         // The gateway serves a name before DNS points at it.
         let beta_proxy = find("route_proxy_update", "beta");
         let beta_dns = find("route_dns_update", "beta");
-        assert!(edge(&find("deployment_verification", "w2"), &beta_proxy));
+        let beta_migration = find("database_migration", "beta");
+        assert!(edge(&find("deployment_verification", "w2"), &beta_migration));
+        assert!(edge(&beta_migration, &beta_proxy));
         assert!(edge(&beta_proxy, &beta_dns));
         assert!(edge(&beta_dns, &find("environment_gate", "")));
         assert!(edge(

@@ -3,6 +3,7 @@ use tracing::info;
 use crate::{
     event_loop::{
         deploy::deploy_artifact,
+        migrate::migrate_step,
         replicate::{push_secrets_step, replicate_artifact_step},
         route_dns::push_route_dns_step,
         routes::push_routes_step,
@@ -135,11 +136,13 @@ pub async fn dispatch(state: AntZookeeperState, d: Dispatch) -> Result<(), anyho
         DeploymentEvent::DatabaseMigration {
             service_id,
             environment,
-        } => {
-            info!(service_id = %service_id, environment = %environment,
-                "DatabaseMigration: not yet implemented");
-            Ok(())
-        }
+        } => match &d.direction {
+            DispatchDirection::Deploy => {
+                migrate_step(&state, &d.revision_id, &service_id, &environment).await
+            }
+            // Migrations only go forward, a rollback runs the previous version against them.
+            DispatchDirection::Unwind { .. } => Ok(()),
+        },
 
         DeploymentEvent::EnvironmentGate { from, to } => {
             info!(from = %from, to = %to, "EnvironmentGate: pass-through");

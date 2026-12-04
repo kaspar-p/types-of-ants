@@ -1,5 +1,6 @@
 pub mod deployment;
 pub mod dispatch;
 mod fixture;
+pub mod migrate;
 pub mod projects;
 pub mod service;

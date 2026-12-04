@@ -90,11 +90,16 @@ flowchart LR
   deploy independently, in no fixed order.
 - Friend-run hosts (`hisbaan01`, `greg01`) are `auto_deployable: false`, so they
   never get automatic deployments. Their services are updated by hand.
-- The pipeline's database migration step is not implemented
-  (`event_loop/migrate_db.rs`). Database projects run their migrations through
-  `docker-entrypoint-initdb.d` on first start, and afterwards by hand with
-  `projects/<db>/scripts/migrate.sh <env>` (`scripts/migrate.sh`), which applies
-  files above the highest `migration_seq`.
+- A database project (`archetype.postgres` in its anthill.json) gets a
+  `database_migration` step per environment, after that environment's host
+  deployment (`event_loop/migrate.rs`). `anthill build` packs the project's
+  `migration_dir` into the artifact, and the step applies every file numbered
+  above the highest `migration_seq`: `.sql` files directly, `.sh` files with
+  the user, database and monitoring password secret files, host and port. A
+  new database's container applies every migration itself on first start,
+  through `docker-entrypoint-initdb.d`. Unwinding leaves migrations applied.
+- ant-zookeeper-db has no pipeline, it runs on the laptop and its migrations
+  are applied by hand with `projects/ant-zookeeper-db/scripts/migrate.sh dev`.
 
 ## ant-archive: object storage
 

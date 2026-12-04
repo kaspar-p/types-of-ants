@@ -9,7 +9,7 @@ use ant_library::headers::{
 };
 use ant_library::host_architecture::HostArchitecture;
 use ant_library::routes::Routes;
-use anthill_manifest::{AnthillCluster, AnthillManifest, AnthillSecret};
+use anthill_manifest::{AnthillArchetype, AnthillCluster, AnthillManifest, AnthillSecret};
 use axum::debug_handler;
 use axum::{
     extract::{DefaultBodyLimit, Multipart, State},
@@ -254,6 +254,7 @@ async fn register_artifact(
     // From the manifest, which every artifact must contain.
     let mut global_infrastructure = false;
     let mut has_routes = false;
+    let mut has_database = false;
     {
         std::io::Seek::seek(&mut temp_file, std::io::SeekFrom::Start(0))?;
         let gz = GzDecoder::new(&temp_file);
@@ -302,6 +303,8 @@ async fn register_artifact(
                 global_infrastructure =
                     matches!(manifest.cluster, AnthillCluster::GlobalInfrastructure);
                 has_routes = manifest.routing.iter().next().is_some();
+                has_database =
+                    matches!(manifest.archetype, Some(AnthillArchetype::Postgres { .. }));
 
                 for secret in manifest.secrets {
                     validate_secret_exists(&state, &project_id, &secret)?;
@@ -421,7 +424,7 @@ async fn register_artifact(
 
             let config = crate::pipeline::dag::ProjectConfig {
                 project_id: project_id.clone(),
-                has_database: false,
+                has_database,
                 has_routes,
                 has_alerts: false,
                 has_log_rules: false,

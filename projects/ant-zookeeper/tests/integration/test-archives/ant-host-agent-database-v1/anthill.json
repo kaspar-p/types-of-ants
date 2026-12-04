@@ -1,0 +1,17 @@
+{
+  "project": "ant-host-agent",
+  "build": "makefile",
+  "archetype": {
+    "postgres": {
+      "database_secret_name": "jwt",
+      "username_secret_name": "jwt",
+      "password_secret_name": "jwt"
+    }
+  },
+  "ports": {
+    "primary": 3232
+  },
+  "secrets": [
+    "jwt"
+  ]
+}
