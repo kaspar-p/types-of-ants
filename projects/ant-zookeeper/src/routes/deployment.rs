@@ -9,6 +9,7 @@ use axum::{
 use chrono::{DateTime, Utc};
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+use tracing::info;
 
 use crate::{
     err::AntZookeeperError,
@@ -170,6 +171,39 @@ async fn get_deployment(
         .into_response())
 }
 
+/// Stop a deployment that hasn't ended: its steps that didn't run never will. One that's unwinding
+/// isn't stopped, halfway through a rollback the hosts would run different versions.
+async fn cancel_deployment(
+    State(state): State<AntZookeeperState>,
+    Path(deployment_id): Path<String>,
+) -> Result<Response, AntZookeeperError> {
+    let Some(pipeline) = state.engine.pipeline(&deployment_id).await? else {
+        return Ok((
+            StatusCode::NOT_FOUND,
+            Json(AntZookeeperError::ResourceNotFound(deployment_id)),
+        )
+            .into_response());
+    };
+    if !matches!(pipeline.state.as_str(), "building" | "active" | "failed") {
+        return Ok((
+            StatusCode::CONFLICT,
+            Json(AntZookeeperError::validation_msg(&format!(
+                "{deployment_id} is {}, only a deployment that hasn't ended can be cancelled",
+                pipeline.state
+            ))),
+        )
+            .into_response());
+    }
+
+    state.engine.cancel(&deployment_id).await?;
+    info!(
+        "Cancelled deployment {deployment_id} of {}",
+        pipeline.project_id
+    );
+
+    Ok(StatusCode::OK.into_response())
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IteratePipelineResponse {}
@@ -230,4 +264,8 @@ pub fn routes() -> Routes<AntZookeeperState> {
         .post("/retry", post(retry_job))
         .get("/deployments", get(list_deployments))
         .get("/deployment/{deployment_id}", get(get_deployment))
+        .post(
+            "/deployment/{deployment_id}/cancel",
+            post(cancel_deployment),
+        )
 }

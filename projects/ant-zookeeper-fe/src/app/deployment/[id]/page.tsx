@@ -2,7 +2,11 @@ import { getDeployment } from "@/api/zookeeper";
 import { ClipboardCopy } from "@/components/ClipboardCopy";
 import { DateTime } from "@/components/DateTime";
 import { RefreshCounter } from "@/components/RefreshCounter";
-import { DeploymentTable, ProgressBar } from "@/components/deployment/DeploymentTable";
+import {
+  DeploymentTable,
+  ProgressBar,
+} from "@/components/deployment/DeploymentTable";
+import { CancelDeploymentButton } from "@/components/deployment/CancelDeploymentButton";
 import { StateBox } from "@/components/deployment/StateBox";
 import { humanize } from "@/components/deployment/state";
 import { Version } from "@/components/deployment/Version";
@@ -41,6 +45,9 @@ export default async function DeploymentPage({
 
         <div className="flex flex-row flex-wrap gap-2 items-center">
           <StateBox state={pipeline.state} />
+          {["building", "active", "failed"].includes(pipeline.state) && (
+            <CancelDeploymentButton deploymentId={pipeline.pipelineId} />
+          )}
           <Version version={deployment.version} />
           <div>started</div>
           <DateTime date={pipeline.startedAt} />

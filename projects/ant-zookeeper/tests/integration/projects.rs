@@ -363,3 +363,104 @@ async fn deployment_deployment_returns_404_unknown_deployment() {
 
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
+
+async fn cancel(fixture: &Fixture, deployment_id: &str) -> StatusCode {
+    fixture
+        .client
+        .post(&format!("/deployment/deployment/{deployment_id}/cancel"))
+        .send()
+        .await
+        .status()
+}
+
+async fn deployment_state(fixture: &Fixture, deployment_id: &str) -> String {
+    let res = fixture
+        .client
+        .get(&format!("/deployment/deployment/{deployment_id}"))
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    res.json::<GetDeploymentResponse>().await.pipeline.state
+}
+
+#[tokio::test]
+#[traced_test]
+async fn deployment_deployment_cancel_returns_200_active_deployment() {
+    let fixture = Fixture::new(function_name!()).await;
+    setup_gateway_secrets(&fixture);
+    activate_revision(&fixture, "build-500").await;
+    let deployment_id = gateway(&list_deployments(&fixture).await).active[0]
+        .deployment_id
+        .clone();
+
+    assert_eq!(cancel(&fixture, &deployment_id).await, StatusCode::OK);
+
+    assert_eq!(
+        deployment_state(&fixture, &deployment_id).await,
+        "cancelled"
+    );
+    assert!(gateway(&list_deployments(&fixture).await).active.is_empty());
+}
+
+/// A deployment of a project no host ran had nothing in it and never finished, cancelling it is
+/// the way out.
+#[tokio::test]
+#[traced_test]
+async fn deployment_deployment_cancel_returns_200_deployment_with_nothing_to_do() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = fixture
+        .state
+        .db
+        .create_revision("ant-gateway")
+        .await
+        .unwrap();
+    let deployment_id = fixture
+        .state
+        .engine
+        .create_pipeline("ant-gateway", &revision_id)
+        .await
+        .unwrap();
+    fixture.state.engine.seal(&deployment_id).await.unwrap();
+
+    assert_eq!(cancel(&fixture, &deployment_id).await, StatusCode::OK);
+
+    assert_eq!(
+        deployment_state(&fixture, &deployment_id).await,
+        "cancelled"
+    );
+}
+
+/// What already ended stays what it was.
+#[tokio::test]
+#[traced_test]
+async fn deployment_deployment_cancel_returns_409_finished_deployment() {
+    let fixture = Fixture::new(function_name!()).await;
+    setup_gateway_secrets(&fixture);
+    activate_revision(&fixture, "build-600").await;
+    let deployment_id = gateway(&list_deployments(&fixture).await).active[0]
+        .deployment_id
+        .clone();
+    for _ in 0..20 {
+        let res = fixture.client.post("/deployment/iteration").send().await;
+        assert_eq!(res.status(), StatusCode::OK);
+        if deployment_state(&fixture, &deployment_id).await == "finished" {
+            break;
+        }
+    }
+    assert_eq!(deployment_state(&fixture, &deployment_id).await, "finished");
+
+    assert_eq!(cancel(&fixture, &deployment_id).await, StatusCode::CONFLICT);
+
+    assert_eq!(deployment_state(&fixture, &deployment_id).await, "finished");
+}
+
+#[tokio::test]
+#[traced_test]
+async fn deployment_deployment_cancel_returns_404_unknown_deployment() {
+    let fixture = Fixture::new(function_name!()).await;
+
+    assert_eq!(
+        cancel(&fixture, "pipe-does-not-exist").await,
+        StatusCode::NOT_FOUND
+    );
+}
