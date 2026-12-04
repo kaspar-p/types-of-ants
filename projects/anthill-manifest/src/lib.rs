@@ -71,7 +71,8 @@ pub struct AnthillObservability {
     pub log_metrics: Option<String>,
 
     /// Prometheus alert rules (`groups:`), evaluated by ant-monitor. Applied in prod, over every
-    /// environment's series: an alert's `role` label says which one it's about.
+    /// environment's series: an alert's `role` label says which one it's about. Alerts are named
+    /// `{project}.snake_case.nested`.
     pub alerts: Option<String>,
 }
 

@@ -6,6 +6,7 @@
     "cloudflare"
   ],
   "observability": {
-    "log_metrics": "log-metrics.yaml"
+    "log_metrics": "log-metrics.yaml",
+    "alerts": "alerts.yaml"
   }
 }

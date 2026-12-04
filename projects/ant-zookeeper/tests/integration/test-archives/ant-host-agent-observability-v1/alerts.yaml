@@ -1,7 +1,7 @@
 groups:
   - name: host-agent
     rules:
-      - alert: AntHostAgentDown
+      - alert: ant-host-agent.down
         expr: up{job="ant-host-agent"} == 0
         for: 5m
         labels:

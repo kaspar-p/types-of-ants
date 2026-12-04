@@ -1,0 +1,34 @@
+# ant-naming-domains' DNS updates, from ant_naming_domains_updates_total (log-metrics.yaml): ddclient
+# checks every domain every 5 minutes. Tested by alerts.test.yaml. When an update goes wrong, the
+# site is unreachable the next time the residential IP changes.
+groups:
+  - name: dns
+    rules:
+      # Failing for 20 minutes, 4 checks, not a blip: e.g. the Cloudflare token expired.
+      - alert: ant-naming-domains.update.failing
+        expr: sum by (role, domain) (increase(ant_naming_domains_updates_total{result="failed"}[10m])) > 0
+        for: 20m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ddclient can't update {{ $labels.domain }} in {{ $labels.role }}"
+
+      # A domain that stopped being checked: ddclient hung, or can't reach the IP lookup (a warning
+      # on every check).
+      - alert: ant-naming-domains.update.stale
+        expr: sum by (role, domain) (increase(ant_naming_domains_updates_total{result=~"updated|skipped"}[1h])) == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ddclient hasn't checked {{ $labels.domain }} in {{ $labels.role }} for an hour"
+
+      # No result at all: ant-naming-domains or its host's ant-lumberjack is down, or the log lines
+      # changed so they no longer match.
+      - alert: ant-naming-domains.update.missing
+        expr: absent(ant_naming_domains_updates_total{role="prod"}) or absent(ant_naming_domains_updates_total{role="beta"})
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ant-naming-domains logs no DNS updates in {{ $labels.role }}"

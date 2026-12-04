@@ -1,4 +1,5 @@
-# ant-monitor's own alerts, the platform-wide ones. Projects' alerts are in their own projects
+# The platform-wide alerts, named for what they're about (host.down), not after ant-monitor. Projects'
+# alerts, named {project}.snake_case.nested, are in their own projects
 # (anthill.json observability.alerts), every one put in Consul during its deploy and rendered into
 # alerts.yaml.ctmpl.
 groups:
@@ -6,7 +7,7 @@ groups:
     rules:
       # A project's rules that Prometheus can't load keep every project's rules at their last good
       # version, until fixed.
-      - alert: PrometheusRulesNotReloaded
+      - alert: rules.not_reloaded
         expr: prometheus_config_last_reload_successful == 0
         for: 10m
         labels:

@@ -25,6 +25,10 @@ pub const LOG_METRICS_PREFIX: &str = "typesofants/observability/log_metrics";
 /// them.
 pub const ALERTS_PREFIX: &str = "typesofants/observability/alerts";
 
+/// The project whose alerts are the platform-wide ones, named for what they're about, like
+/// `host.down`, instead of after it.
+const GENERIC_ALERTS: &str = "ant-monitor";
+
 /// The transform every project's log metrics read from in ant-lumberjack, labeled with each line's
 /// app, host and role. Each role's lines are `labeled_{role}`.
 const LABELED: &str = "labeled";
@@ -115,7 +119,8 @@ async fn artifact_file(
 
 /// `alerts`, a Prometheus rules file, ready to share ant-monitor's one rules file: each group named
 /// `{project}/{group}`, names having to be unique in a file, and each alert labeled with the
-/// project. One `- {group}` line each, a YAML sequence's entries ant-monitor's template places under
+/// project. Alerts must be named `{project}.snake_case.nested`, like metrics after their service,
+/// except ant-monitor's generic ones. One `- {group}` line each, a YAML sequence's entries ant-monitor's template places under
 /// its own `groups:`.
 pub(crate) fn scope_alerts(alerts: &str, project: &str) -> Result<String, anyhow::Error> {
     let config: BTreeMap<String, Vec<Value>> =
@@ -142,6 +147,11 @@ pub(crate) fn scope_alerts(alerts: &str, project: &str) -> Result<String, anyhow
             .into_iter()
             .flatten()
         {
+            if let Some(alert) = rule.get("alert").and_then(Value::as_str) {
+                if project != GENERIC_ALERTS && !alert.starts_with(&format!("{project}.")) {
+                    anyhow::bail!("alert {alert} isn't named {project}.snake_case.nested");
+                }
+            }
             let labels = rule
                 .as_object_mut()
                 .with_context(|| format!("{name}'s rules aren't objects"))?
@@ -364,13 +374,13 @@ transforms:
 groups:
   - name: requests
     rules:
-      - alert: Ant5xx
+      - alert: ant-on-the-web.http.errors
         expr: rate(ant_on_the_web_http_requests_total{status=~"5.."}[5m]) > 0
         labels:
           severity: critical
         annotations:
           summary: "{{ $labels.instance }} answers 5xx"
-      - alert: AntSlow
+      - alert: ant-on-the-web.http.slow
         expr: ant_on_the_web_p95 > 1
 "#;
 
@@ -389,6 +399,28 @@ groups:
             rules[0]["annotations"]["summary"],
             json!("{{ $labels.instance }} answers 5xx")
         );
+    }
+
+    /// Alerts are named after their project, `{project}.snake_case.nested`, like metrics are, so a
+    /// name says whose it is and two projects' can't collide.
+    #[test]
+    fn scope_alerts_refuses_alerts_not_named_after_the_project() {
+        let alerts = "groups:\n  - name: g\n    rules:\n      - alert: ant-gateway.down\n        expr: up == 0\n";
+
+        let err = scope_alerts(alerts, "ant-on-the-web").unwrap_err();
+
+        assert!(format!("{err:#}").contains("ant-gateway.down"), "{err:#}");
+    }
+
+    /// ant-monitor's alerts are the platform-wide ones, named for what they're about, e.g.
+    /// `host.down`.
+    #[test]
+    fn scope_alerts_takes_ant_monitors_alerts_as_named() {
+        let alerts = "groups:\n  - name: g\n    rules:\n      - alert: host.down\n        expr: up == 0\n";
+
+        let groups = rendered_groups(&scope_alerts(alerts, "ant-monitor").unwrap());
+
+        assert_eq!(groups[0]["rules"][0]["alert"], json!("host.down"));
     }
 
     /// A rules file is groups, anything else isn't Prometheus'.

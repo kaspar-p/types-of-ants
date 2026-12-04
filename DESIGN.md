@@ -111,7 +111,11 @@ flowchart LR
 - `observability.alerts` (Prometheus rules) gets an `observability_alerts` step
   in prod only, after the hosts: one Prometheus evaluates every environment's
   series. It puts the rules at `typesofants/observability/alerts/prod/{project}`,
-  groups named `{project}/{group}` and alerts labeled `project`. ant-monitor's
+  groups named `{project}/{group}` and alerts labeled `project`. Alerts are
+  named `{project}.snake_case.nested` (e.g. `ant-naming-domains.update.failing`),
+  ant-zookeeper refuses others, except ant-monitor's platform-wide ones, named
+  for what they're about (`host.down`). Their tests sit next to them as
+  `<name>.test.yaml`, run with `ant-monitor/tests/run.sh`. ant-monitor's
   consul-template renders every key into one rules file and reloads
   Prometheus. `anthill build` validates it with
   `ant-monitor/scripts/validate.sh` (promtool). ant-monitor's own `alerts.yaml`

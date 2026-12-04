@@ -29,6 +29,6 @@ receivers:
 
 inhibit_rules:
   # A host that's down takes its services with it, its own alert says enough.
-  - source_matchers: ['alertname="HostDown"']
-    target_matchers: ['alertname!="HostDown"']
+  - source_matchers: ['alertname="host.down"']
+    target_matchers: ['alertname!="host.down"']
     equal: ["instance"]

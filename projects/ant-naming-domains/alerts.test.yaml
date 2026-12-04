@@ -1,0 +1,87 @@
+# Run with projects/ant-monitor/tests/run.sh. ddclient checks every domain every 5 minutes
+# (config/ddclient.conf.mo's daemon=300), each check counted in ant_naming_domains_updates_total.
+rule_files:
+  - alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: failing on every check alerts
+    interval: 5m
+    input_series:
+      - series: 'ant_naming_domains_updates_total{role="prod", domain="ip.typesofants.org", result="failed"}'
+        values: "0+1x12"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: ant-naming-domains.update.failing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              role: prod
+              domain: ip.typesofants.org
+            exp_annotations:
+              summary: "ddclient can't update ip.typesofants.org in prod"
+
+  - name: one failed check doesn't alert
+    interval: 5m
+    input_series:
+      - series: 'ant_naming_domains_updates_total{role="prod", domain="ip.typesofants.org", result="failed"}'
+        values: "0 1 1 1 1 1 1 1 1 1 1 1 1"
+      - series: 'ant_naming_domains_updates_total{role="prod", domain="ip.typesofants.org", result="skipped"}'
+        values: "0+1x12"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ant-naming-domains.update.failing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ant-naming-domains.update.failing
+        exp_alerts: []
+
+  - name: no successful check for an hour alerts
+    interval: 5m
+    input_series:
+      - series: 'ant_naming_domains_updates_total{role="beta", domain="beta.typesofants.org", result="skipped"}'
+        values: "0+0x30"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: ant-naming-domains.update.stale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              role: beta
+              domain: beta.typesofants.org
+            exp_annotations:
+              summary: "ddclient hasn't checked beta.typesofants.org in beta for an hour"
+
+  - name: checking every 5 minutes is healthy
+    interval: 5m
+    input_series:
+      - series: 'ant_naming_domains_updates_total{role="prod", domain="ip.typesofants.org", result="skipped"}'
+        values: "0+1x30"
+      - series: 'ant_naming_domains_updates_total{role="beta", domain="beta.typesofants.org", result="updated"}'
+        values: "0+1x30"
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: ant-naming-domains.update.stale
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: ant-naming-domains.update.failing
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: ant-naming-domains.update.missing
+        exp_alerts: []
+
+  - name: an environment with no updates at all alerts
+    interval: 5m
+    input_series:
+      - series: 'ant_naming_domains_updates_total{role="beta", domain="beta.typesofants.org", result="skipped"}'
+        values: "0+1x30"
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ant-naming-domains.update.missing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              role: prod
+            exp_annotations:
+              summary: "ant-naming-domains logs no DNS updates in prod"

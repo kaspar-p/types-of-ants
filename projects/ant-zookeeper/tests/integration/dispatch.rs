@@ -690,7 +690,7 @@ async fn dispatch_observability_alerts_puts_the_rules_in_consul() {
 
     let value = fixture.state.consul.get(ALERTS_KEY).await.unwrap().unwrap();
     assert_contains!(value, "\"name\":\"ant-host-agent/host-agent\"");
-    assert_contains!(value, "\"alert\":\"AntHostAgentDown\"");
+    assert_contains!(value, "\"alert\":\"ant-host-agent.down\"");
 }
 
 /// A revision that no longer declares alerts takes the previous ones away.
