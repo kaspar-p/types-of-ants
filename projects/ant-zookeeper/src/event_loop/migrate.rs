@@ -183,6 +183,24 @@ pub(crate) fn extract_migrations(
     Ok(())
 }
 
+/// The file at `path` in a build's tarball, as text.
+pub(crate) fn read_artifact_file(artifact: &Path, path: &str) -> Result<String, anyhow::Error> {
+    let mut archive = Archive::new(GzDecoder::new(
+        std::fs::File::open(artifact).with_context(|| format!("open {}", artifact.display()))?,
+    ));
+    let wanted = Path::new(path.trim_start_matches("./"));
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        let entry_path = entry.path()?.into_owned();
+        if entry_path.strip_prefix(".").unwrap_or(&entry_path) == wanted {
+            let mut content = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut content)?;
+            return Ok(content);
+        }
+    }
+    anyhow::bail!("no {path} in {}", artifact.display())
+}
+
 /// A secret's file for a database on `host`, chosen like the secret push chooses it.
 fn secret_path(
     root_dir: &PathBuf,
@@ -284,7 +302,7 @@ pub(crate) async fn migrate_step(
 }
 
 /// Any of the revision's builds of `project`, they all hold the same manifest and migrations.
-async fn revision_artifact(
+pub(crate) async fn revision_artifact(
     state: &AntZookeeperState,
     revision: &str,
     project: &str,

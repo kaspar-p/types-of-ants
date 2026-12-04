@@ -34,13 +34,17 @@ pub enum DeploymentEvent {
         service_id: String,
         environment: String,
     },
-    AlertConfiguration {
+    /// Put the project's anthill.json `observability.log_metrics` in Consul, where every host's
+    /// ant-lumberjack reads it.
+    ObservabilityLogMetrics {
         service_id: String,
         environment: String,
     },
-    LogRuleConfiguration {
-        host_id: String,
+    /// Put the project's anthill.json `observability.alerts` in Consul, where ant-monitor reads
+    /// it. Prod only.
+    ObservabilityAlerts {
         service_id: String,
+        environment: String,
     },
     DatabaseMigration {
         service_id: String,

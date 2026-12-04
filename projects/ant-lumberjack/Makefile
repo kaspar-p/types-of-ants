@@ -20,15 +20,13 @@ VECTOR_TARDIR=vector-$(RUST_TARGET)
 VECTOR_TARFILE=vector-$(VECTOR_VERSION)-$(RUST_TARGET).tar.gz
 CONSUL_TEMPLATE_ZIP=consul-template_$(CONSUL_TEMPLATE_VERSION)_linux_$(HASHICORP_ARCH).zip
 
-CONFIGS=vector.yaml.ctmpl journald.yaml docker.yaml sink.yaml.ctmpl
+CONFIGS=vector.yaml.ctmpl journald.yaml docker.yaml sink.yaml.ctmpl roles.yaml.ctmpl log-metrics.yaml.ctmpl
 
 -include ../../Common.mk
 
 all: release
 
-LOG_METRICS=$(wildcard log-metrics/*.yaml)
-
-release: $(BUILD_OUTPUT_DIR)/vector $(BUILD_OUTPUT_DIR)/consul-template $(addprefix $(BUILD_OUTPUT_DIR)/,$(CONFIGS) $(LOG_METRICS))
+release: $(BUILD_OUTPUT_DIR)/vector $(BUILD_OUTPUT_DIR)/consul-template $(addprefix $(BUILD_OUTPUT_DIR)/,$(CONFIGS))
 	@echo "built" >> /dev/stderr
 
 clean:

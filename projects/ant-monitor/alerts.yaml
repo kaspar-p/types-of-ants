@@ -1,0 +1,15 @@
+# ant-monitor's own alerts, the platform-wide ones. Projects' alerts are in their own projects
+# (anthill.json observability.alerts), every one put in Consul during its deploy and rendered into
+# alerts.yaml.ctmpl.
+groups:
+  - name: prometheus
+    rules:
+      # A project's rules that Prometheus can't load keep every project's rules at their last good
+      # version, until fixed.
+      - alert: PrometheusRulesNotReloaded
+        expr: prometheus_config_last_reload_successful == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus can't load its config or a project's alert rules, see its log"

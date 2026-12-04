@@ -1,14 +1,24 @@
 #!/bin/bash
 
-# Runs the Vector unit tests in tests/ against the config as deployed, rendered with placeholders.
+# Runs every project's log metrics tests (anthill.json observability.log_metrics, its tests next to
+# it as <name>.test.yaml) against ant-lumberjack's config as deployed.
 
 set -euo pipefail
 
-project_dir="$(cd "$(dirname "$0")/.." && pwd)"
+tests_dir="$(cd "$(dirname "$0")" && pwd)"
+projects_dir="$(cd "$tests_dir/../.." && pwd)"
 rendered="$(mktemp -d)"
 trap 'rm -rf "$rendered"' EXIT
 
-sed -e "s|{{ env \"PERSIST_DIR\" }}|$rendered|" -e 's|{{ env "METRICS_PORT" }}|3269|' \
-  "$project_dir/vector.yaml.ctmpl" >"$rendered/vector.yaml"
+"$tests_dir/../scripts/render.sh" "$rendered"
 
-exec vector test "$rendered/vector.yaml" "$project_dir"/log-metrics/*.yaml "$project_dir"/tests/*.yaml
+for manifest in "$projects_dir"/*/anthill.json; do
+  log_metrics="$(jq -r '.observability.log_metrics // empty' "$manifest")"
+  if [[ -z "$log_metrics" ]]; then
+    continue
+  fi
+  project_dir="$(dirname "$manifest")"
+  echo "$(basename "$project_dir"): $log_metrics" >>/dev/stderr
+  vector test "$rendered/vector.yaml" "$project_dir/$log_metrics" \
+    "$project_dir/${log_metrics%.yaml}.test.yaml"
+done

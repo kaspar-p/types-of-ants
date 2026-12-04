@@ -1,0 +1,22 @@
+{{- /* Each log line's role, what its service registered with in this host's Consul agent: the
+       environment, or infra for global infrastructure. Projects' log metrics read only their own
+       role's lines, labeled_{role}, see log-metrics.yaml.ctmpl. */ -}}
+transforms:
+  labeled_roles:
+    type: remap
+    inputs: ["labeled"]
+    source: |
+      roles = {
+{{- range (node).Services }}
+        "{{ .Service }}": "{{ index .Meta "role" }}",
+{{- end }}
+      }
+      .role = get(roles, [string(.app) ?? ""]) ?? null
+      .role = string(.role) ?? "unknown"
+{{- range $role := (split " " "dev beta prod infra") }}
+
+  labeled_{{ $role }}:
+    type: filter
+    inputs: ["labeled_roles"]
+    condition: .role == "{{ $role }}"
+{{- end }}

@@ -29,6 +29,13 @@ pub struct AnthillManifest {
     #[serde(default)]
     pub routing: OneOrMany<Route>,
 
+    /// What the project contributes to monitoring, applied during its own deploy without the
+    /// monitoring projects being rebuilt or redeployed:
+    /// ```json
+    /// { "observability": { "log_metrics": "log-metrics.yaml" } }
+    /// ```
+    pub observability: Option<AnthillObservability>,
+
     /// Optionally deploy more than 1 systemd services alongside this one, with other entrypoints.
     /// All services get the same persist directory, working directory, secrets directory, and secrets.
     #[serde(default)]
@@ -52,6 +59,20 @@ pub struct AnthillManifest {
     /// ```
     #[serde(default)]
     pub secrets: Vec<AnthillSecret>,
+}
+
+/// Files in the project, by their path in it, that `anthill build` packs into the artifact.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct AnthillObservability {
+    /// Vector transforms turning the project's logs into metrics, in ant-lumberjack on every host.
+    /// A Vector config of `transforms:` reading from `labeled`, every log line labeled with its
+    /// `app`, `host`, `level` and `role`. Transforms named `metrics_*` are served on
+    /// ant-lumberjack's metrics port. Applied per environment, each reading its own logs.
+    pub log_metrics: Option<String>,
+
+    /// Prometheus alert rules (`groups:`), evaluated by ant-monitor. Applied in prod, over every
+    /// environment's series: an alert's `role` label says which one it's about.
+    pub alerts: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

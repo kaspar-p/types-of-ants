@@ -255,6 +255,8 @@ async fn register_artifact(
     let mut global_infrastructure = false;
     let mut has_routes = false;
     let mut has_database = false;
+    let mut has_log_metrics = false;
+    let mut has_alerts = false;
     {
         std::io::Seek::seek(&mut temp_file, std::io::SeekFrom::Start(0))?;
         let gz = GzDecoder::new(&temp_file);
@@ -305,6 +307,10 @@ async fn register_artifact(
                 has_routes = manifest.routing.iter().next().is_some();
                 has_database =
                     matches!(manifest.archetype, Some(AnthillArchetype::Postgres { .. }));
+                if let Some(observability) = &manifest.observability {
+                    has_log_metrics = observability.log_metrics.is_some();
+                    has_alerts = observability.alerts.is_some();
+                }
 
                 for secret in manifest.secrets {
                     validate_secret_exists(&state, &project_id, &secret)?;
@@ -426,8 +432,8 @@ async fn register_artifact(
                 project_id: project_id.clone(),
                 has_database,
                 has_routes,
-                has_alerts: false,
-                has_log_rules: false,
+                has_alerts,
+                has_log_metrics,
                 global_infrastructure,
                 beta_hosts,
                 prod_hosts,

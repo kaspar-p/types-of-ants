@@ -1,5 +1,11 @@
+# consul-template renders this file into PERSIST_DIR, see .anthill/run.sh.
 global:
   scrape_interval: 15s # By default, scrape targets every 15 seconds.
+
+# Every project's alert rules (anthill.json observability.alerts), from Consul, see
+# alerts.yaml.ctmpl.
+rule_files:
+  - '{{ env "PERSIST_DIR" }}/alerts.yaml'
 
 # Alerts go to ant-siren (Alertmanager) wherever Consul says it runs.
 alerting:

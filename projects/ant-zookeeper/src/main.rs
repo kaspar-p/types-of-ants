@@ -6,7 +6,7 @@ use ant_library::{
     find_up::find_up,
     services::Services,
 };
-use ant_zookeeper::{dns::CloudFlareDns, state::AntZookeeperState};
+use ant_zookeeper::{consul::ConsulKv, dns::CloudFlareDns, state::AntZookeeperState};
 use ant_zookeeper_db::AntZooStorageClient;
 use anyhow::Context;
 use rsa::rand_core::OsRng;
@@ -44,6 +44,16 @@ async fn main() -> Result<(), anyhow::Error> {
 
     let engine = ant_zookeeper::pipeline_engine::engine::PipelineEngine::new(db.pool()).await?;
 
+    // Every host's agent, any one of them reaches the cluster. ant-matchmaker's anthill.json has
+    // its HTTP port.
+    let consul = ConsulKv::new(
+        services
+            .list_hosts_with_service("ant-matchmaker")
+            .into_iter()
+            .map(|(host, _)| format!("http://{host}.hosts.typesofants.org:3245"))
+            .collect(),
+    );
+
     let renewal_root_dir = root_dir.clone();
     let state = AntZookeeperState {
         root_dir,
@@ -67,6 +77,7 @@ async fn main() -> Result<(), anyhow::Error> {
         ant_gateway_config_factory: Arc::new(
             ant_gateway_config::client::RemoteAntGatewayConfigClientFactory,
         ),
+        consul: Arc::new(consul),
     };
 
     let app = ant_zookeeper::make_routes(state)?;

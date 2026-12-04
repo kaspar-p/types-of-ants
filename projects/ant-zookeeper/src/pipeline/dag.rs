@@ -9,8 +9,10 @@ pub struct ProjectConfig {
     pub project_id: String,
     pub has_database: bool,
     pub has_routes: bool,
+    /// anthill.json `observability.alerts`.
     pub has_alerts: bool,
-    pub has_log_rules: bool,
+    /// anthill.json `observability.log_metrics`.
+    pub has_log_metrics: bool,
     /// Runs on every host for the whole fleet (anthill.json `cluster: global_infrastructure`).
     /// Hosts deploy all at once and a failure doesn't unwind the others.
     pub global_infrastructure: bool,
@@ -232,55 +234,6 @@ async fn build_env_dag(
 ) -> Result<Vec<String>, anyhow::Error> {
     let mut chain_tip: Vec<String> = previous_node_ids;
 
-    if config.has_alerts {
-        let n = engine
-            .add_node(
-                pipeline_id,
-                node(
-                    DeploymentEvent::AlertConfiguration {
-                        service_id: config.project_id.clone(),
-                        environment: environment.to_string(),
-                    },
-                    Some(DeploymentResource::AlertRules {
-                        service_id: id(&config.project_id),
-                    }),
-                    no_unwind(),
-                ),
-            )
-            .await?;
-        for prev in &chain_tip {
-            engine.add_edge(prev, &n).await?;
-        }
-        chain_tip = vec![n];
-    }
-
-    if config.has_log_rules {
-        let mut log_rule_nodes = vec![];
-        for host in hosts {
-            let n = engine
-                .add_node(
-                    pipeline_id,
-                    node(
-                        DeploymentEvent::LogRuleConfiguration {
-                            host_id: host.clone(),
-                            service_id: config.project_id.clone(),
-                        },
-                        Some(DeploymentResource::LogRules {
-                            host_id: id(host),
-                            service_id: id(&config.project_id),
-                        }),
-                        no_unwind(),
-                    ),
-                )
-                .await?;
-            for prev in &chain_tip {
-                engine.add_edge(prev, &n).await?;
-            }
-            log_rule_nodes.push(n);
-        }
-        chain_tip = log_rule_nodes;
-    }
-
     let (waves, unwind_on_failure) = if config.global_infrastructure {
         (vec![hosts.iter().collect()], false)
     } else {
@@ -329,6 +282,55 @@ async fn build_env_dag(
                     Some(DeploymentResource::DatabaseMigration {
                         service_id: id(&config.project_id),
                         environment: id(&environment.to_string()),
+                    }),
+                    no_unwind(),
+                ),
+            )
+            .await?;
+        for prev in &chain_tip {
+            engine.add_edge(prev, &n).await?;
+        }
+        chain_tip = vec![n];
+    }
+
+    // Once per environment, after its hosts run the new version: the rules are about its logs and
+    // metrics. A single write reaches every host's ant-lumberjack.
+    if config.has_log_metrics {
+        let n = engine
+            .add_node(
+                pipeline_id,
+                node(
+                    DeploymentEvent::ObservabilityLogMetrics {
+                        service_id: config.project_id.clone(),
+                        environment: environment.to_string(),
+                    },
+                    Some(DeploymentResource::ObservabilityLogMetrics {
+                        service_id: id(&config.project_id),
+                        environment: id(&environment.to_string()),
+                    }),
+                    no_unwind(),
+                ),
+            )
+            .await?;
+        for prev in &chain_tip {
+            engine.add_edge(prev, &n).await?;
+        }
+        chain_tip = vec![n];
+    }
+
+    // Prod only: one Prometheus evaluates every environment's series, and an expression can't be
+    // scoped to one from outside.
+    if config.has_alerts && environment == ServiceEnv::Prod {
+        let n = engine
+            .add_node(
+                pipeline_id,
+                node(
+                    DeploymentEvent::ObservabilityAlerts {
+                        service_id: config.project_id.clone(),
+                        environment: environment.to_string(),
+                    },
+                    Some(DeploymentResource::ObservabilityAlerts {
+                        service_id: id(&config.project_id),
                     }),
                     no_unwind(),
                 ),
@@ -430,7 +432,7 @@ mod tests {
             has_database: false,
             has_routes: false,
             has_alerts: false,
-            has_log_rules: false,
+            has_log_metrics: false,
             global_infrastructure: false,
             beta_hosts: vec!["w2".to_string()],
             prod_hosts: vec!["w1".to_string(), "w3".to_string(), "w4".to_string()],
@@ -506,7 +508,7 @@ mod tests {
             has_database: true,
             has_routes: false,
             has_alerts: false,
-            has_log_rules: false,
+            has_log_metrics: false,
             global_infrastructure: false,
             beta_hosts: vec!["w2".to_string()],
             prod_hosts: vec!["w1".to_string()],
@@ -561,7 +563,7 @@ mod tests {
             has_database: true,
             has_routes: true,
             has_alerts: true,
-            has_log_rules: true,
+            has_log_metrics: true,
             global_infrastructure: false,
             beta_hosts: vec!["w2".to_string()],
             prod_hosts: vec!["w1".to_string()],
@@ -572,15 +574,13 @@ mod tests {
         let nodes = f.engine.nodes(&pipeline_id).await.unwrap();
         let edges = f.engine.edges(&pipeline_id).await.unwrap();
 
-        // Per env: alert_config → log_rule_config → host steps → db_migration
-        //   → route_proxy_update → route_dns_update
-        // Beta: 3 config + 4 host + 2 route = 9
+        // Per env: host steps → database_migration → observability_log_metrics
+        //   → observability_alerts (prod only) → route_proxy_update → route_dns_update
+        // Beta: 4 host + 1 migration + 1 log metrics + 2 route = 8
         // Gate: 1
-        // Prod: 3 config + 4 host + 2 route = 9
-        // Total: 19
-        assert_eq!(nodes.len(), 19);
+        // Prod: 4 host + 1 migration + 1 log metrics + 1 alerts + 2 route = 9
+        assert_eq!(nodes.len(), 18);
 
-        // Routes go out once the hosts serve the new version, and before beta is promoted.
         let find = |ty: &str, env: &str| {
             nodes
                 .iter()
@@ -594,18 +594,30 @@ mod tests {
                 .iter()
                 .any(|e| e.from_node_id == from && e.to_node_id == to)
         };
-        // The gateway serves a name before DNS points at it.
+        // Once the hosts run the new version, whose logs and metrics the rules are about. Routes
+        // go out last, and the gateway serves a name before DNS points at it.
+        let beta_migration = find("database_migration", "beta");
+        let beta_log_metrics = find("observability_log_metrics", "beta");
         let beta_proxy = find("route_proxy_update", "beta");
         let beta_dns = find("route_dns_update", "beta");
-        let beta_migration = find("database_migration", "beta");
         assert!(edge(&find("deployment_verification", "w2"), &beta_migration));
-        assert!(edge(&beta_migration, &beta_proxy));
+        assert!(edge(&beta_migration, &beta_log_metrics));
+        assert!(edge(&beta_log_metrics, &beta_proxy));
         assert!(edge(&beta_proxy, &beta_dns));
         assert!(edge(&beta_dns, &find("environment_gate", "")));
+
+        // Alerts only in prod: their expressions can't be scoped to an environment.
+        let alerts: Vec<_> = nodes
+            .iter()
+            .filter(|n| n.event.contains("observability_alerts"))
+            .collect();
+        assert_eq!(alerts.len(), 1);
+        assert!(alerts[0].event.contains("prod"));
         assert!(edge(
-            &find("alert_configuration", "beta"),
-            &find("log_rule_configuration", "w2")
+            &find("observability_log_metrics", "prod"),
+            &alerts[0].node_id
         ));
+        assert!(edge(&alerts[0].node_id, &find("route_proxy_update", "prod")));
     }
 
     #[tokio::test]
@@ -619,7 +631,7 @@ mod tests {
             has_database: false,
             has_routes: true,
             has_alerts: false,
-            has_log_rules: false,
+            has_log_metrics: false,
             global_infrastructure: false,
             beta_hosts: vec![],
             prod_hosts: vec!["w1".to_string()],
@@ -660,7 +672,7 @@ mod tests {
             has_database: false,
             has_routes: false,
             has_alerts: false,
-            has_log_rules: false,
+            has_log_metrics: false,
             global_infrastructure: true,
             beta_hosts: vec![],
             prod_hosts: vec!["w1".to_string(), "w2".to_string(), "w3".to_string()],
@@ -701,7 +713,7 @@ mod tests {
             has_database: false,
             has_routes: false,
             has_alerts: false,
-            has_log_rules: false,
+            has_log_metrics: false,
             global_infrastructure: false,
             beta_hosts: vec![],
             prod_hosts: vec!["w1".to_string()],

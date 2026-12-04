@@ -4,6 +4,7 @@ use crate::{
     event_loop::{
         deploy::deploy_artifact,
         migrate::migrate_step,
+        observability::{push_alerts_step, push_log_metrics_step},
         replicate::{push_secrets_step, replicate_artifact_step},
         route_dns::push_route_dns_step,
         routes::push_routes_step,
@@ -13,8 +14,8 @@ use crate::{
     state::AntZookeeperState,
 };
 
-/// The revision whose routes a route step applies: a rollback restores the routes of the revision
-/// it goes back to, none if there's none.
+/// The revision whose config a route or observability step applies: a rollback restores the config
+/// of the revision it goes back to, none if there's none.
 fn routed_revision(d: &Dispatch) -> Option<&str> {
     match &d.direction {
         DispatchDirection::Deploy => Some(d.revision_id.as_str()),
@@ -115,22 +116,32 @@ pub async fn dispatch(state: AntZookeeperState, d: Dispatch) -> Result<(), anyho
             environment,
         } => push_route_dns_step(&state, routed_revision(&d), &service_id, &environment).await,
 
-        DeploymentEvent::AlertConfiguration {
+        DeploymentEvent::ObservabilityLogMetrics {
             service_id,
             environment,
         } => {
-            info!(service_id = %service_id, environment = %environment,
-                "AlertConfiguration: not yet implemented");
-            Ok(())
+            push_log_metrics_step(
+                &state,
+                &d.revision_id,
+                routed_revision(&d),
+                &service_id,
+                &environment,
+            )
+            .await
         }
 
-        DeploymentEvent::LogRuleConfiguration {
-            host_id,
+        DeploymentEvent::ObservabilityAlerts {
             service_id,
+            environment,
         } => {
-            info!(host_id = %host_id, service_id = %service_id,
-                "LogRuleConfiguration: not yet implemented");
-            Ok(())
+            push_alerts_step(
+                &state,
+                &d.revision_id,
+                routed_revision(&d),
+                &service_id,
+                &environment,
+            )
+            .await
         }
 
         DeploymentEvent::DatabaseMigration {

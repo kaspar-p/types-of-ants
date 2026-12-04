@@ -1,0 +1,12 @@
+{{- /* Every project's alert rules, which ant-zookeeper puts in Consul during the project's own prod
+       deploy, one key per project. Each is its rule groups, named {project}/{group} and labeled
+       with the project, one "- {group}" line each. */ -}}
+{{- with tree "typesofants/observability/alerts" }}
+groups:
+{{- range . }}
+  # {{ .Key }}
+{{ .Value | trimSpace | indent 2 }}
+{{- end }}
+{{- else }}
+groups: []
+{{- end }}

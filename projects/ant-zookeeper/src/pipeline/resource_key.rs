@@ -66,13 +66,13 @@ pub enum DeploymentResource {
     GatewayRouting { environment: Identifier },
     /// The DNS records of an environment's routes.
     RouteDns { environment: Identifier },
-    /// Prometheus alert rules for a service.
-    AlertRules { service_id: Identifier },
-    /// Promtail log pipeline rules for a service on a specific host.
-    LogRules {
-        host_id: Identifier,
+    /// A service's log metrics in an environment, in Consul.
+    ObservabilityLogMetrics {
         service_id: Identifier,
+        environment: Identifier,
     },
+    /// A service's alert rules, in Consul.
+    ObservabilityAlerts { service_id: Identifier },
 }
 
 impl Display for DeploymentResource {
@@ -92,13 +92,13 @@ impl Display for DeploymentResource {
             DeploymentResource::RouteDns { environment } => {
                 write!(f, "route_dns:{environment}")
             }
-            DeploymentResource::AlertRules { service_id } => {
-                write!(f, "alert_rules:{service_id}")
-            }
-            DeploymentResource::LogRules {
-                host_id,
+            DeploymentResource::ObservabilityLogMetrics {
                 service_id,
-            } => write!(f, "log_rules:{host_id}:{service_id}"),
+                environment,
+            } => write!(f, "observability_log_metrics:{service_id}:{environment}"),
+            DeploymentResource::ObservabilityAlerts { service_id } => {
+                write!(f, "observability_alerts:{service_id}")
+            }
         }
     }
 }
@@ -143,19 +143,21 @@ impl FromStr for DeploymentResource {
             "route_dns" => Ok(DeploymentResource::RouteDns {
                 environment: Identifier::new(rest)?,
             }),
-            "alert_rules" => Ok(DeploymentResource::AlertRules {
-                service_id: Identifier::new(rest)?,
-            }),
-            "log_rules" => {
+            "observability_log_metrics" => {
                 let fields: Vec<&str> = rest.splitn(2, ':').collect();
                 if fields.len() != 2 {
-                    anyhow::bail!("log_rules requires host_id:service_id, got: {rest}");
+                    anyhow::bail!(
+                        "observability_log_metrics requires service_id:environment, got: {rest}"
+                    );
                 }
-                Ok(DeploymentResource::LogRules {
-                    host_id: Identifier::new(fields[0])?,
-                    service_id: Identifier::new(fields[1])?,
+                Ok(DeploymentResource::ObservabilityLogMetrics {
+                    service_id: Identifier::new(fields[0])?,
+                    environment: Identifier::new(fields[1])?,
                 })
             }
+            "observability_alerts" => Ok(DeploymentResource::ObservabilityAlerts {
+                service_id: Identifier::new(rest)?,
+            }),
             _ => anyhow::bail!("Unknown DeploymentResource variant: {variant}"),
         }
     }
@@ -186,11 +188,11 @@ mod tests {
             DeploymentResource::RouteDns {
                 environment: id("prod"),
             },
-            DeploymentResource::AlertRules {
+            DeploymentResource::ObservabilityLogMetrics {
                 service_id: id("ant-on-the-web"),
+                environment: id("beta"),
             },
-            DeploymentResource::LogRules {
-                host_id: id("antworker002"),
+            DeploymentResource::ObservabilityAlerts {
                 service_id: id("ant-on-the-web"),
             },
         ]

@@ -5,5 +5,8 @@
   "secrets": [
     "tls_cert",
     "tls_key"
-  ]
+  ],
+  "observability": {
+    "log_metrics": "log-metrics.yaml"
+  }
 }

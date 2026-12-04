@@ -21,6 +21,21 @@ transforms:
       parsed, err = parse_regex(to_string(.message) ?? "", r'^\S+\s+(?P<level>TRACE|DEBUG|INFO|WARN|ERROR)\s')
       .level = if err == null { downcase!(parsed.level) } else { "unknown" }
 
+  # Never emits, so the metrics sink's metrics_* matches a transform before any project has log
+  # metrics in Consul: Vector refuses to start with an input that matches nothing.
+  no_log_metrics:
+    type: filter
+    inputs: ["labeled"]
+    condition: "false"
+  metrics_none:
+    type: log_to_metric
+    inputs: ["no_log_metrics"]
+    metrics:
+      - type: counter
+        field: message
+        namespace: ant_lumberjack
+        name: none_total
+
 sources:
   # Named after the service like every metric, not Vector's default vector_*.
   vector_metrics:
@@ -28,7 +43,7 @@ sources:
     namespace: ant_lumberjack
 
 sinks:
-  # Vector's own metrics, and every metrics_* transform in log-metrics/.
+  # Vector's own metrics, and every metrics_* transform: projects' log metrics, from Consul.
   metrics:
     type: prometheus_exporter
     inputs: ["vector_metrics", "metrics_*"]

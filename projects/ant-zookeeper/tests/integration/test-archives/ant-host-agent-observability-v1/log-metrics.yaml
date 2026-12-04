@@ -1,0 +1,14 @@
+transforms:
+  ant_host_agent_requests:
+    type: filter
+    inputs: ["labeled"]
+    condition: .app == "ant-host-agent"
+
+  metrics_ant_host_agent:
+    type: log_to_metric
+    inputs: ["ant_host_agent_requests"]
+    metrics:
+      - type: counter
+        field: message
+        namespace: ant_host_agent
+        name: log_lines_total

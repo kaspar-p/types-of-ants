@@ -1,0 +1,12 @@
+{{- /* Every project's log metrics, which ant-zookeeper puts in Consul during the project's own
+       deploy, one key per role and project. Each is its transforms scoped to the role, one
+       "name": {transform} line each. Transforms named metrics_* are served on the metrics port. */ -}}
+{{- with tree "typesofants/observability/log_metrics" }}
+transforms:
+{{- range . }}
+  # {{ .Key }}
+{{ .Value | trimSpace | indent 2 }}
+{{- end }}
+{{- else }}
+transforms: {}
+{{- end }}

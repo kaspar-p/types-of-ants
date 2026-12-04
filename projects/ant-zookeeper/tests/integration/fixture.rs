@@ -17,6 +17,7 @@ use ant_library_test::{
     axum_test_client::TestClient, consul_fixture::ConsulFixture, db::TestDatabase,
 };
 use ant_zookeeper::{
+    consul::ConsulKv,
     dns::{Dns, DnsRecord, RecordContent, TxtRecord},
     make_routes,
     state::AntZookeeperState,
@@ -438,6 +439,10 @@ impl Fixture {
             ant_gateway_config_factory: Arc::new(
                 TestAntGatewayConfigService::new(ant_gateway_config_state.clone()).await,
             ),
+            consul: Arc::new(ConsulKv::new(vec![format!(
+                "http://127.0.0.1:{}",
+                consul.port()
+            )])),
         };
 
         let routes = make_routes(state.clone()).unwrap();

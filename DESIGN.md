@@ -98,6 +98,24 @@ flowchart LR
   the user, database and monitoring password secret files, host and port. A
   new database's container applies every migration itself on first start,
   through `docker-entrypoint-initdb.d`. Unwinding leaves migrations applied.
+- A project's anthill.json `observability.log_metrics` (Vector transforms) gets
+  an `observability_log_metrics` step per environment, after the hosts
+  (`event_loop/observability.rs`). It puts the transforms in Consul KV at
+  `typesofants/observability/log_metrics/{role}/{project}`, scoped to the role
+  its services register with (the environment, or `infra`): renamed, reading
+  only that role's log lines, their metrics tagged `role`. ant-lumberjack's
+  consul-template renders every key into Vector's config and reloads it.
+  `anthill build` packs the file and validates it with
+  `ant-lumberjack/scripts/validate.sh`; the tests next to it run with
+  `ant-lumberjack/tests/run.sh`.
+- `observability.alerts` (Prometheus rules) gets an `observability_alerts` step
+  in prod only, after the hosts: one Prometheus evaluates every environment's
+  series. It puts the rules at `typesofants/observability/alerts/prod/{project}`,
+  groups named `{project}/{group}` and alerts labeled `project`. ant-monitor's
+  consul-template renders every key into one rules file and reloads
+  Prometheus. `anthill build` validates it with
+  `ant-monitor/scripts/validate.sh` (promtool). ant-monitor's own `alerts.yaml`
+  holds the platform-wide alerts.
 - ant-zookeeper-db has no pipeline, it runs on the laptop and its migrations
   are applied by hand with `projects/ant-zookeeper-db/scripts/migrate.sh dev`.
 

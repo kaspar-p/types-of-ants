@@ -1,0 +1,402 @@
+//! A project's anthill.json `observability`, put in Consul during its own deploy, where the
+//! consumers render it into their config: ant-lumberjack the log metrics, ant-monitor the alerts.
+
+use std::collections::BTreeMap;
+
+use ant_library::sd::Role;
+use anthill_manifest::{AnthillCluster, AnthillManifest, AnthillObservability};
+use anyhow::Context;
+use serde_json::Value;
+use tracing::info;
+
+use crate::{
+    event_loop::{
+        migrate::{read_artifact_file, revision_artifact},
+        replicate::artifact_manifest,
+    },
+    state::AntZookeeperState,
+};
+
+/// Every role's log metrics, `{role}/{project}` under it. ant-lumberjack's vector.yaml.ctmpl reads
+/// them.
+pub const LOG_METRICS_PREFIX: &str = "typesofants/observability/log_metrics";
+
+/// Every project's alert rules, `prod/{project}` under it. ant-monitor's alerts.yaml.ctmpl reads
+/// them.
+pub const ALERTS_PREFIX: &str = "typesofants/observability/alerts";
+
+/// The transform every project's log metrics read from in ant-lumberjack, labeled with each line's
+/// app, host and role. Each role's lines are `labeled_{role}`.
+const LABELED: &str = "labeled";
+
+/// ant-lumberjack serves the metrics of transforms named so.
+const METRICS_TRANSFORM: &str = "metrics_";
+
+/// `log_metrics`, a Vector config of `transforms:` reading from `labeled`, scoped to `role`: each
+/// transform renamed for the role and reading only the role's logs, its metrics tagged with the
+/// role. One `"name": {transform}` line each, a YAML mapping's entries ant-lumberjack's template
+/// indents under its own `transforms:`.
+pub(crate) fn scope_log_metrics(log_metrics: &str, role: &str) -> Result<String, anyhow::Error> {
+    let config: BTreeMap<String, BTreeMap<String, Value>> =
+        serde_norway::from_str(log_metrics).context("parse the log metrics")?;
+    if let Some(other) = config.keys().find(|k| *k != "transforms") {
+        anyhow::bail!("log metrics can only add transforms, not {other}");
+    }
+    let transforms = config.get("transforms").cloned().unwrap_or_default();
+    let own: Vec<String> = transforms.keys().cloned().collect();
+
+    let rename = |name: &str| match name.strip_prefix(METRICS_TRANSFORM) {
+        Some(rest) => format!("{METRICS_TRANSFORM}{role}_{rest}"),
+        None => format!("{role}_{name}"),
+    };
+
+    let mut scoped = String::new();
+    for (name, mut transform) in transforms {
+        if let Some(inputs) = transform.get_mut("inputs").and_then(Value::as_array_mut) {
+            for input in inputs {
+                let from = input.as_str().unwrap_or_default().to_string();
+                *input = Value::String(if from == LABELED {
+                    format!("{LABELED}_{role}")
+                } else if own.contains(&from) {
+                    rename(&from)
+                } else {
+                    anyhow::bail!("{name} reads {from}, log metrics only read {LABELED} and their own transforms");
+                });
+            }
+        }
+
+        if transform.get("type").and_then(Value::as_str) == Some("log_to_metric") {
+            for metric in transform
+                .get_mut("metrics")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                let tags = metric
+                    .as_object_mut()
+                    .with_context(|| format!("{name}'s metrics aren't objects"))?
+                    .entry("tags")
+                    .or_insert_with(|| Value::Object(Default::default()));
+                tags.as_object_mut()
+                    .with_context(|| format!("{name}'s tags aren't an object"))?
+                    .insert("role".to_string(), Value::String(role.to_string()));
+            }
+        }
+
+        scoped.push_str(&format!(
+            "{}: {}\n",
+            serde_json::to_string(&rename(&name))?,
+            serde_json::to_string(&transform)?
+        ));
+    }
+    Ok(scoped)
+}
+
+/// The role `project`'s services register with in `environment`, like ant-host-agent registers
+/// them: global infrastructure serves every environment as "infra".
+fn role(manifest: &AnthillManifest, environment: &str) -> Result<Role, anyhow::Error> {
+    match manifest.cluster {
+        AnthillCluster::GlobalInfrastructure => Ok(Role::Infra),
+        AnthillCluster::IsolatedEnvironment => environment.parse(),
+    }
+}
+
+/// A file of the revision's artifact, by its path in the project.
+async fn artifact_file(
+    state: &AntZookeeperState,
+    revision: &str,
+    project: &str,
+    path: &str,
+) -> Result<String, anyhow::Error> {
+    let artifact = revision_artifact(state, revision, project).await?;
+    let path = path.to_string();
+    tokio::task::spawn_blocking(move || read_artifact_file(&artifact, &path)).await?
+}
+
+/// `alerts`, a Prometheus rules file, ready to share ant-monitor's one rules file: each group named
+/// `{project}/{group}`, names having to be unique in a file, and each alert labeled with the
+/// project. One `- {group}` line each, a YAML sequence's entries ant-monitor's template places under
+/// its own `groups:`.
+pub(crate) fn scope_alerts(alerts: &str, project: &str) -> Result<String, anyhow::Error> {
+    let config: BTreeMap<String, Vec<Value>> =
+        serde_norway::from_str(alerts).context("parse the alerts")?;
+    if let Some(other) = config.keys().find(|k| *k != "groups") {
+        anyhow::bail!("alerts are rule groups, not {other}");
+    }
+
+    let mut scoped = String::new();
+    for mut group in config.get("groups").cloned().unwrap_or_default() {
+        let group_object = group
+            .as_object_mut()
+            .context("a group isn't an object")?;
+        let name = group_object
+            .get("name")
+            .and_then(Value::as_str)
+            .context("a group has no name")?;
+        let name = format!("{project}/{name}");
+        group_object.insert("name".to_string(), Value::String(name.clone()));
+
+        for rule in group_object
+            .get_mut("rules")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            let labels = rule
+                .as_object_mut()
+                .with_context(|| format!("{name}'s rules aren't objects"))?
+                .entry("labels")
+                .or_insert_with(|| Value::Object(Default::default()));
+            labels
+                .as_object_mut()
+                .with_context(|| format!("{name}'s labels aren't an object"))?
+                .insert("project".to_string(), Value::String(project.to_string()));
+        }
+
+        scoped.push_str(&format!("- {}\n", serde_json::to_string(&group)?));
+    }
+    Ok(scoped)
+}
+
+/// One kind of a project's observability: which file anthill.json names, and how it's prepared
+/// for the config every project shares.
+struct Contribution {
+    what: &'static str,
+    file: fn(&AnthillObservability) -> Option<String>,
+    scope: fn(&str, &Role, &str) -> Result<String, anyhow::Error>,
+}
+
+const LOG_METRICS: Contribution = Contribution {
+    what: "log metrics",
+    file: |o| o.log_metrics.clone(),
+    scope: |content, role, _| scope_log_metrics(content, role.as_str()),
+};
+
+const ALERTS: Contribution = Contribution {
+    what: "alerts",
+    file: |o| o.alerts.clone(),
+    scope: |content, _, project| scope_alerts(content, project),
+};
+
+/// Puts `revision`'s file of `contribution` at `{prefix}/{role}/{project}` in Consul, or removes
+/// the key when it declares none. `deployed` is the deployment's revision, whose manifest says the
+/// role; `revision` the one whose file to apply, the previous one on unwind.
+async fn push_step(
+    state: &AntZookeeperState,
+    contribution: Contribution,
+    prefix: &str,
+    deployed: &str,
+    revision: Option<&str>,
+    project: &str,
+    environment: &str,
+) -> Result<(), anyhow::Error> {
+    let manifest = |revision: String| async move {
+        let artifact = revision_artifact(state, &revision, project).await?;
+        tokio::task::spawn_blocking(move || artifact_manifest(&artifact)).await?
+    };
+    let role = role(&manifest(deployed.to_string()).await?, environment)?;
+    let key = format!("{prefix}/{role}/{project}");
+    let what = contribution.what;
+
+    let declared = match revision {
+        Some(revision) => manifest(revision.to_string())
+            .await?
+            .observability
+            .as_ref()
+            .and_then(contribution.file)
+            .map(|path| (revision, path)),
+        None => None,
+    };
+
+    match declared {
+        Some((revision, path)) => {
+            let content = artifact_file(state, revision, project, &path).await?;
+            let scoped = (contribution.scope)(&content, &role, project)
+                .with_context(|| format!("{project}'s {path}"))?;
+            info!("Putting {project}'s {what} for {role} at {key}");
+            state.consul.put(&key, &scoped).await
+        }
+        None => {
+            info!("Removing {project}'s {what} for {role} at {key}");
+            state.consul.delete(&key).await
+        }
+    }
+}
+
+/// The observability_log_metrics step, see push_step.
+pub async fn push_log_metrics_step(
+    state: &AntZookeeperState,
+    deployed: &str,
+    revision: Option<&str>,
+    project: &str,
+    environment: &str,
+) -> Result<(), anyhow::Error> {
+    push_step(
+        state,
+        LOG_METRICS,
+        LOG_METRICS_PREFIX,
+        deployed,
+        revision,
+        project,
+        environment,
+    )
+    .await
+}
+
+/// The observability_alerts step, see push_step. Prod only, the DAG has no step elsewhere.
+pub async fn push_alerts_step(
+    state: &AntZookeeperState,
+    deployed: &str,
+    revision: Option<&str>,
+    project: &str,
+    environment: &str,
+) -> Result<(), anyhow::Error> {
+    push_step(
+        state,
+        ALERTS,
+        ALERTS_PREFIX,
+        deployed,
+        revision,
+        project,
+        environment,
+    )
+    .await
+}
+
+#[cfg(test)]
+mod test {
+    use serde_json::{json, Value};
+
+    use super::{scope_alerts, scope_log_metrics};
+
+    /// The transforms as ant-lumberjack's template places them, under its `transforms:`.
+    fn rendered(scoped: &str) -> Value {
+        let indented: String = scoped.lines().map(|l| format!("  {l}\n")).collect();
+        let config: Value = serde_norway::from_str(&format!("transforms:\n{indented}")).unwrap();
+        config["transforms"].clone()
+    }
+
+    const LOG_METRICS: &str = r#"
+transforms:
+  ant_gateway_requests:
+    type: remap
+    inputs: ["labeled"]
+    source: |
+      . = {"app": "{{ app }}"}
+  metrics_ant_gateway:
+    type: log_to_metric
+    inputs: ["ant_gateway_requests"]
+    metrics:
+      - type: counter
+        field: app
+        name: http_requests_total
+        tags: &labels
+          app: "{{ app }}"
+      - type: histogram
+        field: app
+        name: http_request_duration_seconds
+        tags: *labels
+      - type: counter
+        field: app
+        name: untagged_total
+"#;
+
+    /// Both environments' copies sit side by side in one Vector, so each reads its own role's logs
+    /// under its own names, and its metrics say which role they're from.
+    #[test]
+    fn scope_log_metrics_reads_only_its_roles_logs() {
+        let transforms = rendered(&scope_log_metrics(LOG_METRICS, "beta").unwrap());
+
+        let names: Vec<&String> = transforms.as_object().unwrap().keys().collect();
+        assert_eq!(names, vec!["beta_ant_gateway_requests", "metrics_beta_ant_gateway"]);
+        assert_eq!(
+            transforms["beta_ant_gateway_requests"]["inputs"],
+            json!(["labeled_beta"])
+        );
+        assert_eq!(
+            transforms["metrics_beta_ant_gateway"]["inputs"],
+            json!(["beta_ant_gateway_requests"])
+        );
+        assert_eq!(
+            transforms["beta_ant_gateway_requests"]["source"],
+            json!(". = {\"app\": \"{{ app }}\"}\n")
+        );
+        for metric in transforms["metrics_beta_ant_gateway"]["metrics"]
+            .as_array()
+            .unwrap()
+        {
+            assert_eq!(metric["tags"]["role"], json!("beta"), "{metric}");
+        }
+        assert_eq!(
+            transforms["metrics_beta_ant_gateway"]["metrics"][0]["tags"]["app"],
+            json!("{{ app }}")
+        );
+    }
+
+    /// A project's metrics come from its own logs, not another project's transforms or the raw
+    /// sources, which aren't labeled with a role.
+    #[test]
+    fn scope_log_metrics_refuses_inputs_outside_the_file() {
+        let log_metrics = "transforms:\n  mine:\n    type: filter\n    inputs: [\"logs_docker\"]\n    condition: \"true\"\n";
+
+        let err = scope_log_metrics(log_metrics, "prod").unwrap_err();
+
+        assert!(format!("{err:#}").contains("logs_docker"), "{err:#}");
+    }
+
+    /// Sources and sinks are ant-lumberjack's, a project only adds transforms.
+    #[test]
+    fn scope_log_metrics_refuses_anything_but_transforms() {
+        let log_metrics = "sinks:\n  mine:\n    type: console\n    inputs: [\"labeled\"]\n";
+
+        let err = scope_log_metrics(log_metrics, "prod").unwrap_err();
+
+        assert!(format!("{err:#}").contains("sinks"), "{err:#}");
+    }
+
+    /// The rules as ant-monitor's template places them, under its `groups:`.
+    fn rendered_groups(scoped: &str) -> Value {
+        let config: Value = serde_norway::from_str(&format!("groups:\n{scoped}")).unwrap();
+        config["groups"].clone()
+    }
+
+    const ALERTS: &str = r#"
+groups:
+  - name: requests
+    rules:
+      - alert: Ant5xx
+        expr: rate(ant_on_the_web_http_requests_total{status=~"5.."}[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} answers 5xx"
+      - alert: AntSlow
+        expr: ant_on_the_web_p95 > 1
+"#;
+
+    /// Every project's groups share one rules file, where group names must be unique, and its
+    /// alerts say whose they are.
+    #[test]
+    fn scope_alerts_names_the_groups_and_alerts_after_the_project() {
+        let groups = rendered_groups(&scope_alerts(ALERTS, "ant-on-the-web").unwrap());
+
+        assert_eq!(groups.as_array().unwrap().len(), 1);
+        assert_eq!(groups[0]["name"], json!("ant-on-the-web/requests"));
+        let rules = groups[0]["rules"].as_array().unwrap();
+        assert_eq!(rules[0]["labels"], json!({"severity": "critical", "project": "ant-on-the-web"}));
+        assert_eq!(rules[1]["labels"], json!({"project": "ant-on-the-web"}));
+        assert_eq!(
+            rules[0]["annotations"]["summary"],
+            json!("{{ $labels.instance }} answers 5xx")
+        );
+    }
+
+    /// A rules file is groups, anything else isn't Prometheus'.
+    #[test]
+    fn scope_alerts_refuses_anything_but_groups() {
+        let err = scope_alerts("rules:\n  - alert: A\n    expr: up == 0\n", "ant-on-the-web")
+            .unwrap_err();
+
+        assert!(format!("{err:#}").contains("rules"), "{err:#}");
+    }
+}

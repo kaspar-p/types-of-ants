@@ -7,6 +7,7 @@ use ant_zookeeper::{
     pipeline_engine::engine::{Dispatch, DispatchDirection, Node},
     routes::service::{UpsertRevisionRequest, UpsertRevisionResponse},
 };
+use assertables::assert_contains;
 use http::StatusCode;
 use stdext::function_name;
 use tokio::test;
@@ -145,58 +146,6 @@ async fn dispatch_deployment_verification_returns_ok() {
             "host_id": "antworker001",
             "service_id": "ant-host-agent",
             "environment": "beta",
-        })
-        .to_string(),
-        state: "executable".to_string(),
-        resource_key: None,
-    };
-    let d = Dispatch {
-        direction: DispatchDirection::Deploy,
-        revision_id: "rev-test".to_string(),
-        node,
-    };
-
-    dispatch(fixture.state.clone(), d).await.unwrap();
-}
-
-#[test]
-#[traced_test]
-async fn dispatch_alert_configuration_returns_ok() {
-    let fixture = Fixture::new(function_name!()).await;
-
-    let node = Node {
-        node_id: "test-node-ac".to_string(),
-        revision_id: "rev-test".to_string(),
-        event: serde_json::json!({
-            "type": "alert_configuration",
-            "service_id": "ant-host-agent",
-            "environment": "beta",
-        })
-        .to_string(),
-        state: "executable".to_string(),
-        resource_key: None,
-    };
-    let d = Dispatch {
-        direction: DispatchDirection::Deploy,
-        revision_id: "rev-test".to_string(),
-        node,
-    };
-
-    dispatch(fixture.state.clone(), d).await.unwrap();
-}
-
-#[test]
-#[traced_test]
-async fn dispatch_log_rule_configuration_returns_ok() {
-    let fixture = Fixture::new(function_name!()).await;
-
-    let node = Node {
-        node_id: "test-node-lrc".to_string(),
-        revision_id: "rev-test".to_string(),
-        event: serde_json::json!({
-            "type": "log_rule_configuration",
-            "host_id": "antworker001",
-            "service_id": "ant-host-agent",
         })
         .to_string(),
         state: "executable".to_string(),
@@ -566,6 +515,233 @@ async fn service_artifact_returns_200_database_project_gets_migration_steps() {
         "{:?}",
         nodes.iter().map(|n| &n.event).collect::<Vec<_>>()
     );
+}
+
+/// A revision whose anthill.json has observability.log_metrics and alerts.
+async fn observability_revision(fixture: &Fixture) -> String {
+    revision_of_archive(fixture, "ant-host-agent-observability-v1", b"hunter2").await
+}
+
+const LOG_METRICS_KEY: &str = "typesofants/observability/log_metrics/prod/ant-host-agent";
+
+fn log_metrics_dispatch(revision_id: &str, direction: DispatchDirection) -> Dispatch {
+    Dispatch {
+        direction,
+        revision_id: revision_id.to_string(),
+        node: Node {
+            node_id: "test-node-log-metrics".to_string(),
+            revision_id: revision_id.to_string(),
+            event: serde_json::json!({
+                "type": "observability_log_metrics",
+                "service_id": "ant-host-agent",
+                "environment": "prod",
+            })
+            .to_string(),
+            state: "executable".to_string(),
+            resource_key: None,
+        },
+    }
+}
+
+/// The project's log metrics go to Consul for its role, read only from that role's logs.
+#[test]
+#[traced_test]
+async fn dispatch_observability_log_metrics_puts_the_scoped_transforms_in_consul() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = observability_revision(&fixture).await;
+
+    dispatch(
+        fixture.state.clone(),
+        log_metrics_dispatch(&revision_id, DispatchDirection::Deploy),
+    )
+    .await
+    .unwrap();
+
+    let value = fixture
+        .state
+        .consul
+        .get(LOG_METRICS_KEY)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_contains!(value, "\"prod_ant_host_agent_requests\": ");
+    assert_contains!(value, "\"inputs\":[\"labeled_prod\"]");
+    assert_contains!(value, "\"metrics_prod_ant_host_agent\": ");
+    assert_contains!(value, "\"role\":\"prod\"");
+}
+
+/// A revision that no longer declares log metrics takes the previous ones away.
+#[test]
+#[traced_test]
+async fn dispatch_observability_log_metrics_removes_what_the_manifest_dropped() {
+    let fixture = Fixture::new(function_name!()).await;
+    fixture
+        .state
+        .consul
+        .put(LOG_METRICS_KEY, "\"prod_old\": {}\n")
+        .await
+        .unwrap();
+    let dropping = revision_with_secret(&fixture, b"hunter2").await;
+
+    dispatch(
+        fixture.state.clone(),
+        log_metrics_dispatch(&dropping, DispatchDirection::Deploy),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(fixture.state.consul.get(LOG_METRICS_KEY).await.unwrap(), None);
+}
+
+/// Rolling back the project's first revision leaves no log metrics behind.
+#[test]
+#[traced_test]
+async fn dispatch_observability_log_metrics_unwind_without_previous_revision_removes_them() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = observability_revision(&fixture).await;
+    fixture
+        .state
+        .consul
+        .put(LOG_METRICS_KEY, "\"prod_old\": {}\n")
+        .await
+        .unwrap();
+
+    dispatch(
+        fixture.state.clone(),
+        log_metrics_dispatch(
+            &revision_id,
+            DispatchDirection::Unwind {
+                restore_revision_id: None,
+            },
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(fixture.state.consul.get(LOG_METRICS_KEY).await.unwrap(), None);
+}
+
+/// A project whose anthill.json has observability gets its steps in prod, where the test
+/// services.json runs it: log metrics in each environment, alerts in prod only.
+#[test]
+#[traced_test]
+async fn service_artifact_returns_200_observability_project_gets_observability_steps() {
+    let fixture = Fixture::new(function_name!()).await;
+
+    observability_revision(&fixture).await;
+
+    let pipelines = fixture
+        .state
+        .engine
+        .active_pipelines("ant-host-agent")
+        .await
+        .unwrap();
+    let nodes = fixture
+        .state
+        .engine
+        .nodes(&pipelines[0].pipeline_id)
+        .await
+        .unwrap();
+    for step in ["observability_log_metrics", "observability_alerts"] {
+        let steps = nodes.iter().filter(|n| n.event.contains(step)).count();
+        assert_eq!(
+            steps,
+            1,
+            "{step}: {:?}",
+            nodes.iter().map(|n| &n.event).collect::<Vec<_>>()
+        );
+    }
+}
+
+const ALERTS_KEY: &str = "typesofants/observability/alerts/prod/ant-host-agent";
+
+fn alerts_dispatch(revision_id: &str, direction: DispatchDirection) -> Dispatch {
+    Dispatch {
+        direction,
+        revision_id: revision_id.to_string(),
+        node: Node {
+            node_id: "test-node-alerts".to_string(),
+            revision_id: revision_id.to_string(),
+            event: serde_json::json!({
+                "type": "observability_alerts",
+                "service_id": "ant-host-agent",
+                "environment": "prod",
+            })
+            .to_string(),
+            state: "executable".to_string(),
+            resource_key: None,
+        },
+    }
+}
+
+/// The project's alert rules go to Consul, its groups named after it.
+#[test]
+#[traced_test]
+async fn dispatch_observability_alerts_puts_the_rules_in_consul() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = observability_revision(&fixture).await;
+
+    dispatch(
+        fixture.state.clone(),
+        alerts_dispatch(&revision_id, DispatchDirection::Deploy),
+    )
+    .await
+    .unwrap();
+
+    let value = fixture.state.consul.get(ALERTS_KEY).await.unwrap().unwrap();
+    assert_contains!(value, "\"name\":\"ant-host-agent/host-agent\"");
+    assert_contains!(value, "\"alert\":\"AntHostAgentDown\"");
+}
+
+/// A revision that no longer declares alerts takes the previous ones away.
+#[test]
+#[traced_test]
+async fn dispatch_observability_alerts_removes_what_the_manifest_dropped() {
+    let fixture = Fixture::new(function_name!()).await;
+    fixture
+        .state
+        .consul
+        .put(ALERTS_KEY, "- {\"name\": \"ant-host-agent/old\", \"rules\": []}\n")
+        .await
+        .unwrap();
+    let dropping = revision_with_secret(&fixture, b"hunter2").await;
+
+    dispatch(
+        fixture.state.clone(),
+        alerts_dispatch(&dropping, DispatchDirection::Deploy),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(fixture.state.consul.get(ALERTS_KEY).await.unwrap(), None);
+}
+
+/// Rolling back the project's first revision leaves no alerts behind.
+#[test]
+#[traced_test]
+async fn dispatch_observability_alerts_unwind_without_previous_revision_removes_them() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = observability_revision(&fixture).await;
+    fixture
+        .state
+        .consul
+        .put(ALERTS_KEY, "- {\"name\": \"ant-host-agent/old\", \"rules\": []}\n")
+        .await
+        .unwrap();
+
+    dispatch(
+        fixture.state.clone(),
+        alerts_dispatch(
+            &revision_id,
+            DispatchDirection::Unwind {
+                restore_revision_id: None,
+            },
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(fixture.state.consul.get(ALERTS_KEY).await.unwrap(), None);
 }
 
 /// Every record in the zone, as (name, content, proxied).

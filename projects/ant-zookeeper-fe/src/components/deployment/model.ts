@@ -25,8 +25,8 @@ const KINDS: Record<string, (e: Fields) => Kind> = {
   deployment_verification: (e) => ({ type: "host deploy", subject: e.host_id, step: "verify", via: "ant-host-agent", key: `host:${e.host_id}` }),
   route_proxy_update: (e) => ({ type: "route", subject: e.environment, step: "gateway", via: "ant-gateway-config", key: "route" }),
   route_dns_update: (e) => ({ type: "route", subject: e.environment, step: "dns", via: "cloudflare", key: "route" }),
-  alert_configuration: (e) => ({ type: "alert rules", subject: e.service_id, step: "register", via: "ant-monitor", key: "alerts" }),
-  log_rule_configuration: (e) => ({ type: "log rules", subject: e.host_id, step: "register", via: "ant-lumberjack", key: `logrules:${e.host_id}` }),
+  observability_log_metrics: (e) => ({ type: "log metrics", subject: e.environment, step: "register", via: "ant-lumberjack", key: "log_metrics" }),
+  observability_alerts: (e) => ({ type: "alerts", subject: e.environment, step: "register", via: "ant-monitor", key: "alerts" }),
   database_migration: (e) => ({ type: "migration", subject: e.service_id, step: "migrate", via: "postgres", key: `migration:${e.service_id}` }),
   environment_gate: (e) => ({ type: "promote", subject: `${e.from} → ${e.to}`, step: "promote", via: "ant-zookeeper", key: "gate" }),
 };

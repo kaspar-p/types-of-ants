@@ -1,4 +1,4 @@
-# Run with tests/run.sh. The lines are what ant-gateway's nginx logs.
+# Run with projects/ant-lumberjack/tests/run.sh. The lines are what ant-gateway's nginx logs.
 tests:
   - name:
       a proxied request is counted per upstream, with its time and the

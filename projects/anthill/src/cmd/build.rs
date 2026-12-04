@@ -1,9 +1,11 @@
-use std::{collections::HashSet, os::unix::fs::PermissionsExt, str::FromStr};
+use std::{collections::HashSet, os::unix::fs::PermissionsExt, path::Path, str::FromStr};
 
 use ant_library::{
     host_architecture::HostArchitecture, manifest_file::ManifestFile, services::Services,
 };
-use anthill_manifest::{AnthillArchetype, AnthillBuild, AnthillBuildParallelism, AnthillManifest};
+use anthill_manifest::{
+    AnthillArchetype, AnthillBuild, AnthillBuildParallelism, AnthillManifest, AnthillObservability,
+};
 use anyhow::Context;
 use async_tempfile::TempFile;
 use bollard::body_full;
@@ -448,6 +450,11 @@ async fn build_artifact<'a>(
         }
     }
 
+    if let Some(observability) = &anthill.observability {
+        package_observability(&git.root, &project_src, observability, tmp_packaging_dir.path())
+            .await?;
+    }
+
     // // Copy systemd
     // {
     //     let systemd_path = project_src.join(format!("{}.service", cmd.project));
@@ -516,4 +523,153 @@ async fn build_artifact<'a>(
     };
 
     Ok(deployment_file)
+}
+
+/// The files anthill.json's `observability` names, into the artifact at the same paths, where
+/// ant-zookeeper reads them to put in Consul during the project's deploy. Each is checked against
+/// the config of the service that loads it, which would refuse to start with a bad one. Their tests
+/// are run by hand, like `cargo test`.
+async fn package_observability(
+    repository_root: &Path,
+    project_src: &Path,
+    observability: &AnthillObservability,
+    dest: &Path,
+) -> Result<(), anyhow::Error> {
+    // Each file and the project whose config loads it, which has the script that checks it.
+    let checked = [
+        (&observability.log_metrics, "ant-lumberjack"),
+        (&observability.alerts, "ant-monitor"),
+    ];
+    for (file, consumer) in checked {
+        let Some(file) = file else {
+            continue;
+        };
+        let path = project_src.join(file);
+        info!("... validating {} for {consumer}", path.display());
+        let validate = repository_root
+            .join("projects")
+            .join(consumer)
+            .join("scripts")
+            .join("validate.sh");
+        let output = tokio::process::Command::new(&validate)
+            .arg(&path)
+            .output()
+            .await
+            .with_context(|| format!("run {}", validate.display()))?;
+        if !output.status.success() {
+            anyhow::bail!(
+                "{file} doesn't fit {consumer}'s config:\n{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+
+    for file in [&observability.log_metrics, &observability.alerts]
+        .into_iter()
+        .flatten()
+    {
+        let to = dest.join(file);
+        if let Some(parent) = to.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        tokio::fs::copy(project_src.join(file), &to)
+            .await
+            .with_context(|| format!("copy {file}"))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod test {
+    use std::path::{Path, PathBuf};
+
+    use anthill_manifest::AnthillObservability;
+
+    use super::package_observability;
+
+    fn repository_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    fn observability(log_metrics: &str) -> AnthillObservability {
+        AnthillObservability {
+            log_metrics: Some(log_metrics.to_string()),
+            alerts: None,
+        }
+    }
+
+    /// The artifact holds the log metrics at the path anthill.json names, where ant-zookeeper reads
+    /// them.
+    #[tokio::test]
+    async fn package_observability_packs_the_log_metrics() {
+        let (project, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let log_metrics = "transforms:\n  mine:\n    type: filter\n    inputs: [\"labeled\"]\n    condition: \"true\"\n";
+        std::fs::create_dir(project.path().join("obs")).unwrap();
+        std::fs::write(project.path().join("obs/log-metrics.yaml"), log_metrics).unwrap();
+
+        package_observability(
+            &repository_root(),
+            project.path(),
+            &observability("obs/log-metrics.yaml"),
+            dest.path(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(dest.path().join("obs/log-metrics.yaml")).unwrap(),
+            log_metrics
+        );
+    }
+
+    /// Log metrics that don't fit ant-lumberjack's config would stop it from starting, they never
+    /// leave the build.
+    #[tokio::test]
+    async fn package_observability_refuses_invalid_log_metrics() {
+        let (project, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(
+            project.path().join("log-metrics.yaml"),
+            "transforms:\n  mine:\n    type: filter\n    inputs: [\"nope\"]\n    condition: \"true\"\n",
+        )
+        .unwrap();
+
+        let err = package_observability(
+            &repository_root(),
+            project.path(),
+            &observability("log-metrics.yaml"),
+            dest.path(),
+        )
+        .await
+        .unwrap_err();
+
+        assert!(format!("{err:#}").contains("log-metrics.yaml"), "{err:#}");
+        assert!(!dest.path().join("log-metrics.yaml").exists());
+    }
+
+    /// Rules Prometheus can't load would stop it from starting, they never leave the build.
+    #[tokio::test]
+    async fn package_observability_refuses_invalid_alerts() {
+        let (project, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(
+            project.path().join("alerts.yaml"),
+            "groups:\n  - name: mine\n    rules:\n      - alert: Broken\n        expr: rate(up[\n",
+        )
+        .unwrap();
+
+        let err = package_observability(
+            &repository_root(),
+            project.path(),
+            &AnthillObservability {
+                log_metrics: None,
+                alerts: Some("alerts.yaml".to_string()),
+            },
+            dest.path(),
+        )
+        .await
+        .unwrap_err();
+
+        assert!(format!("{err:#}").contains("alerts.yaml"), "{err:#}");
+        assert!(!dest.path().join("alerts.yaml").exists());
+    }
 }

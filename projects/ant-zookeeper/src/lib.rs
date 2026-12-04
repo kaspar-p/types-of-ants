@@ -12,6 +12,7 @@ use tracing::debug;
 use crate::state::AntZookeeperState;
 
 pub mod client;
+pub mod consul;
 pub mod dns;
 pub mod err;
 pub mod event_loop;

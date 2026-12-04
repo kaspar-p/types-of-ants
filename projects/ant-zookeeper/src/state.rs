@@ -7,6 +7,7 @@ use ant_library::services::Services;
 use ant_zookeeper_db::AntZooStorageClient;
 use tokio::sync::Mutex;
 
+use crate::consul::ConsulKv;
 use crate::dns::Dns;
 use crate::pipeline_engine::engine::PipelineEngine;
 
@@ -27,4 +28,7 @@ pub struct AntZookeeperState {
 
     pub ant_host_agent_factory: Arc<Mutex<dyn AntHostAgentClientFactory>>,
     pub ant_gateway_config_factory: Arc<dyn AntGatewayConfigClientFactory>,
+
+    /// Where projects' observability goes for the monitoring services to pick up.
+    pub consul: Arc<ConsulKv>,
 }

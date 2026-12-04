@@ -1,4 +1,4 @@
-# Run with tests/run.sh. The lines are ddclient 4.0.0's, as ant-naming-domains logs them.
+# Run with projects/ant-lumberjack/tests/run.sh. The lines are ddclient 4.0.0's, as ant-naming-domains logs them.
 tests:
   - name: a check that finds the IP unchanged is skipped
     inputs:
