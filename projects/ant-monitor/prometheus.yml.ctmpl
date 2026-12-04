@@ -49,6 +49,15 @@ scrape_configs:
       - &role
         source_labels: [__meta_consul_service_metadata_role]
         target_label: role
+    # A metric that says its role keeps it: ant-lumberjack (infra) serves projects' log metrics,
+    # each tagged with the role of the service whose logs they're from. Prometheus renames a label
+    # the target also sets to exported_role.
+    metric_relabel_configs:
+      - source_labels: [exported_role]
+        regex: "(.+)"
+        target_label: role
+      - regex: exported_role
+        action: labeldrop
 
   # The Consul agent on every host.
   - job_name: "ant-matchmaker"
