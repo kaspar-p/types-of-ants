@@ -1002,3 +1002,57 @@ async fn cert_cert_returns_429_attempted_within_a_day() {
 
     assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
 }
+
+/// A project no host runs in services.json needs no architecture, so its first build would activate
+/// a revision that deploys nowhere, a pipeline with nothing in it that never finishes. The build is
+/// refused and the revision stays open instead.
+#[test]
+#[traced_test]
+async fn service_artifact_returns_400_project_runs_on_no_host() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision: UpsertRevisionResponse = fixture
+        .client
+        .post("/service/revision")
+        .json(&UpsertRevisionRequest {
+            project: "ant-siren".to_string(),
+        })
+        .send()
+        .await
+        .json()
+        .await;
+    let archive = fixture.make_tarfile_fixture("ant-siren-v1");
+
+    let res = fixture
+        .client
+        .post("/service/artifact")
+        .header("X-Ant-Revision", &revision.revision)
+        .header("X-Ant-Project", "ant-siren")
+        .header("X-Ant-Architecture", "aarch64")
+        .header("X-Ant-Version", "v1")
+        .multipart(
+            reqwest::multipart::Form::new()
+                .file("file", archive.path())
+                .await
+                .unwrap(),
+        )
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_contains!(res.text().await, "services.json");
+    let revision = fixture
+        .state
+        .db
+        .get_revision(&revision.revision)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(revision.activated_at.is_none());
+    let pipelines = fixture
+        .state
+        .engine
+        .active_pipelines("ant-siren")
+        .await
+        .unwrap();
+    assert!(pipelines.is_empty());
+}

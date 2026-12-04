@@ -1,0 +1,4 @@
+{
+  "project": "ant-siren",
+  "build": "makefile"
+}

@@ -396,9 +396,6 @@ async fn register_artifact(
 
         let should_revision_activate = all_on_same_version && all_architectures_present;
         if should_revision_activate {
-            info!("Activating revision: {}", &revision.0);
-            state.db.activate_revision(&revision.0).await?;
-
             let hosts = state.services.list_hosts_with_service(&project_id);
             let beta_hosts: Vec<String> = hosts
                 .iter()
@@ -410,6 +407,17 @@ async fn register_artifact(
                 .filter(|(_, s)| matches!(s.env, ant_library::services::ServiceEnv::Prod))
                 .map(|(h, _)| h.to_string())
                 .collect();
+            // The revision would deploy nowhere, a pipeline with nothing in it that never finishes.
+            // It stays open, so the same build deploys once a host runs the project.
+            if beta_hosts.is_empty() && prod_hosts.is_empty() {
+                return Err(AntZookeeperError::validation_msg(&format!(
+                    "no host in services.json runs {project_id}, so it would deploy nowhere. \
+                     ant-zookeeper reads services.json when it starts."
+                )));
+            }
+
+            info!("Activating revision: {}", &revision.0);
+            state.db.activate_revision(&revision.0).await?;
 
             let config = crate::pipeline::dag::ProjectConfig {
                 project_id: project_id.clone(),
