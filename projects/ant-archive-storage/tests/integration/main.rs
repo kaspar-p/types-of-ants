@@ -1,5 +1,4 @@
 use ant_archive_storage::ListBlobsResponse;
-use ant_library_test::axum_test_client::TestClient;
 use http::StatusCode;
 use stdext::function_name;
 use tracing_test::traced_test;

@@ -1,6 +1,8 @@
-use aes_gcm::{AeadCore, Aes256Gcm, Key, KeyInit, Nonce, aead::Aead};
+use aes_gcm::{
+    Aes256Gcm, KeyInit, Nonce,
+    aead::{Aead, Generate},
+};
 use base64ct::{Base64, Encoding};
-use rand::rngs::OsRng;
 
 use crate::AntArchiveError;
 
@@ -50,10 +52,18 @@ pub(super) struct EncryptedDek {
     pub dek_ciphertext: Vec<u8>,
 }
 
+fn kek_cipher(kek: &[u8]) -> Result<Aes256Gcm, AntArchiveError> {
+    Aes256Gcm::new_from_slice(kek).map_err(|_| {
+        AntArchiveError::InternalServerError(
+            "ANT-ERR-170",
+            Some(anyhow::anyhow!("KEK is {} bytes, not 32", kek.len())),
+        )
+    })
+}
+
 pub(super) fn encrypt_dek(kek: &[u8], dek: &[u8]) -> Result<EncryptedDek, AntArchiveError> {
-    let dek_nonce = Aes256Gcm::generate_nonce(&mut OsRng);
-    let kek_key = Key::<Aes256Gcm>::from_slice(kek);
-    let kek_cipher = Aes256Gcm::new(kek_key);
+    let dek_nonce = Nonce::generate();
+    let kek_cipher = kek_cipher(kek)?;
     let encrypted_dek = kek_cipher.encrypt(&dek_nonce, dek.as_ref()).map_err(|e| {
         AntArchiveError::InternalServerError(
             "ANT-ERR-097",
@@ -71,11 +81,19 @@ pub(super) fn decrypt_dek(
     kek: &[u8],
     encrypted_dek: &EncryptedDek,
 ) -> Result<[u8; 32], AntArchiveError> {
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(kek));
-    let nonce = Nonce::from_slice(&encrypted_dek.dek_nonce);
+    let cipher = kek_cipher(kek)?;
+    let nonce = Nonce::try_from(encrypted_dek.dek_nonce.as_slice()).map_err(|_| {
+        AntArchiveError::InternalServerError(
+            "ANT-ERR-171",
+            Some(anyhow::anyhow!(
+                "DEK nonce is {} bytes, not 12",
+                encrypted_dek.dek_nonce.len()
+            )),
+        )
+    })?;
 
     let dek = cipher
-        .decrypt(nonce, encrypted_dek.dek_ciphertext.as_ref())
+        .decrypt(&nonce, encrypted_dek.dek_ciphertext.as_ref())
         .map_err(|e| {
             AntArchiveError::InternalServerError(
                 "ANT-ERR-102",

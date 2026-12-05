@@ -24,7 +24,7 @@ dotenv = "0.15.0"
 reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
 base16ct = { version = "0.3.0", features = ["alloc"] }
 base64ct = { version = "1.6.0", features = ["alloc"] }
-aes-gcm = { version = "0.10", features = ["std"] }
+aes-gcm = "0.11.0"
 hkdf = "0.12"
 rand = "0.8"
 sha2 = "0.10.9"

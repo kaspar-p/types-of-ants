@@ -5,8 +5,8 @@ use std::{
 };
 
 use aes_gcm::{
-    aead::{Aead, AeadCore, KeyInit, OsRng},
-    Aes256Gcm, Key,
+    aead::{Aead, Generate, KeyInit},
+    Aes256Gcm, Key, Nonce,
 };
 use ant_archive_storage::{make_routes, metrics::Metrics, AntArchiveStorageState};
 use ant_library::metrics::Telemetry;
@@ -42,9 +42,8 @@ impl TestFixture {
         inner.extend_from_slice(content);
         inner.extend_from_slice(&[0u8; 16]);
 
-        let key = Key::<Aes256Gcm>::from_slice(&TEST_TEK);
-        let cipher = Aes256Gcm::new(key);
-        let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+        let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(TEST_TEK));
+        let nonce = Nonce::generate();
         let ciphertext = cipher.encrypt(&nonce, inner.as_slice()).unwrap();
 
         let mut outer = nonce.to_vec();

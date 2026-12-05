@@ -20,9 +20,9 @@ pub(super) fn aead_encrypt(
     aad: &[u8],
     plaintext: &[u8],
 ) -> Result<Vec<u8>, aes_gcm::Error> {
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(dek));
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*dek));
     let ciphertext = cipher.encrypt(
-        Nonce::from_slice(nonce),
+        &Nonce::from(*nonce),
         Payload {
             msg: plaintext,
             aad,
@@ -38,9 +38,9 @@ pub(super) fn aead_decrypt(
     aad: &[u8],
     ciphertext: &[u8],
 ) -> Result<Vec<u8>, aes_gcm::Error> {
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(dek));
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*dek));
     let plaintext = cipher.decrypt(
-        Nonce::from_slice(nonce),
+        &Nonce::from(*nonce),
         Payload {
             msg: ciphertext,
             aad,

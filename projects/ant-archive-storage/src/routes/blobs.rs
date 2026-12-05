@@ -231,18 +231,15 @@ async fn put_blob(
     let received = started.elapsed();
 
     // Decrypt outer with TEK to validate the inner blob in memory; discard both after.
-    if outer.len() < 12 {
+    let Some((tek_nonce, outer_ciphertext)) = outer.split_first_chunk::<12>() else {
         return Err(AntArchiveStorageError::BadRequest(
             "outer blob too short to contain TEK nonce".to_string(),
         ));
-    }
-    let (tek_nonce_bytes, outer_ciphertext) = outer.split_at(12);
-    let tek_key = Key::<Aes256Gcm>::from_slice(&tek);
-    let tek_cipher = Aes256Gcm::new(tek_key);
-    let tek_nonce = Nonce::from_slice(tek_nonce_bytes);
+    };
+    let tek_cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(tek));
     {
         tek_cipher
-            .decrypt(tek_nonce, outer_ciphertext)
+            .decrypt(&Nonce::from(*tek_nonce), outer_ciphertext)
             .map_err(|_| AntArchiveStorageError::BadRequest("TEK decryption failed".to_string()))?;
     }
     let checked = started.elapsed();

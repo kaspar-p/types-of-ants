@@ -10,9 +10,9 @@ pub(crate) fn wrap(tek: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>, AntArchi
     let mut nonce = [0u8; 12];
     rng().fill_bytes(&mut nonce);
 
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(tek));
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*tek));
     let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&nonce), plaintext)
+        .encrypt(&Nonce::from(nonce), plaintext)
         .map_err(|e| AntArchiveStorageError::Encryption(e.to_string()))?;
 
     let mut wire = Vec::with_capacity(12 + ciphertext.len());
@@ -27,14 +27,13 @@ pub(crate) fn unwrap(
     storage_key: &str,
     wire: &[u8],
 ) -> Result<Vec<u8>, AntArchiveStorageError> {
-    if wire.len() < 12 {
+    let Some((nonce, ciphertext)) = wire.split_first_chunk::<12>() else {
         return Err(AntArchiveStorageError::Decryption(format!(
             "{storage_key}: stored blob too short to contain TEK nonce"
         )));
-    }
-    let (nonce_bytes, ciphertext) = wire.split_at(12);
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(tek));
+    };
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*tek));
     cipher
-        .decrypt(Nonce::from_slice(nonce_bytes), ciphertext)
+        .decrypt(&Nonce::from(*nonce), ciphertext)
         .map_err(|_| AntArchiveStorageError::Decryption(storage_key.to_string()))
 }
