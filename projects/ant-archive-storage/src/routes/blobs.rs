@@ -31,7 +31,7 @@ use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
 use tower::ServiceBuilder;
 use tower_http::{catch_panic::CatchPanicLayer, limit::RequestBodyLimitLayer};
-use tracing::info;
+use tracing::{debug, info};
 
 /// A blob on disk. The storage key isn't stored, only its hash, so callers that know the key
 /// can match it with `sha256(storage_key)`.
@@ -220,12 +220,15 @@ async fn put_blob(
         AntArchiveStorageError::BadRequest("X-Ant-Tek header is not valid hex".to_string())
     })?;
 
+    // Each phase's time, in one debug line at the end: what a slow PUT spends its time on.
+    let started = std::time::Instant::now();
     let outer = body
         .collect()
         .await
         .context("Failed to read request body")?
         .to_bytes()
         .to_vec();
+    let received = started.elapsed();
 
     // Decrypt outer with TEK to validate the inner blob in memory; discard both after.
     if outer.len() < 12 {
@@ -242,6 +245,7 @@ async fn put_blob(
             .decrypt(tek_nonce, outer_ciphertext)
             .map_err(|_| AntArchiveStorageError::BadRequest("TEK decryption failed".to_string()))?;
     }
+    let checked = started.elapsed();
 
     let dest = blob_path(&state.root, &storage_key);
     info!("PUT blob: {storage_key}");
@@ -254,6 +258,7 @@ async fn put_blob(
 
     // On error, tmp drops and auto-deletes the file.
     BlobHandle::write(&tmp_path, outer.as_slice()).await?;
+    let written = started.elapsed();
 
     let new_size = on_disk_size(&tmp_path)
         .await?
@@ -274,6 +279,16 @@ async fn put_blob(
         state.metrics.bytes_stored.dec_by(old as i64);
     }
     state.metrics.bytes_stored.inc_by(new_size as i64);
+    debug!(
+        "PUT {storage_key} timings: {} bytes, received {}ms, checked {}ms, written {}ms, \
+         renamed {}ms, total {}ms",
+        outer.len(),
+        received.as_millis(),
+        (checked - received).as_millis(),
+        (written - checked).as_millis(),
+        (started.elapsed() - written).as_millis(),
+        started.elapsed().as_millis()
+    );
     Ok(StatusCode::CREATED)
 }
 
@@ -285,6 +300,7 @@ async fn get_blob(
 ) -> Result<Response, AntArchiveStorageError> {
     authenticate(&auth)?;
 
+    let started = std::time::Instant::now();
     let path = blob_path(&state.root, &storage_key);
 
     let file = tokio::fs::File::open(&path)
@@ -311,15 +327,42 @@ async fn get_blob(
             .status(StatusCode::PARTIAL_CONTENT)
             .header(header::CONTENT_LENGTH, range_len)
             .header(header::CONTENT_RANGE, content_range)
-            .body(Body::from_stream(ReaderStream::new(handle.take(range_len))))
+            .body(Body::from_stream(timed(
+                ReaderStream::new(handle.take(range_len)),
+                format!("GET {storage_key} bytes {start}-{end}"),
+                started,
+            )))
             .context("Failed to build range response")?);
     }
 
     Ok(Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_LENGTH, size)
-        .body(Body::from_stream(ReaderStream::new(handle)))
+        .body(Body::from_stream(timed(
+            ReaderStream::new(handle),
+            format!("GET {storage_key}"),
+            started,
+        )))
         .context("Failed to build response")?)
+}
+
+/// `stream`, which logs how long it took once it's sent: the request's own log line is written
+/// when the response starts, before its body is.
+fn timed<S>(
+    stream: S,
+    what: String,
+    started: std::time::Instant,
+) -> impl futures::Stream<Item = S::Item> + Send + 'static
+where
+    S: futures::Stream + Send + 'static,
+    S::Item: Send + 'static,
+{
+    use futures::StreamExt;
+    let sent = futures::stream::once(async move {
+        debug!("{what} timings: sent {}ms", started.elapsed().as_millis());
+    })
+    .filter_map(|()| async { None });
+    stream.chain(sent)
 }
 
 async fn head_blob(

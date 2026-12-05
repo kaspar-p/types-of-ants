@@ -64,12 +64,20 @@ impl BlobHandle {
     }
 
     pub async fn write(dest: &Path, mut reader: impl AsyncRead + Unpin) -> Result<(), CodecError> {
+        let started = std::time::Instant::now();
         let mut handle = BlobHandle::create(dest).await?;
-        tokio::io::copy(&mut reader, &mut handle)
+        let bytes = tokio::io::copy(&mut reader, &mut handle)
             .await
             .context("Failed to write blob")
             .map_err(CodecError::Internal)?;
+        let copied = started.elapsed();
         handle.sync().await?;
+        // The disk's share of a PUT: an SD card's fsync is most of it.
+        tracing::debug!(
+            "Wrote {bytes} bytes: copied {}ms, fsynced {}ms",
+            copied.as_millis(),
+            (started.elapsed() - copied).as_millis()
+        );
         Ok(())
     }
 
