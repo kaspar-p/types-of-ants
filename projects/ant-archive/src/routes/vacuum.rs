@@ -34,9 +34,35 @@ pub struct VacuumReport {
     pub deferred: usize,
     /// Deletes that failed. The next vacuum retries them.
     pub failures: Vec<String>,
+    /// Placements and orphans not tried, their node having failed 3 deletes in a row. The next
+    /// vacuum tries them again.
+    pub skipped_unreachable: usize,
 }
 
 const LIST_PAGE_SIZE: usize = 1000;
+
+/// Failed requests in a row after which a node is skipped for the rest of the pass: a node that's
+/// down would otherwise fail every one of its deletes, each waiting out its request.
+const FAILURES_UNTIL_SKIPPED: usize = 3;
+
+/// Each node's failed requests in a row this pass. A success resets it, so a blip doesn't skip a
+/// node that's up.
+#[derive(Default)]
+struct FailuresInARow(HashMap<String, usize>);
+
+impl FailuresInARow {
+    fn skipped(&self, node: &HashRingNode) -> bool {
+        self.0.get(&node.node_id).copied().unwrap_or(0) >= FAILURES_UNTIL_SKIPPED
+    }
+
+    fn succeeded(&mut self, node: &HashRingNode) {
+        self.0.remove(&node.node_id);
+    }
+
+    fn failed(&mut self, node: &HashRingNode) {
+        *self.0.entry(node.node_id.clone()).or_default() += 1;
+    }
+}
 
 const JOB_ID: &str = "vacuum";
 
@@ -89,17 +115,19 @@ async fn run_pass(state: &AntArchiveState) -> Result<VacuumReport, AntArchiveErr
         .map(|n| (n.node_id.clone(), n))
         .collect();
 
-    purge_unreferenced_placements(state, &nodes, &mut report).await?;
+    let mut failures = FailuresInARow::default();
+    purge_unreferenced_placements(state, &nodes, &mut failures, &mut report).await?;
     for node in nodes.values() {
-        delete_orphans(state, node, &mut report).await?;
+        delete_orphans(state, node, &mut failures, &mut report).await?;
     }
 
     info!(
-        "Vacuum purged {} placements and {} orphans, deferred {}, {} failures",
+        "Vacuum purged {} placements and {} orphans, deferred {}, {} failures, {} skipped on unreachable nodes",
         report.placements_purged,
         report.orphans_deleted,
         report.deferred,
-        report.failures.len()
+        report.failures.len(),
+        report.skipped_unreachable
     );
 
     Ok(report)
@@ -108,6 +136,7 @@ async fn run_pass(state: &AntArchiveState) -> Result<VacuumReport, AntArchiveErr
 async fn purge_unreferenced_placements(
     state: &AntArchiveState,
     nodes: &HashMap<String, HashRingNode>,
+    failures: &mut FailuresInARow,
     report: &mut VacuumReport,
 ) -> Result<(), AntArchiveError> {
     let placements = state
@@ -131,9 +160,15 @@ async fn purge_unreferenced_placements(
             continue;
         };
 
+        if failures.skipped(node) {
+            report.skipped_unreachable += 1;
+            continue;
+        }
+
         // Already gone (Ok(false)) is as good as deleted.
         match node.client.delete(&placement.storage_key).await {
             Ok(_) => {
+                failures.succeeded(node);
                 state
                     .db
                     .mark_placement_purged(&placement.placement_id)
@@ -148,6 +183,7 @@ async fn purge_unreferenced_placements(
                 );
                 warn!("{failure}");
                 report.failures.push(failure);
+                failures.failed(node);
             }
         }
     }
@@ -158,8 +194,13 @@ async fn purge_unreferenced_placements(
 async fn delete_orphans(
     state: &AntArchiveState,
     node: &HashRingNode,
+    failures: &mut FailuresInARow,
     report: &mut VacuumReport,
 ) -> Result<(), AntArchiveError> {
+    if failures.skipped(node) {
+        return Ok(());
+    }
+
     // Fetched before listing, so a blob placed during the listing is newer than the grace
     // period rather than missing from this set.
     let placed: HashSet<String> = state
@@ -183,6 +224,7 @@ async fn delete_orphans(
                 let failure = format!("ANT-ERR-147: listing {}: {e}", node.to_string());
                 warn!("{failure}");
                 report.failures.push(failure);
+                failures.failed(node);
                 return Ok(());
             }
         };
@@ -196,9 +238,16 @@ async fn delete_orphans(
                 report.deferred += 1;
                 continue;
             }
+            if failures.skipped(node) {
+                report.skipped_unreachable += 1;
+                continue;
+            }
 
             match node.client.delete_blob_by_hash(&blob.hash).await {
-                Ok(_) => report.orphans_deleted += 1,
+                Ok(_) => {
+                    failures.succeeded(node);
+                    report.orphans_deleted += 1;
+                }
                 Err(e) => {
                     let failure = format!(
                         "ANT-ERR-148: deleting orphan {} from {}: {e}",
@@ -207,6 +256,7 @@ async fn delete_orphans(
                     );
                     warn!("{failure}");
                     report.failures.push(failure);
+                    failures.failed(node);
                 }
             }
         }

@@ -928,6 +928,29 @@ async fn vacuum_returns_200_purges_deleted_objects() {
     assert_eq!(res.bytes().await.as_ref(), b"abc");
 }
 
+/// A node that fails 3 deletes in a row is skipped for the rest of the pass, instead of every one
+/// of its placements waiting out a failed request. The other nodes are still purged, and the next
+/// pass tries it again.
+#[tokio::test]
+#[traced_test]
+async fn vacuum_returns_200_skips_a_node_after_3_failures_in_a_row() {
+    let fixture = Fixture::new(function_name!()).await;
+    let ids = fixture.bucket_ids().await;
+    // Each is one chunk, replicated to all 3 nodes.
+    for key in ["a", "b", "c", "d", "e"] {
+        put_object(&fixture, &ids.private_id, key, b"abc").await;
+        delete_object(&fixture, &ids.private_id, key).await;
+    }
+    fixture.stop_storage_node("sn-test1");
+
+    let report = vacuum(&fixture).await;
+
+    assert_eq!(report.placements_purged, 10);
+    assert_eq!(report.failures.len(), 3, "{:#?}", report.failures);
+    assert!(report.failures.iter().all(|f| f.contains("sn-test1")));
+    assert_eq!(report.skipped_unreachable, 2);
+}
+
 #[tokio::test]
 #[traced_test]
 async fn vacuum_returns_200_purges_overwritten_versions() {
