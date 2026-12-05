@@ -44,3 +44,22 @@ Don't use ligatures in comments, keep it ASCII.
 ## Lint suppression
 
 Never use `#[allow(...)]`. Fix the underlying issue instead.
+
+## Operating the fleet
+
+Use `ah` instead of hand-written curls against the fleet. Its logs go to stderr,
+so its stdout can be piped.
+
+- `ah logs <service>[:env]` reads a service's logs from ant-sawmill (Loki).
+  `env` defaults to prod. Narrow with `--since 6h`, `--grep 'ANT-ERR-14[67]'`,
+  `--host antworker004`, `--level error`, `--limit 500`. Lines carry `app`,
+  `host`, `level` and `role` (prod, beta, dev or infra) labels.
+- `ah tool ant-monitor list|read|write` reads and writes prod's Grafana
+  dashboards (ant-monitor-fe), as the agents' service account. Change a
+  dashboard with `read <title> > d.json`, edit, `write d.json -m "why"`. Without
+  a `uid` the file is a new dashboard. Grafana refuses a write if the dashboard
+  changed since the read.
+- Log dashboards are `log/<service>` for prod and `log/beta/<service>` for
+  beta, each filtered by `role`.
+
+New tools go under `ah tool <name>`.
