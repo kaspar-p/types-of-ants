@@ -9,7 +9,8 @@
 sinks:
   sawmill:
     type: loki
-    inputs: ["labeled"]
+    # After roles.yaml, so the role is a label: `ah logs ant-archive:prod` reads {role="prod"}.
+    inputs: ["labeled_roles"]
     endpoint: "{{ $endpoint }}"
     encoding:
       codec: text
@@ -17,6 +18,7 @@ sinks:
       app: "{{ "{{ app }}" }}"
       host: "{{ "{{ host }}" }}"
       level: "{{ "{{ level }}" }}"
+      role: "{{ "{{ role }}" }}"
     buffer:
       type: disk
       max_size: 268435488
