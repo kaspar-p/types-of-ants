@@ -19,7 +19,10 @@ use crate::{
     err::AntArchiveError,
     headers::SelectStorageNode,
     placement::{self, Placement},
-    redundancy::{self, scheme::RedundancyScheme},
+    redundancy::{
+        self,
+        scheme::{RedundancyScheme, Shard},
+    },
     routes::objects::{kek, tek},
     state::AntArchiveState,
 };
@@ -138,9 +141,11 @@ pub(super) async fn put_object(
 
     // STREAM + ENCRYPT CHUNKS TO STORAGE
 
-    // L1: Each object broken into chunks (for constant-size memory purposes)
+    // L1: Each object broken into chunks (for constant-size memory purposes). The next chunk is
+    // read and encrypted while this one's shards upload, so at most two are in memory.
     let mut chunks = chunker.encrypt_stream(dek, nonce_prefix, body_to_io_stream(body));
-    while let Some(chunk) = chunks.next().await {
+    let mut next = chunks.next().await;
+    while let Some(chunk) = next {
         let chunk = chunk.context("encryption failed")?;
 
         let chunk_id = state
@@ -159,74 +164,22 @@ pub(super) async fn put_object(
         );
 
         // L2: Each chunk broken into shards (redundancy to distinct nodes)
-        for (i, shard) in shards.into_iter().enumerate() {
-            let shard_size = shard.data.len();
-            let storage_key = format!("{object_id}-{:08}-{}", chunk.index, shard.index);
-
-            // Loop until we successfully place onto the node, without needing a replacement
-            loop {
-                let start = chrono::Utc::now();
-                let placement = &placements[i];
-                info!(
-                    "[inpr] [c idx={}] Placing {chunk_id} sh={} (s={shard_size}) onto {} ({})",
-                    chunk.index, shard.index, placement.node.host_id, placement.node.node_id
-                );
-
-                let res = placement
-                    .node
-                    .put(&storage_key, &tek, shard.data.clone())
-                    .await
-                    .with_context(|| {
-                        format!(
-                            "{} PUT to {} ({}) for shard {} (l={})",
-                            chunk_id,
-                            placement.node.node_id,
-                            placement.node.host_id,
-                            shard.index,
-                            shard_size
-                        )
-                    });
-                let end = chrono::Utc::now();
-
-                match res {
-                    Ok(()) => {
-                        state
-                            .db
-                            .upsert_shard_placement(
-                                &chunk_id,
-                                shard.index,
-                                &placement.node.node_id,
-                                &storage_key,
-                                shard_size as i64,
-                                &shard.checksum,
-                            )
-                            .await?;
-                        info!(
-                            "[done] [c idx={}] Placing {chunk_id} sh={} (s={shard_size}) onto {} ({}) [t={}ms]",
-                            chunk.index,
-                            shard.index,
-                            placement.node.host_id,
-                            placement.node.node_id,
-                            end.sub(start).num_milliseconds()
-                        );
-                        break;
-                    }
-                    Err(e) => {
-                        warn!("Failed to PUT to node, finding replacement for [i={i}]: {e:?}",);
-                        disqualified.insert(placement.node.node_id.to_string());
-                        placements[i] = placement::find_replacement(
-                            &state,
-                            &object_id,
-                            bytes_per_node,
-                            &disqualified,
-                        )
-                        .await?;
-
-                        // Loop again to place at new object
-                    }
-                }
-            }
-        }
+        let (placed, following) = tokio::join!(
+            place_shards(
+                &state,
+                &object_id,
+                &chunk_id,
+                chunk.index,
+                &tek,
+                shards,
+                &mut placements,
+                &mut disqualified,
+                bytes_per_node,
+            ),
+            chunks.next()
+        );
+        placed?;
+        next = following;
 
         info!("Marking chunk {chunk_id} [{}] complete.", chunk.index);
         state
@@ -244,4 +197,101 @@ pub(super) async fn put_object(
         .with_context(|| format!("complete object {bucket_id} {key} {object_id}"))?;
 
     Ok(StatusCode::CREATED)
+}
+
+/// Puts every shard of a chunk on its node, all at once: the chunk takes as long as its slowest
+/// node. A shard whose node fails goes to a replacement, which the object's later chunks use too.
+async fn place_shards(
+    state: &AntArchiveState,
+    object_id: &str,
+    chunk_id: &str,
+    chunk_index: u64,
+    tek: &[u8; 32],
+    shards: Vec<Shard>,
+    placements: &mut [Placement],
+    disqualified: &mut HashSet<String>,
+    bytes_per_node: usize,
+) -> Result<(), AntArchiveError> {
+    let mut pending: Vec<(usize, Shard)> = shards.into_iter().enumerate().collect();
+    while !pending.is_empty() {
+        let results = futures::future::join_all(pending.iter().map(|(i, shard)| {
+            place_shard(
+                state,
+                object_id,
+                chunk_id,
+                chunk_index,
+                tek,
+                &placements[*i],
+                shard,
+            )
+        }))
+        .await;
+
+        let mut failed = vec![];
+        for ((i, shard), result) in pending.into_iter().zip(results) {
+            if let Err(e) = result {
+                warn!("Failed to PUT to node, finding replacement for [i={i}]: {e:?}",);
+                disqualified.insert(placements[i].node.node_id.to_string());
+                placements[i] =
+                    placement::find_replacement(state, object_id, bytes_per_node, disqualified)
+                        .await?;
+                failed.push((i, shard));
+            }
+        }
+        pending = failed;
+    }
+    Ok(())
+}
+
+/// Puts one shard on `placement`'s node and records it there.
+async fn place_shard(
+    state: &AntArchiveState,
+    object_id: &str,
+    chunk_id: &str,
+    chunk_index: u64,
+    tek: &[u8; 32],
+    placement: &Placement,
+    shard: &Shard,
+) -> Result<(), AntArchiveError> {
+    let shard_size = shard.data.len();
+    let storage_key = format!("{object_id}-{:08}-{}", chunk_index, shard.index);
+
+    let start = chrono::Utc::now();
+    info!(
+        "[inpr] [c idx={}] Placing {chunk_id} sh={} (s={shard_size}) onto {} ({})",
+        chunk_index, shard.index, placement.node.host_id, placement.node.node_id
+    );
+
+    placement
+        .node
+        .put(&storage_key, tek, shard.data.clone())
+        .await
+        .with_context(|| {
+            format!(
+                "{} PUT to {} ({}) for shard {} (l={})",
+                chunk_id, placement.node.node_id, placement.node.host_id, shard.index, shard_size
+            )
+        })?;
+    let end = chrono::Utc::now();
+
+    state
+        .db
+        .upsert_shard_placement(
+            chunk_id,
+            shard.index,
+            &placement.node.node_id,
+            &storage_key,
+            shard_size as i64,
+            &shard.checksum,
+        )
+        .await?;
+    info!(
+        "[done] [c idx={}] Placing {chunk_id} sh={} (s={shard_size}) onto {} ({}) [t={}ms]",
+        chunk_index,
+        shard.index,
+        placement.node.host_id,
+        placement.node.node_id,
+        end.sub(start).num_milliseconds()
+    );
+    Ok(())
 }

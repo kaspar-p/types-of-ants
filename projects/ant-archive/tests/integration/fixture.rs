@@ -3,7 +3,10 @@ use std::{
     env::set_var,
     fs::{create_dir_all, remove_dir_all},
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use serde::Deserialize;
@@ -55,6 +58,8 @@ struct BucketList {
 
 pub struct StorageNode {
     pub port: u16,
+    /// How long each PUT waits before it's handled, like a node with a slow link or disk.
+    put_latency_ms: Arc<AtomicU64>,
     pub root: PathBuf,
     _handle: Arc<JoinHandle<()>>,
 }
@@ -83,7 +88,22 @@ impl StorageNode {
         let mut telemetry = ant_library::metrics::Telemetry::new("ant-archive-storage");
         let metrics = telemetry.register(Metrics::register);
         let state = AntArchiveStorageState::new(root.clone(), metrics);
-        let app = make_storage_routes(state, &telemetry).unwrap();
+        let put_latency_ms = Arc::new(AtomicU64::new(0));
+        let latency = put_latency_ms.clone();
+        let app = make_storage_routes(state, &telemetry)
+            .unwrap()
+            .layer(axum::middleware::from_fn(
+                move |req: axum::extract::Request, next: axum::middleware::Next| {
+                    let latency = latency.clone();
+                    async move {
+                        if req.method() == http::Method::PUT {
+                            let ms = latency.load(Ordering::Relaxed);
+                            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                        }
+                        next.run(req).await
+                    }
+                },
+            ));
 
         let join = tokio::spawn(async move {
             axum::serve(listener, app)
@@ -93,6 +113,7 @@ impl StorageNode {
 
         StorageNode {
             port,
+            put_latency_ms,
             root,
             _handle: Arc::new(join),
         }
@@ -198,7 +219,10 @@ impl Fixture {
         let archive_db = AntArchiveDb::connect(&db.config).await.unwrap();
         seed_db(&archive_db, capacities).await;
 
-        let sd = Arc::new(ServiceDiscovery::new(consul.port(), ant_library::sd::Role::Prod));
+        let sd = Arc::new(ServiceDiscovery::new(
+            consul.port(),
+            ant_library::sd::Role::Prod,
+        ));
         let app = make_routes(make_state(&archive_db, &sd, vacuum_grace, "test-instance"));
 
         Fixture {
@@ -234,6 +258,15 @@ impl Fixture {
             .and_then(|n| n.parse().ok())
             .expect("storage node id like sn-test1");
         self._storages[index - 1]._handle.abort();
+    }
+
+    /// Every storage node's PUTs take `latency` longer.
+    pub fn slow_storage_nodes(&self, latency: std::time::Duration) {
+        for storage in &self._storages {
+            storage
+                .put_latency_ms
+                .store(latency.as_millis() as u64, Ordering::Relaxed);
+        }
     }
 
     /// Every blob file on every storage node.

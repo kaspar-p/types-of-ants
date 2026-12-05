@@ -73,6 +73,33 @@ async fn put_object_returns_201_success() {
     assert_eq!(res.status(), StatusCode::CREATED);
 }
 
+/// A chunk's shards go to their nodes at once: the chunk takes as long as its slowest node, not
+/// every node's time added up.
+#[tokio::test]
+#[traced_test]
+async fn put_object_returns_201_writes_a_chunks_shards_in_parallel() {
+    let fixture = Fixture::new(function_name!()).await;
+    let ids = fixture.bucket_ids().await;
+    fixture.slow_storage_nodes(std::time::Duration::from_millis(500));
+
+    let started = std::time::Instant::now();
+    let res = fixture
+        .client
+        .put(&format!("/o/{}/one-chunk", ids.private_id))
+        .header("Authorization", &format!("Bearer {TEST_BEARER_TOKEN}"))
+        // One 10 byte chunk, its 3 shards on the 3 nodes.
+        .body(b"0123456789".as_slice())
+        .send()
+        .await;
+    let took = started.elapsed();
+
+    assert_eq!(res.status(), StatusCode::CREATED);
+    assert!(
+        took < std::time::Duration::from_millis(1200),
+        "3 shards at 500ms each took {took:?}, one after another"
+    );
+}
+
 #[tokio::test]
 #[traced_test]
 async fn put_object_returns_201_nested_key() {
