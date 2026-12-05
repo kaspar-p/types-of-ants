@@ -57,15 +57,14 @@ struct Retention {
     count: usize,
 }
 
+/// At most 14 backups at once, so 3 copies of each fit on the storage nodes: ant-data-farm's dump
+/// is ~850 MB, about 9 GB per node of their 15 GiB. The newest backup is always kept, so an hour
+/// is the most that can be lost.
 fn build_retention() -> Vec<Retention> {
     vec![
         Retention {
             period: Period::Fixed(Duration::hours(1)),
-            count: 6,
-        },
-        Retention {
-            period: Period::Fixed(Duration::hours(6)),
-            count: 4,
+            count: 3,
         },
         Retention {
             period: Period::Fixed(Duration::days(1)),
@@ -73,11 +72,11 @@ fn build_retention() -> Vec<Retention> {
         },
         Retention {
             period: Period::Fixed(Duration::weeks(1)),
-            count: 5,
+            count: 4,
         },
         Retention {
             period: Period::Month,
-            count: 6,
+            count: 3,
         },
     ]
 }
@@ -191,9 +190,9 @@ mod test {
         }
     }
 
-    /// The upper bound on retained backups: one per hourly (6), 6-hourly (4), daily (7),
-    /// weekly (5) and monthly (6) period.
-    const MAX_RETAINED: usize = 6 + 4 + 7 + 5 + 6;
+    /// The upper bound on retained backups: one per hourly (3), daily (7), weekly (4) and
+    /// monthly (3) period. At most 14 at once in practice, the periods overlap.
+    const MAX_RETAINED: usize = 3 + 7 + 4 + 3;
 
     /// A Thursday, the same weekday as the Unix epoch, so weekly periods start on it.
     fn t0() -> DateTime<Utc> {
@@ -293,10 +292,9 @@ mod test {
         assert_eq!(
             ages_in_hours(&kept, *times.last().unwrap()),
             vec![
-                0, 1, 2, 3, 4, 5, // hourly
-                6, 12, 18, 24, // 6-hourly
-                48, 72, 96, 120, 144, // daily
-                312, 480, 648, // weekly
+                0, 1, 2, // hourly
+                24, 48, 72, 96, 120, 144, // daily
+                312, 480, // weekly
                 744, 1416, // monthly: the ends of February and January
             ]
         );
@@ -310,12 +308,12 @@ mod test {
 
         assert_eq!(
             ages_in_hours(&kept, *times.last().unwrap()),
-            vec![0, 24, 48, 72, 96, 120, 144, 312, 480, 648, 744, 1416]
+            vec![0, 24, 48, 72, 96, 120, 144, 312, 480, 744, 1416]
         );
     }
 
     #[test]
-    fn daily_backups_keep_the_end_of_each_month_for_six_months() {
+    fn daily_backups_keep_the_end_of_each_month_for_three_months() {
         let times = (0..365).map(|d| at(d * 24 * 60)).collect::<Vec<_>>();
 
         let kept = march(&times);
@@ -327,13 +325,7 @@ mod test {
             .collect::<Vec<_>>();
         assert_eq!(
             older_than_december,
-            vec![
-                day(2026, 7, 31),
-                day(2026, 8, 31),
-                day(2026, 9, 30),
-                day(2026, 10, 31),
-                day(2026, 11, 30),
-            ]
+            vec![day(2026, 10, 31), day(2026, 11, 30)]
         );
     }
 
@@ -367,7 +359,7 @@ mod test {
 
         assert_eq!(
             ages_in_hours(&kept, *times.last().unwrap()),
-            vec![0, 1, 2, 3, 4, 5, 6, 12, 18, 24, 48, 72, 96, 120, 144, 216, 384, 552]
+            vec![0, 1, 2, 24, 48, 72, 96, 120, 144, 216, 384]
         );
     }
 
@@ -395,12 +387,12 @@ mod test {
         let kept = march(&times);
 
         // The first backup after 3 weeks of nothing evicts only the oldest backup of each
-        // period, so the most recent hours before the outage are still around.
+        // period, so 2 of the 3 hours before the outage are still around.
         let before_outage = kept
             .iter()
-            .filter(|b| b.created >= at((24 * 40 - 5) * 60) && b.created < at(24 * 40 * 60))
+            .filter(|b| b.created >= at((24 * 40 - 3) * 60) && b.created < at(24 * 40 * 60))
             .count();
-        assert_eq!(before_outage, 5);
+        assert_eq!(before_outage, 2);
     }
 
     #[test]
@@ -471,9 +463,9 @@ mod test {
 
         let kept = march(&times);
 
-        // It costs one hourly period, but the rest still go to the newest real backups.
+        // It costs one of the 3 hourly periods, but the rest still go to the newest real backups.
         let ages = ages_in_hours(&kept, at((24 * 10 - 1) * 60));
         assert!(ages[0] < 0);
-        assert_eq!(ages[1..6], [0, 1, 2, 3, 4]);
+        assert_eq!(ages[1..3], [0, 1]);
     }
 }

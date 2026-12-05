@@ -20,13 +20,14 @@ a backup, and deletes the rest:
 
 | Period | Kept |
 | --- | --- |
-| hour | 6 |
-| 6 hours | 4 |
+| hour | 3 |
 | day | 7 |
-| week | 5 |
-| calendar month | 6 |
+| week | 4 |
+| calendar month | 3 |
 
-That's at most 28 backups, about 21 in steady state with hourly backups.
+That's at most 14 backups at once with hourly backups, the periods overlap. Each
+is stored 3 times across 4 storage nodes, so with ant-data-farm's ~850 MB dump
+that's about 9 GB per node of their 15 GiB. The newest backup is always kept.
 Periods are fixed windows of UTC time, so a backup that rotation deletes is
 never one a later run would have kept, and if backups stop being taken, no
 backups are rotated away.
