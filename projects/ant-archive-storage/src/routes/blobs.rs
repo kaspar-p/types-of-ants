@@ -1,8 +1,4 @@
-use crate::{
-    codec::{BlobHandle, CodecError},
-    err::AntArchiveStorageError,
-    state::AntArchiveStorageState,
-};
+use crate::{codec::BlobHandle, err::AntArchiveStorageError, state::AntArchiveStorageState};
 use aes_gcm::{
     aead::{Aead, KeyInit},
     Aes256Gcm, Key, Nonce,
@@ -42,7 +38,8 @@ use tracing::info;
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Blob {
     pub hash: String,
-    /// Logical size, as returned by HEAD.
+    /// Bytes on disk, from the file's metadata: listing never reads a blob, so one that no longer
+    /// reads is still listed, and deleted.
     pub size: u64,
     pub modified: DateTime<Utc>,
 }
@@ -61,6 +58,19 @@ pub fn blob_path(root: &FsPath, storage_key: &str) -> PathBuf {
     let digest = Sha256::digest(storage_key.as_bytes());
     let h = base16ct::lower::encode_string(&digest);
     hash_path(root, &h)
+}
+
+/// The blob's bytes on disk, none if there's no blob. From its metadata, without reading it:
+/// deleting and listing must work on a blob whose bytes no longer read, only reads need them.
+async fn on_disk_size(path: &FsPath) -> Result<Option<u64>, AntArchiveStorageError> {
+    match tokio::fs::metadata(path).await {
+        Ok(metadata) => Ok(Some(metadata.len())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(AntArchiveStorageError::InternalServerError(
+            "ANT-ERR-169",
+            Some(e.into()),
+        )),
+    }
 }
 
 /// `hash` must satisfy `is_blob_hash`, so it can't escape the blobs directory.
@@ -236,11 +246,7 @@ async fn put_blob(
     let dest = blob_path(&state.root, &storage_key);
     info!("PUT blob: {storage_key}");
 
-    let old_size = match BlobHandle::size(&dest).await {
-        Ok(size) => Some(size),
-        Err(CodecError::NotFound(_)) => None,
-        Err(e) => return Err(e.into()),
-    };
+    let old_size = on_disk_size(&dest).await?;
 
     let tmp_dir = tmp_dir(&state).await.context("failed to create tmp dir")?;
     let tmp = tempfile::NamedTempFile::new_in(&tmp_dir).context("Failed to create tmp file")?;
@@ -249,7 +255,9 @@ async fn put_blob(
     // On error, tmp drops and auto-deletes the file.
     BlobHandle::write(&tmp_path, outer.as_slice()).await?;
 
-    let new_size = BlobHandle::size(&tmp_path).await?;
+    let new_size = on_disk_size(&tmp_path)
+        .await?
+        .context("blob written, then not found")?;
 
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent)
@@ -367,7 +375,9 @@ async fn remove_blob(
     path: &FsPath,
     name: &str,
 ) -> Result<StatusCode, AntArchiveStorageError> {
-    let size = BlobHandle::size(path).await?;
+    let size = on_disk_size(path)
+        .await?
+        .ok_or_else(|| AntArchiveStorageError::NotFound(name.to_string()))?;
 
     tokio::fs::remove_file(path)
         .await
@@ -441,15 +451,16 @@ async fn list_blobs(
 
                 let path = dir.join(&hash);
                 // Skip blobs deleted since the directory was read.
-                let size = match BlobHandle::size(&path).await {
-                    Ok(size) => size,
-                    Err(CodecError::NotFound(_)) => continue,
-                    Err(e) => return Err(e.into()),
-                };
-                let modified = match tokio::fs::metadata(&path).await {
-                    Ok(metadata) => metadata.modified().map_err(|e| {
-                        AntArchiveStorageError::InternalServerError("ANT-ERR-143", Some(e.into()))
-                    })?,
+                let (size, modified) = match tokio::fs::metadata(&path).await {
+                    Ok(metadata) => (
+                        metadata.len(),
+                        metadata.modified().map_err(|e| {
+                            AntArchiveStorageError::InternalServerError(
+                                "ANT-ERR-143",
+                                Some(e.into()),
+                            )
+                        })?,
+                    ),
                     Err(e) if e.kind() == ErrorKind::NotFound => continue,
                     Err(e) => {
                         return Err(AntArchiveStorageError::InternalServerError(

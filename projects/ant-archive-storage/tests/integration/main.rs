@@ -583,7 +583,7 @@ async fn metrics_bytes_stored_increases_on_put() {
     let metrics = &fixture.metrics;
 
     let (outer, tek) = fixture.make_outer_blob(b"hello");
-    let expected_bytes = outer.len();
+    let expected_bytes = on_disk_size(&outer);
     {
         let res = fixture
             .client
@@ -669,7 +669,7 @@ async fn metrics_bytes_stored_adjusts_on_overwrite() {
     }
 
     let (outer, tek) = fixture.make_outer_blob(b"goodbye world");
-    let expected_bytes = outer.len();
+    let expected_bytes = on_disk_size(&outer);
     {
         let res = fixture
             .client
@@ -693,6 +693,19 @@ async fn metrics_bytes_stored_adjusts_on_overwrite() {
         )),
         "bytes gauge should be {expected_bytes} after overwrite: {body}"
     );
+}
+
+/// A blob's size on disk: its version byte, then the outer blob.
+fn on_disk_size(outer: &[u8]) -> u64 {
+    outer.len() as u64 + 1
+}
+
+/// Garbage in place of the blob's bytes, its length kept, like a disk that fails its checksums:
+/// not even the version byte reads.
+fn corrupt(fixture: &TestFixture, storage_key: &str) {
+    let path = ant_archive_storage::blob_path(&fixture.root, storage_key);
+    let len = std::fs::metadata(&path).unwrap().len() as usize;
+    std::fs::write(&path, vec![0xff; len]).unwrap();
 }
 
 fn key_hash(storage_key: &str) -> String {
@@ -774,7 +787,7 @@ async fn list_blobs_returns_200_hashes_in_order() {
     for blob in &body.blobs {
         let key = keys.iter().find(|k| key_hash(k) == blob.hash).unwrap();
         let (outer, _) = fixture.make_outer_blob(key.as_bytes());
-        assert_eq!(blob.size, outer.len() as u64, "size of {key}");
+        assert_eq!(blob.size, on_disk_size(&outer), "size of {key}");
     }
 }
 
@@ -983,5 +996,71 @@ async fn metrics_bytes_stored_decreases_on_delete_by_hash() {
     assert!(
         body.contains("ant_archive_storage_bytes_stored 0"),
         "bytes gauge should be 0 after delete: {body}"
+    );
+}
+
+/// Deleting needs only the file's name, a blob whose bytes don't read is deleted like any other.
+#[tokio::test]
+#[traced_test]
+async fn delete_blob_returns_200_unreadable_blob() {
+    let (fixture, auth) = test_router_auth(function_name!()).await;
+    put_blobs(&fixture, &auth, &["unreadable"]).await;
+    corrupt(&fixture, "unreadable");
+
+    let res = fixture
+        .client
+        .delete("/unreadable")
+        .header("Authorization", &auth)
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(!ant_archive_storage::blob_path(&fixture.root, "unreadable").exists());
+}
+
+#[tokio::test]
+#[traced_test]
+async fn delete_blob_by_hash_returns_200_unreadable_blob() {
+    let (fixture, auth) = test_router_auth(function_name!()).await;
+    put_blobs(&fixture, &auth, &["unreadable"]).await;
+    corrupt(&fixture, "unreadable");
+
+    let res = fixture
+        .client
+        .delete(&format!("/blobs/{}", key_hash("unreadable")))
+        .header("Authorization", &auth)
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(!ant_archive_storage::blob_path(&fixture.root, "unreadable").exists());
+}
+
+/// One blob that doesn't read can't hide the others from ant-archive's orphan sweep.
+#[tokio::test]
+#[traced_test]
+async fn list_blobs_returns_200_unreadable_blob() {
+    let (fixture, auth) = test_router_auth(function_name!()).await;
+    let keys = ["unreadable", "readable"];
+    put_blobs(&fixture, &auth, &keys).await;
+    corrupt(&fixture, "unreadable");
+
+    let res = fixture
+        .client
+        .get("/")
+        .header("Authorization", &auth)
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let body: ListBlobsResponse = res.json().await;
+    let mut expected: Vec<String> = keys.iter().map(|k| key_hash(k)).collect();
+    expected.sort();
+    assert_eq!(
+        body.blobs
+            .iter()
+            .map(|b| b.hash.clone())
+            .collect::<Vec<_>>(),
+        expected
     );
 }
