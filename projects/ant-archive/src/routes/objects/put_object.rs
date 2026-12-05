@@ -134,6 +134,8 @@ pub(super) async fn put_object(
         select_node.map(|n| n.0).as_deref(),
     )
     .await?;
+    // Nodes a replacement can't be: ones that failed, and ones holding a shard of this object, so
+    // a chunk's shards stay on distinct nodes.
     let mut disqualified: HashSet<String> = placements
         .iter()
         .map(|n| n.node.node_id.to_string())
@@ -235,6 +237,8 @@ async fn place_shards(
                 placements[i] =
                     placement::find_replacement(state, object_id, bytes_per_node, disqualified)
                         .await?;
+                // It holds a shard of this object now: another failure can't be replaced by it.
+                disqualified.insert(placements[i].node.node_id.to_string());
                 failed.push((i, shard));
             }
         }

@@ -199,6 +199,8 @@ impl Fixture {
             ("sn1", "127.0.0.1"),
             ("sn2", "127.0.0.1"),
             ("sn3", "127.0.0.1"),
+            // Without room unless a test gives it some, so placement only uses it when asked to.
+            ("sn4", "127.0.0.1"),
         ] {
             let node_name = format!("{name}-{suffix}");
             let sn = StorageNode::new(&node_name, host).await;
@@ -252,7 +254,7 @@ impl Fixture {
     /// Shuts down a storage node's server, so requests to it fail to connect. It stays in
     /// service discovery, like a node that has gone offline.
     pub fn stop_storage_node(&self, storage_node_id: &str) {
-        // seed_db registers sn-test1..3 for the sn1..3 nodes, in order.
+        // seed_db registers sn-test1..4 for the sn1..4 nodes, in order.
         let index: usize = storage_node_id
             .strip_prefix("sn-test")
             .and_then(|n| n.parse().ok())
@@ -353,7 +355,15 @@ async fn seed_db(db: &AntArchiveDb, capacities: HashMap<String, i64>) {
     db.register_storage_node(
         "sn-test3",
         "sn3",
-        *capacities.get("sn-test2").unwrap_or(&0),
+        *capacities.get("sn-test3").unwrap_or(&0),
+        "http",
+    )
+    .await
+    .unwrap();
+    db.register_storage_node(
+        "sn-test4",
+        "sn4",
+        *capacities.get("sn-test4").unwrap_or(&0),
         "http",
     )
     .await

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ant_archive::routes::{metadata::list_objects::ListObjectsResponse, vacuum::VacuumReport};
 use http::StatusCode;
@@ -670,6 +670,98 @@ async fn put_object_returns_200_and_places_on_requested_node() {
         .unwrap();
 
     assert!(placements.iter().any(|p| p.storage_node_id == "sn-test1"));
+}
+
+/// The nodes each of the object's chunks has a shard on.
+async fn nodes_per_chunk(fixture: &Fixture, bucket_id: &str, key: &str) -> Vec<HashSet<String>> {
+    let obj = fixture
+        .db
+        .get_current_object(bucket_id, key)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut nodes = vec![];
+    for chunk in fixture
+        .db
+        .list_chunks_for_object(&obj.object_id)
+        .await
+        .unwrap()
+    {
+        let placements = fixture
+            .db
+            .list_chunk_shard_placements(&chunk.chunk_id)
+            .await
+            .unwrap();
+        nodes.push(placements.into_iter().map(|p| p.storage_node_id).collect());
+    }
+    nodes
+}
+
+/// A shard whose node fails goes to a node with none of the object's shards, so every chunk
+/// stays on 3 distinct nodes.
+#[tokio::test]
+#[traced_test]
+async fn put_object_returns_201_replaces_a_failed_node_with_another() {
+    let mut map = HashMap::new();
+    for node in ["sn-test1", "sn-test2", "sn-test3", "sn-test4"] {
+        map.insert(node.to_string(), 1024 * 1024);
+    }
+    let fixture = Fixture::new_with_capacities(function_name!(), map).await;
+    let ids = fixture.bucket_ids().await;
+    fixture.stop_storage_node("sn-test1");
+
+    let res = fixture
+        .client
+        .put(&format!("/o/{}/replaced", ids.private_id))
+        .header("Authorization", &format!("Bearer {TEST_BEARER_TOKEN}"))
+        // Placed on the stopped node, so a shard needs a replacement.
+        .header("X-Ant-Capability-Can-Select-Storage-Node", "sn-test1")
+        .body(b"two chunks of data".as_slice())
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::CREATED, "{}", res.text().await);
+
+    let expected: HashSet<String> = ["sn-test2", "sn-test3", "sn-test4"]
+        .iter()
+        .map(|n| n.to_string())
+        .collect();
+    for nodes in nodes_per_chunk(&fixture, &ids.private_id, "replaced").await {
+        assert_eq!(nodes, expected);
+    }
+}
+
+/// A node chosen to replace a failed one counts as holding a shard: a second failure can't be
+/// replaced by it too. With one healthy node there's nowhere for 3 distinct shards, so the PUT
+/// fails rather than put a chunk's shards on one node, which looks like 3 copies but is 1.
+///
+/// Which 3 of the 4 nodes an object starts on depends on its random id, and only some starts need
+/// two replacements, so the test PUTs several objects.
+#[tokio::test]
+#[traced_test]
+async fn put_object_returns_507_one_healthy_node_for_three_shards() {
+    let mut map = HashMap::new();
+    for node in ["sn-test1", "sn-test2", "sn-test3", "sn-test4"] {
+        map.insert(node.to_string(), 1024 * 1024);
+    }
+    let fixture = Fixture::new_with_capacities(function_name!(), map).await;
+    let ids = fixture.bucket_ids().await;
+    for node in ["sn-test1", "sn-test2", "sn-test3"] {
+        fixture.stop_storage_node(node);
+    }
+
+    for i in 0..12 {
+        let res = fixture
+            .client
+            .put(&format!("/o/{}/unreplaceable-{i}", ids.private_id))
+            .header("Authorization", &format!("Bearer {TEST_BEARER_TOKEN}"))
+            // Starts on a stopped node, with two of 3 more to choose from.
+            .header("X-Ant-Capability-Can-Select-Storage-Node", "sn-test1")
+            .body(b"data".as_slice())
+            .send()
+            .await;
+
+        assert_eq!(res.status(), StatusCode::INSUFFICIENT_STORAGE, "object {i}");
+    }
 }
 
 #[tokio::test]
