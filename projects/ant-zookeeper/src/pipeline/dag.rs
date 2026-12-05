@@ -544,7 +544,10 @@ mod tests {
                 .any(|e| e.from_node_id == from && e.to_node_id == to)
         };
         let beta_migration = find("database_migration", "beta");
-        assert!(edge(&find("deployment_verification", "w2"), &beta_migration));
+        assert!(edge(
+            &find("deployment_verification", "w2"),
+            &beta_migration
+        ));
         assert!(edge(&beta_migration, &find("environment_gate", "")));
         assert!(edge(
             &find("deployment_verification", "w1"),
@@ -600,7 +603,10 @@ mod tests {
         let beta_log_metrics = find("observability_log_metrics", "beta");
         let beta_proxy = find("route_proxy_update", "beta");
         let beta_dns = find("route_dns_update", "beta");
-        assert!(edge(&find("deployment_verification", "w2"), &beta_migration));
+        assert!(edge(
+            &find("deployment_verification", "w2"),
+            &beta_migration
+        ));
         assert!(edge(&beta_migration, &beta_log_metrics));
         assert!(edge(&beta_log_metrics, &beta_proxy));
         assert!(edge(&beta_proxy, &beta_dns));
@@ -617,7 +623,10 @@ mod tests {
             &find("observability_log_metrics", "prod"),
             &alerts[0].node_id
         ));
-        assert!(edge(&alerts[0].node_id, &find("route_proxy_update", "prod")));
+        assert!(edge(
+            &alerts[0].node_id,
+            &find("route_proxy_update", "prod")
+        ));
     }
 
     #[tokio::test]

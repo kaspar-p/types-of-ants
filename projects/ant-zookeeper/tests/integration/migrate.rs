@@ -91,7 +91,11 @@ async fn migrate_applies_the_migrations_above_the_highest_applied() {
     let applied = apply_pending(&target, migrations.path()).await.unwrap();
     assert_eq!(applied, vec!["001_bootstrap.sql", "002_ant.sql"]);
 
-    migration(migrations.path(), "003_release.sql", &table_migration("release"));
+    migration(
+        migrations.path(),
+        "003_release.sql",
+        &table_migration("release"),
+    );
     let applied = apply_pending(&target, migrations.path()).await.unwrap();
 
     assert_eq!(applied, vec!["003_release.sql"]);
@@ -119,8 +123,16 @@ async fn migrate_stops_at_a_failing_migration() {
     let db = TestDatabase::new("ant-data-farm").await;
     let (migrations, secrets) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     migration(migrations.path(), "001_bootstrap.sql", FIRST);
-    migration(migrations.path(), "002_broken.sql", "select * from no_such_table;");
-    migration(migrations.path(), "003_release.sql", &table_migration("release"));
+    migration(
+        migrations.path(),
+        "002_broken.sql",
+        "select * from no_such_table;",
+    );
+    migration(
+        migrations.path(),
+        "003_release.sql",
+        &table_migration("release"),
+    );
 
     let result = apply_pending(&target(&db, secrets.path()), migrations.path()).await;
 

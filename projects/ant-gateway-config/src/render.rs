@@ -73,7 +73,11 @@ pub fn render(routes: &[Route], config: &RenderConfig) -> String {
             // Upstream keepalive and WebSocket upgrades both need HTTP/1.1.
             writeln!(conf, "        proxy_http_version 1.1;").unwrap();
             writeln!(conf, "        proxy_set_header Upgrade $http_upgrade;").unwrap();
-            writeln!(conf, "        proxy_set_header Connection $ant_route_connection;").unwrap();
+            writeln!(
+                conf,
+                "        proxy_set_header Connection $ant_route_connection;"
+            )
+            .unwrap();
             writeln!(conf, "        proxy_set_header Host $host;").unwrap();
             writeln!(conf, "        proxy_set_header X-Real-IP $remote_addr;").unwrap();
             writeln!(
@@ -222,7 +226,12 @@ mod test {
     #[test]
     fn render_never_claims_the_default_server() {
         let conf = render(
-            &[route("ant-monitor", "prod", "ant-monitor.typesofants.org", &[])],
+            &[route(
+                "ant-monitor",
+                "prod",
+                "ant-monitor.typesofants.org",
+                &[],
+            )],
             &config(),
         );
 
@@ -234,7 +243,12 @@ mod test {
     #[test]
     fn render_passes_websocket_upgrades_through() {
         let conf = render(
-            &[route("ant-monitor-fe", "prod", "ant-monitor-fe.typesofants.org", &[])],
+            &[route(
+                "ant-monitor-fe",
+                "prod",
+                "ant-monitor-fe.typesofants.org",
+                &[],
+            )],
             &config(),
         );
 
@@ -252,22 +266,30 @@ mod test {
     #[test]
     fn render_passes_the_client_through() {
         let conf = render(
-            &[route("ant-on-the-web", "prod", "typesofants.org", &["/api"])],
+            &[route(
+                "ant-on-the-web",
+                "prod",
+                "typesofants.org",
+                &["/api"],
+            )],
             &config(),
         );
 
         let location = block(&conf, "location /api {");
         assert!(location.contains("proxy_set_header X-Real-IP $remote_addr;"));
-        assert!(
-            location.contains("proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;")
-        );
+        assert!(location.contains("proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;"));
         assert!(location.contains("proxy_redirect off;"));
     }
 
     #[test]
     fn render_serves_http2() {
         let conf = render(
-            &[route("ant-on-the-web", "prod", "typesofants.org", &["/api"])],
+            &[route(
+                "ant-on-the-web",
+                "prod",
+                "typesofants.org",
+                &["/api"],
+            )],
             &config(),
         );
 
@@ -280,12 +302,20 @@ mod test {
         let conf = render(
             &[
                 route("ant-monitor", "prod", "ant-monitor.typesofants.org", &[]),
-                route("ant-monitor-fe", "prod", "ant-monitor-fe.typesofants.org", &[]),
+                route(
+                    "ant-monitor-fe",
+                    "prod",
+                    "ant-monitor-fe.typesofants.org",
+                    &[],
+                ),
             ],
             &config(),
         );
 
-        assert_eq!(conf.matches("map $http_upgrade $ant_route_connection").count(), 1);
+        assert_eq!(
+            conf.matches("map $http_upgrade $ant_route_connection")
+                .count(),
+            1
+        );
     }
 }
-

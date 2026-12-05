@@ -125,7 +125,10 @@ impl TestFixture {
         let state = InnerApiState {
             static_dir: PathBuf::from("./tests/integration/test-static"),
 
-            sd: Arc::new(ServiceDiscovery::new(consul.port(), ant_library::sd::Role::Prod)),
+            sd: Arc::new(ServiceDiscovery::new(
+                consul.port(),
+                ant_library::sd::Role::Prod,
+            )),
 
             dao: Arc::new(AntDataFarmClient::connect(&db.config).await.unwrap()),
             sms: Arc::new(sms),

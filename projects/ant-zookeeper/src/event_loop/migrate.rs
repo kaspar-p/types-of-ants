@@ -72,7 +72,8 @@ async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::Error> {
                 tokio::time::sleep(CONNECT_DELAY).await;
             }
             Err(e) => {
-                return Err(e).with_context(|| format!("connect to {}:{}", target.host, target.port))
+                return Err(e)
+                    .with_context(|| format!("connect to {}:{}", target.host, target.port))
             }
         }
     }
@@ -81,7 +82,10 @@ async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::Error> {
 /// The number of the last migration applied, 0 when the database has none yet.
 async fn highest_applied(client: &Client) -> Result<i64, anyhow::Error> {
     match client
-        .query_one("select coalesce(max(migration_seq), 0)::bigint from migration", &[])
+        .query_one(
+            "select coalesce(max(migration_seq), 0)::bigint from migration",
+            &[],
+        )
         .await
     {
         Ok(row) => Ok(row.get(0)),
@@ -423,8 +427,13 @@ mod test {
         )
         .unwrap();
 
-        let target = migration_target(&root.path().to_path_buf(), &manifest, "prod", "antworker006")
-            .unwrap();
+        let target = migration_target(
+            &root.path().to_path_buf(),
+            &manifest,
+            "prod",
+            "antworker006",
+        )
+        .unwrap();
 
         assert_eq!(target.host, "antworker006.hosts.typesofants.org");
         assert_eq!(target.port, 7000);

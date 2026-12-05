@@ -454,8 +454,13 @@ async fn build_artifact<'a>(
     }
 
     if let Some(observability) = &anthill.observability {
-        package_observability(&git.root, &project_src, observability, tmp_packaging_dir.path())
-            .await?;
+        package_observability(
+            &git.root,
+            &project_src,
+            observability,
+            tmp_packaging_dir.path(),
+        )
+        .await?;
     }
 
     // // Copy systemd

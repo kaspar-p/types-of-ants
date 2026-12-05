@@ -2128,7 +2128,9 @@ impl PipelineEngine {
         let pipeline_state: String = row.get("pipeline_state");
 
         if pipeline_state == "superseded" {
-            anyhow::bail!("node {node_id} belongs to superseded pipeline {pipeline_id}, cannot retry");
+            anyhow::bail!(
+                "node {node_id} belongs to superseded pipeline {pipeline_id}, cannot retry"
+            );
         }
 
         let target_state = match current_state.as_str() {

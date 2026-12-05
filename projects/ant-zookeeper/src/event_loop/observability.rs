@@ -131,9 +131,7 @@ pub(crate) fn scope_alerts(alerts: &str, project: &str) -> Result<String, anyhow
 
     let mut scoped = String::new();
     for mut group in config.get("groups").cloned().unwrap_or_default() {
-        let group_object = group
-            .as_object_mut()
-            .context("a group isn't an object")?;
+        let group_object = group.as_object_mut().context("a group isn't an object")?;
         let name = group_object
             .get("name")
             .and_then(Value::as_str)
@@ -318,7 +316,10 @@ transforms:
         let transforms = rendered(&scope_log_metrics(LOG_METRICS, "beta").unwrap());
 
         let names: Vec<&String> = transforms.as_object().unwrap().keys().collect();
-        assert_eq!(names, vec!["beta_ant_gateway_requests", "metrics_beta_ant_gateway"]);
+        assert_eq!(
+            names,
+            vec!["beta_ant_gateway_requests", "metrics_beta_ant_gateway"]
+        );
         assert_eq!(
             transforms["beta_ant_gateway_requests"]["inputs"],
             json!(["labeled_beta"])
@@ -393,7 +394,10 @@ groups:
         assert_eq!(groups.as_array().unwrap().len(), 1);
         assert_eq!(groups[0]["name"], json!("ant-on-the-web/requests"));
         let rules = groups[0]["rules"].as_array().unwrap();
-        assert_eq!(rules[0]["labels"], json!({"severity": "critical", "project": "ant-on-the-web"}));
+        assert_eq!(
+            rules[0]["labels"],
+            json!({"severity": "critical", "project": "ant-on-the-web"})
+        );
         assert_eq!(rules[1]["labels"], json!({"project": "ant-on-the-web"}));
         assert_eq!(
             rules[0]["annotations"]["summary"],
@@ -416,7 +420,8 @@ groups:
     /// `host.down`.
     #[test]
     fn scope_alerts_takes_ant_monitors_alerts_as_named() {
-        let alerts = "groups:\n  - name: g\n    rules:\n      - alert: host.down\n        expr: up == 0\n";
+        let alerts =
+            "groups:\n  - name: g\n    rules:\n      - alert: host.down\n        expr: up == 0\n";
 
         let groups = rendered_groups(&scope_alerts(alerts, "ant-monitor").unwrap());
 
@@ -426,8 +431,11 @@ groups:
     /// A rules file is groups, anything else isn't Prometheus'.
     #[test]
     fn scope_alerts_refuses_anything_but_groups() {
-        let err = scope_alerts("rules:\n  - alert: A\n    expr: up == 0\n", "ant-on-the-web")
-            .unwrap_err();
+        let err = scope_alerts(
+            "rules:\n  - alert: A\n    expr: up == 0\n",
+            "ant-on-the-web",
+        )
+        .unwrap_err();
 
         assert!(format!("{err:#}").contains("rules"), "{err:#}");
     }

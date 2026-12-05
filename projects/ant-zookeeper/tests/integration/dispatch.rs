@@ -590,7 +590,10 @@ async fn dispatch_observability_log_metrics_removes_what_the_manifest_dropped() 
     .await
     .unwrap();
 
-    assert_eq!(fixture.state.consul.get(LOG_METRICS_KEY).await.unwrap(), None);
+    assert_eq!(
+        fixture.state.consul.get(LOG_METRICS_KEY).await.unwrap(),
+        None
+    );
 }
 
 /// Rolling back the project's first revision leaves no log metrics behind.
@@ -618,7 +621,10 @@ async fn dispatch_observability_log_metrics_unwind_without_previous_revision_rem
     .await
     .unwrap();
 
-    assert_eq!(fixture.state.consul.get(LOG_METRICS_KEY).await.unwrap(), None);
+    assert_eq!(
+        fixture.state.consul.get(LOG_METRICS_KEY).await.unwrap(),
+        None
+    );
 }
 
 /// A project whose anthill.json has observability gets its steps in prod, where the test
@@ -701,7 +707,10 @@ async fn dispatch_observability_alerts_removes_what_the_manifest_dropped() {
     fixture
         .state
         .consul
-        .put(ALERTS_KEY, "- {\"name\": \"ant-host-agent/old\", \"rules\": []}\n")
+        .put(
+            ALERTS_KEY,
+            "- {\"name\": \"ant-host-agent/old\", \"rules\": []}\n",
+        )
         .await
         .unwrap();
     let dropping = revision_with_secret(&fixture, b"hunter2").await;
@@ -725,7 +734,10 @@ async fn dispatch_observability_alerts_unwind_without_previous_revision_removes_
     fixture
         .state
         .consul
-        .put(ALERTS_KEY, "- {\"name\": \"ant-host-agent/old\", \"rules\": []}\n")
+        .put(
+            ALERTS_KEY,
+            "- {\"name\": \"ant-host-agent/old\", \"rules\": []}\n",
+        )
         .await
         .unwrap();
 

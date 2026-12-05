@@ -782,7 +782,10 @@ async fn pipeline_engine_retry_reactivates_failed_pipeline() {
     f.assert_pipeline_state(&p, "finished").await;
     f.assert_states(
         &p,
-        &[("host-replicated", "finished"), ("host-deployed", "finished")],
+        &[
+            ("host-replicated", "finished"),
+            ("host-deployed", "finished"),
+        ],
     )
     .await;
 }
@@ -871,7 +874,10 @@ async fn pipeline_engine_retry_keeps_pipeline_failed_while_another_node_is_faile
     f.assert_pipeline_state(&p, "failed").await;
     f.assert_states(
         &p,
-        &[("host-replicated", "finished"), ("host-replicated", "failed")],
+        &[
+            ("host-replicated", "finished"),
+            ("host-replicated", "failed"),
+        ],
     )
     .await;
 
@@ -953,7 +959,10 @@ async fn pipeline_engine_failed_pipeline_is_superseded_by_newer_revision() {
     f.assert_pipeline_state(&p1, "superseded").await;
     f.assert_states(
         &p1,
-        &[("host-replicated", "failed"), ("host-deployed", "cancelled")],
+        &[
+            ("host-replicated", "failed"),
+            ("host-deployed", "cancelled"),
+        ],
     )
     .await;
     f.assert_pipeline_state(&p2, "finished").await;
@@ -1070,8 +1079,7 @@ async fn pipeline_engine_newer_revision_waits_for_in_progress_node_of_superseded
     .await;
 
     f.tick_all_done().await;
-    f.assert_states(&p2, &[("host-deployed", "finished")])
-        .await;
+    f.assert_states(&p2, &[("host-deployed", "finished")]).await;
 }
 
 #[tokio::test]
@@ -1854,7 +1862,12 @@ async fn pipeline_engine_latest_failed_attempt_since_last_finished() {
     let p1 = pipeline(f.db.create_revision("web").await.unwrap()).await;
     f.tick_all_done().await;
     f.assert_pipeline_state(&p1, "finished").await;
-    assert!(f.engine.latest_failed_attempt("web").await.unwrap().is_none());
+    assert!(f
+        .engine
+        .latest_failed_attempt("web")
+        .await
+        .unwrap()
+        .is_none());
 
     let p2 = pipeline(f.db.create_revision("web").await.unwrap()).await;
     f.tick_all_fail().await;
@@ -1872,7 +1885,12 @@ async fn pipeline_engine_latest_failed_attempt_since_last_finished() {
     f.assert_pipeline_state(&p3, "superseded").await;
 
     // Once a newer revision is deployed, earlier failures are history.
-    assert!(f.engine.latest_failed_attempt("web").await.unwrap().is_none());
+    assert!(f
+        .engine
+        .latest_failed_attempt("web")
+        .await
+        .unwrap()
+        .is_none());
 }
 
 #[tokio::test]

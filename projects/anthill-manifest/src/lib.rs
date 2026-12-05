@@ -483,7 +483,9 @@ mod test {
     #[test]
     fn route_domain_in_prod_is_the_manifests() {
         assert_eq!(
-            route("ant-monitor.typesofants.org").domain_in("prod").as_deref(),
+            route("ant-monitor.typesofants.org")
+                .domain_in("prod")
+                .as_deref(),
             Some("ant-monitor.typesofants.org")
         );
     }
@@ -492,7 +494,9 @@ mod test {
     #[test]
     fn route_domain_in_another_environment_gains_its_name() {
         assert_eq!(
-            route("ant-monitor.typesofants.org").domain_in("beta").as_deref(),
+            route("ant-monitor.typesofants.org")
+                .domain_in("beta")
+                .as_deref(),
             Some("ant-monitor.beta.typesofants.org")
         );
         assert_eq!(
