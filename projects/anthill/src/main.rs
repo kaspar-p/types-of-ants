@@ -15,6 +15,7 @@ enum Cli {
     Run(crate::cmd::run::RunCmd),
     Curl(crate::cmd::curl::CurlCmd),
     Logs(crate::cmd::logs::LogsCmd),
+    Tool(crate::cmd::tool::ToolCmd),
 }
 
 #[tokio::main(flavor = "local")]
@@ -23,7 +24,7 @@ async fn main() -> Result<()> {
         .bin("ah")
         .complete();
 
-    ant_library::set_global_logs("anthill");
+    ant_library::set_cli_logs("anthill");
 
     let cli = Cli::parse();
 
@@ -45,6 +46,9 @@ async fn main() -> Result<()> {
         }
         Cli::Logs(cmd) => {
             crate::cmd::logs::logs(cmd).await?;
+        }
+        Cli::Tool(cmd) => {
+            crate::cmd::tool::tool(cmd).await?;
         }
     }
 
