@@ -1,5 +1,8 @@
 [target.x86_64-unknown-linux-gnu]
-image = "ghcr.io/cross-rs/x86_64-unknown-linux-gnu:edge"
+# Pinned: edge moved from Ubuntu 20.04 to 24.04 underneath us, and binaries built on it need
+# glibc 2.38, more than ant-archive-storage's image had. This is edge as of 2026-12-05, Ubuntu 24.04
+# with glibc 2.39: anything running its binaries needs glibc 2.39 or newer.
+image = "ghcr.io/cross-rs/x86_64-unknown-linux-gnu@sha256:b3dfd6460da344ee3a4ad485381a6d67c4e48f44e50ee70fb02ac2c54aa69e2e"
 pre-build = [
   'apt-get update && apt-get -y upgrade',
   # Need to upgrade gcc to a version that does have a bug (because aws-lc-sys's custom build script errors with this:
