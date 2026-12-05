@@ -81,7 +81,11 @@ async fn enable_unit(manager: &ManagerProxy<'_>, unit_path: &Path) -> Result<(),
             warn!("No such unit file: {}", unit_path.display());
         }
         Err(e) => {
-            error!("Failed to enable unit file: {}, {}", unit_path.display(), e);
+            error!(
+                "Failed to enable unit file: {}, {}",
+                unit_path.display(),
+                ant_library::errors::chain(&e)
+            );
             return Err(anyhow::Error::from(e));
         }
     }

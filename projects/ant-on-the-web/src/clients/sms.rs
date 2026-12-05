@@ -57,7 +57,10 @@ impl SmsSender for Sms {
                     return Err(SmsError::BadPhoneNumber);
                 }
                 _ => {
-                    error!("ANT-ERR-048: sending sms failed: {}", e);
+                    error!(
+                        "ANT-ERR-048: sending sms failed: {}",
+                        ant_library::errors::chain(&e)
+                    );
                     return Err(SmsError::InternalServerError(anyhow::anyhow!(e)));
                 }
             },

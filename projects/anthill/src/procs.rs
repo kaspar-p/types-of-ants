@@ -43,7 +43,7 @@ pub async fn spawn_and_wait(
     if let Some(sd) = consul {
         if let Err(e) = sd.deregister_local_service(&manifest.project).await {
             tracing::warn!(
-                "ANT-ERR-090: Failed to deregister {} from Consul: {e}",
+                "ANT-ERR-090: Failed to deregister {} from Consul: {e:#}",
                 manifest.project
             );
         }

@@ -147,8 +147,7 @@ pub(super) async fn get_object(
                     Err(e) => {
                         error!(
                             node_id = %p.storage_node_id, storage_key = %p.storage_key,
-                            "ANT-ERR-150: reading shard from storage node failed: {e}"
-                        );
+                            "ANT-ERR-150: reading shard from storage node failed: {}", ant_library::errors::chain(&e));
                         continue;
                     }
                 };

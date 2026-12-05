@@ -224,13 +224,20 @@ pub async fn evict_all(state: &AntHostAgentState) {
     match std::fs::remove_dir_all(&tmp) {
         Ok(()) => info!("Cleared {}", tmp.display()),
         Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) => warn!("ANT-ERR-156: Failed to clear {}: {e}", tmp.display()),
+        Err(e) => warn!(
+            "ANT-ERR-156: Failed to clear {}: {}",
+            tmp.display(),
+            ant_library::errors::chain(&e)
+        ),
     }
 
     let services = match std::fs::read_dir(&state.install_root_dir) {
         Ok(services) => services,
         Err(e) => {
-            warn!("ANT-ERR-157: Failed to list installed services: {e}");
+            warn!(
+                "ANT-ERR-157: Failed to list installed services: {}",
+                ant_library::errors::chain(&e)
+            );
             return;
         }
     };

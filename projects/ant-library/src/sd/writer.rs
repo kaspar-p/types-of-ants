@@ -86,7 +86,10 @@ impl ServiceDiscoveryWriter {
         {
             Ok(_) => true,
             Err(e) => {
-                error!("ANT-ERR-045: ant-matchmaker consul endpoint not healthy: {e}");
+                error!(
+                    "ANT-ERR-045: ant-matchmaker consul endpoint not healthy: {}",
+                    crate::errors::chain(&e)
+                );
                 false
             }
         }

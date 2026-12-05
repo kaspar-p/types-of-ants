@@ -13,6 +13,7 @@ pub mod clock;
 pub mod crypto;
 pub mod db;
 pub mod env;
+pub mod errors;
 pub mod find_up;
 pub mod headers;
 pub mod host_architecture;

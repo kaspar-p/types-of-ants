@@ -166,7 +166,10 @@ impl ServiceDiscovery {
         )
         .await
         {
-            error!("ANT-ERR-043: Failed to fetch [{service}] endpoints, but ignoring error: {e}")
+            error!(
+                "ANT-ERR-043: Failed to fetch [{service}] endpoints, but ignoring error: {}",
+                crate::errors::chain(&e)
+            )
         }
 
         info!("Spawning background worker...");
@@ -193,7 +196,11 @@ impl ServiceDiscovery {
                         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                     }
                     Err(e) => {
-                        error!("ANT-ERR-044: Failed to fetch [{}] endpoints: {e}", service2);
+                        error!(
+                            "ANT-ERR-044: Failed to fetch [{}] endpoints: {}",
+                            service2,
+                            crate::errors::chain(&e)
+                        );
                         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                     }
                 }

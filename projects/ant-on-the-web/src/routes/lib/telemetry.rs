@@ -102,7 +102,7 @@ pub async fn telemetry_cookie_middleware(
                     )
                     .await
                     .unwrap_or_else(|e| {
-                        error!("Writing telemetry failed: {e}");
+                        error!("Writing telemetry failed: {e:#}");
                     });
             });
         }

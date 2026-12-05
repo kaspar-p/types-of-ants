@@ -55,7 +55,10 @@ async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::Error> {
             Ok((client, connection)) => {
                 tokio::spawn(async move {
                     if let Err(e) = connection.await {
-                        warn!("ANT-ERR-167: migration connection: {e}");
+                        warn!(
+                            "ANT-ERR-167: migration connection: {}",
+                            ant_library::errors::chain(&e)
+                        );
                     }
                 });
                 return Ok(client);

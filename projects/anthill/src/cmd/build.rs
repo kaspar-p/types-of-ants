@@ -357,7 +357,10 @@ async fn build_artifact<'a>(
                     }
 
                     Err(e) => {
-                        error!("ANT-ERR-089: Error while building docker image: {}", e);
+                        error!(
+                            "ANT-ERR-089: Error while building docker image: {}",
+                            ant_library::errors::chain(&e)
+                        );
                         return Err(Into::<anyhow::Error>::into(e)).context("docker build failed");
                     }
                 }

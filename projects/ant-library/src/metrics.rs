@@ -296,7 +296,10 @@ impl Telemetry {
         let router = self.metrics_router();
         Ok(tokio::spawn(async move {
             if let Err(e) = axum::serve(listener, router).await {
-                tracing::error!("ANT-ERR-162: Metrics server stopped: {e}");
+                tracing::error!(
+                    "ANT-ERR-162: Metrics server stopped: {}",
+                    crate::errors::chain(&e)
+                );
             }
         }))
     }

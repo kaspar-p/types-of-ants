@@ -53,7 +53,10 @@ async fn main() {
     // The config file may be gone, e.g. a new gateway container. nginx may not be up yet either,
     // the next route change applies everything again.
     if let Err(e) = state.apply_stored().await {
-        error!("ANT-ERR-159: Failed to apply the stored routes on startup: {e}");
+        error!(
+            "ANT-ERR-159: Failed to apply the stored routes on startup: {}",
+            ant_library::errors::chain(&e)
+        );
     }
 
     let port: u16 = var("PORT").parse().expect("PORT was not u16");

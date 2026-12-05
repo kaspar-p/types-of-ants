@@ -88,7 +88,7 @@ async fn try_api_token_authentication(
         .verify_token_user(username, token)
         .await
         .map_err(|e| {
-            error!("Attempting API Token validation failed: {e}");
+            error!("Attempting API Token validation failed: {e:#}");
             AntOnTheWebError::InternalServerError {
                 id: "ANT-ERR-117",
                 err: Some(e),

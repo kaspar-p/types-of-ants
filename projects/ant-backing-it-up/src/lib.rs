@@ -84,16 +84,25 @@ async fn post_backup(
     info!("Executing backup: {}", command_for_log(&cmd));
 
     let out = cmd.output().map_err(|e| {
-        error!("ANT-ERR-008: pg_dump execution: {e}");
+        error!(
+            "ANT-ERR-008: pg_dump execution: {}",
+            ant_library::errors::chain(&e)
+        );
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
 
     let stdout = String::from_utf8(out.stdout).map_err(|e| {
-        error!("ANT-ERR-009: stdout not utf8: {e}");
+        error!(
+            "ANT-ERR-009: stdout not utf8: {}",
+            ant_library::errors::chain(&e)
+        );
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
     let stderr = String::from_utf8(out.stderr).map_err(|e| {
-        error!("ANT-ERR-010: stdout not utf8: {e}");
+        error!(
+            "ANT-ERR-010: stdout not utf8: {}",
+            ant_library::errors::chain(&e)
+        );
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
 
@@ -139,7 +148,10 @@ async fn post_backup(
         )
         .await
         .map_err(|e| {
-            error!("ANT-ERR-163: saving backup to ant-archive: {e}");
+            error!(
+                "ANT-ERR-163: saving backup to ant-archive: {}",
+                ant_library::errors::chain(&e)
+            );
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
     }
@@ -153,7 +165,10 @@ async fn post_backup(
     rotation::rotate_backups(&ant_archive, "b-typesofants", &req.source_project)
         .await
         .map_err(|e| {
-            error!("ANT-ERR-138: backup saved, but rotation failed: {e}");
+            error!(
+                "ANT-ERR-138: backup saved, but rotation failed: {}",
+                ant_library::errors::chain(&e)
+            );
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
 
@@ -177,11 +192,14 @@ async fn clean_backups(
         .await
         .map_err(|e| match e {
             RotationError::UnsupportedProject(_) => {
-                warn!("ANT-ERR-139: {e}");
+                warn!("ANT-ERR-139: {}", ant_library::errors::chain(&e));
                 StatusCode::BAD_REQUEST
             }
             e => {
-                error!("ANT-ERR-140: rotation failed: {e}");
+                error!(
+                    "ANT-ERR-140: rotation failed: {}",
+                    ant_library::errors::chain(&e)
+                );
                 StatusCode::INTERNAL_SERVER_ERROR
             }
         })?;

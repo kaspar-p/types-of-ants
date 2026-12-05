@@ -76,7 +76,7 @@ pub async fn ensure_slice(state: AntHostAgentState) -> Result<(), anyhow::Error>
             error!(
                 "ANT-ERR-038: Failed to enable unit file: {}, {}",
                 slices_path.display(),
-                e
+                ant_library::errors::chain(&e)
             );
         }
     }

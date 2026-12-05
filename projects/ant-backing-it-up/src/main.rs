@@ -73,7 +73,10 @@ async fn main() {
     let mut telemetry = ant_library::metrics::Telemetry::new("ant-backing-it-up");
     let metrics = telemetry.register(Metrics::register);
     if let Err(e) = record_latest_backups(&ant_archive, &metrics).await {
-        error!("ANT-ERR-164: no last backup timestamp until the next backup: {e}");
+        error!(
+            "ANT-ERR-164: no last backup timestamp until the next backup: {}",
+            ant_library::errors::chain(&e)
+        );
     }
 
     let state = AntBackingItUpState {
@@ -128,7 +131,11 @@ async fn main() {
                         info!("backup {} status: {}", project, res.status());
                     }
                     Err(e) => {
-                        error!("ANT-ERR-013: backup {} failed: {}", project, e);
+                        error!(
+                            "ANT-ERR-013: backup {} failed: {}",
+                            project,
+                            ant_library::errors::chain(&e)
+                        );
                     }
                 }
             }

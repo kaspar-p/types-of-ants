@@ -30,7 +30,10 @@ impl ConsulKv {
             match request(endpoint).send().await {
                 Ok(res) => return Ok(res),
                 Err(e) => {
-                    warn!("ANT-ERR-168: Consul at {endpoint} unreachable: {e}");
+                    warn!(
+                        "ANT-ERR-168: Consul at {endpoint} unreachable: {}",
+                        ant_library::errors::chain(&e)
+                    );
                     last = Some(e);
                 }
             }
