@@ -6,7 +6,7 @@ use axum::{extract::State, response::IntoResponse, routing::post, Json, Router};
 use bytes::Bytes;
 use chrono::{DateTime, Datelike, Timelike, Utc};
 use http::{header, Method, StatusCode};
-use postgresql_commands::{pg_dump::PgDumpBuilder, traits::CommandToString, CommandBuilder};
+use postgresql_commands::{pg_dump::PgDumpBuilder, CommandBuilder};
 use serde::{Deserialize, Serialize};
 use tower::ServiceBuilder;
 use tower_http::{catch_panic::CatchPanicLayer, cors::CorsLayer};
@@ -79,20 +79,9 @@ async fn post_backup(
     );
     let local_sql_path = root_dir.join(&local_sql_filename);
 
-    let mut cmd = PgDumpBuilder::new()
-        .create()
-        .clean()
-        .if_exists()
-        .serializable_deferrable()
-        .dbname(&db_params.db_name)
-        .username(&db_params.username)
-        .pg_password(&db_params.password)
-        .host(&db_params.host)
-        .port(db_params.port)
-        .file(&local_sql_path)
-        .build();
+    let mut cmd = pg_dump(&db_params, &local_sql_path);
 
-    info!("Executing backup: {}", cmd.to_command_string());
+    info!("Executing backup: {}", command_for_log(&cmd));
 
     let out = cmd.output().map_err(|e| {
         error!("ANT-ERR-008: pg_dump execution: {e}");
@@ -234,4 +223,59 @@ pub fn make_routes(s: AntBackingItUpState) -> Result<Router, anyhow::Error> {
         );
 
     return Ok(app);
+}
+
+/// Dumps the database to `file`. The password goes in the command's environment, as PGPASSWORD.
+fn pg_dump(db_params: &DatabaseParams, file: &std::path::Path) -> std::process::Command {
+    PgDumpBuilder::new()
+        .create()
+        .clean()
+        .if_exists()
+        .serializable_deferrable()
+        .dbname(&db_params.db_name)
+        .username(&db_params.username)
+        .pg_password(&db_params.password)
+        .host(&db_params.host)
+        .port(db_params.port)
+        .file(file)
+        .build()
+}
+
+/// The command, for logs: its program and arguments, never its environment, which holds the
+/// password.
+fn command_for_log(cmd: &std::process::Command) -> String {
+    std::iter::once(cmd.get_program())
+        .chain(cmd.get_args())
+        .map(|part| format!("{part:?}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+mod test {
+    use std::path::Path;
+
+    use crate::storage_client::DatabaseParams;
+
+    use super::{command_for_log, pg_dump};
+
+    /// Logs go to ant-sawmill, which anyone with Grafana can read.
+    #[test]
+    fn command_for_log_shows_the_dump_without_the_password() {
+        let params = DatabaseParams {
+            host: "antworker000".to_string(),
+            port: 7000,
+            db_name: "typesofants".to_string(),
+            username: "ant".to_string(),
+            password: "hunter2".to_string(),
+        };
+
+        let logged = command_for_log(&pg_dump(&params, Path::new("/backups/dump.sql")));
+
+        assert!(!logged.contains("hunter2"), "{logged}");
+        assert!(
+            logged.starts_with("\"pg_dump\"") && logged.contains("\"/backups/dump.sql\""),
+            "{logged}"
+        );
+    }
 }
