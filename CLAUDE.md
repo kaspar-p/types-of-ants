@@ -74,6 +74,12 @@ so its stdout can be piped.
   changed since the read.
 - Log dashboards are `log/<service>` for prod and `log/beta/<service>` for
   beta, each filtered by `role`.
+- `ah curl <service>:<env>/<path> [curl args]` calls a service found in Consul,
+  any instance of it, or one host's with `--host antworker007`, like a service's
+  ant-host-agent: `ah curl ant-host-agent:infra/service/service --host
+  antworker007 -X DELETE -H 'Content-Type: application/json' -d
+  '{"service_id":"ant-zoo-storage"}'`. It needs `ah dev ant-matchmaker client`
+  running.
 
 New tools go under `ah tool <name>`, and power a capability every project shares,
 like logs and metrics, rather than one project.
