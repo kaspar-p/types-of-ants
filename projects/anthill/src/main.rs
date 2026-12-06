@@ -14,7 +14,6 @@ enum Cli {
     Dev(crate::cmd::dev::DevCmd),
     Run(crate::cmd::run::RunCmd),
     Curl(crate::cmd::curl::CurlCmd),
-    Logs(crate::cmd::logs::LogsCmd),
     Tool(crate::cmd::tool::ToolCmd),
 }
 
@@ -43,9 +42,6 @@ async fn main() -> Result<()> {
         }
         Cli::Curl(cmd) => {
             crate::cmd::curl::curl(cmd).await?;
-        }
-        Cli::Logs(cmd) => {
-            crate::cmd::logs::logs(cmd).await?;
         }
         Cli::Tool(cmd) => {
             crate::cmd::tool::tool(cmd).await?;

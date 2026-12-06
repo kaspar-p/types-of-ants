@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use anthill_manifest::AnthillManifest;
 use anyhow::Context;
 use serde_json::Value;
 
+use super::prod_url;
 use crate::git::GitState;
 
 /// Prod's Grafana, ant-monitor-fe: its dashboards, read and written through its API.
@@ -96,13 +96,6 @@ impl Grafana {
     fn new() -> Result<Self, anyhow::Error> {
         let root = GitState::new().context("failed to find git root")?.root;
         let projects = root.join("projects");
-        let manifest = AnthillManifest::from_file(&projects.join("ant-monitor-fe/anthill.json"))
-            .context("no anthill.json for ant-monitor-fe")?;
-        let domain = manifest
-            .routing
-            .iter()
-            .find_map(|route| route.domain_in("prod"))
-            .context("ant-monitor-fe has no domain")?;
         let token_file = projects
             .join("ant-zookeeper/dev-fs/dev-fs/secrets-db/prod")
             .join("ant_monitor_fe_agentic_auth_token.secret");
@@ -111,7 +104,7 @@ impl Grafana {
             .trim()
             .to_string();
         Ok(Self {
-            base: format!("https://{domain}"),
+            base: prod_url("ant-monitor-fe")?,
             token,
             client: reqwest::Client::new(),
         })

@@ -22,8 +22,6 @@ pub struct AnthillManifest {
     /// For example, databases have connection credentials (dbname + pw + user)
     pub archetype: Option<AnthillArchetype>,
 
-    pub deployment: Option<DeploymentOptions>,
-
     /// For the reverse-proxy to the outside, this setting affects the NGINX settings when
     /// this project deploys.
     #[serde(default)]
@@ -351,14 +349,6 @@ fn default_migration_dir() -> String {
 //         }
 //     }
 // }
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub struct DeploymentOptions {
-    #[deprecated(
-        note = "All projects now support unversioned deployments via the 'current' symlink"
-    )]
-    pub versioned: Option<bool>,
-}
 
 #[derive(thiserror::Error, Debug)]
 pub enum AnthillManifestError {

@@ -1,5 +1,5 @@
 use ant_library::headers::{XAntServiceIdHeader, XAntVersionHeader};
-use anthill_manifest::{AnthillManifest, AnthillManifestError};
+use anthill_manifest::AnthillManifest;
 use anyhow::Context;
 use flate2::read::GzDecoder;
 use handlebars::{no_escape, Handlebars};
@@ -490,19 +490,7 @@ async fn install_service(
             .unpack(&tmp_dst)
             .context("attempted to unpack malformed tarfile")?;
 
-        let manifest = match AnthillManifest::from_file(&tmp_dst.path().join("anthill.json")) {
-            Ok(manifest) => Ok(Some(manifest)),
-            Err(AnthillManifestError::Io(e)) if matches!(e.kind(), ErrorKind::NotFound) => Ok(None),
-            Err(e) => Err(e),
-        }?;
-
-        let versioned = manifest
-            .and_then(|m| m.deployment)
-            .and_then(|d| d.versioned)
-            .unwrap_or(true);
-
-        let version = if versioned { &req.version } else { "service" };
-        let dst = versioned_install_dir(&state.install_root_dir, &req.service_id, &version)?;
+        let dst = versioned_install_dir(&state.install_root_dir, &req.service_id, &req.version)?;
 
         info!(
             "Moving installation from [{}] to [{}]",

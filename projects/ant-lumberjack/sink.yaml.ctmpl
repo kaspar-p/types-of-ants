@@ -9,7 +9,7 @@
 sinks:
   sawmill:
     type: loki
-    # After roles.yaml, so the role is a label: `ah logs ant-archive:prod` reads {role="prod"}.
+    # After roles.yaml, so the role is a label: `ah tool logs ant-archive:prod` reads {role="prod"}.
     inputs: ["labeled_roles"]
     endpoint: "{{ $endpoint }}"
     encoding:

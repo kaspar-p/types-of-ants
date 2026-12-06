@@ -50,10 +50,23 @@ Never use `#[allow(...)]`. Fix the underlying issue instead.
 Use `ah` instead of hand-written curls against the fleet. Its logs go to stderr,
 so its stdout can be piped.
 
-- `ah logs <service>[:env]` reads a service's logs from ant-sawmill (Loki).
-  `env` defaults to prod. Narrow with `--since 6h`, `--grep 'ANT-ERR-14[67]'`,
-  `--host antworker004`, `--level error`, `--limit 500`. Lines carry `app`,
-  `host`, `level` and `role` (prod, beta, dev or infra) labels.
+- `ah tool logs <service>[:env]...` reads services' logs from ant-sawmill (Loki),
+  several at once in one timeline. `env` defaults to prod. Narrow with
+  `--grep 'ANT-ERR-14[67]'`, `--exclude 'ant-monitor|/metrics'`,
+  `--host antworker004`, `--level error`, `--limit 500`, and LogQL stages with
+  `--pipeline '| json | status="499"'`. `--stats [--by status]` counts lines
+  each step in place of printing them. Lines carry `app`, `host`, `level` and
+  `role` (prod, beta, dev or infra) labels.
+- `ah tool metrics` reads ant-monitor (Prometheus), every environment's metrics,
+  told apart by `role`. `names 'probe_.*'` lists metrics, `labels probe_success`
+  their labels and values, `query '<promql>'` a moment or a range.
+  `--changes` prints only the samples that differ from the one before. Alert
+  history is `query 'ALERTS' --since 1d --changes`; emails ant-siren sent are
+  `query 'increase(alertmanager_notifications_total[10m]) > 0' --since 1d`.
+- Both take the same time flags. Logs read the last hour and metrics read now,
+  unless given `--since 6h` or a window in UTC,
+  `--from '2026-12-05 23:26' --to '2026-12-05 23:28'`. A range takes about 120
+  steps, or `--step 1m`.
 - `ah tool ant-monitor list|read|write` reads and writes prod's Grafana
   dashboards (ant-monitor-fe), as the agents' service account. Change a
   dashboard with `read <title> > d.json`, edit, `write d.json -m "why"`. Without
@@ -62,4 +75,5 @@ so its stdout can be piped.
 - Log dashboards are `log/<service>` for prod and `log/beta/<service>` for
   beta, each filtered by `role`.
 
-New tools go under `ah tool <name>`.
+New tools go under `ah tool <name>`, and power a capability every project shares,
+like logs and metrics, rather than one project.

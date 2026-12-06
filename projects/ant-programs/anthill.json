@@ -1,7 +1,4 @@
 {
   "project": "ant-programs",
-  "build": "makefile",
-  "deployment": {
-    "versioned": false
-  }
+  "build": "makefile"
 }

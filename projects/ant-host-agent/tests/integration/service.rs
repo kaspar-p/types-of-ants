@@ -393,7 +393,9 @@ async fn service_install_returns_200_with_same_destination_version() {
 
 #[test]
 #[traced_test]
-async fn service_registration_plus_installation_unversioned_smoke() {
+/// Every install is versioned, and switched to through `current`: a deployment still carrying the
+/// retired `"deployment": { "versioned": false }` installs like any other.
+async fn service_installation_returns_200_retired_versioned_false() {
     let fixture = TestFixture::new(function_name!()).await;
 
     // register
@@ -422,7 +424,7 @@ async fn service_registration_plus_installation_unversioned_smoke() {
         .unwrap())
     }
 
-    // install globally / unversioned
+    // install
     {
         let req = InstallServiceRequest {
             service_id: "proj1".to_string(),
@@ -441,7 +443,7 @@ async fn service_registration_plus_installation_unversioned_smoke() {
             .test_root_dir
             .join("service")
             .join("proj1")
-            .join("service.1");
+            .join("v1.1");
         assert!(std::fs::exists(dir.join("ant-host-agent")).unwrap());
         assert!(std::fs::exists(dir.join(".env")).unwrap());
     }

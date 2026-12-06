@@ -2,4 +2,13 @@
 
 set -euo pipefail
 
-exec cargo run -p anthill -- "$@"
+# Rebuilds anthill when it changed, so `ah` is always the checkout's, but quietly: cargo's output
+# only shows when the build fails, and `ah`'s stdout stays its own for piping.
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# From the root, where cargo finds the workspace's .cargo/config.toml whatever the caller's directory.
+if ! build="$(cd "$root" && cargo build --quiet --color always -p anthill 2>&1)"; then
+  echo "$build" >&2
+  exit 1
+fi
+
+exec "${CARGO_TARGET_DIR:-$root/target}/debug/anthill" "$@"
