@@ -100,6 +100,40 @@ async fn put_object_returns_201_writes_a_chunks_shards_in_parallel() {
     );
 }
 
+/// Each storage node's shard PUTs are timed and their bytes counted, so a node that gets slower
+/// than the others shows on its own.
+#[tokio::test]
+#[traced_test]
+async fn put_object_returns_201_times_each_nodes_shard_puts() {
+    let fixture = Fixture::new(function_name!()).await;
+    let ids = fixture.bucket_ids().await;
+
+    // Two 10 byte chunks, each with a shard on each of the 3 nodes.
+    put_object(&fixture, &ids.private_id, "timed", b"two chunks of data").await;
+
+    for node in ["sn1", "sn2", "sn3"] {
+        let labels = format!(r#"{{node="{node}"}}"#);
+        assert_eq!(
+            metric(
+                &fixture,
+                &format!("ant_archive_shard_put_seconds_count{labels}")
+            )
+            .await,
+            Some(2.0),
+            "{node}"
+        );
+        assert!(
+            metric(
+                &fixture,
+                &format!("ant_archive_shard_put_bytes_total{labels}")
+            )
+            .await
+            .is_some_and(|bytes| bytes > 20.0),
+            "{node}"
+        );
+    }
+}
+
 #[tokio::test]
 #[traced_test]
 async fn put_object_returns_201_nested_key() {
@@ -673,6 +707,14 @@ async fn put_object_returns_200_and_places_on_requested_node() {
 }
 
 /// The nodes each of the object's chunks has a shard on.
+/// The value of the series named exactly `series`, with its labels, in ant-archive's metrics.
+async fn metric(fixture: &Fixture, series: &str) -> Option<f64> {
+    let body = fixture.metrics.get("/metrics").send().await.text().await;
+    body.lines()
+        .find_map(|line| line.strip_prefix(series)?.strip_prefix(' '))
+        .map(|value| value.parse().unwrap())
+}
+
 async fn nodes_per_chunk(fixture: &Fixture, bucket_id: &str, key: &str) -> Vec<HashSet<String>> {
     let obj = fixture
         .db
@@ -728,6 +770,55 @@ async fn put_object_returns_201_replaces_a_failed_node_with_another() {
     for nodes in nodes_per_chunk(&fixture, &ids.private_id, "replaced").await {
         assert_eq!(nodes, expected);
     }
+}
+
+/// A node's failed shard PUTs count against it, and its failures don't count as PUT times.
+#[tokio::test]
+#[traced_test]
+async fn put_object_returns_201_counts_a_failed_nodes_shard_puts() {
+    let mut map = HashMap::new();
+    for node in ["sn-test1", "sn-test2", "sn-test3", "sn-test4"] {
+        map.insert(node.to_string(), 1024 * 1024);
+    }
+    let fixture = Fixture::new_with_capacities(function_name!(), map).await;
+    let ids = fixture.bucket_ids().await;
+    fixture.stop_storage_node("sn-test1");
+
+    let res = fixture
+        .client
+        .put(&format!("/o/{}/failed", ids.private_id))
+        .header("Authorization", &format!("Bearer {TEST_BEARER_TOKEN}"))
+        // Placed on the stopped node, so its shards fail there first.
+        .header("X-Ant-Capability-Can-Select-Storage-Node", "sn-test1")
+        .body(b"two chunks of data".as_slice())
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::CREATED, "{}", res.text().await);
+
+    assert!(
+        metric(
+            &fixture,
+            r#"ant_archive_shard_put_failures_total{node="sn1"}"#
+        )
+        .await
+        .is_some_and(|failures| failures >= 1.0)
+    );
+    assert_eq!(
+        metric(
+            &fixture,
+            r#"ant_archive_shard_put_seconds_count{node="sn1"}"#
+        )
+        .await,
+        None
+    );
+    assert_eq!(
+        metric(
+            &fixture,
+            r#"ant_archive_shard_put_failures_total{node="sn2"}"#
+        )
+        .await,
+        None
+    );
 }
 
 /// A node chosen to replace a failed one counts as holding a shard: a second failure can't be

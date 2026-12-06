@@ -18,6 +18,7 @@ use crate::{
     crypto,
     err::AntArchiveError,
     headers::SelectStorageNode,
+    metrics::NodeLabels,
     placement::{self, Placement},
     redundancy::{
         self,
@@ -266,17 +267,33 @@ async fn place_shard(
         chunk_index, shard.index, placement.node.host_id, placement.node.node_id
     );
 
-    placement
+    let node = NodeLabels {
+        node: placement.node.host_id.clone(),
+    };
+    let put = placement
         .node
         .put(&storage_key, tek, shard.data.clone())
-        .await
-        .with_context(|| {
-            format!(
-                "{} PUT to {} ({}) for shard {} (l={})",
-                chunk_id, placement.node.node_id, placement.node.host_id, shard.index, shard_size
-            )
-        })?;
+        .await;
     let end = chrono::Utc::now();
+    if put.is_err() {
+        state.metrics.shard_put_failures.get_or_create(&node).inc();
+    }
+    put.with_context(|| {
+        format!(
+            "{} PUT to {} ({}) for shard {} (l={})",
+            chunk_id, placement.node.node_id, placement.node.host_id, shard.index, shard_size
+        )
+    })?;
+    state
+        .metrics
+        .shard_put_seconds
+        .get_or_create(&node)
+        .observe(end.sub(start).as_seconds_f64());
+    state
+        .metrics
+        .shard_put_bytes
+        .get_or_create(&node)
+        .inc_by(shard_size as u64);
 
     state
         .db

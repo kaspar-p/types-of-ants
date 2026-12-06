@@ -187,6 +187,34 @@ async fn put_blob_returns_201_success() {
     assert_eq!(res.status(), StatusCode::CREATED);
 }
 
+/// Each phase of a PUT is timed, so a node whose link or disk gets slower shows which.
+#[tokio::test]
+#[traced_test]
+async fn put_blob_returns_201_times_each_phase() {
+    let (fixture, auth) = test_router_auth(function_name!()).await;
+
+    let (outer, tek) = fixture.make_outer_blob(b"hello world");
+    let res = fixture
+        .client
+        .put("/timed-key")
+        .header("Authorization", &auth)
+        .header("X-Ant-Tek", &tek)
+        .body(outer)
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+
+    let body = fixture.metrics.get("/metrics").send().await.text().await;
+    for phase in ["receive", "check", "copy", "fsync", "rename"] {
+        assert!(
+            body.contains(&format!(
+                r#"ant_archive_storage_blob_put_phase_seconds_count{{phase="{phase}"}} 1"#
+            )),
+            "{phase} missing from metrics: {body}"
+        );
+    }
+}
+
 #[tokio::test]
 #[traced_test]
 async fn get_blob_returns_404_missing_key() {

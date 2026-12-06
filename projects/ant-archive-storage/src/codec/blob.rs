@@ -14,6 +14,13 @@ enum CodecVersion {
     V1 = 1,
 }
 
+/// How long a blob took to write: copying it to the file, then fsyncing it.
+#[derive(Debug, Clone, Copy)]
+pub struct WriteTimings {
+    pub copy: std::time::Duration,
+    pub fsync: std::time::Duration,
+}
+
 pub struct BlobHandle {
     pub size: u64,
     inner: Box<dyn BlobCodec>,
@@ -63,22 +70,26 @@ impl BlobHandle {
         })
     }
 
-    pub async fn write(dest: &Path, mut reader: impl AsyncRead + Unpin) -> Result<(), CodecError> {
+    pub async fn write(
+        dest: &Path,
+        mut reader: impl AsyncRead + Unpin,
+    ) -> Result<WriteTimings, CodecError> {
         let started = std::time::Instant::now();
         let mut handle = BlobHandle::create(dest).await?;
         let bytes = tokio::io::copy(&mut reader, &mut handle)
             .await
             .context("Failed to write blob")
             .map_err(CodecError::Internal)?;
-        let copied = started.elapsed();
+        let copy = started.elapsed();
         handle.sync().await?;
+        let fsync = started.elapsed() - copy;
         // The disk's share of a PUT: an SD card's fsync is most of it.
         tracing::debug!(
             "Wrote {bytes} bytes: copied {}ms, fsynced {}ms",
-            copied.as_millis(),
-            (started.elapsed() - copied).as_millis()
+            copy.as_millis(),
+            fsync.as_millis()
         );
-        Ok(())
+        Ok(WriteTimings { copy, fsync })
     }
 
     pub async fn sync(&mut self) -> Result<(), CodecError> {

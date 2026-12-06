@@ -1,4 +1,7 @@
-use crate::{codec::BlobHandle, err::AntArchiveStorageError, state::AntArchiveStorageState};
+use crate::{
+    codec::BlobHandle, err::AntArchiveStorageError, metrics::PhaseLabels,
+    state::AntArchiveStorageState,
+};
 use aes_gcm::{
     aead::{Aead, KeyInit},
     Aes256Gcm, Key, Nonce,
@@ -220,7 +223,8 @@ async fn put_blob(
         AntArchiveStorageError::BadRequest("X-Ant-Tek header is not valid hex".to_string())
     })?;
 
-    // Each phase's time, in one debug line at the end: what a slow PUT spends its time on.
+    // Each phase's time, in metrics and one debug line at the end: what a slow PUT spends its
+    // time on.
     let started = std::time::Instant::now();
     let outer = body
         .collect()
@@ -254,7 +258,7 @@ async fn put_blob(
     let tmp_path = tmp.path().to_path_buf();
 
     // On error, tmp drops and auto-deletes the file.
-    BlobHandle::write(&tmp_path, outer.as_slice()).await?;
+    let write = BlobHandle::write(&tmp_path, outer.as_slice()).await?;
     let written = started.elapsed();
 
     let new_size = on_disk_size(&tmp_path)
@@ -276,6 +280,22 @@ async fn put_blob(
         state.metrics.bytes_stored.dec_by(old as i64);
     }
     state.metrics.bytes_stored.inc_by(new_size as i64);
+    let renamed = started.elapsed() - written;
+    for (phase, took) in [
+        ("receive", received),
+        ("check", checked - received),
+        ("copy", write.copy),
+        ("fsync", write.fsync),
+        ("rename", renamed),
+    ] {
+        state
+            .metrics
+            .blob_put_phase_seconds
+            .get_or_create(&PhaseLabels {
+                phase: phase.to_string(),
+            })
+            .observe(took.as_secs_f64());
+    }
     debug!(
         "PUT {storage_key} timings: {} bytes, received {}ms, checked {}ms, written {}ms, \
          renamed {}ms, total {}ms",
@@ -283,7 +303,7 @@ async fn put_blob(
         received.as_millis(),
         (checked - received).as_millis(),
         (written - checked).as_millis(),
-        (started.elapsed() - written).as_millis(),
+        renamed.as_millis(),
         started.elapsed().as_millis()
     );
     Ok(StatusCode::CREATED)

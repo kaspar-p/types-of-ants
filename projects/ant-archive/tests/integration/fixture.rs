@@ -11,7 +11,7 @@ use std::{
 
 use serde::Deserialize;
 
-use ant_archive::{AntArchiveDb, AntArchiveState, make_routes};
+use ant_archive::{AntArchiveDb, AntArchiveState, make_routes, metrics::Metrics as ArchiveMetrics};
 use ant_archive_db::ClientCapabilities;
 use ant_archive_storage::{
     AntArchiveStorageState, make_routes as make_storage_routes, metrics::Metrics,
@@ -122,6 +122,8 @@ impl StorageNode {
 
 pub struct Fixture {
     pub client: TestClient,
+    /// ant-archive's `/metrics`, served apart from the API like in prod.
+    pub metrics: TestClient,
     pub bearer_token: String,
     pub db: AntArchiveDb,
     pub sd: Arc<ServiceDiscovery>,
@@ -225,10 +227,19 @@ impl Fixture {
             consul.port(),
             ant_library::sd::Role::Prod,
         ));
-        let app = make_routes(make_state(&archive_db, &sd, vacuum_grace, "test-instance"));
+        let mut telemetry = ant_library::metrics::Telemetry::new("ant-archive");
+        let metrics = telemetry.register(ArchiveMetrics::register);
+        let app = make_routes(make_state(
+            &archive_db,
+            &sd,
+            vacuum_grace,
+            "test-instance",
+            metrics,
+        ));
 
         Fixture {
             client: TestClient::new(app).await,
+            metrics: TestClient::new(telemetry.metrics_router()).await,
             bearer_token: TEST_BEARER_TOKEN.to_string(),
             db: archive_db,
             sd,
@@ -247,6 +258,8 @@ impl Fixture {
             &self.sd,
             self.vacuum_grace,
             instance_id,
+            // Its own, like another process's.
+            ArchiveMetrics::register(&mut ant_library::metrics::Registry::default()),
         )))
         .await
     }
@@ -321,12 +334,14 @@ fn make_state(
     sd: &Arc<ServiceDiscovery>,
     vacuum_grace: chrono::Duration,
     instance_id: &str,
+    metrics: ArchiveMetrics,
 ) -> AntArchiveState {
     AntArchiveState {
         chunk_size: 10, // 10 bytes
         db: db.clone(),
         sd: sd.clone(),
         rng: Arc::new(TestSeededRng::new(42)),
+        metrics,
         vacuum_grace,
         instance_id: instance_id.to_string(),
     }

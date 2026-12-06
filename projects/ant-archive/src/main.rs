@@ -31,11 +31,15 @@ async fn main() {
         .await
         .expect("failed to connect to ant-archive-db");
 
+    let mut telemetry = ant_library::metrics::Telemetry::new("ant-archive");
+    let metrics = telemetry.register(ant_archive::metrics::Metrics::register);
+
     let state = ant_archive::AntArchiveState {
         chunk_size: 1024 * 1024 * 4, // 4mb
         db,
         sd,
         rng: Arc::new(SystemRng),
+        metrics,
         vacuum_grace: chrono::Duration::hours(1),
         instance_id: format!(
             "ant-archive-{}",
@@ -59,7 +63,6 @@ async fn main() {
 
     let app = ant_archive::make_routes(state);
 
-    let telemetry = ant_library::metrics::Telemetry::new("ant-archive");
     let app = telemetry.instrument(app);
     telemetry.serve().await.expect("failed to serve metrics");
     let addr = SocketAddr::from(([0, 0, 0, 0], port));

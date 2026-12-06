@@ -3,6 +3,7 @@ mod chunker;
 mod crypto;
 pub mod err;
 pub mod headers;
+pub mod metrics;
 mod placement;
 mod redundancy;
 pub mod routes;
