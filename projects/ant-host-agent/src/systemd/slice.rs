@@ -1,9 +1,9 @@
-use anyhow::Context;
-use tokio::io::AsyncWriteExt;
-use tracing::{error, info, instrument, warn};
-use zbus_systemd::zbus;
+use std::path::Path;
 
-use crate::{state::AntHostAgentState, systemd::restart_unit};
+use anyhow::Context;
+use tracing::{info, instrument};
+
+use crate::systemd::Systemd;
 
 /// The systemd slice every typesofants service runs in. Units in it are the ones ant-host-agent
 /// manages: it puts them there when writing their unit file, and finds them there on startup.
@@ -20,70 +20,34 @@ WantedBy=multi-user.target
 "
 }
 
-/// On startup, ensure [`SLICE_NAME`] exists, for all other projects to use.
-#[instrument(skip(state))]
-pub async fn ensure_slice(state: AntHostAgentState) -> Result<(), anyhow::Error> {
-    let conn = zbus::Connection::system()
-        .await
-        .context("systemd connection")?;
-    let manager = zbus_systemd::systemd1::ManagerProxy::new(&conn)
-        .await
-        .context("manager init")?;
-
-    // Attempt to find slice
-    let units = manager
-        .list_units_by_patterns(vec!["active".to_string()], vec![SLICE_NAME.to_string()])
-        .await
-        .context("list slices")?;
-    if units.iter().find(|u| u.0 == SLICE_NAME).is_some() {
-        info!("Found existing slice {SLICE_NAME}");
-        return Ok(());
-    }
-
-    // Create slice file
-
-    let slices_dir = state.archive_root_dir.join("slices");
+/// On startup, ensure [`SLICE_NAME`] exists, for all other projects to use. Its unit file is
+/// written, linked and read every time: a running slice doesn't mean its file is still there, and
+/// once a reload finds it gone, systemd starts no service in the slice.
+#[instrument(skip(systemd))]
+pub async fn ensure_slice(
+    systemd: &dyn Systemd,
+    archive_root_dir: &Path,
+) -> Result<(), anyhow::Error> {
+    let slices_dir = archive_root_dir.join("slices");
     tokio::fs::create_dir_all(&slices_dir)
         .await
         .context("creating slices dir")?;
-
-    let slices_path = slices_dir.join(SLICE_NAME);
-
-    let mut slices_file = tokio::fs::File::create(&slices_path)
-        .await
-        .context("creating slices file")?;
-
-    slices_file
-        .write_all(slice_content().as_bytes())
+    let slice_path = slices_dir.join(SLICE_NAME);
+    tokio::fs::write(&slice_path, slice_content())
         .await
         .context("write slice content")?;
 
-    // Enable new slice file
+    systemd.enable_unit_file(&slice_path).await?;
+    // systemd keeps what it read of a unit, a missing file too, until it reads them again.
+    systemd.reload().await?;
 
-    let enable = manager
-        .enable_unit_files(vec![slices_path.to_str().unwrap().to_string()], false, true)
-        .await;
-    match enable {
-        Ok(unit) => {
-            info!("Enabled slice: {:?}", unit);
-        }
-        Err(zbus::Error::MethodError(name, _, _))
-            if name == "org.freedesktop.systemd1.NoSuchUnit" =>
-        {
-            warn!("ANT-ERR-037: No such unit file: {}", slices_path.display());
-        }
-        Err(e) => {
-            error!(
-                "ANT-ERR-038: Failed to enable unit file: {}, {}",
-                slices_path.display(),
-                ant_library::errors::chain(&e)
-            );
-        }
+    // Restarting a running slice would stop every service in it, this agent too.
+    if systemd.is_active(SLICE_NAME).await? {
+        info!("Found existing slice {SLICE_NAME}");
+    } else {
+        systemd.restart_unit(SLICE_NAME).await??;
+        info!("Started {SLICE_NAME}");
     }
-
-    restart_unit(&manager, SLICE_NAME).await??;
-
-    info!("Ensured {SLICE_NAME} loaded.");
 
     Ok(())
 }

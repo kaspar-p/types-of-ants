@@ -16,6 +16,7 @@ async fn main() {
                 .parse()
                 .expect("ANT_MATCHMAKER_HTTP_PORT was not u16"),
         )),
+        systemd: Arc::new(ant_host_agent::systemd::DbusSystemd),
         archive_root_dir: PathBuf::from(
             dotenv::var("PERSIST_DIR").expect("No PERSIST_DIR variable."),
         )
@@ -26,6 +27,7 @@ async fn main() {
                 .expect("No ANT_HOST_AGENT_INSTALL_ROOT_DIR variable."),
         ),
         credstore_dir: PathBuf::from("/etc/credstore/typesofants"),
+        unit_dir: PathBuf::from("/etc/systemd/system"),
     };
 
     info!("Init directory: {}", state.archive_root_dir.display());
@@ -54,10 +56,16 @@ async fn main() {
     let slice_handle = {
         info!("Ensuring {SLICE_NAME} exists.");
         let state2 = state.clone();
-        tokio::task::spawn(ant_host_agent::systemd::slice::ensure_slice(state2))
+        tokio::task::spawn(async move {
+            ant_host_agent::systemd::slice::ensure_slice(
+                state2.systemd.as_ref(),
+                &state2.archive_root_dir,
+            )
+            .await
+        })
     };
 
-    let (scan, slice) = tokio::try_join!(slice_handle, scan_handle).expect("join error");
+    let (slice, scan) = tokio::try_join!(slice_handle, scan_handle).expect("join error");
     if let Err(scan) = scan {
         error!("ANT-ERR-027: Failed to scan for existing typesofants services: {scan}");
     }

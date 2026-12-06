@@ -2,9 +2,14 @@ use std::{path::PathBuf, sync::Arc};
 
 use ant_library::sd::writer::ServiceDiscoveryWriter;
 
+use crate::systemd::Systemd;
+
 #[derive(Debug, Clone)]
 pub struct AntHostAgentState {
     pub sd: Arc<ServiceDiscoveryWriter>,
+
+    /// The host's systemd, `DbusSystemd`, or a stand-in in tests.
+    pub systemd: Arc<dyn Systemd>,
 
     /// Where to save temporary files or find deployment archive files, as the input.
     ///
@@ -19,4 +24,7 @@ pub struct AntHostAgentState {
     /// Where secrets are written, one directory per service, readable only by root. Units load
     /// them with `LoadCredential=`. /etc/credstore/typesofants in prod.
     pub credstore_dir: PathBuf,
+
+    /// Where unit files are written, /etc/systemd/system on a host.
+    pub unit_dir: PathBuf,
 }

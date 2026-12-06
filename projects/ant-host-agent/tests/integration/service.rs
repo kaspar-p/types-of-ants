@@ -9,6 +9,8 @@ use stdext::function_name;
 use tokio::test;
 use tracing_test::traced_test;
 
+use ant_host_agent::systemd::{Systemd, SLICE_NAME};
+
 use crate::fixture::TestFixture;
 
 #[test]
@@ -564,6 +566,130 @@ async fn enable_service_returns_400_path_traversal_service_id() {
     assert!(
         std::fs::symlink_metadata(fixture.test_root_dir.join("escaped").join("current")).is_err()
     );
+}
+
+/// systemd keeps reporting a failed unit, with its unit file gone, until it's reset: the
+/// dashboards would count a removed service as failed for good.
+#[test]
+#[traced_test]
+async fn disable_service_returns_200_forgets_a_failed_unit() {
+    let fixture = TestFixture::new(function_name!()).await;
+    fixture.systemd.fail("ant-zoo-storage.service");
+
+    let response = fixture
+        .client
+        .delete("/service/service")
+        .json(&json!({ "service_id": "ant-zoo-storage" }))
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(fixture.systemd.unit("ant-zoo-storage.service"), None);
+}
+
+/// Registers and installs proj1 at `version`, ready to enable.
+async fn install(fixture: &TestFixture, version: &str) {
+    let file = fixture.make_tarfile_fixture("deployment.proj1.v1");
+    let response = fixture
+        .client
+        .post("/service/service-registration")
+        .header("X-Ant-Service-Id", "proj1")
+        .header("X-Ant-Version", version)
+        .multipart(Form::new().file("file", file.path()).await.unwrap())
+        .send()
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = fixture
+        .client
+        .post("/service/service-installation")
+        .json(&InstallServiceRequest {
+            service_id: "proj1".to_string(),
+            version: version.to_string(),
+        })
+        .send()
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+async fn enable(fixture: &TestFixture, version: &str) -> StatusCode {
+    fixture
+        .client
+        .post("/service/service")
+        .json(&EnableServiceRequest {
+            service_id: "proj1".to_string(),
+            version: version.to_string(),
+        })
+        .send()
+        .await
+        .status()
+}
+
+/// Where proj1's `link` points, by installation name, none without one.
+fn linked(fixture: &TestFixture, link: &str) -> Option<String> {
+    let path = fixture
+        .test_root_dir
+        .join("service")
+        .join("proj1")
+        .join(link);
+    std::fs::canonicalize(path)
+        .ok()
+        .map(|target| target.file_name().unwrap().to_string_lossy().to_string())
+}
+
+#[test]
+#[traced_test]
+async fn enable_service_returns_200_switches_current() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install(&fixture, "v1").await;
+    install(&fixture, "v2").await;
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    assert_eq!(enable(&fixture, "v2").await, StatusCode::OK);
+
+    assert_eq!(linked(&fixture, "current").as_deref(), Some("v2.1"));
+    assert_eq!(linked(&fixture, "previous").as_deref(), Some("v1.1"));
+}
+
+/// A version that doesn't start leaves `current` on the one before it, so the next restart of the
+/// unit, a reboot too, doesn't pick it up.
+#[test]
+#[traced_test]
+async fn enable_service_returns_422_keeps_current_when_the_version_crashes() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install(&fixture, "v1").await;
+    install(&fixture, "v2").await;
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+    fixture.systemd.crash_on_start("proj1.service");
+
+    assert_eq!(
+        enable(&fixture, "v2").await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    assert_eq!(linked(&fixture, "current").as_deref(), Some("v1.1"));
+    assert_eq!(linked(&fixture, "previous"), None);
+}
+
+/// Like antworker007's deploy: systemd wouldn't start the unit at all, the old version kept
+/// running, and `current` must say so.
+#[test]
+#[traced_test]
+async fn enable_service_returns_500_keeps_current_when_systemd_refuses_to_start_it() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install(&fixture, "v1").await;
+    install(&fixture, "v2").await;
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+    fixture.systemd.lose_unit_file(SLICE_NAME);
+    fixture.systemd.reload().await.unwrap();
+
+    assert_eq!(
+        enable(&fixture, "v2").await,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+
+    assert_eq!(linked(&fixture, "current").as_deref(), Some("v1.1"));
+    assert_eq!(linked(&fixture, "previous"), None);
 }
 
 #[test]

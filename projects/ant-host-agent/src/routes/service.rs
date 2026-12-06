@@ -25,14 +25,13 @@ use hyper::StatusCode;
 use serde::{Deserialize, Serialize};
 use tokio::{fs::File, io::AsyncWriteExt};
 use tracing::{debug, error, info, instrument, warn};
-use zbus_systemd::{systemd1::ManagerProxy, zbus};
 
 use std::default::Default;
 
 use crate::{
     err::AntHostAgentError,
     state::AntHostAgentState,
-    systemd::{restart_unit, slice::SLICE_NAME, SystemdUnitError},
+    systemd::{slice::SLICE_NAME, Systemd, SystemdUnitError},
 };
 
 fn unit_name(service_id: &str) -> String {
@@ -62,35 +61,6 @@ pub struct EnableServiceRequest {
     pub service_id: String,
 
     pub version: String,
-}
-
-#[instrument(skip(manager))]
-async fn enable_unit(manager: &ManagerProxy<'_>, unit_path: &Path) -> Result<(), anyhow::Error> {
-    info!("Enabling service...");
-    let enable = manager
-        .enable_unit_files(vec![unit_path.to_str().unwrap().to_string()], false, true)
-        .await;
-
-    match enable {
-        Ok(unit) => {
-            info!("Enabled unit: {:?}", unit);
-        }
-        Err(zbus::Error::MethodError(name, _, _))
-            if name == "org.freedesktop.systemd1.NoSuchUnit" =>
-        {
-            warn!("No such unit file: {}", unit_path.display());
-        }
-        Err(e) => {
-            error!(
-                "Failed to enable unit file: {}, {}",
-                unit_path.display(),
-                ant_library::errors::chain(&e)
-            );
-            return Err(anyhow::Error::from(e));
-        }
-    }
-
-    Ok(())
 }
 
 /// Make a symlink `symlink` pointing to `to`, atomically, via making a temp file and moving it into place.
@@ -147,12 +117,8 @@ WantedBy=multi-user.target
     )
 }
 
-fn unit_path(service_id: &str) -> PathBuf {
-    PathBuf::from("/")
-        .join("etc")
-        .join("systemd")
-        .join("system")
-        .join(unit_name(service_id))
+fn unit_path(unit_dir: &Path, service_id: &str) -> PathBuf {
+    unit_dir.join(unit_name(service_id))
 }
 
 /// Remove a service's unit file, so nothing can start it again. Already gone is fine.
@@ -185,15 +151,29 @@ fn write_unit_file(unit_path: &Path, content: &str) -> Result<bool, anyhow::Erro
     Ok(true)
 }
 
+/// Point `link` back at `to`, or remove it when it pointed nowhere before.
+fn restore_symlink(link: &Path, to: Option<&Path>) -> Result<(), anyhow::Error> {
+    match to {
+        Some(to) => symlink(link, to),
+        None => match std::fs::remove_file(link) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e).with_context(|| format!("remove {}", link.display())),
+        },
+    }
+}
+
 /// Creates a global systemd unit file for this service, the ExecStart of which points to
 /// the symlinked "current" directory, which can switch per version.
 #[instrument(skip(manifest))]
 async fn ensure_systemd(
+    systemd: &dyn Systemd,
     service_id: &str,
     manifest: &AnthillManifest,
     credstore_dir: &Path,
+    unit_dir: &Path,
 ) -> Result<(), anyhow::Error> {
-    let unit_path = unit_path(service_id);
+    let unit_path = unit_path(unit_dir, service_id);
 
     let secrets: Vec<&str> = manifest.secrets.iter().map(|s| s.name()).collect();
     let content = systemd_unit_file_content(service_id, &secrets, credstore_dir);
@@ -204,14 +184,8 @@ async fn ensure_systemd(
             unit_path.display()
         );
 
-        let conn = zbus::Connection::system().await.expect("system connection");
-        let manager = zbus_systemd::systemd1::ManagerProxy::new(&conn)
-            .await
-            .context("manager init")?;
-
-        enable_unit(&manager, &unit_path).await?;
-
-        manager.reload().await.context("daemon reload")?;
+        systemd.enable_unit_file(&unit_path).await?;
+        systemd.reload().await?;
     } else {
         info!("The systemd file was healthy, skipping.");
     }
@@ -228,11 +202,6 @@ async fn enable_service(
 ) -> Result<impl IntoResponse, AntHostAgentError> {
     validate_path_component("service_id", &req.service_id)?;
     validate_path_component("version", &req.version)?;
-
-    let conn = zbus::Connection::system().await.expect("system connection");
-    let manager = zbus_systemd::systemd1::ManagerProxy::new(&conn)
-        .await
-        .context("manager init")?;
 
     let unit_name = unit_name(&req.service_id);
 
@@ -260,21 +229,43 @@ async fn enable_service(
         "No installation directories can be found, did you install first?",
     ))?;
 
-    if let Some(active_version_dir) = active_version_dir {
+    let previous_version_dir = std::fs::canonicalize(&previous_dir).ok();
+    let manifest = AnthillManifest::from_file(&incoming_version_dir.join("anthill.json"))?;
+
+    if let Some(active_version_dir) = &active_version_dir {
         info!("Symlinking new previous");
-        symlink(&previous_dir, &active_version_dir).context("symlink previous")?;
+        symlink(&previous_dir, active_version_dir).context("symlink previous")?;
     }
     info!("Symlinking new current...");
     symlink(&current_dir, &incoming_version_dir).context("symlink current")?;
 
-    let manifest = AnthillManifest::from_file(&current_dir.join("anthill.json"))?;
-
-    ensure_systemd(&req.service_id, &manifest, &state.credstore_dir)
-        .await
-        .context("ensure systemd")?;
-
-    info!("Starting service...");
-    if !bounce(&manager, &unit_name).await? {
+    let started = match ensure_systemd(
+        state.systemd.as_ref(),
+        &req.service_id,
+        &manifest,
+        &state.credstore_dir,
+        &state.unit_dir,
+    )
+    .await
+    .context("ensure systemd")
+    {
+        Ok(()) => {
+            info!("Starting service...");
+            bounce(state.systemd.as_ref(), &unit_name).await
+        }
+        Err(e) => Err(e.into()),
+    };
+    if !matches!(started, Ok(true)) {
+        // The unit runs, or last ran, the version before. Left on the new one, `current` would
+        // start it on the next restart, a reboot too, without a deploy.
+        warn!(
+            "{} didn't start, restoring current and previous",
+            req.service_id
+        );
+        restore_symlink(&current_dir, active_version_dir.as_deref())?;
+        restore_symlink(&previous_dir, previous_version_dir.as_deref())?;
+    }
+    if !started? {
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, "Service failed to start."));
     }
     // The new version is running, so older installations can go.
@@ -300,8 +291,8 @@ async fn enable_service(
 
 /// Restart a unit and wait until it's running, false when it failed to start. Enable bounces after
 /// switching `current`, `/service/bounce` without switching.
-async fn bounce(manager: &ManagerProxy<'_>, unit_name: &str) -> Result<bool, AntHostAgentError> {
-    match restart_unit(manager, unit_name).await? {
+async fn bounce(systemd: &dyn Systemd, unit_name: &str) -> Result<bool, AntHostAgentError> {
+    match systemd.restart_unit(unit_name).await? {
         Ok(_) => Ok(true),
         Err(SystemdUnitError::UnitTookTooLongToStart)
         | Err(SystemdUnitError::UnitFailedToStart) => Ok(false),
@@ -334,13 +325,8 @@ async fn bounce_service(
         return Ok((StatusCode::NOT_FOUND, "Service is not installed."));
     }
 
-    let conn = zbus::Connection::system()
-        .await
-        .context("systemd connection")?;
-    let manager = ManagerProxy::new(&conn).await.context("manager init")?;
-
     info!("Bouncing {}...", req.service_id);
-    if !bounce(&manager, &unit_name(&req.service_id)).await? {
+    if !bounce(state.systemd.as_ref(), &unit_name(&req.service_id)).await? {
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, "Service failed to start."));
     }
     Ok((StatusCode::OK, "Service bounced."))
@@ -615,24 +601,6 @@ async fn install_service(
     Ok((StatusCode::OK, "Service installed."))
 }
 
-async fn disable_unit(manager: &ManagerProxy<'_>, unit_name: &String) {
-    info!("Disabling service {unit_name}...");
-    let disable = manager
-        .disable_unit_files(vec![unit_name.clone()], false)
-        .await;
-    match disable {
-        Ok(job) => {
-            info!("Service disabled: {job:?}");
-        }
-        Err(zbus::Error::MethodError(name, msg, _)) => {
-            info!("No such service running: {name}, {msg:?}. Ignoring...");
-        }
-        Err(e) => {
-            panic!("Disabling previous unit failed: {e}");
-        }
-    }
-}
-
 #[derive(Deserialize, Serialize)]
 pub struct DisableServiceRequest {
     service_id: String,
@@ -644,29 +612,15 @@ async fn disable_service(
 ) -> Result<impl IntoResponse, AntHostAgentError> {
     validate_path_component("service_id", &req.service_id)?;
 
-    let conn = zbus::Connection::system().await.expect("system connection");
-    let manager = zbus_systemd::systemd1::ManagerProxy::new(&conn)
-        .await
-        .expect("manager init");
-
+    let systemd = state.systemd.as_ref();
     let unit_name = unit_name(&req.service_id);
 
-    disable_unit(&manager, &unit_name).await;
+    systemd.disable_unit_file(&unit_name).await?;
     // Stop through systemd: killing the process instead gets it restarted by `Restart=always`.
-    match manager
-        .stop_unit(unit_name.clone(), "replace".to_string())
-        .await
-    {
-        Ok(_) => {}
-        // Already gone, e.g. a retired service whose unit was removed before.
-        Err(zbus::Error::MethodError(name, _, _))
-            if name.as_str() == "org.freedesktop.systemd1.NoSuchUnit" =>
-        {
-            info!("{unit_name} is not loaded, nothing to stop");
-        }
-        Err(e) => return Err(anyhow::Error::from(e).context("stop unit").into()),
-    }
-    remove_unit_file(&unit_path(&req.service_id))?;
+    systemd.stop_unit(&unit_name).await?;
+    // A failed unit stays failed after it stops, and systemd reports it until it's reset.
+    systemd.reset_failed_unit(&unit_name).await?;
+    remove_unit_file(&unit_path(&state.unit_dir, &req.service_id))?;
     // A stopped service's installations are only code and logs, ~/persist keeps its data.
     crate::eviction::remove_service(
         &state.install_root_dir,
@@ -674,7 +628,7 @@ async fn disable_service(
         &req.service_id,
     )?;
 
-    manager.reload().await.expect("reload");
+    systemd.reload().await?;
 
     // De-register (unless of course it's the service registry itself)
     if req.service_id != "ant-matchmaker" {

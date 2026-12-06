@@ -186,7 +186,7 @@ pub async fn evict(state: &AntHostAgentState, service_id: &str) {
     let evicted = match evict_service(
         &state.install_root_dir,
         &state.archive_root_dir,
-        Path::new("/etc/systemd/system"),
+        &state.unit_dir,
         service_id,
     ) {
         Ok(evicted) => evicted,
