@@ -9,6 +9,7 @@ fn running() -> Option<Unit> {
         enabled: true,
         loaded: true,
         active: "active".to_string(),
+        running: None,
     })
 }
 

@@ -11,7 +11,7 @@ use tracing_test::traced_test;
 
 use ant_host_agent::systemd::{Systemd, SLICE_NAME};
 
-use crate::fixture::TestFixture;
+use crate::fixture::{TestFixture, Unit};
 
 #[test]
 #[traced_test]
@@ -637,6 +637,16 @@ fn linked(fixture: &TestFixture, link: &str) -> Option<String> {
         .map(|target| target.file_name().unwrap().to_string_lossy().to_string())
 }
 
+/// proj1's unit, running `installation`.
+fn running(installation: &str) -> Option<Unit> {
+    Some(Unit {
+        enabled: true,
+        loaded: true,
+        active: "active".to_string(),
+        running: Some(installation.to_string()),
+    })
+}
+
 #[test]
 #[traced_test]
 async fn enable_service_returns_200_switches_current() {
@@ -649,18 +659,20 @@ async fn enable_service_returns_200_switches_current() {
 
     assert_eq!(linked(&fixture, "current").as_deref(), Some("v2.1"));
     assert_eq!(linked(&fixture, "previous").as_deref(), Some("v1.1"));
+    assert_eq!(fixture.systemd.unit("proj1.service"), running("v2.1"));
 }
 
-/// A version that doesn't start leaves `current` on the one before it, so the next restart of the
-/// unit, a reboot too, doesn't pick it up.
+/// Like ant-lumberjack's 718 deploy: the new version crashed on start, which stopped the old one
+/// too. The version before runs again, and `current` says so, or a restart or a reboot would pick
+/// up the one that never ran.
 #[test]
 #[traced_test]
-async fn enable_service_returns_422_keeps_current_when_the_version_crashes() {
+async fn enable_service_returns_422_runs_the_version_before_when_the_version_crashes() {
     let fixture = TestFixture::new(function_name!()).await;
     install(&fixture, "v1").await;
     install(&fixture, "v2").await;
     assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
-    fixture.systemd.crash_on_start("proj1.service");
+    fixture.systemd.crash_on_start("v2.1");
 
     assert_eq!(
         enable(&fixture, "v2").await,
@@ -669,13 +681,34 @@ async fn enable_service_returns_422_keeps_current_when_the_version_crashes() {
 
     assert_eq!(linked(&fixture, "current").as_deref(), Some("v1.1"));
     assert_eq!(linked(&fixture, "previous"), None);
+    assert_eq!(fixture.systemd.unit("proj1.service"), running("v1.1"));
 }
 
-/// Like antworker007's deploy: systemd wouldn't start the unit at all, the old version kept
+/// A first version has none before it: nothing runs, and nothing is current to start on a reboot.
+#[test]
+#[traced_test]
+async fn enable_service_returns_422_leaves_nothing_current_when_a_first_version_crashes() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install(&fixture, "v1").await;
+    fixture.systemd.crash_on_start("v1.1");
+
+    assert_eq!(
+        enable(&fixture, "v1").await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    assert_eq!(linked(&fixture, "current"), None);
+    assert_eq!(
+        fixture.systemd.unit("proj1.service").map(|u| u.active),
+        Some("failed".to_string())
+    );
+}
+
+/// Like antworker007's deploy: systemd wouldn't start the unit at all, so the old version kept
 /// running, and `current` must say so.
 #[test]
 #[traced_test]
-async fn enable_service_returns_500_keeps_current_when_systemd_refuses_to_start_it() {
+async fn enable_service_returns_500_keeps_the_version_before_when_systemd_refuses_to_start_it() {
     let fixture = TestFixture::new(function_name!()).await;
     install(&fixture, "v1").await;
     install(&fixture, "v2").await;
@@ -690,6 +723,7 @@ async fn enable_service_returns_500_keeps_current_when_systemd_refuses_to_start_
 
     assert_eq!(linked(&fixture, "current").as_deref(), Some("v1.1"));
     assert_eq!(linked(&fixture, "previous"), None);
+    assert_eq!(fixture.systemd.unit("proj1.service"), running("v1.1"));
 }
 
 #[test]

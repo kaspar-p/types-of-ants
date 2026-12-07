@@ -256,14 +256,27 @@ async fn enable_service(
         Err(e) => Err(e.into()),
     };
     if !matches!(started, Ok(true)) {
-        // The unit runs, or last ran, the version before. Left on the new one, `current` would
-        // start it on the next restart, a reboot too, without a deploy.
+        // Left on the new version, `current` would start it on the next restart, a reboot too.
         warn!(
             "{} didn't start, restoring current and previous",
             req.service_id
         );
         restore_symlink(&current_dir, active_version_dir.as_deref())?;
         restore_symlink(&previous_dir, previous_version_dir.as_deref())?;
+        // A version that crashed on start stopped the one before it. One systemd refused to start
+        // never stopped it, and it's still running.
+        if active_version_dir.is_some() && !state.systemd.is_active(&unit_name).await? {
+            info!("Starting the version before again...");
+            // Restart=always ran the crashing version into its start limit, and systemd refuses
+            // to start the unit again until it's reset.
+            state.systemd.reset_failed_unit(&unit_name).await?;
+            if !bounce(state.systemd.as_ref(), &unit_name).await? {
+                error!(
+                    "ANT-ERR-172: {} failed to start, and so did the version before it",
+                    req.service_id
+                );
+            }
+        }
     }
     if !started? {
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, "Service failed to start."));
