@@ -98,6 +98,40 @@ tests:
           - exp_labels: {severity: critical, integration: email}
             exp_annotations: {summary: "ant-siren can't send email notifications"}
 
+  - name: a disk whose btrfs errors grow has disk errors
+    interval: 1m
+    input_series:
+      - series: 'node_btrfs_device_errors_total{job="ant-worker-node-metrics-exporter", instance="antworker005", role="infra", device="mmcblk1p2", type="corruption"}'
+        values: "20+0x60 25 30"
+    alert_rule_test:
+      - eval_time: 62m
+        alertname: host.disk_errors
+        exp_alerts:
+          - exp_labels: {severity: critical, job: ant-worker-node-metrics-exporter, instance: antworker005, role: infra, device: mmcblk1p2, type: corruption}
+            exp_annotations: {summary: "antworker005's mmcblk1p2 had 10 new corruption errors in the last hour"}
+
+  - name: a disk's old btrfs errors that don't grow don't alert, they're kept across reboots
+    interval: 1m
+    input_series:
+      - series: 'node_btrfs_device_errors_total{job="ant-worker-node-metrics-exporter", instance="antworker006", role="infra", device="mmcblk1p2", type="corruption"}'
+        values: "66+0x70"
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: host.disk_errors
+        exp_alerts: []
+
+  - name: a host logging kernel errors has kernel errors
+    interval: 1m
+    input_series:
+      - series: 'ant_lumberjack_kernel_errors_total{job="ant-lumberjack", instance="antworker005", role="infra"}'
+        values: "0 0 0 2 4 4"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: host.kernel_errors
+        exp_alerts:
+          - exp_labels: {severity: warning, job: ant-lumberjack, instance: antworker005, role: infra}
+            exp_annotations: {summary: "antworker005 logged 4 kernel errors in the last hour, see ah tool logs kernel:host --host antworker005"}
+
   - name: a database the exporter can't reach is down, not the exporter's own scrape
     interval: 1m
     input_series:

@@ -56,7 +56,10 @@ so its stdout can be piped.
   `--host antworker004`, `--level error`, `--limit 500`, and LogQL stages with
   `--pipeline '| json | status="499"'`. `--stats [--by status]` counts lines
   each step in place of printing them. Lines carry `app`, `host`, `level` and
-  `role` (prod, beta, dev or infra) labels.
+  `role` (prod, beta, dev or infra) labels. A host's own lines are
+  `role="host"`: the kernel's as `app="kernel"`, like a disk's errors with
+  `ah tool logs kernel:host --host antworker005 --grep 'BTRFS|mmc'`, and other
+  units' errors under the unit's name, like `logrotate:host`.
 - `ah tool metrics` reads ant-monitor (Prometheus), every environment's metrics,
   told apart by `role`. `names 'probe_.*'` lists metrics, `labels probe_success`
   their labels and values, `query '<promql>'` a moment or a range.
@@ -73,7 +76,7 @@ so its stdout can be piped.
   a `uid` the file is a new dashboard. Grafana refuses a write if the dashboard
   changed since the read.
 - Log dashboards are `log/<service>` for prod and `log/beta/<service>` for
-  beta, each filtered by `role`.
+  beta, each filtered by `role`, and `log/host` for hosts' own lines.
 - `ah curl <service>:<env>/<path> [curl args]` calls a service found in Consul,
   any instance of it, or one host's with `--host antworker007`, like a service's
   ant-host-agent: `ah curl ant-host-agent:infra/service/service --host

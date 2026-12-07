@@ -8,8 +8,12 @@ transforms:
     type: remap
     inputs: ["logs_*"]
     source: |
-      # A service is its unit or container, both named after the project.
-      if exists(._SYSTEMD_UNIT) {
+      # A service is its unit or container, both named after the project. The kernel's lines and
+      # the OS's own units are the host's, see journald.yaml.
+      service = exists(.container_name) || ._SYSTEMD_SLICE == "typesofants.slice"
+      if ._TRANSPORT == "kernel" {
+        .app = "kernel"
+      } else if exists(._SYSTEMD_UNIT) {
         .app = replace(string!(._SYSTEMD_UNIT), r'\.service$', "")
       } else if exists(.container_name) {
         .app = string!(.container_name)
@@ -17,9 +21,27 @@ transforms:
         .app = "unknown"
       }
       .host = get_hostname!()
-      # tracing's lines start with a timestamp and the level, other formats have no level.
-      parsed, err = parse_regex(to_string(.message) ?? "", r'^\S+\s+(?P<level>TRACE|DEBUG|INFO|WARN|ERROR)\s')
-      .level = if err == null { downcase!(parsed.level) } else { "unknown" }
+      if service {
+        # tracing's lines start with a timestamp and the level, other formats have no level.
+        parsed, err = parse_regex(to_string(.message) ?? "", r'^\S+\s+(?P<level>TRACE|DEBUG|INFO|WARN|ERROR)\s')
+        .level = if err == null { downcase!(parsed.level) } else { "unknown" }
+      } else {
+        # The host's lines carry syslog's priority instead.
+        priority = to_int(.PRIORITY) ?? -1
+        .level = if priority >= 0 && priority <= 3 {
+          "error"
+        } else if priority == 4 {
+          "warn"
+        } else if priority == 5 || priority == 6 {
+          "info"
+        } else if priority == 7 {
+          "debug"
+        } else {
+          "unknown"
+        }
+        # Not a role in Consul: roles.yaml keeps it, and no project's log metrics read it.
+        .role = "host"
+      }
 
   # Never emits, so the metrics sink's metrics_* matches a transform before any project has log
   # metrics in Consul: Vector refuses to start with an input that matches nothing.
@@ -35,6 +57,22 @@ transforms:
         field: message
         namespace: ant_lumberjack
         name: none_total
+
+  # Kernel lines at error: a disk's I/O errors and the OOM killer have no counter of their own.
+  # Each host's ant-lumberjack is its own target, so Prometheus's instance names the host.
+  # ant-monitor's host.kernel_errors alerts on it.
+  kernel_errors:
+    type: filter
+    inputs: ["labeled"]
+    condition: .app == "kernel" && .level == "error"
+  metrics_kernel_errors:
+    type: log_to_metric
+    inputs: ["kernel_errors"]
+    metrics:
+      - type: counter
+        field: message
+        namespace: ant_lumberjack
+        name: kernel_errors_total
 
 sources:
   # Named after the service like every metric, not Vector's default vector_*.

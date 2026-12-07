@@ -11,7 +11,10 @@ transforms:
         "{{ .Service }}": "{{ index .Meta "role" }}",
 {{- end }}
       }
-      .role = get(roles, [string(.app) ?? ""]) ?? null
+      # The host's lines are labeled already, in labeled.
+      if .role != "host" {
+        .role = get(roles, [string(.app) ?? ""]) ?? null
+      }
       .role = string(.role) ?? "unknown"
 {{- range $role := (split " " "dev beta prod infra") }}
 

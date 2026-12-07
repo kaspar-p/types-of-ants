@@ -42,6 +42,23 @@ groups:
         annotations:
           summary: "{{ $labels.instance }} has {{ $value | humanizePercentage }} of its memory available"
 
+      # btrfs keeps its error counters on disk, across reboots: only new errors alert, a disk's old
+      # ones would otherwise alert forever.
+      - alert: host.disk_errors
+        expr: increase(node_btrfs_device_errors_total[1h]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }}'s {{ $labels.device }} had {{ $value | printf \"%.0f\" }} new {{ $labels.type }} errors in the last hour"
+
+      # ant-lumberjack counts the kernel's error lines: SD card timeouts, I/O errors, the OOM killer.
+      - alert: host.kernel_errors
+        expr: increase(ant_lumberjack_kernel_errors_total[1h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} logged {{ $value | printf \"%.0f\" }} kernel errors in the last hour, see ah tool logs kernel:host --host {{ $labels.instance }}"
+
   - name: sites
     rules:
       # ant-just-checking-in's probes, from outside like a visitor.

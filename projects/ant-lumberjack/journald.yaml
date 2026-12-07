@@ -1,10 +1,14 @@
 sources:
   # Every typesofants unit runs in typesofants.slice. Containers' output isn't in the journal,
-  # docker.yaml reads it.
+  # docker.yaml reads it. The host's own lines come too: the kernel's, like a disk's I/O errors,
+  # and any unit's at err or worse, like a failed logrotate. Vector keeps an entry when any one
+  # field matches, and reads the whole journal either way.
   logs_journald:
     type: journald
     include_matches:
       _SYSTEMD_SLICE: ["typesofants.slice"]
+      _TRANSPORT: ["kernel"]
+      PRIORITY: ["0", "1", "2", "3"]
     current_boot_only: false
     # Without a saved position, start at the newest entry instead of the whole journal, most of
     # which Loki rejects as older than 7 days. With one, Vector resumes after it. Not through

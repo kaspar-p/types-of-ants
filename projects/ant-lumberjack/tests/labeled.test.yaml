@@ -1,0 +1,99 @@
+# ant-lumberjack's own labels, run by tests/run.sh against vector.yaml and a roles.yaml rendered
+# with one service, ant-archive in prod, on this host.
+tests:
+  - name: a kernel line is the host's, its level from journald's priority
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "BTRFS error (device mmcblk1p2): bdev /dev/mmcblk1p2 errs: wr 0, rd 0, flush 0, corrupt 347, gen 0"
+          _TRANSPORT: kernel
+          PRIORITY: "3"
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.app, "kernel")
+              assert_eq!(.role, "host")
+              assert_eq!(.level, "error")
+
+  - name: a kernel warning is a warn
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "mmc1: Timeout waiting for hardware interrupt."
+          _TRANSPORT: kernel
+          PRIORITY: "4"
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "warn")
+
+  - name: an OS unit's error is the host's, named after its unit
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "error: Ignoring /etc/logrotate.d/btmp because of bad file mode."
+          _SYSTEMD_UNIT: logrotate.service
+          _SYSTEMD_SLICE: system.slice
+          _TRANSPORT: stdout
+          PRIORITY: "3"
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.app, "logrotate")
+              assert_eq!(.role, "host")
+              assert_eq!(.level, "error")
+
+  - name: a service's line keeps its Consul role and tracing's level
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026-12-06T16:49:25.921823Z  WARN ant_archive: slow node"
+          _SYSTEMD_UNIT: ant-archive.service
+          _SYSTEMD_SLICE: typesofants.slice
+          _TRANSPORT: stdout
+          PRIORITY: "6"
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.app, "ant-archive")
+              assert_eq!(.role, "prod")
+              assert_eq!(.level, "warn")
+
+  - name: a kernel error counts toward the host's kernel errors
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "BTRFS error (device mmcblk1p2): csum failed"
+          _TRANSPORT: kernel
+          PRIORITY: "3"
+    outputs:
+      - extract_from: metrics_kernel_errors
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.name, "kernel_errors_total")
+              assert_eq!(.namespace, "ant_lumberjack")
+
+  - name: a kernel warning doesn't count as a kernel error
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "mmc1: Timeout waiting for hardware interrupt."
+          _TRANSPORT: kernel
+          PRIORITY: "4"
+    no_outputs_from:
+      - metrics_kernel_errors
