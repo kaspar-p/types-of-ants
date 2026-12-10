@@ -75,6 +75,11 @@ so its stdout can be piped.
   dashboard with `read <title> > d.json`, edit, `write d.json -m "why"`. Without
   a `uid` the file is a new dashboard. Grafana refuses a write if the dashboard
   changed since the read.
+- `ah tool deployments` reads ant-zookeeper's deployment API. `list [service...]`
+  prints what each service runs and its deployments in flight or failed,
+  `show <service|pipe-id>` each step on each host with its error and node id,
+  `retry <node-id>` runs a failed step again, and `cancel <pipe-id>` stops a
+  deployment. It reaches ant-zookeeper at localhost:3235, as `ah deploy` does.
 - Log dashboards are `log/<service>` for prod and `log/beta/<service>` for
   beta, each filtered by `role`, and `log/host` for hosts' own lines.
 - `ah curl <service>:<env>/<path> [curl args]` calls a service found in Consul,

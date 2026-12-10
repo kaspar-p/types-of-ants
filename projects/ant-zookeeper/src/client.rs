@@ -6,7 +6,10 @@ use reqwest::{multipart::Form, Client};
 use serde::{Deserialize, Serialize};
 use tracing::error;
 
-use crate::routes::service::{UpsertRevisionRequest, UpsertRevisionResponse};
+use crate::routes::{
+    deployment::{GetDeploymentResponse, ListDeploymentsResponse, RetryRequest, RetryResponse},
+    service::{UpsertRevisionRequest, UpsertRevisionResponse},
+};
 
 pub struct AntZookeeperClient {
     config: AntZookeeperClientConfig,
@@ -41,15 +44,14 @@ impl AntZookeeperClient {
     async fn send<Req: Serialize, Res: for<'a> Deserialize<'a>>(
         &self,
         method: Method,
-        path: &'static str,
-        req: Req,
+        path: &str,
+        req: Option<Req>,
     ) -> Result<Res, anyhow::Error> {
-        let res = self
-            .client
-            .request(method.clone(), &self.endpoint(path))
-            .json(&req)
-            .send()
-            .await?;
+        let mut request = self.client.request(method.clone(), &self.endpoint(path));
+        if let Some(req) = req {
+            request = request.json(&req);
+        }
+        let res = request.send().await?;
 
         if !res.status().is_success() {
             let status = res.status();
@@ -65,14 +67,59 @@ impl AntZookeeperClient {
             return Err(anyhow::Error::msg(msg));
         }
 
-        Ok(res.json::<Res>().await?)
+        let body = res.bytes().await?;
+        // Some routes answer 200 with no body, read as JSON null.
+        Ok(serde_json::from_slice(if body.is_empty() {
+            b"null"
+        } else {
+            &body
+        })?)
     }
 
     pub async fn upsert_revision(
         &self,
         req: UpsertRevisionRequest,
     ) -> Result<UpsertRevisionResponse, anyhow::Error> {
-        self.send(Method::POST, "/service/revision", req).await
+        self.send(Method::POST, "/service/revision", Some(req)).await
+    }
+
+    /// Every service with its latest finished deployment and those in flight.
+    pub async fn list_deployments(&self) -> Result<ListDeploymentsResponse, anyhow::Error> {
+        self.send(Method::GET, "/deployment/deployments", None::<()>)
+            .await
+    }
+
+    pub async fn get_deployment(
+        &self,
+        deployment_id: &str,
+    ) -> Result<GetDeploymentResponse, anyhow::Error> {
+        self.send(
+            Method::GET,
+            &format!("/deployment/deployment/{deployment_id}"),
+            None::<()>,
+        )
+        .await
+    }
+
+    /// Runs a failed step of a deployment again.
+    pub async fn retry(&self, node_id: &str) -> Result<RetryResponse, anyhow::Error> {
+        self.send(
+            Method::POST,
+            "/deployment/retry",
+            Some(RetryRequest {
+                node_id: node_id.to_string(),
+            }),
+        )
+        .await
+    }
+
+    pub async fn cancel_deployment(&self, deployment_id: &str) -> Result<(), anyhow::Error> {
+        self.send(
+            Method::POST,
+            &format!("/deployment/deployment/{deployment_id}/cancel"),
+            None::<()>,
+        )
+        .await
     }
 
     pub async fn register_artifact(

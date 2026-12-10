@@ -1,6 +1,8 @@
-//! Tools for operating the typesofants fleet: its logs, its metrics and its dashboards.
+//! Tools for operating the typesofants fleet: its logs, its metrics, its dashboards and its
+//! deployments.
 
 pub mod ant_monitor;
+pub mod deployments;
 pub mod logs;
 pub mod metrics;
 mod series;
@@ -22,6 +24,7 @@ enum Tool {
     Logs(logs::LogsCmd),
     Metrics(metrics::MetricsCmd),
     AntMonitor(ant_monitor::AntMonitorCmd),
+    Deployments(deployments::DeploymentsCmd),
 }
 
 pub async fn tool(cmd: ToolCmd) -> Result<(), anyhow::Error> {
@@ -29,6 +32,7 @@ pub async fn tool(cmd: ToolCmd) -> Result<(), anyhow::Error> {
         Tool::Logs(cmd) => logs::logs(cmd).await,
         Tool::Metrics(cmd) => metrics::metrics(cmd).await,
         Tool::AntMonitor(cmd) => ant_monitor::ant_monitor(cmd).await,
+        Tool::Deployments(cmd) => deployments::deployments(cmd).await,
     }
 }
 
