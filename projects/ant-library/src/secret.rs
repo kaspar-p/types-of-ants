@@ -15,7 +15,7 @@ use tracing::debug;
 /// ```
 /// will read the file $TYPESOFANTS_SECRET_DIR/my_db_name.secret
 pub fn load_secret(secret_name: &str) -> Result<String, anyhow::Error> {
-    Ok(String::from_utf8(load_secret_binary(&secret_name)?)?
+    Ok(String::from_utf8(load_secret_binary(secret_name)?)?
         .trim()
         .to_owned())
 }
@@ -23,9 +23,9 @@ pub fn load_secret(secret_name: &str) -> Result<String, anyhow::Error> {
 /// Canonicalize the name of a secret
 pub fn secret_name(name: &str) -> String {
     if name.ends_with(".secret") {
-        return name.to_string();
+        name.to_string()
     } else {
-        return name.to_string() + ".secret";
+        name.to_string() + ".secret"
     }
 }
 
@@ -34,7 +34,7 @@ fn secret_name_no_extension(name: &str) -> String {
     let name = parts.next().expect("invalid string");
     assert!(!name.contains(".secret"));
 
-    return name.to_string();
+    name.to_string()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -85,10 +85,10 @@ pub fn load_secret_binary(secret: &str) -> Result<Vec<u8>, SecretError> {
         }
 
         debug!("Reading secret: {}", path.display());
-        let secret_content = std::fs::read(&path)?;
+        let secret_content = std::fs::read(path)?;
 
         return Ok(secret_content);
     }
 
-    return Err(SecretError::SecretNotFound { candidates: paths });
+    Err(SecretError::SecretNotFound { candidates: paths })
 }

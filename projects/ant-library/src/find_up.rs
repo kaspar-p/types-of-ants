@@ -9,7 +9,7 @@ pub fn find_up(filename: &str) -> std::path::PathBuf {
 
         dir = dir
             .parent()
-            .expect(&format!("got to root without finding: {filename}"))
+            .unwrap_or_else(|| panic!("got to root without finding: {filename}"))
             .to_path_buf()
     }
 }

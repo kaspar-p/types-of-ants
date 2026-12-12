@@ -1,5 +1,5 @@
 use ant_library_test::axum_test_client::TestClient;
-use axum::{body::Body, routing::post, Router};
+use axum::{routing::post, Router};
 use http::StatusCode;
 use tracing_test::traced_test;
 

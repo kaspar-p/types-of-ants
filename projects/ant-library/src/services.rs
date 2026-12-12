@@ -78,7 +78,7 @@ pub struct ServiceInstance {
 }
 
 impl ServiceInstance {
-    pub fn id<'a>(&'a self) -> &'a str {
+    pub fn id(&self) -> &str {
         match &self.service_id {
             None => &self.project,
             Some(instance) => instance,
@@ -103,18 +103,18 @@ pub enum ServiceEnv {
     Prod,
 }
 
-impl ToString for ServiceEnv {
-    fn to_string(&self) -> String {
-        match self {
-            Self::Beta => "beta".to_string(),
-            Self::Prod => "prod".to_string(),
-        }
+impl std::fmt::Display for ServiceEnv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Beta => "beta",
+            Self::Prod => "prod",
+        })
     }
 }
 
 impl Services {
     pub fn validate(&self) -> Result<(), anyhow::Error> {
-        for (_, v) in &self.hosts {
+        for v in self.hosts.values() {
             let seen_services = HashSet::<&str>::new();
             for service in &v.services {
                 let id = service.id();
@@ -136,10 +136,10 @@ impl Services {
         Ok(content)
     }
 
-    pub fn list_service_ids<'a>(&'a self) -> Vec<&'a str> {
+    pub fn list_service_ids(&self) -> Vec<&str> {
         let mut service_ids = HashSet::<&str>::new();
 
-        for (_, host) in &self.hosts {
+        for host in self.hosts.values() {
             if host.ineligible_for_deployments() {
                 continue;
             }
@@ -187,25 +187,22 @@ impl Services {
 
             for host_service in &host_config.services {
                 if host_service.id() == service_id {
-                    return Some(&host_service);
+                    return Some(host_service);
                 }
             }
         }
 
-        return None;
+        None
     }
 
-    pub fn list_architectures_for_service<'a>(
-        &'a self,
-        service_id: &str,
-    ) -> HashSet<HostArchitecture> {
+    pub fn list_architectures_for_service(&self, service_id: &str) -> HashSet<HostArchitecture> {
         let arches: HashSet<HostArchitecture> = self
             .list_hosts_with_service(service_id)
             .into_iter()
             .map(|(h, _)| {
                 self.hosts
                     .get(h)
-                    .expect(&format!("can't find host bloc for host {service_id}"))
+                    .unwrap_or_else(|| panic!("can't find host bloc for host {service_id}"))
                     .architecture
                     .clone()
             })

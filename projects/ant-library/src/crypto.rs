@@ -5,7 +5,7 @@ use tracing::{debug, info};
 
 pub fn make_token_hash(token: &str) -> String {
     let hash = sha2::Sha256::digest(token.as_bytes());
-    return Base64::encode_string(&hash);
+    Base64::encode_string(&hash)
 }
 
 pub async fn make_password_hash(password: &str) -> Result<String, anyhow::Error> {

@@ -68,7 +68,7 @@ where
         }
     };
 
-    if bytes.len() > 0 && bytes.len() < 1024 {
+    if !bytes.is_empty() && bytes.len() < 1024 {
         if let Ok(body) = std::str::from_utf8(&bytes) {
             tracing::debug!("{} body = {:?}", direction, body)
         }

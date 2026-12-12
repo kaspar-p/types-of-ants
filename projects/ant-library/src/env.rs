@@ -5,7 +5,7 @@ use anyhow::Context;
 /// Reads the environment variables from a .env file into a HashMap.
 pub fn env_vars_to_map(path: &Path) -> Result<HashMap<String, String>, anyhow::Error> {
     let mut variables = HashMap::<String, String>::new();
-    let entries = match dotenvy::from_path_iter(&path) {
+    let entries = match dotenvy::from_path_iter(path) {
         Err(dotenvy::Error::Io(io_err))
             if matches!(io_err.kind(), std::io::ErrorKind::NotFound) =>
         {
@@ -15,10 +15,7 @@ pub fn env_vars_to_map(path: &Path) -> Result<HashMap<String, String>, anyhow::E
         Err(e) => Err(e).context(format!("reading env: {}", path.display())),
         Ok(f) => Ok(f
             .into_iter()
-            .filter_map(|e| match e {
-                Err(_) => None,
-                Ok(t) => Some(t),
-            })
+            .filter_map(|e| e.ok())
             .collect::<Vec<(String, String)>>()),
     }?;
 

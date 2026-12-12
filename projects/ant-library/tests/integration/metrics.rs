@@ -37,9 +37,16 @@ async fn metrics_returns_200_db_pool_checkouts_and_connections() {
     let mut telemetry = Telemetry::new("ant-on-the-web");
     telemetry.register_pool(pool.clone());
     let before = scrape(&telemetry).await;
-    let started = sample(&before, "ant_on_the_web_db_pool_checkouts_total{wait=\"immediate\"}")
-        .unwrap_or(0.0)
-        + sample(&before, "ant_on_the_web_db_pool_checkouts_total{wait=\"waited\"}").unwrap_or(0.0);
+    let started = sample(
+        &before,
+        "ant_on_the_web_db_pool_checkouts_total{wait=\"immediate\"}",
+    )
+    .unwrap_or(0.0)
+        + sample(
+            &before,
+            "ant_on_the_web_db_pool_checkouts_total{wait=\"waited\"}",
+        )
+        .unwrap_or(0.0);
 
     for _ in 0..3 {
         let con = pool.get().await.unwrap();
@@ -48,12 +55,22 @@ async fn metrics_returns_200_db_pool_checkouts_and_connections() {
     let held = pool.get().await.unwrap();
 
     let text = scrape(&telemetry).await;
-    let checkouts = sample(&text, "ant_on_the_web_db_pool_checkouts_total{wait=\"immediate\"}")
-        .unwrap()
-        + sample(&text, "ant_on_the_web_db_pool_checkouts_total{wait=\"waited\"}").unwrap();
+    let checkouts = sample(
+        &text,
+        "ant_on_the_web_db_pool_checkouts_total{wait=\"immediate\"}",
+    )
+    .unwrap()
+        + sample(
+            &text,
+            "ant_on_the_web_db_pool_checkouts_total{wait=\"waited\"}",
+        )
+        .unwrap();
     assert_eq!(checkouts - started, 4.0, "{text}");
     assert_eq!(
-        sample(&text, "ant_on_the_web_db_pool_checkouts_total{wait=\"timed_out\"}"),
+        sample(
+            &text,
+            "ant_on_the_web_db_pool_checkouts_total{wait=\"timed_out\"}"
+        ),
         Some(0.0),
         "{text}"
     );
@@ -62,7 +79,10 @@ async fn metrics_returns_200_db_pool_checkouts_and_connections() {
         "{text}"
     );
     assert_eq!(
-        sample(&text, "ant_on_the_web_db_pool_connections{state=\"in_use\"}"),
+        sample(
+            &text,
+            "ant_on_the_web_db_pool_connections{state=\"in_use\"}"
+        ),
         Some(1.0),
         "{text}"
     );

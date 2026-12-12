@@ -24,6 +24,15 @@ pub struct Routes<S = ()> {
     paths: HashSet<&'static str>,
 }
 
+impl<S> Default for Routes<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<S> Routes<S>
 where
     S: Clone + Send + Sync + 'static,

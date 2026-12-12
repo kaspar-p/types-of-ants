@@ -34,8 +34,7 @@ impl Header for XAntProjectHeader {
 
     fn encode<E: Extend<http::HeaderValue>>(&self, values: &mut E) {
         if let Some(value) = &self.0 {
-            let value =
-                HeaderValue::from_str(&value.as_str()).expect("invalid header value stored");
+            let value = HeaderValue::from_str(value.as_str()).expect("invalid header value stored");
             values.extend(std::iter::once(value));
         }
     }
@@ -156,19 +155,18 @@ impl Header for XAntArchitectureHeader {
                 .to_string()
                 .to_lowercase();
 
-            return Ok(Self(Some(
+            Ok(Self(Some(
                 HostArchitecture::from_str(&value)
                     .map_err(|_| axum_extra::headers::Error::invalid())?,
-            )));
+            )))
         } else {
-            return Ok(Self(None));
+            Ok(Self(None))
         }
     }
 
     fn encode<E: Extend<http::HeaderValue>>(&self, values: &mut E) {
         if let Some(value) = &self.0 {
-            let value =
-                HeaderValue::from_str(&value.as_str()).expect("invalid header value stored");
+            let value = HeaderValue::from_str(value.as_str()).expect("invalid header value stored");
             values.extend(std::iter::once(value));
         }
     }

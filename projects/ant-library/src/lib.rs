@@ -46,17 +46,17 @@ pub fn api_fallback(routes: &[&str]) -> (StatusCode, String) {
     )
 }
 
-pub fn set_global_logs(project: &str) -> () {
+pub fn set_global_logs(project: &str) {
     set_global_logs_to(project, std::io::stdout);
 }
 
 /// For command-line tools: their logs go to stderr, so stdout is only their output, which can be
 /// piped, like `ah tool ant-monitor read ops > ops.json`.
-pub fn set_cli_logs(project: &str) -> () {
+pub fn set_cli_logs(project: &str) {
     set_global_logs_to(project, std::io::stderr);
 }
 
-fn set_global_logs_to<W>(project: &str, console: W) -> ()
+fn set_global_logs_to<W>(project: &str, console: W)
 where
     W: for<'a> tracing_subscriber::fmt::MakeWriter<'a> + Send + Sync + 'static,
 {
@@ -138,5 +138,5 @@ pub async fn middleware_mode_headers(
         }
         Mode::Prod => response,
     };
-    return Ok(response);
+    Ok(response)
 }

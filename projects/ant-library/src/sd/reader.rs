@@ -16,9 +16,9 @@ pub struct ServiceEndpoint {
     pub port: u16,
 }
 
-impl ToString for ServiceEndpoint {
-    fn to_string(&self) -> String {
-        format!("{} ({}:{})", self.node, self.address, self.port)
+impl std::fmt::Display for ServiceEndpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({}:{})", self.node, self.address, self.port)
     }
 }
 
@@ -89,20 +89,20 @@ impl ServiceDiscovery {
         let nodes = consul
             .get_service_nodes(
                 GetServiceNodesRequest {
-                    service: service,
+                    service,
                     passing: true,
                     filter: Some(filter),
                     ..Default::default()
                 },
                 Some(QueryOptions {
                     // If index is requested, then wait for a polling query
-                    index: index,
+                    index,
                     wait: index.map(|_| Duration::from_secs(30)),
                     ..Default::default()
                 }),
             )
             .await?;
-        if nodes.index <= 0 {
+        if nodes.index == 0 {
             error!(
                 "ANT-ERR-042: Hashicorp documentation insists that a returned index will always be greater \
                  than zero, got: {}",
@@ -161,7 +161,7 @@ impl ServiceDiscovery {
             self.consul.clone(),
             self.cache.clone(),
             &self.filter,
-            &service,
+            service,
             None,
         )
         .await
@@ -221,7 +221,7 @@ impl ServiceDiscovery {
             }
         }
 
-        self.ensure_refreshing(&service).await;
+        self.ensure_refreshing(service).await;
 
         let cache = self.cache.read().await;
         cache.get(service).cloned().unwrap_or_default()

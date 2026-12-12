@@ -111,7 +111,7 @@ impl ServiceDiscoveryWriter {
         let raw: String = res.text().await?;
         debug!("[consul register response] {}", raw);
 
-        return Ok(());
+        Ok(())
     }
 
     pub async fn register_remote_service(
@@ -156,7 +156,7 @@ impl ServiceDiscoveryWriter {
         let raw: String = res.text().await?;
         debug!("[consul catalog register response] {}", raw);
 
-        return Ok(());
+        Ok(())
     }
 
     pub async fn deregister_remote_service(
@@ -186,7 +186,7 @@ impl ServiceDiscoveryWriter {
         let raw: String = res.text().await?;
         debug!("[consul catalog deregister response] {}", raw);
 
-        return Ok(());
+        Ok(())
     }
 
     pub async fn register_local_service(
@@ -250,6 +250,6 @@ impl ServiceDiscoveryWriter {
         let raw: String = res.text().await?;
         debug!("[consul deregister response] {}", raw);
 
-        return Ok(());
+        Ok(())
     }
 }
