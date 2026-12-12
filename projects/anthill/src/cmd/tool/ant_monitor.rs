@@ -22,6 +22,12 @@ enum Action {
         /// The dashboard's title or uid.
         dashboard: String,
     },
+    /// Deletes a dashboard, by its title or uid. Grafana keeps no copy: `read` it first to keep
+    /// one.
+    Delete {
+        /// The dashboard's title or uid.
+        dashboard: String,
+    },
     /// Creates or updates a dashboard from a file `read` wrote. Without a uid it's a new
     /// dashboard. Grafana refuses the write if the dashboard changed since the read. It stays in
     /// the folder it was read from.
@@ -61,6 +67,18 @@ pub async fn ant_monitor(cmd: AntMonitorCmd) -> Result<(), anyhow::Error> {
                 )
                 .await?;
             println!("{}", serde_json::to_string_pretty(&read)?);
+        }
+        Action::Delete { dashboard } => {
+            let uid = find_dashboard(&grafana.search().await?, &dashboard)
+                .with_context(|| format!("no dashboard titled or identified {dashboard}"))?;
+            grafana
+                .send(
+                    grafana
+                        .client
+                        .delete(grafana.url(&format!("/api/dashboards/uid/{uid}"))),
+                )
+                .await?;
+            println!("Deleted {dashboard} ({uid})");
         }
         Action::Write {
             file,

@@ -88,8 +88,9 @@ so its stdout can be piped.
   `retry <node-id>` runs a failed step again, and `cancel <pipe-id>` stops a
   deployment. It reaches ant-zookeeper at localhost:3235, as `ah deploy` does.
 - Log dashboards are `log/<service>` for prod and `log/beta/<service>` for
-  beta, in the `beta` folder, each filtered by `role`, and `log/host` for hosts'
-  own lines.
+  beta, in the `beta` folder, each filtered by `role` and a `host` selector, and
+  `log/host` for hosts' own lines. ant-gateway-config's logs are a panel in
+  `log/ant-gateway`. `ah tool ant-monitor delete <title>` removes a dashboard.
 - `ah curl <service>:<env>/<path> [curl args]` calls a service found in Consul,
   any instance of it, or one host's with `--host antworker007`, like a service's
   ant-host-agent: `ah curl ant-host-agent:infra/service/service --host

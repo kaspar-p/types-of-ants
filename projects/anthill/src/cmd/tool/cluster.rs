@@ -412,6 +412,15 @@ pub fn render_events(events: &[Event]) -> Vec<String> {
     lines
 }
 
+/// An event still taking reports: other agents logging the same thing within a minute of the
+/// last.
+struct Open {
+    /// Its index in the events.
+    index: usize,
+    reporters: Vec<String>,
+    last: DateTime<Utc>,
+}
+
 /// The events in agents' log lines, (time, the reporting host, line), each once: the same thing
 /// to the same member, logged by several agents within a minute, is one event.
 pub fn events(lines: &[(DateTime<Utc>, String, String)]) -> Vec<Event> {
@@ -419,21 +428,19 @@ pub fn events(lines: &[(DateTime<Utc>, String, String)]) -> Vec<Event> {
     lines.sort_by_key(|(at, _, _)| *at);
 
     let mut events: Vec<Event> = vec![];
-    // (member, what happened) to its event's index, its reporters, and its latest report.
-    let mut open: BTreeMap<(String, Happened), (usize, Vec<String>, DateTime<Utc>)> =
-        BTreeMap::new();
+    let mut open: BTreeMap<(String, Happened), Open> = BTreeMap::new();
     for (at, host, line) in lines {
         let Some((member, kind)) = happened(host, line) else {
             continue;
         };
         let key = (member.clone(), kind.clone());
         match open.get_mut(&key) {
-            Some((index, reporters, last)) if *at - *last <= chrono::TimeDelta::minutes(1) => {
-                if !reporters.contains(host) {
-                    reporters.push(host.clone());
-                    events[*index].reporters = reporters.len();
+            Some(event) if *at - event.last <= chrono::TimeDelta::minutes(1) => {
+                if !event.reporters.contains(host) {
+                    event.reporters.push(host.clone());
+                    events[event.index].reporters = event.reporters.len();
                 }
-                *last = *at;
+                event.last = *at;
             }
             _ => {
                 events.push(Event {
@@ -442,7 +449,14 @@ pub fn events(lines: &[(DateTime<Utc>, String, String)]) -> Vec<Event> {
                     happened: kind,
                     reporters: 1,
                 });
-                open.insert(key, (events.len() - 1, vec![host.clone()], *at));
+                open.insert(
+                    key,
+                    Open {
+                        index: events.len() - 1,
+                        reporters: vec![host.clone()],
+                        last: *at,
+                    },
+                );
             }
         }
     }
