@@ -15,3 +15,13 @@ npm run build
 ## Developing
 
 See the [Developer Guide](../../../docs/developer-guide.md).
+
+## Testing
+
+- `npm test`: unit tests.
+- `npm run test:integration`: the built site behind a real Consul agent and a fake
+  ant-on-the-web, checking its metrics, logs and backend calls.
+- `npm run test:e2e`: Playwright clicking through the built site in Chromium, with
+  ant-on-the-web a fixture (`tests/e2e/site.ts`) behind a gateway like prod's.
+  `npx playwright test --update-snapshots` records new screenshots when a change to
+  how a page looks is meant. Run `npx playwright install chromium` once first.

@@ -8,7 +8,9 @@
     "start": "NEXT_PUBLIC_TYPESOFANTS_ENV=dev next start",
     "lint": "eslint",
     "test": "node --test 'src/**/*.test.ts'",
-    "test:integration": "commit_sha=integration-test npm run build && cp -r public .next/standalone/ && cp -r .next/static .next/standalone/.next/ && node --test 'tests/**/*.test.ts'"
+    "build:standalone": "commit_sha=test npm run build && cp -r public .next/standalone/ && cp -r .next/static .next/standalone/.next/",
+    "test:integration": "npm run build:standalone && node --test 'tests/integration/*.test.ts'",
+    "test:e2e": "npm run build:standalone && playwright test"
   },
   "dependencies": {
     "@opentelemetry/api": "^1.9.0",
@@ -36,6 +38,7 @@
     "zod": "^4.1.13"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@types/lodash": "^4.17.21",
     "postcss-import": "^16.1.1"
   }
