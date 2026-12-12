@@ -14,12 +14,12 @@ use tracing::error;
 
 use crate::{
     auth::{self, BearerClaims},
-    chunker::{self, chunker::Chunker},
+    chunker::{self, Chunker},
     err::AntArchiveError,
     placement::resolve_storage_nodes,
     redundancy::{
         self,
-        scheme::{RedundancyScheme, Shard, ShardKind},
+        scheme::{RedundancyScheme, Shard},
     },
     routes::objects::{kek, tek},
     state::AntArchiveState,
@@ -117,13 +117,8 @@ pub(super) async fn get_object(
                 .list_chunk_shard_placements(&meta.chunk_id)
                 .await?;
 
-            // Prefer directly-usable shards (replicas, or ECC data shards) before
-            // reaching for anything that requires reconstruction math.
-            let mut ordered = placements;
-            ordered.sort_by_key(|p| ctx.redundancy.shard_kind(p.shard_idx) != ShardKind::Data);
-
             let mut good: Vec<Shard> = Vec::new();
-            for p in ordered {
+            for p in placements {
                 if good.len() >= ctx.redundancy.min_shards_to_reconstruct() as usize {
                     break;
                 }

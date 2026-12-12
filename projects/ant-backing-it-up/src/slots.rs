@@ -99,9 +99,15 @@ impl PartialEq for SlotEntry {
     }
 }
 
-impl ToString for SlotEntry {
-    fn to_string(&self) -> String {
-        format!("{} ({} @ {})", self.id, self.key, self.created.to_rfc2822())
+impl std::fmt::Display for SlotEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} ({} @ {})",
+            self.id,
+            self.key,
+            self.created.to_rfc2822()
+        )
     }
 }
 
@@ -166,7 +172,7 @@ impl<'a> Slots<'a> {
                     idx,
                     slot.period.name(),
                     slot.start.to_rfc3339(),
-                    backup.to_string(),
+                    backup,
                 )
             })
             .collect::<Vec<_>>()

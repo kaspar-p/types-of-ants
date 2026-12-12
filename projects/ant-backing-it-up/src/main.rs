@@ -105,7 +105,7 @@ async fn main() {
     );
     let listener = tokio::net::TcpListener::bind(addr)
         .await
-        .expect(format!("failed to bind server to {primary_port}").as_str());
+        .unwrap_or_else(|_| panic!("failed to bind server to {primary_port}"));
 
     let api_handle = tokio::spawn(async {
         axum::serve(listener, app).await.expect("server failed");
@@ -117,7 +117,7 @@ async fn main() {
         loop {
             info!("Creating periodic backup...");
 
-            for project in vec!["ant-data-farm"] {
+            for project in ["ant-data-farm"] {
                 let res = client
                     .post(format!("http://{}:{}/backup", addr.ip(), addr.port()))
                     .json(&BackupRequest {

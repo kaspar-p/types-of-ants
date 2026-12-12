@@ -83,13 +83,16 @@ async fn post_backup(
     info!("Executing backup: {}", command_for_log(&cmd));
 
     // Awaited, not blocking one of the runtime's threads for the minutes a dump takes.
-    let out = tokio::process::Command::from(cmd).output().await.map_err(|e| {
-        error!(
-            "ANT-ERR-008: pg_dump execution: {}",
-            ant_library::errors::chain(&e)
-        );
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
+    let out = tokio::process::Command::from(cmd)
+        .output()
+        .await
+        .map_err(|e| {
+            error!(
+                "ANT-ERR-008: pg_dump execution: {}",
+                ant_library::errors::chain(&e)
+            );
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
 
     let stdout = String::from_utf8(out.stdout).map_err(|e| {
         error!(
@@ -154,10 +157,8 @@ async fn post_backup(
     }
 
     info!("Removing backup SQL: {}", local_sql_path.display());
-    std::fs::remove_file(&local_sql_path).expect(&format!(
-        "removing pg_dump output: {}",
-        local_sql_path.display()
-    ));
+    std::fs::remove_file(&local_sql_path)
+        .unwrap_or_else(|_| panic!("removing pg_dump output: {}", local_sql_path.display()));
 
     rotation::rotate_backups(&ant_archive, "b-typesofants", &req.source_project)
         .await
@@ -171,7 +172,7 @@ async fn post_backup(
 
     info!("Backup job successful.");
 
-    return Ok(StatusCode::OK);
+    Ok(StatusCode::OK)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -201,7 +202,7 @@ async fn clean_backups(
             }
         })?;
 
-    return Ok(StatusCode::OK);
+    Ok(StatusCode::OK)
 }
 
 /// Records the newest stored backup of each project, so its timestamp is there from startup.
@@ -237,7 +238,7 @@ pub fn make_routes(s: AntBackingItUpState) -> Result<Router, anyhow::Error> {
                 ))),
         );
 
-    return Ok(app);
+    Ok(app)
 }
 
 /// Dumps the database to `file`. The password goes in the command's environment, as PGPASSWORD.

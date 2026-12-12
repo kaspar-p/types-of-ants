@@ -1,15 +1,15 @@
 use std::{
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
 
 use ant_archive_client::AntArchiveClient;
-use ant_library::sd::{reader::ServiceDiscovery, writer::ServiceDiscoveryWriter, Role};
+use ant_library::sd::{Role, reader::ServiceDiscovery, writer::ServiceDiscoveryWriter};
 use ant_library_test::consul_fixture::ConsulFixture;
-use axum::{body::Body, http::HeaderMap, routing::put, Router};
+use axum::{Router, body::Body, http::HeaderMap, routing::put};
 use futures::StreamExt;
 
 /// This process's resident memory, in bytes.
@@ -18,7 +18,12 @@ fn resident() -> u64 {
         .args(["-o", "rss=", "-p", &std::process::id().to_string()])
         .output()
         .unwrap();
-    String::from_utf8(out.stdout).unwrap().trim().parse::<u64>().unwrap() * 1024
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .trim()
+        .parse::<u64>()
+        .unwrap()
+        * 1024
 }
 
 /// A backup is bigger than its host's memory: it's sent as it's read, never held whole.
@@ -77,12 +82,24 @@ async fn put_object_returns_201_streaming_a_file_in_chunks() {
 
     let file = tokio::fs::File::open(&path).await.unwrap();
     let chunks = tokio_util::io::ReaderStream::with_capacity(file, 4 * 1024 * 1024);
-    client.put_object("b-test", "backups/backup.sql", chunks, SIZE).await.unwrap();
+    client
+        .put_object("b-test", "backups/backup.sql", chunks, SIZE)
+        .await
+        .unwrap();
     done.store(true, Ordering::SeqCst);
     sampler.join().unwrap();
 
     assert_eq!(received.load(Ordering::SeqCst), SIZE);
-    assert_eq!(length.load(Ordering::SeqCst), SIZE, "ant-archive places shards by Content-Length");
+    assert_eq!(
+        length.load(Ordering::SeqCst),
+        SIZE,
+        "ant-archive places shards by Content-Length"
+    );
     let grew = peak.load(Ordering::SeqCst).saturating_sub(before);
-    assert!(grew < 128 * 1024 * 1024, "memory grew {} MiB sending {} MiB", grew >> 20, SIZE >> 20);
+    assert!(
+        grew < 128 * 1024 * 1024,
+        "memory grew {} MiB sending {} MiB",
+        grew >> 20,
+        SIZE >> 20
+    );
 }

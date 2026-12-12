@@ -48,9 +48,9 @@ pub struct HashRingNode {
     pub client: AntArchiveStorageNodeClient,
 }
 
-impl ToString for HashRingNode {
-    fn to_string(&self) -> String {
-        format!("{} ({})", self.host_id, self.node_id)
+impl std::fmt::Display for HashRingNode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({})", self.host_id, self.node_id)
     }
 }
 
@@ -131,7 +131,7 @@ async fn calculate_placements(
     required_node: Option<&str>,
     disqualified: &HashSet<String>,
 ) -> Result<Vec<Placement>, AntArchiveError> {
-    let storage_nodes = resolve_storage_nodes(&state).await?;
+    let storage_nodes = resolve_storage_nodes(state).await?;
     let storage_nodes_len = storage_nodes.len();
 
     let mut placements = vec![];
@@ -150,12 +150,12 @@ async fn calculate_placements(
             continue;
         }
 
-        if let Some(req) = &required_node {
-            if *req == node.host_id || *req == node.node_id {
-                info!("Forcing the use of {} ({})", node.node_id, node.host_id);
-                placements.push(Placement { node: node.client });
-                continue;
-            }
+        if let Some(req) = &required_node
+            && (*req == node.host_id || *req == node.node_id)
+        {
+            info!("Forcing the use of {} ({})", node.node_id, node.host_id);
+            placements.push(Placement { node: node.client });
+            continue;
         }
 
         if bytes_stored + size as i64 <= capacity_bytes {
@@ -273,5 +273,5 @@ pub(crate) async fn find_replacement(
         .await?
         .remove(0);
 
-    return Ok(placement);
+    Ok(placement)
 }

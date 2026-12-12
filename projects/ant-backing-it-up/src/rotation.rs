@@ -1,6 +1,6 @@
 use ant_archive_client::{AntArchiveClient, AntArchiveClientError};
-use std::path::Path;
 use chrono::Utc;
+use std::path::Path;
 use tracing::info;
 
 use crate::{
@@ -173,10 +173,10 @@ mod test {
     use std::sync::Mutex;
 
     use ant_archive_client::AntArchiveClientError;
-    use std::path::Path;
     use chrono::{DateTime, Duration, Utc};
     use pretty_assertions::assert_eq;
     use prometheus_client::registry::Registry;
+    use std::path::Path;
 
     use crate::{
         metrics::{BackupLabels, Metrics},

@@ -72,7 +72,7 @@ async fn main() {
     );
     let listener = tokio::net::TcpListener::bind(addr)
         .await
-        .expect(format!("failed to bind server to {port}").as_str());
+        .unwrap_or_else(|_| panic!("failed to bind server to {port}"));
     let api_handle = tokio::spawn(async {
         axum::serve(listener, app).await.expect("server failed");
     });

@@ -14,7 +14,7 @@ use tracing::{info, warn};
 
 use crate::{
     auth::BearerClaims,
-    chunker::{self, chunker::Chunker},
+    chunker::{self, Chunker},
     crypto,
     err::AntArchiveError,
     headers::SelectStorageNode,
@@ -31,7 +31,7 @@ use crate::{
 fn body_to_io_stream(body: Body) -> BoxStream<'static, std::io::Result<Bytes>> {
     Box::pin(
         body.into_data_stream()
-            .map(|res| res.map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))),
+            .map(|res| res.map_err(std::io::Error::other)),
     )
 }
 
@@ -127,7 +127,7 @@ pub(super) async fn put_object(
         .map(|chunk_size| redundancy.shard_size(chunk_size))
         .sum();
 
-    let mut placements: Vec<Placement> = placement::place_group(
+    let placements: Vec<Placement> = placement::place_group(
         &state,
         &object_id,
         bytes_per_node,
@@ -135,12 +135,17 @@ pub(super) async fn put_object(
         select_node.map(|n| n.0).as_deref(),
     )
     .await?;
-    // Nodes a replacement can't be: ones that failed, and ones holding a shard of this object, so
-    // a chunk's shards stay on distinct nodes.
-    let mut disqualified: HashSet<String> = placements
-        .iter()
-        .map(|n| n.node.node_id.to_string())
-        .collect();
+    let mut object = ObjectPlacement {
+        state: &state,
+        object_id: &object_id,
+        tek: &tek,
+        bytes_per_node,
+        disqualified: placements
+            .iter()
+            .map(|n| n.node.node_id.to_string())
+            .collect(),
+        placements,
+    };
 
     // STREAM + ENCRYPT CHUNKS TO STORAGE
 
@@ -160,25 +165,15 @@ pub(super) async fn put_object(
 
         assert_eq!(
             shards.len(),
-            placements.len(),
+            object.placements.len(),
             "ANT-ERR-135: Broke chunk {chunk_id} into {} shards but trying to place on {} nodes",
             shards.len(),
-            placements.len()
+            object.placements.len()
         );
 
         // L2: Each chunk broken into shards (redundancy to distinct nodes)
         let (placed, following) = tokio::join!(
-            place_shards(
-                &state,
-                &object_id,
-                &chunk_id,
-                chunk.index,
-                &tek,
-                shards,
-                &mut placements,
-                &mut disqualified,
-                bytes_per_node,
-            ),
+            object.place_shards(&chunk_id, chunk.index, shards),
             chunks.next()
         );
         placed?;
@@ -202,50 +197,67 @@ pub(super) async fn put_object(
     Ok(StatusCode::CREATED)
 }
 
-/// Puts every shard of a chunk on its node, all at once: the chunk takes as long as its slowest
-/// node. A shard whose node fails goes to a replacement, which the object's later chunks use too.
-async fn place_shards(
-    state: &AntArchiveState,
-    object_id: &str,
-    chunk_id: &str,
-    chunk_index: u64,
-    tek: &[u8; 32],
-    shards: Vec<Shard>,
-    placements: &mut [Placement],
-    disqualified: &mut HashSet<String>,
+/// Where an object's shards go, chunk after chunk: one node per shard, and the nodes a
+/// replacement can't be, ones that failed and ones holding a shard of this object, so a chunk's
+/// shards stay on distinct nodes.
+struct ObjectPlacement<'a> {
+    state: &'a AntArchiveState,
+    object_id: &'a str,
+    tek: &'a [u8; 32],
+    /// What each node stores: one shard of every chunk.
     bytes_per_node: usize,
-) -> Result<(), AntArchiveError> {
-    let mut pending: Vec<(usize, Shard)> = shards.into_iter().enumerate().collect();
-    while !pending.is_empty() {
-        let results = futures::future::join_all(pending.iter().map(|(i, shard)| {
-            place_shard(
-                state,
-                object_id,
-                chunk_id,
-                chunk_index,
-                tek,
-                &placements[*i],
-                shard,
-            )
-        }))
-        .await;
+    placements: Vec<Placement>,
+    disqualified: HashSet<String>,
+}
 
-        let mut failed = vec![];
-        for ((i, shard), result) in pending.into_iter().zip(results) {
-            if let Err(e) = result {
-                warn!("Failed to PUT to node, finding replacement for [i={i}]: {e:?}",);
-                disqualified.insert(placements[i].node.node_id.to_string());
-                placements[i] =
-                    placement::find_replacement(state, object_id, bytes_per_node, disqualified)
-                        .await?;
-                // It holds a shard of this object now: another failure can't be replaced by it.
-                disqualified.insert(placements[i].node.node_id.to_string());
-                failed.push((i, shard));
+impl ObjectPlacement<'_> {
+    /// Puts every shard of a chunk on its node, all at once: the chunk takes as long as its
+    /// slowest node. A shard whose node fails goes to a replacement, which the object's later
+    /// chunks use too.
+    async fn place_shards(
+        &mut self,
+        chunk_id: &str,
+        chunk_index: u64,
+        shards: Vec<Shard>,
+    ) -> Result<(), AntArchiveError> {
+        let mut pending: Vec<(usize, Shard)> = shards.into_iter().enumerate().collect();
+        while !pending.is_empty() {
+            let results = futures::future::join_all(pending.iter().map(|(i, shard)| {
+                place_shard(
+                    self.state,
+                    self.object_id,
+                    chunk_id,
+                    chunk_index,
+                    self.tek,
+                    &self.placements[*i],
+                    shard,
+                )
+            }))
+            .await;
+
+            let mut failed = vec![];
+            for ((i, shard), result) in pending.into_iter().zip(results) {
+                if let Err(e) = result {
+                    warn!("Failed to PUT to node, finding replacement for [i={i}]: {e:?}",);
+                    self.disqualified
+                        .insert(self.placements[i].node.node_id.to_string());
+                    self.placements[i] = placement::find_replacement(
+                        self.state,
+                        self.object_id,
+                        self.bytes_per_node,
+                        &self.disqualified,
+                    )
+                    .await?;
+                    // It holds a shard of this object now: another failure can't be replaced by it.
+                    self.disqualified
+                        .insert(self.placements[i].node.node_id.to_string());
+                    failed.push((i, shard));
+                }
             }
+            pending = failed;
         }
-        pending = failed;
+        Ok(())
     }
-    Ok(())
 }
 
 /// Puts one shard on `placement`'s node and records it there.

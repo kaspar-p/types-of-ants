@@ -35,12 +35,12 @@ impl FromStr for Source {
     }
 }
 
-impl ToString for Source {
-    fn to_string(&self) -> String {
-        match self {
-            Self::AntArchive => "ant-archive".to_string(),
-            Self::AntFs => "ant-fs".to_string(),
-        }
+impl std::fmt::Display for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::AntArchive => "ant-archive",
+            Self::AntFs => "ant-fs",
+        })
     }
 }
 
@@ -133,7 +133,7 @@ async fn main() {
     info!("Retrieving backup to {}", local_filepath.display());
 
     let mut reader = zip::ZipArchive::new(std::io::Cursor::new(plaintext)).unwrap();
-    let mut zip_file = reader.by_name(&sql_filepath).unwrap();
+    let mut zip_file = reader.by_name(sql_filepath).unwrap();
 
     let mut output = std::fs::File::create(local_filepath).unwrap();
 

@@ -2,7 +2,7 @@ use anyhow::Context;
 
 use crate::{
     crypto::compute_checksum,
-    redundancy::scheme::{RedundancyScheme, Shard, ShardKind},
+    redundancy::scheme::{RedundancyScheme, Shard},
 };
 
 pub struct Replication {
@@ -32,10 +32,6 @@ impl RedundancyScheme for Replication {
         chunk_size
     }
 
-    fn shard_kind(&self, _: i32) -> ShardKind {
-        ShardKind::Data
-    }
-
     fn shard(&self, data: &bytes::Bytes) -> Result<Vec<Shard>, anyhow::Error> {
         Ok((0..self.n)
             .into_iter()
@@ -52,14 +48,6 @@ impl RedundancyScheme for Replication {
             .into_iter()
             .next()
             .map(|shard| shard.data)
-            .context("no shards available")
-    }
-
-    fn regenerate_shard(&self, _: i32, available: &[Shard]) -> Result<bytes::Bytes, anyhow::Error> {
-        available
-            .into_iter()
-            .next()
-            .map(|shard| shard.data.clone())
             .context("no shards available")
     }
 }

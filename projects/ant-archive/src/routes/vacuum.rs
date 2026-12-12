@@ -178,8 +178,7 @@ async fn purge_unreferenced_placements(
             Err(e) => {
                 let failure = format!(
                     "ANT-ERR-146: deleting {} from {}: {e}",
-                    placement.storage_key,
-                    node.to_string()
+                    placement.storage_key, node
                 );
                 warn!("{failure}");
                 report.failures.push(failure);
@@ -221,7 +220,7 @@ async fn delete_orphans(
         {
             Ok(page) => page,
             Err(e) => {
-                let failure = format!("ANT-ERR-147: listing {}: {e}", node.to_string());
+                let failure = format!("ANT-ERR-147: listing {}: {e}", node);
                 warn!("{failure}");
                 report.failures.push(failure);
                 failures.failed(node);
@@ -251,8 +250,7 @@ async fn delete_orphans(
                 Err(e) => {
                     let failure = format!(
                         "ANT-ERR-148: deleting orphan {} from {}: {e}",
-                        blob.hash,
-                        node.to_string()
+                        blob.hash, node
                     );
                     warn!("{failure}");
                     report.failures.push(failure);

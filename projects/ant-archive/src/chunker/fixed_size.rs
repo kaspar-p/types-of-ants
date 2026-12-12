@@ -2,10 +2,7 @@ use bytes::Bytes;
 use futures::stream::{self, BoxStream};
 use tokio_util::io::StreamReader;
 
-use crate::chunker::{
-    chunker::{ChunkError, Chunker, EncryptedChunk},
-    crypto,
-};
+use crate::chunker::{ChunkError, Chunker, EncryptedChunk, crypto};
 
 pub struct FixedSize {
     pub size: usize, // e.g. 4 * 1024 * 1024
@@ -30,10 +27,6 @@ impl FixedSize {
 impl Chunker for FixedSize {
     fn id(&self) -> &'static str {
         "fixed_size"
-    }
-
-    fn chunk_size(&self) -> usize {
-        self.size
     }
 
     fn ciphertext_sizes(&self, plaintext_len: usize) -> Vec<usize> {
@@ -92,7 +85,6 @@ impl Chunker for FixedSize {
                             .map_err(|e| e.into())
                             .map(|ct| EncryptedChunk {
                                 index: state.idx,
-                                is_last_chunk: true,
                                 ciphertext: ct.into(),
                                 plaintext_len: filled,
                             });
@@ -123,7 +115,6 @@ impl Chunker for FixedSize {
                 .map_err(|e| e.into())
                 .map(|ct| EncryptedChunk {
                     index: state.idx,
-                    is_last_chunk: is_last,
                     ciphertext: ct.into(),
                     plaintext_len: filled,
                 });
@@ -157,7 +148,7 @@ mod test {
     use bytes::Bytes;
     use futures::StreamExt;
 
-    use crate::chunker::{chunker::Chunker, fixed_size::FixedSize};
+    use crate::chunker::{Chunker, fixed_size::FixedSize};
 
     #[tokio::test]
     async fn ciphertext_sizes_match_encrypt_stream() {

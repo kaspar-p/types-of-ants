@@ -36,7 +36,7 @@ impl AntArchiveClient {
     pub fn new(sd: Arc<ServiceDiscovery>, token: impl Into<String>) -> Self {
         Self {
             client: Client::new(),
-            sd: sd,
+            sd,
             token: token.into(),
         }
     }
@@ -89,8 +89,8 @@ impl AntArchiveClient {
                 method: "PUT".to_string(),
                 bucket: bucket.to_string(),
                 key: key.to_string(),
-                status: status,
-                body: body,
+                status,
+                body,
             })
         }
     }

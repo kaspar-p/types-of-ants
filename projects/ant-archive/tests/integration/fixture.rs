@@ -82,7 +82,7 @@ impl StorageNode {
         let addr = format!("{bind_host}:0");
         let listener = TcpListener::bind(&addr)
             .await
-            .expect(&format!("could not bind ephemeral storage socket: {addr}"));
+            .unwrap_or_else(|_| panic!("could not bind ephemeral storage socket: {addr}"));
         let port = listener.local_addr().unwrap().port();
 
         let mut telemetry = ant_library::metrics::Telemetry::new("ant-archive-storage");
@@ -207,7 +207,7 @@ impl Fixture {
             let node_name = format!("{name}-{suffix}");
             let sn = StorageNode::new(&node_name, host).await;
             ServiceDiscoveryWriter::new(consul.port())
-                .register_remote_service("ant-archive-storage", &suffix, host, sn.port, Role::Prod)
+                .register_remote_service("ant-archive-storage", suffix, host, sn.port, Role::Prod)
                 .await
                 .expect("failed to register storage node with Consul");
             storages.push(sn);
@@ -385,7 +385,7 @@ async fn seed_db(db: &AntArchiveDb, capacities: HashMap<String, i64>) {
     .unwrap();
 
     let client_id = db
-        .create_client("test-client", &TEST_BEARER_TOKEN)
+        .create_client("test-client", TEST_BEARER_TOKEN)
         .await
         .unwrap();
     db.set_client_capabilities(

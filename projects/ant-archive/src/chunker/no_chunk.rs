@@ -2,7 +2,7 @@ use bytes::{Bytes, BytesMut};
 use futures::{StreamExt, stream::BoxStream};
 
 use crate::chunker::{
-    chunker::{ChunkError, Chunker, EncryptedChunk},
+    ChunkError, Chunker, EncryptedChunk,
     crypto::{self, aead_decrypt, aead_encrypt, chunk_nonce},
 };
 
@@ -11,10 +11,6 @@ pub struct NoChunk {}
 impl Chunker for NoChunk {
     fn id(&self) -> &'static str {
         "no_chunk"
-    }
-
-    fn chunk_size(&self) -> usize {
-        usize::MAX
     }
 
     fn ciphertext_sizes(&self, plaintext_len: usize) -> Vec<usize> {
@@ -48,7 +44,6 @@ impl Chunker for NoChunk {
 
             Ok(EncryptedChunk {
                 index: 0,
-                is_last_chunk: true,
                 ciphertext: ciphertext.into(),
                 plaintext_len: entire_plaintext.len(),
             })
