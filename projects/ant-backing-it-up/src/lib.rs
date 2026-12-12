@@ -2,7 +2,7 @@ use std::format;
 
 use ant_archive_client::{AntArchiveClient, AntArchiveClientError};
 use ant_library::routes::Routes;
-use axum::{extract::State, response::IntoResponse, routing::post, Json, Router};
+use axum::{extract::State, routing::post, Json, Router};
 use chrono::{DateTime, Datelike, Timelike, Utc};
 use http::{header, Method, StatusCode};
 use postgresql_commands::{pg_dump::PgDumpBuilder, CommandBuilder};
@@ -38,6 +38,9 @@ pub struct BackupResponse {
     occurred_at: DateTime<Utc>,
 }
 
+/// The databases backed up, hourly. Only these are recorded in metrics: a request names its own.
+pub const SOURCE_PROJECTS: [&str; 1] = ["ant-data-farm"];
+
 async fn post_backup(
     State(AntBackingItUpState {
         root_dir,
@@ -46,7 +49,27 @@ async fn post_backup(
         ..
     }): State<AntBackingItUpState>,
     Json(req): Json<BackupRequest>,
-) -> Result<impl IntoResponse, impl IntoResponse> {
+) -> Result<StatusCode, StatusCode> {
+    let started = std::time::Instant::now();
+    let result = run_backup(&root_dir, &ant_archive, &metrics, &req).await;
+    if SOURCE_PROJECTS.contains(&req.source_project.as_str()) {
+        crate::metrics::record_backup(
+            &metrics,
+            &req.source_project,
+            result.is_ok(),
+            started.elapsed(),
+        );
+    }
+    result
+}
+
+/// Dumps the project's database and saves it to ant-archive, then rotates its older backups.
+async fn run_backup(
+    root_dir: &std::path::Path,
+    ant_archive: &AntArchiveClient,
+    metrics: &Metrics,
+    req: &BackupRequest,
+) -> Result<StatusCode, StatusCode> {
     // First, backup the remote database to a local file
     let db_params: DatabaseParams = match req.source_project.as_str() {
         "ant-data-farm" => DatabaseParams {
@@ -139,8 +162,8 @@ async fn post_backup(
         );
 
         rotation::save_backup(
-            &ant_archive,
-            &metrics,
+            ant_archive,
+            metrics,
             "b-typesofants",
             &req.source_project,
             &key,
@@ -160,7 +183,7 @@ async fn post_backup(
     std::fs::remove_file(&local_sql_path)
         .unwrap_or_else(|_| panic!("removing pg_dump output: {}", local_sql_path.display()));
 
-    rotation::rotate_backups(&ant_archive, "b-typesofants", &req.source_project)
+    rotation::rotate_backups(ant_archive, "b-typesofants", &req.source_project)
         .await
         .map_err(|e| {
             error!(

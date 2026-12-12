@@ -117,7 +117,7 @@ async fn main() {
         loop {
             info!("Creating periodic backup...");
 
-            for project in ["ant-data-farm"] {
+            for project in ant_backing_it_up::SOURCE_PROJECTS {
                 let res = client
                     .post(format!("http://{}:{}/backup", addr.ip(), addr.port()))
                     .json(&BackupRequest {
