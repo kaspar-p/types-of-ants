@@ -45,7 +45,16 @@ const ant = (n: number) => ({
   },
 });
 
-/** Answers what the pages ask ant-on-the-web for, as an anonymous visitor. */
+/** Who ant-on-the-web says a visitor with the auth cookie is. */
+const LOGGED_IN = {
+  userId: "00000000-0000-0000-0000-0000000000aa",
+  username: "someone",
+  emails: ["someone@example.com"],
+  phoneNumbers: ["+15555550123"],
+  joined: 1700000000,
+};
+
+/** Answers what the pages ask ant-on-the-web for, as an anonymous visitor or LOGGED_IN. */
 function fakeBackend(): Promise<Server> {
   const server = createServer(async (req, res) => {
     backendRequests.push(req.url ?? "");
@@ -74,7 +83,9 @@ function fakeBackend(): Promise<Server> {
         }
         return json(200, { ants: [ant(1), ant(2)], hasNextPage: false });
       case "/api/users/user":
-        return json(401, { __type: "AccessDenied", msg: "access denied." });
+        return /typesofants_auth=/.test(req.headers.cookie ?? "")
+          ? json(200, { user: LOGGED_IN })
+          : json(401, { __type: "AccessDenied", msg: "access denied." });
       default:
         return json(404, {});
     }
@@ -594,4 +605,19 @@ test("page_returns_200_its_backend_calls_overlap", async () => {
   } finally {
     backendDelay = 0;
   }
+});
+
+/** A user's emails and phone numbers are theirs: the server's logs never have them. */
+test("profile_returns_200_without_logging_the_users_contacts", async () => {
+  const res = await fetch(`${site}/profile/`, {
+    headers: { Cookie: "typesofants_auth=a-token" },
+  });
+  assert.equal(res.status, 200);
+  const page = await res.text();
+  assert.ok(page.includes("someone"), "the profile shows its user");
+
+  // What the render logged arrives with it, or a moment after.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.ok(!stdout.includes("someone@example.com"), stdout);
+  assert.ok(!stdout.includes("+15555550123"), stdout);
 });

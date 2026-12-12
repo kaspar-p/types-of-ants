@@ -1,4 +1,5 @@
 import { login } from "@/server/posts";
+import { LoginForm, loginOutcome } from "./loginOutcome";
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -17,9 +18,11 @@ export const LoginBox = (props: LoginBoxProps) => {
 
   const { push } = useRouter();
 
-  const [formState, setFormState] = useState<
-    { loading: false; success: boolean; msg: string } | { loading: true }
-  >({ loading: false, success: false, msg: "" });
+  const [formState, setFormState] = useState<LoginForm>({
+    loading: false,
+    success: false,
+    msg: "",
+  });
 
   async function handleLogin(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -29,67 +32,22 @@ export const LoginBox = (props: LoginBoxProps) => {
       password: passwordAttempt,
     });
 
-    switch (response.__status) {
-      case 500: {
-        return setFormState({
-          loading: false,
-          success: false,
-          msg: response.msg,
-        });
-      }
-
-      case 401: {
-        return setFormState({
-          loading: false,
-          success: false,
-          msg: "username or password invalid.",
-        });
-      }
-
-      case 400: {
-        for (const error of response.errors) {
-          switch (error.field) {
-            case "method.email":
-            case "method.username":
-            case "method.phone": {
-              setLoginValidationMsg(error.msg.toLowerCase());
-              break;
-            }
-            case "password": {
-              setPasswordAttemptValidationMsg(error.msg.toLowerCase());
-              break;
-            }
-            default: {
-              setFormState({
-                loading: false,
-                success: false,
-                msg: "invalid field, please retry.",
-              });
-              break;
-            }
-          }
-        }
-      }
-
-      case 200: {
-        setLoginUnique("");
-        setLoginValidationMsg("");
-
-        setPasswordAttempt("");
-        setPasswordAttemptValidationMsg("");
-
-        setFormState({
-          loading: false,
-          success: true,
-          msg: "login complete, welcome!",
-        });
-
-        props.setWeakAuth(true);
-
-        push("/login/two-factor");
-
-        return;
-      }
+    const outcome = loginOutcome(response);
+    setFormState(outcome.form);
+    if (outcome.loggedIn) {
+      setLoginUnique("");
+      setLoginValidationMsg("");
+      setPasswordAttempt("");
+      setPasswordAttemptValidationMsg("");
+      props.setWeakAuth(true);
+      push("/login/two-factor");
+      return;
+    }
+    if (outcome.usernameMsg !== undefined) {
+      setLoginValidationMsg(outcome.usernameMsg);
+    }
+    if (outcome.passwordMsg !== undefined) {
+      setPasswordAttemptValidationMsg(outcome.passwordMsg);
     }
   }
 

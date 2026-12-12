@@ -18,8 +18,6 @@ const formatPhoneNumber = (p: string): string => {
 export default function ProfilePage() {
   const { user } = useUser();
 
-  console.log(user);
-
   const [changingPassword, setChangingPassword] = useState<boolean>(false);
   const [changingUsername, setChangingUsername] = useState<boolean>(false);
 
