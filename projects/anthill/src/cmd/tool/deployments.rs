@@ -185,7 +185,7 @@ fn step(node: &ProjectDeploymentNode) -> Vec<String> {
 }
 
 /// Rows with every column but the last padded to its widest cell.
-fn columns(rows: Vec<Vec<String>>) -> Vec<String> {
+pub(super) fn columns(rows: Vec<Vec<String>>) -> Vec<String> {
     let mut widths: Vec<usize> = vec![];
     for row in &rows {
         for (i, cell) in row.iter().enumerate().take(row.len().saturating_sub(1)) {

@@ -125,6 +125,43 @@ pub async fn logs(cmd: LogsCmd) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+/// Lines matching `query` in prod's ant-sawmill, (time, host, line), oldest first: the newest
+/// `limit` of them, and whether there were more.
+pub(super) async fn lines(
+    query: &str,
+    range: &super::window::Range,
+    limit: usize,
+) -> Result<(Vec<(chrono::DateTime<Utc>, String, String)>, bool), anyhow::Error> {
+    let answer: QueryResponse<Streams> = send(
+        reqwest::Client::new()
+            .get(format!("{}/loki/api/v1/query_range", prod_url("ant-sawmill")?))
+            .query(&[
+                ("query", query),
+                ("start", &range.start.to_rfc3339()),
+                ("end", &range.end.to_rfc3339()),
+                ("limit", &limit.to_string()),
+                ("direction", "backward"),
+            ]),
+        query,
+    )
+    .await?;
+    let mut lines: Vec<(chrono::DateTime<Utc>, String, String)> = answer
+        .data
+        .result
+        .into_iter()
+        .flat_map(|stream| {
+            let host = stream.stream.get("host").cloned().unwrap_or_default();
+            stream.values.into_iter().map(move |(nanos, line)| {
+                let at = chrono::DateTime::from_timestamp_nanos(nanos.parse().unwrap_or_default());
+                (at, host.clone(), line)
+            })
+        })
+        .collect();
+    lines.sort_by_key(|(at, _, _)| *at);
+    let more = lines.len() >= limit;
+    Ok((lines, more))
+}
+
 async fn send<T: serde::de::DeserializeOwned>(
     request: reqwest::RequestBuilder,
     query: &str,

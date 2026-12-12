@@ -2,6 +2,7 @@
 //! deployments.
 
 pub mod ant_monitor;
+pub mod cluster;
 pub mod deployments;
 pub mod logs;
 pub mod metrics;
@@ -25,6 +26,7 @@ enum Tool {
     Metrics(metrics::MetricsCmd),
     AntMonitor(ant_monitor::AntMonitorCmd),
     Deployments(deployments::DeploymentsCmd),
+    Cluster(cluster::ClusterCmd),
 }
 
 pub async fn tool(cmd: ToolCmd) -> Result<(), anyhow::Error> {
@@ -33,6 +35,7 @@ pub async fn tool(cmd: ToolCmd) -> Result<(), anyhow::Error> {
         Tool::Metrics(cmd) => metrics::metrics(cmd).await,
         Tool::AntMonitor(cmd) => ant_monitor::ant_monitor(cmd).await,
         Tool::Deployments(cmd) => deployments::deployments(cmd).await,
+        Tool::Cluster(cmd) => cluster::cluster(cmd).await,
     }
 }
 

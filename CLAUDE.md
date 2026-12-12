@@ -75,6 +75,12 @@ so its stdout can be piped.
   dashboard with `read <title> > d.json`, edit, `write d.json -m "why"`. Without
   a `uid` the file is a new dashboard. Grafana refuses a write if the dashboard
   changed since the read.
+- `ah tool cluster` reads the Consul cluster (ant-matchmaker) from a server's agent, no
+  local client needed. `members` lists every member alive, failed or left, with the Raft
+  leader; `services [service...]` each instance's health and its failing checks' output, which
+  is what service discovery skips; `events --since 1d [--host antworker003]` a timeline of
+  members turning suspect, failing, being removed, joining and calling elections, from
+  ant-matchmaker's logs, counted per member. `--agent <host>` asks that host's agent instead.
 - `ah tool deployments` reads ant-zookeeper's deployment API. `list [service...]`
   prints what each service runs and its deployments in flight or failed,
   `show <service|pipe-id>` each step on each host with its error and node id,
