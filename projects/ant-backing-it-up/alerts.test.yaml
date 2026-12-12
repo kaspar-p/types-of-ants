@@ -20,3 +20,22 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, role: prod, source_project: ant-data-farm}
             exp_annotations: {summary: "ant-data-farm hasn't been backed up in 2h 30m 0s"}
+
+  # antworker003 misses a scrape or two while it uploads a backup, and Prometheus marks the
+  # series stale at once: a stale alert stays firing through that, instead of resolving.
+  - name: a missed scrape doesn't resolve a stale backup
+    interval: 1m
+    input_series:
+      - series: 'ant_backing_it_up_last_backup_timestamp_seconds{role="prod", source_project="ant-data-farm"}'
+        values: "0x160 stale 0x30"
+    alert_rule_test:
+      - eval_time: 2h41m
+        alertname: ant-backing-it-up.backup.stale
+        exp_alerts:
+          - exp_labels: {severity: critical, role: prod, source_project: ant-data-farm}
+            exp_annotations: {summary: "ant-data-farm hasn't been backed up in 2h 41m 0s"}
+      - eval_time: 2h43m
+        alertname: ant-backing-it-up.backup.stale
+        exp_alerts:
+          - exp_labels: {severity: critical, role: prod, source_project: ant-data-farm}
+            exp_annotations: {summary: "ant-data-farm hasn't been backed up in 2h 43m 0s"}
