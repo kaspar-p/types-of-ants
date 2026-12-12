@@ -90,6 +90,8 @@ function fakeBackend(): Promise<Server> {
         return json(404, {});
     }
   });
+  // Like ant-on-the-web (axum): idle connections stay open, with no Keep-Alive hint.
+  server.keepAliveTimeout = 0;
   return new Promise((resolve) =>
     server.listen(0, "127.0.0.1", () => resolve(server)),
   );
@@ -605,6 +607,29 @@ test("page_returns_200_its_backend_calls_overlap", async () => {
   } finally {
     backendDelay = 0;
   }
+});
+
+/**
+ * Pages come seconds apart, and a new connection to ant-on-the-web costs prod ~30ms: one page's
+ * connections are still open for the next, past fetch's own 4s keep-alive.
+ */
+test("page_returns_200_reusing_backend_connections_seconds_later", async () => {
+  const connects = async () =>
+    (await metrics())
+      .split("\n")
+      .filter((l) =>
+        l.startsWith("ant_looking_pretty_backend_connect_seconds_count"),
+      )
+      .reduce((total, l) => total + Number(l.split(" ")[1]), 0);
+  await (await fetch(`${site}/`)).text();
+  const opened = await connects();
+
+  await new Promise((resolve) => setTimeout(resolve, 5000));
+  const res = await fetch(`${site}/`);
+  assert.equal(res.status, 200);
+  await res.text();
+
+  assert.equal(await connects(), opened);
 });
 
 /** A user's emails and phone numbers are theirs: the server's logs never have them. */

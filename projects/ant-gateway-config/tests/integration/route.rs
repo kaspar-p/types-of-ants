@@ -183,6 +183,7 @@ async fn routes_are_rendered_again_on_startup() {
             certificate: "/run/secrets/tls_cert".to_string(),
             certificate_key: "/run/secrets/tls_key".to_string(),
             lan_cidrs: vec![],
+            cache_dir: "/var/cache/nginx/ant-routes".to_string(),
         },
         fixture.nginx.clone(),
     )
@@ -211,6 +212,7 @@ async fn route_returns_200_creates_the_config_directory() {
             certificate: "/run/secrets/tls_cert".to_string(),
             certificate_key: "/run/secrets/tls_key".to_string(),
             lan_cidrs: vec![],
+            cache_dir: "/var/cache/nginx/ant-routes".to_string(),
         },
         std::sync::Arc::new(crate::fixture::FakeNginx::default()),
     )

@@ -174,6 +174,27 @@ pub struct Route {
     /// ant-naming-domains and hand-made mail records keep.
     #[serde(default)]
     pub dns: RouteDns,
+
+    /// Pages the gateway keeps and answers itself for visitors without `cookie`, so a burst of
+    /// them costs one render every `seconds`. Only pages the same for every such visitor:
+    /// ```json
+    /// {
+    ///   "cache": { "paths": ["/"], "cookie": "typesofants_auth", "seconds": 10 }
+    /// }
+    /// ```
+    #[serde(default)]
+    pub cache: Option<RouteCache>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RouteCache {
+    /// Exact paths whose pages are kept, under the route's paths.
+    pub paths: Vec<String>,
+    /// The cookie a visitor's own page comes with, e.g. a login's: never kept nor answered from
+    /// what's kept.
+    pub cookie: String,
+    /// How long a kept page is answered before the upstream renders it again.
+    pub seconds: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -468,6 +489,21 @@ mod test {
         .unwrap();
 
         assert_eq!(route.visibility, RouteVisibility::Internal);
+    }
+
+    #[test]
+    fn route_cache_is_read() {
+        let route: Route = serde_json::from_value(serde_json::json!({
+            "domain": "typesofants.org",
+            "visibility": "public",
+            "cache": { "paths": ["/"], "cookie": "typesofants_auth", "seconds": 10 }
+        }))
+        .unwrap();
+
+        let cache = route.cache.unwrap();
+        assert_eq!(cache.paths, vec!["/".to_string()]);
+        assert_eq!(cache.cookie, "typesofants_auth");
+        assert_eq!(cache.seconds, 10);
     }
 
     #[test]

@@ -30,6 +30,20 @@ pub struct Route {
     pub paths: Vec<String>,
     pub visibility: Visibility,
     pub upstreams: Vec<Upstream>,
+    /// Pages nginx keeps and answers itself, none when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache: Option<RouteCache>,
+}
+
+/// Pages the same for every visitor without `cookie`, which nginx keeps for `seconds` and answers
+/// itself: a burst of visitors costs the upstream one render. A request with the cookie is the
+/// visitor's own, never kept nor answered from what's kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteCache {
+    /// Exact paths, e.g. "/".
+    pub paths: Vec<String>,
+    pub cookie: String,
+    pub seconds: u32,
 }
 
 fn valid_name(s: &str) -> bool {
@@ -43,6 +57,11 @@ fn valid_host(s: &str) -> bool {
         && !s.starts_with('.')
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+}
+
+/// A cookie nginx can read as a variable, $cookie_<name>.
+fn valid_cookie(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 fn valid_path(s: &str) -> bool {
@@ -75,6 +94,26 @@ impl Route {
         {
             anyhow::bail!("invalid upstream [{}:{}]", u.host, u.port);
         }
+        if let Some(cache) = &self.cache {
+            if !valid_cookie(&cache.cookie) {
+                anyhow::bail!(
+                    "invalid cache cookie [{}], must be [A-Za-z0-9_]",
+                    cache.cookie
+                );
+            }
+            if cache.paths.is_empty() {
+                anyhow::bail!("a cache needs at least one path");
+            }
+            if let Some(path) = cache.paths.iter().find(|p| !valid_path(p)) {
+                anyhow::bail!("invalid cache path [{path}]");
+            }
+            if let Some(path) = cache.paths.iter().find(|p| self.prefix_of(p).is_none()) {
+                anyhow::bail!("cache path [{path}] isn't under the route's paths");
+            }
+            if !(1..=3600).contains(&cache.seconds) {
+                anyhow::bail!("cache seconds must be 1 to 3600, not {}", cache.seconds);
+            }
+        }
         Ok(())
     }
 
@@ -85,6 +124,24 @@ impl Route {
         } else {
             self.paths.iter().map(String::as_str).collect()
         }
+    }
+
+    /// The longest of this route's path prefixes `path` is under, nginx's choice among them.
+    fn prefix_of(&self, path: &str) -> Option<usize> {
+        self.effective_paths()
+            .into_iter()
+            .filter(|prefix| path.starts_with(prefix))
+            .map(str::len)
+            .max()
+    }
+
+    /// Whether this route caches a page `other` serves: nginx answers an exact path first, so it
+    /// would take the page from `other`'s longer prefix.
+    fn caches_page_of(&self, other: &Route) -> bool {
+        self.cache
+            .iter()
+            .flat_map(|c| &c.paths)
+            .any(|path| other.prefix_of(path) > self.prefix_of(path))
     }
 
     /// Whether this is the same route, which an update replaces.
@@ -99,6 +156,8 @@ impl Route {
         }
         let theirs = other.effective_paths();
         self.effective_paths().iter().any(|p| theirs.contains(p))
+            || self.caches_page_of(other)
+            || other.caches_page_of(self)
     }
 
     /// The nginx upstream block's name, unique per project and environment.
@@ -109,7 +168,7 @@ impl Route {
 
 #[cfg(test)]
 mod test {
-    use super::{Route, Upstream, Visibility};
+    use super::{Route, RouteCache, Upstream, Visibility};
 
     pub fn route(project: &str, domain: &str, paths: &[&str]) -> Route {
         Route {
@@ -122,6 +181,86 @@ mod test {
                 host: "antworker001.hosts.typesofants.org".to_string(),
                 port: 3231,
             }],
+            cache: None,
+        }
+    }
+
+    fn cached(cache: RouteCache) -> Route {
+        Route {
+            cache: Some(cache),
+            ..route("ant-looking-pretty", "typesofants.org", &[])
+        }
+    }
+
+    fn home() -> RouteCache {
+        RouteCache {
+            paths: vec!["/".to_string()],
+            cookie: "typesofants_auth".to_string(),
+            seconds: 10,
+        }
+    }
+
+    /// A route keeps only its own pages: one of typesofants.org/api's can't be ant-looking-pretty's.
+    #[test]
+    fn route_caching_outside_its_paths_is_invalid() {
+        let web = Route {
+            cache: Some(home()),
+            ..route("ant-on-the-web", "typesofants.org", &["/api"])
+        };
+
+        assert!(web.validate().is_err());
+    }
+
+    /// nginx answers an exact path before any prefix, so a page under another route's longer
+    /// prefix would be taken from it.
+    #[test]
+    fn route_caching_another_routes_page_conflicts() {
+        let pretty = cached(RouteCache {
+            paths: vec!["/api/ants".to_string()],
+            ..home()
+        });
+        let web = route("ant-on-the-web", "typesofants.org", &["/api"]);
+
+        assert!(pretty.conflicts_with(&web));
+        assert!(web.conflicts_with(&pretty));
+    }
+
+    #[test]
+    fn route_with_cache_is_valid() {
+        cached(home()).validate().unwrap();
+    }
+
+    /// The cache's cookie and paths end up in nginx's config too, and a page kept for longer than
+    /// an hour isn't one anyone means to.
+    #[test]
+    fn route_with_bad_cache_is_invalid() {
+        for bad in [
+            RouteCache {
+                cookie: "auth; return 200".to_string(),
+                ..home()
+            },
+            RouteCache {
+                cookie: String::new(),
+                ..home()
+            },
+            RouteCache {
+                paths: vec!["/ {".to_string()],
+                ..home()
+            },
+            RouteCache {
+                paths: vec![],
+                ..home()
+            },
+            RouteCache {
+                seconds: 0,
+                ..home()
+            },
+            RouteCache {
+                seconds: 3601,
+                ..home()
+            },
+        ] {
+            assert!(cached(bad.clone()).validate().is_err(), "accepted {bad:?}");
         }
     }
 

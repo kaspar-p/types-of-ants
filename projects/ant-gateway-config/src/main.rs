@@ -22,6 +22,8 @@ const CERTIFICATE: &str = "/run/secrets/tls_cert";
 const CERTIFICATE_KEY: &str = "/run/secrets/tls_key";
 /// The only sources an internal route accepts.
 const LAN_CIDRS: [&str; 1] = ["192.168.1.0/24"];
+/// The nginx image's cache directory, its workers' own.
+const CACHE_DIR: &str = "/var/cache/nginx/ant-routes";
 
 fn var(name: &str) -> String {
     dotenv::var(name).unwrap_or_else(|_| panic!("No {name} variable."))
@@ -42,6 +44,7 @@ async fn main() {
             certificate: CERTIFICATE.to_string(),
             certificate_key: CERTIFICATE_KEY.to_string(),
             lan_cidrs: strings(&LAN_CIDRS),
+            cache_dir: CACHE_DIR.to_string(),
         },
         Arc::new(CommandNginx {
             test: strings(&NGINX_TEST),

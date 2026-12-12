@@ -7,12 +7,22 @@
     {
       "domain": "typesofants.org",
       "visibility": "public",
-      "dns": "external"
+      "dns": "external",
+      "cache": {
+        "paths": ["/"],
+        "cookie": "typesofants_auth",
+        "seconds": 10
+      }
     },
     {
       "domain": "www.typesofants.org",
       "visibility": "public",
-      "dns": "external"
+      "dns": "external",
+      "cache": {
+        "paths": ["/"],
+        "cookie": "typesofants_auth",
+        "seconds": 10
+      }
     }
   ],
   "ports": {

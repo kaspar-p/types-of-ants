@@ -3,7 +3,7 @@
 
 use ant_gateway_config::{
     api::DeleteRouteRequest,
-    route::{Route, Upstream, Visibility},
+    route::{Route, RouteCache, Upstream, Visibility},
 };
 use anthill_manifest::{RouteDns, RouteVisibility};
 use anyhow::Context;
@@ -85,6 +85,11 @@ pub(crate) async fn declared_routes(
                     RouteVisibility::Internal => Visibility::Internal,
                 },
                 upstreams: upstreams.clone(),
+                cache: route.cache.as_ref().map(|cache| RouteCache {
+                    paths: cache.paths.clone(),
+                    cookie: cache.cookie.clone(),
+                    seconds: cache.seconds,
+                }),
             };
             Ok((gateway_route, route.dns))
         })

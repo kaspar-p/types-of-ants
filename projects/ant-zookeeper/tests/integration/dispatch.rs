@@ -307,6 +307,12 @@ async fn site_revision(fixture: &Fixture) -> String {
     revision_of_archive(fixture, "ant-host-agent-site-v1", b"hunter2").await
 }
 
+/// A revision whose anthill.json routes all of typesofants.org, its home page kept for visitors
+/// without the auth cookie.
+async fn cached_revision(fixture: &Fixture) -> String {
+    revision_of_archive(fixture, "ant-host-agent-cached-v1", b"hunter2").await
+}
+
 fn gateway_route(project: &str, domain: &str) -> ant_gateway_config::route::Route {
     ant_gateway_config::route::Route {
         project: project.to_string(),
@@ -318,6 +324,7 @@ fn gateway_route(project: &str, domain: &str) -> ant_gateway_config::route::Rout
             host: "antworker001.hosts.typesofants.org".to_string(),
             port: 3232,
         }],
+        cache: None,
     }
 }
 
@@ -370,6 +377,37 @@ async fn dispatch_route_proxy_update_pushes_routes_with_external_dns() {
         fixture.ant_gateway_config_state.routes().await,
         vec![ant_gateway_config::route::Route {
             paths: vec!["/api".to_string()],
+            ..gateway_route("ant-host-agent", "typesofants.org")
+        }]
+    );
+}
+
+/// What the manifest keeps of a route's pages, the gateway keeps.
+#[test]
+#[traced_test]
+async fn dispatch_route_proxy_update_pushes_the_routes_cache() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = cached_revision(&fixture).await;
+
+    dispatch(
+        fixture.state.clone(),
+        route_dispatch(
+            "route_proxy_update",
+            &revision_id,
+            DispatchDirection::Deploy,
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        fixture.ant_gateway_config_state.routes().await,
+        vec![ant_gateway_config::route::Route {
+            cache: Some(ant_gateway_config::route::RouteCache {
+                paths: vec!["/".to_string()],
+                cookie: "typesofants_auth".to_string(),
+                seconds: 10,
+            }),
             ..gateway_route("ant-host-agent", "typesofants.org")
         }]
     );
