@@ -384,8 +384,10 @@ pub fn cookie_defaults(name: &'static str, content: String) -> CookieBuilder<'st
         .http_only(true)
         .permanent()
         .path("/")
+        // Lax, not Strict: a link from another site opens typesofants.org logged in. Another
+        // site's POSTs, fetches and iframes still go without it.
         .same_site(match get_mode() {
             Mode::Dev => SameSite::None,
-            Mode::Prod => SameSite::Strict,
+            Mode::Prod => SameSite::Lax,
         })
 }

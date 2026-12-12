@@ -70,6 +70,10 @@ const favorites = new Map<string, number>([[ANTS[0].antId, 1765000000]]);
 /** Suggestions waiting for a release, newest first, as the feed lists them. */
 const unreleased: unknown[] = [];
 
+/** The login cookie with the attributes ant-on-the-web gives it, see cookie_defaults in auth.rs. */
+const AUTH_COOKIE =
+  "typesofants_auth=a-token; Path=/; HttpOnly; Secure; SameSite=Lax";
+
 function loggedIn(req: IncomingMessage): boolean {
   return /typesofants_auth=/.test(req.headers.cookie ?? "");
 }
@@ -149,7 +153,8 @@ async function antOnTheWeb(req: IncomingMessage, res: ServerResponse) {
             __type: "ValidationError",
             errors: [{ field: "method.username", msg: "Username Invalid" }],
           })
-        : json(200, { __type: "LoginResponse" });
+        : (res.setHeader("Set-Cookie", AUTH_COOKIE),
+          json(200, { __type: "LoginResponse" }));
     }
     case "POST /api/web-actions/action":
       return json(200, { __type: "WebActionResponse" });
