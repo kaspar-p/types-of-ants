@@ -104,3 +104,131 @@ body {
     column-count: 6;
   }
 }
+
+/*
+ * The ant list, see components/AntColumns. Each layout is shown at the widths the list used to
+ * pick it at with media queries in JavaScript, so the server's HTML already lays out right.
+ */
+/*
+ * The list streams in: a browser painting half of it lays out fewer, wider columns that move as
+ * the rest arrives. It's shown once its last element is there, already in place.
+ */
+.ant-list:not(:has(> .ant-list-end)) {
+  visibility: hidden;
+}
+
+.ant-layout {
+  display: none;
+}
+.ant-layout-5 {
+  display: flex;
+}
+@media only screen and (max-width: 768px),
+  only screen and (min-width: 769px) and (max-width: 992px),
+  only screen and (min-width: 993px) and (max-width: 1200px) {
+  .ant-layout-5 {
+    display: none;
+  }
+}
+@media only screen and (max-width: 768px) {
+  .ant-layout-1 {
+    display: flex;
+  }
+}
+@media only screen and (min-width: 769px) and (max-width: 992px) {
+  .ant-layout-2 {
+    display: flex;
+  }
+}
+@media only screen and (min-width: 993px) and (max-width: 1200px) {
+  .ant-layout-3 {
+    display: flex;
+  }
+}
+
+/*
+ * An ant: the box, row, name and icons the list has always had, written once here instead of
+ * as Tailwind classes on each of the thousands of ants, with Tailwind's own values.
+ */
+.ant-layout {
+  flex-direction: row;
+  gap: 0.5rem;
+  justify-content: center;
+}
+.ant-column {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  justify-content: flex-start;
+}
+.ant {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  justify-content: center;
+  border-radius: 0.375rem;
+  cursor: pointer;
+}
+.ant-row {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  margin: 0.25rem;
+}
+.ant-name {
+  width: 83.3333%;
+}
+.ant-icons {
+  display: flex;
+  flex-direction: row;
+  gap: 0.25rem;
+  padding-inline: 0.25rem;
+  align-self: center;
+}
+/* Lucide's attributes, for every icon at once. */
+.ant-icon {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* An opened ant is bold and highlighted. A hovered one is too, where screens can hover. */
+.ant-info {
+  color: gray;
+}
+.ant[data-open] {
+  background-color: oklch(96.8% 0.007 247.896); /* slate-100 */
+}
+.ant[data-open] .ant-name {
+  font-weight: bold;
+}
+.ant[data-open] .ant-info {
+  color: black;
+}
+@media not screen and (max-width: 768px) {
+  .ant:hover {
+    background-color: oklch(96.8% 0.007 247.896); /* slate-100 */
+  }
+  .ant:hover .ant-info {
+    color: black;
+  }
+}
+
+.ant-heart {
+  color: gray;
+}
+.ant-heart:hover {
+  color: black;
+}
+.ant-heart[data-liked] {
+  color: red;
+  fill: oklch(57.7% 0.245 27.325); /* red-600 */
+}
+.ant-heart[data-liked]:hover {
+  color: #991b1b;
+  fill: oklch(44.4% 0.177 26.899); /* red-800 */
+}

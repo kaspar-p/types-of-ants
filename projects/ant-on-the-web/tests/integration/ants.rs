@@ -14,57 +14,61 @@ use http::StatusCode;
 use tracing_test::traced_test;
 use uuid::Uuid;
 
+/// Connections every request has taken from the pool so far.
+fn checkouts(fixture: &TestFixture) -> u64 {
+    fixture.state.dao.pool.state().statistics.get_started
+}
+
+/// Waits for what a request spawned, the telemetry it writes, to give its connection back.
+async fn settled(fixture: &TestFixture) {
+    for _ in 0..50 {
+        let state = fixture.state.dao.pool.state();
+        if state.connections == state.idle_connections {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+}
+
+/// Every request finds its user, or "nobody", picks a random ant for its x-ant header and writes a
+/// page visit, one query each however many users there are, and the count is one more.
 #[tokio::test]
 #[traced_test]
-async fn ants_total_matches_ants_released() {
+async fn ants_total_returns_200_taking_four_database_connections() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+    for n in 0..10 {
+        fixture
+            .state
+            .dao
+            .users
+            .create_user(format!("user{n}"), "password".to_string(), "user".to_string())
+            .await
+            .unwrap();
+    }
+    settled(&fixture).await;
+
+    let before = checkouts(&fixture);
+    let res = fixture.client.get("/api/ants/total").send().await;
+    assert_eq!(res.status(), StatusCode::OK);
+    settled(&fixture).await;
+
+    assert_eq!(checkouts(&fixture) - before, 4);
+}
+
+/// The site always shows every released ant, so they come in one response.
+#[tokio::test]
+#[traced_test]
+async fn ants_released_ants_returns_200_every_released_ant_without_a_page() {
     let fixture = TestFixture::new(FixtureOptions::new()).await;
 
-    let ants_res = fixture
-        .client
-        .get("/api/ants/released-ants?page=0")
-        .send()
-        .await;
-    assert_eq!(ants_res.status(), StatusCode::OK);
-    assert!(
-        !ants_res
-            .headers()
-            .get("x-ant")
-            .expect("x-ant header missing")
-            .to_str()
-            .unwrap()
-            .is_empty(),
-        "x-ant header must not be empty"
-    );
-    let ants: ReleasedAntsResponse = ants_res.json().await;
+    let res = fixture.client.get("/api/ants/released-ants").send().await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let ants: ReleasedAntsResponse = res.json().await;
 
-    let total_res = fixture.client.get("/api/ants/total").send().await;
-    assert_eq!(total_res.status(), StatusCode::OK);
-    let total: TotalResponse = total_res.json().await;
-
-    assert!(ants.ants.len() <= 1000); // page size
-    assert!(ants.ants.len() as i64 <= total.total);
-
-    let mut running_total = ants.ants.len() as i64;
-    let mut has_next_page = true;
-    let mut next_page = 1;
-    while has_next_page {
-        let ants_res = fixture
-            .client
-            .get(format!("/api/ants/released-ants?page={next_page}").as_str())
-            .send()
-            .await;
-        assert_eq!(ants_res.status(), StatusCode::OK);
-        let ants: ReleasedAntsResponse = ants_res.json().await;
-
-        running_total += ants.ants.len() as i64;
-        if ants.has_next_page {
-            next_page += 1;
-        } else {
-            has_next_page = false;
-        }
-    }
-
-    assert_eq!(running_total, total.total);
+    let total: TotalResponse = fixture.client.get("/api/ants/total").send().await.json().await;
+    assert_eq!(ants.ants.len() as i64, total.total);
+    assert!(!ants.has_next_page);
 }
 
 #[tokio::test]

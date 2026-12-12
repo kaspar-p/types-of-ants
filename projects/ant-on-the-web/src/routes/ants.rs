@@ -138,46 +138,43 @@ pub struct ReleasedAnt {
 #[serde(rename_all = "camelCase")]
 pub struct ReleasedAntsResponse {
     pub ants: Vec<ReleasedAnt>,
+    /// Always false: every released ant is in the one response. A frontend still asking for
+    /// pages, like one deployed before this, stops after its first.
     pub has_next_page: bool,
 }
+/// Every released ant at once: the site shows all of them, and a page cost the same query as all.
 async fn released_ants(
     auth: Option<AuthClaims>,
     State(InnerApiState { dao, .. }): ApiState,
-    query: Query<Pagination>,
 ) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
     let user = optional_strict_authenticate(auth.as_ref(), &dao).await?;
 
-    let released_ants = match &user {
-        None => dao.ants.get_all().await?,
-        Some(u) => dao.ants.get_all_with_user_context(&u).await?,
-    }
-    .into_iter()
-    .filter_map(|ant| match ant.status {
-        AntStatus::Released(release) => Some(ReleasedAnt {
-            ant_id: ant.ant_id,
-            ant_name: ant.ant_name,
-            created_at: ant.created_at,
-            created_by: ant.created_by,
-            created_by_username: ant.created_by_username,
+    let ants = dao
+        .ants
+        .get_released(user.as_ref().map(|u| &u.user_id), None)
+        .await?
+        .into_iter()
+        .filter_map(|ant| match ant.status {
+            AntStatus::Released(release) => Some(ReleasedAnt {
+                ant_id: ant.ant_id,
+                ant_name: ant.ant_name,
+                created_at: ant.created_at,
+                created_by: ant.created_by,
+                created_by_username: ant.created_by_username,
 
-            hash: ant.hash,
-            release: release,
+                hash: ant.hash,
+                release: release,
 
-            favorited_at: ant.favorited_at,
-        }),
-        _ => None,
-    })
-    .collect::<Vec<ReleasedAnt>>();
-
-    let mut chunks = released_ants.chunks(PAGE_SIZE);
-
-    let has_next_page = (chunks.len() - 1) > query.page as usize;
-    let ants_page = chunks.nth(query.page as usize).unwrap_or(&[]);
+                favorited_at: ant.favorited_at,
+            }),
+            _ => None,
+        })
+        .collect::<Vec<ReleasedAnt>>();
 
     return Ok(AntOnTheWebResponse::ReleasedAntsResponse(
         ReleasedAntsResponse {
-            ants: ants_page.to_vec(),
-            has_next_page,
+            ants,
+            has_next_page: false,
         },
     ));
 }
@@ -342,20 +339,15 @@ pub struct LatestAntsResponse {
 async fn latest_ants(
     State(InnerApiState { dao, .. }): ApiState,
 ) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
-    let all_ants: Vec<Ant> = dao.ants.get_all().await?;
     let latest_release = dao
         .releases
         .get_latest_release()
         .await?
         .ok_or(AntOnTheWebError::NoSuchResource)?;
-    let current_release_ants = all_ants
-        .iter()
-        .filter(|ant| match &ant.status {
-            AntStatus::Released(n) => n.release_number == latest_release.release_number,
-            _ => false,
-        })
-        .map(std::clone::Clone::clone)
-        .collect::<Vec<Ant>>();
+    let current_release_ants = dao
+        .ants
+        .get_released(None, Some(latest_release.release_number))
+        .await?;
 
     Ok(AntOnTheWebResponse::LatestAntsResponse(
         LatestAntsResponse {

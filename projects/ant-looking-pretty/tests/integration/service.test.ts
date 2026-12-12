@@ -26,6 +26,10 @@ let backend: Server;
 let stdout = "";
 /** When set, ant-on-the-web answers released ants with a body that isn't JSON. */
 let brokenReleasedAnts = false;
+/** How long ant-on-the-web takes to answer anything, in milliseconds. */
+let backendDelay = 0;
+/** Every request ant-on-the-web got, its path and query. */
+const backendRequests: string[] = [];
 
 const ant = (n: number) => ({
   antId: `00000000-0000-0000-0000-00000000000${n}`,
@@ -43,7 +47,11 @@ const ant = (n: number) => ({
 
 /** Answers what the pages ask ant-on-the-web for, as an anonymous visitor. */
 function fakeBackend(): Promise<Server> {
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
+    backendRequests.push(req.url ?? "");
+    if (backendDelay > 0) {
+      await new Promise((resolve) => setTimeout(resolve, backendDelay));
+    }
     const path = (req.url ?? "").split("?")[0];
     const json = (status: number, body: unknown) => {
       res.writeHead(status, { "Content-Type": "application/json" });
@@ -228,11 +236,13 @@ test("page_returns_200_logs_the_request_at_info", async () => {
   assert.equal(res.status, 200);
   await res.text();
 
-  // ant-lumberjack reads a line's level from its second field, like tracing's lines.
-  const line = stdout
-    .split("\n")
-    .find((l) => l.includes("uri=/?from=log-test"));
+  // Next.js ends a request's span just after its last byte, so the line can come a moment later.
+  const find = () =>
+    stdout.split("\n").find((l) => l.includes("uri=/?from=log-test"));
+  await until(async () => find() !== undefined, "the request's log line");
+  const line = find();
   assert.ok(line, stdout);
+  // ant-lumberjack reads a line's level from its second field, like tracing's lines.
   assert.match(line, /^\S+\s+INFO\s/);
   assert.match(line, /route=\/ /);
   assert.match(line, /status=200/);
@@ -542,4 +552,46 @@ test("metrics_returns_200_event_loop_utilization", async () => {
     utilization !== undefined && utilization >= 0 && utilization <= 1,
     text,
   );
+});
+
+/** Each thing a page shows is asked for once, even when two components show it. */
+test("page_returns_200_each_backend_path_asked_once", async () => {
+  backendRequests.length = 0;
+  const res = await fetch(`${site}/`);
+  assert.equal(res.status, 200);
+  await res.text();
+
+  const paths = backendRequests.map((url) => url.split("?")[0]).sort();
+  assert.deepEqual(paths, [
+    "/api/ants/latest-ants",
+    "/api/ants/released-ants",
+    "/api/ants/total",
+    "/api/users/user",
+    "/api/version",
+  ]);
+  // Every released ant comes in one response.
+  assert.ok(
+    backendRequests.includes("/api/ants/released-ants"),
+    String(backendRequests),
+  );
+});
+
+/** A page waits for ant-on-the-web about once, not once per call one after another. */
+test("page_returns_200_its_backend_calls_overlap", async () => {
+  backendDelay = 200;
+  try {
+    // Warm, so the page's own first compile isn't in the time.
+    await (await fetch(`${site}/`)).text();
+    const start = performance.now();
+    const res = await fetch(`${site}/`);
+    assert.equal(res.status, 200);
+    await res.text();
+    const millis = performance.now() - start;
+    assert.ok(
+      millis < 450,
+      `the page took ${Math.round(millis)}ms with 200ms calls`,
+    );
+  } finally {
+    backendDelay = 0;
+  }
 });

@@ -30,8 +30,11 @@ use futures_util::FutureExt;
 use http::{header::CONTENT_TYPE, StatusCode};
 use http_body::{Frame, SizeHint};
 use prometheus_client::{
-    encoding::{text::encode, EncodeLabelSet},
-    metrics::histogram::exponential_buckets,
+    collector::Collector,
+    encoding::{text::encode, DescriptorEncoder, EncodeLabelSet, EncodeMetric},
+    metrics::{
+        counter::ConstCounter, gauge::ConstGauge, histogram::exponential_buckets, MetricType,
+    },
 };
 use tracing::info;
 
@@ -257,6 +260,13 @@ impl Telemetry {
         register(&mut registry)
     }
 
+    /// Serve a database pool's checkouts and connections, read from it on every scrape. The DAOs
+    /// take a connection for each query, so checkouts per request are queries per request.
+    pub fn register_pool(&mut self, pool: Arc<crate::db::ConnectionPool>) {
+        let mut registry = self.registry.write().expect("metrics registry poisoned");
+        registry.register_collector(Box::new(PoolCollector(pool)));
+    }
+
     /// Count and time every request `router` answers, by its matched route.
     pub fn instrument<S: Clone + Send + Sync + 'static>(&self, router: Router<S>) -> Router<S> {
         router.route_layer(middleware::from_fn_with_state(
@@ -302,6 +312,65 @@ impl Telemetry {
                 );
             }
         }))
+    }
+}
+
+struct PoolCollector(Arc<crate::db::ConnectionPool>);
+
+impl std::fmt::Debug for PoolCollector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PoolCollector")
+    }
+}
+
+impl Collector for PoolCollector {
+    fn encode(&self, mut encoder: DescriptorEncoder) -> Result<(), std::fmt::Error> {
+        let state = self.0.state();
+        let stats = &state.statistics;
+
+        let mut checkouts = encoder.encode_descriptor(
+            "db_pool_checkouts",
+            "Connections taken from the database pool: one was free, it had to wait for one, or none came in time.",
+            None,
+            MetricType::Counter,
+        )?;
+        for (wait, count) in [
+            ("immediate", stats.get_direct),
+            ("waited", stats.get_waited),
+            ("timed_out", stats.get_timed_out),
+        ] {
+            ConstCounter::new(count).encode(checkouts.encode_family(&[("wait", wait)])?)?;
+        }
+
+        ConstCounter::new(stats.get_wait_time.as_secs_f64()).encode(encoder.encode_descriptor(
+            "db_pool_checkout_wait_seconds",
+            "Seconds spent waiting for a connection from the database pool, all checkouts together.",
+            None,
+            MetricType::Counter,
+        )?)?;
+
+        let mut connections = encoder.encode_descriptor(
+            "db_pool_connections",
+            "Connections the database pool holds, idle or in use by a query.",
+            None,
+            MetricType::Gauge,
+        )?;
+        for (connection_state, count) in [
+            ("idle", state.idle_connections),
+            ("in_use", state.connections - state.idle_connections),
+        ] {
+            ConstGauge::new(i64::from(count))
+                .encode(connections.encode_family(&[("state", connection_state)])?)?;
+        }
+
+        ConstCounter::new(stats.connections_created).encode(encoder.encode_descriptor(
+            "db_pool_connections_opened",
+            "Connections the database pool opened to the database.",
+            None,
+            MetricType::Counter,
+        )?)?;
+
+        Ok(())
     }
 }
 

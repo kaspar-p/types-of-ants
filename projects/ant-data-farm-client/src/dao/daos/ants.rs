@@ -193,6 +193,55 @@ impl AntsDao {
         Ok(rows.into_iter().map(|row| row_to_ant(&row)).collect())
     }
 
+    /// Released ants only, read through inner joins instead of every suggestion: those of
+    /// `release` when there is one, all of them otherwise. With a `user`, each has when they
+    /// favorited it.
+    pub async fn get_released(
+        &self,
+        user: Option<&UserId>,
+        release: Option<i32>,
+    ) -> Result<Vec<Ant>> {
+        let rows = self
+            .pool
+            .get()
+            .await?
+            .query(
+                "
+            select
+                ant.ant_id,
+                ant.suggested_content,
+                ant_release.ant_content,
+                ant_release.ant_content_hash,
+                ant_release.release_number,
+                ant.created_at,
+                registered_user.user_name,
+                ant.ant_user_id,
+                ant_declined.ant_declined_at,
+                ant_tweeted.tweeted_at,
+                release.release_label,
+                release.release_number,
+                release.created_at as release_created_at,
+                release.creator_user_id,
+                favorite.favorited_at
+            from
+                ant join ant_release on ant.ant_id = ant_release.ant_id
+                    join release on ant_release.release_number = release.release_number
+                    left join ant_declined on ant.ant_id = ant_declined.ant_id
+                    left join ant_tweeted on ant.ant_id = ant_tweeted.ant_id
+                    left join registered_user on ant.ant_user_id = registered_user.user_id
+                    left join favorite on
+                        favorite.ant_id = ant.ant_id and favorite.user_id = $1
+            where
+                $2::int is null or ant_release.release_number = $2
+            order by ant_release.ant_content_hash nulls first
+            ",
+                &[&user.map(|u| u.0), &release],
+            )
+            .await?;
+
+        Ok(rows.iter().map(row_to_ant).collect())
+    }
+
     pub async fn get_one_by_id(&self, ant_id: &AntId) -> Result<Option<Ant>> {
         let rows = self
             .pool

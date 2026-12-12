@@ -2,7 +2,6 @@ pub use super::lib::Id as UserId;
 use crate::dao::dao_trait::DaoTrait;
 use ant_library::db::ConnectionPool;
 use chrono::{DateTime, Utc};
-use futures::future;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio_postgres::Row;
@@ -34,52 +33,19 @@ pub struct User {
     pub role_name: String,
 }
 
-async fn construct_emails_for_user(pool: &Arc<ConnectionPool>, user_id: &UserId) -> Vec<String> {
-    pool.get()
-        .await
-        .unwrap()
-        .query(
-            "select user_email from registered_user_email where user_id = $1;",
-            &[&user_id.0],
-        )
-        .await
-        .unwrap_or_else(|_| panic!("Failed to get user email data!"))
-        .iter()
-        .map(|email_row| email_row.get("user_email"))
-        .collect::<Vec<String>>()
-}
-
-async fn construct_phone_numbers_for_user(
-    pool: &Arc<ConnectionPool>,
-    user_id: &UserId,
-) -> Vec<String> {
-    pool.get()
-        .await
-        .unwrap()
-        .query(
-            "select phone_number from registered_user_phone_number where user_id = $1;",
-            &[&user_id.0],
-        )
-        .await
-        .unwrap_or_else(|_| panic!("Failed to get user phone number data!"))
-        .iter()
-        .map(|row| row.get("phone_number"))
-        .collect::<Vec<String>>()
-}
-
 pub struct UsersDao {
     pool: Arc<ConnectionPool>,
 }
 
-fn row_to_user(user_row: &Row, emails: Vec<String>, phone_numbers: Vec<String>) -> User {
+fn row_to_user(user_row: &Row) -> User {
     User {
         user_id: user_row.get("user_id"),
         username: user_row.get("user_name"),
         password_hash: user_row.get("password_hash"),
         joined: user_row.get("user_joined"),
         role_name: user_row.get("role_name"),
-        phone_numbers,
-        emails,
+        phone_numbers: user_row.get("phone_numbers"),
+        emails: user_row.get("emails"),
     }
 }
 
@@ -90,40 +56,16 @@ impl DaoTrait<UsersDao, User> for UsersDao {
     }
 
     async fn get_one_by_id(&self, user_id: &UserId) -> Result<Option<User>, anyhow::Error> {
-        let binding = self
+        let row = self
             .pool
             .get()
             .await?
-            .query(
-                "
-        select
-            user_id,
-            user_name,
-            user_joined,
-            password_hash,
-            role_name
-        from
-            registered_user
-            join user_role on registered_user.role_id = user_role.role_id
-        where
-            user_id = $1
-        limit 1;",
+            .query_opt(
+                "select * from registered_user_with_contacts where user_id = $1 limit 1;",
                 &[&user_id.0],
             )
             .await?;
-
-        let row = binding.first().map(|row: &Row| async move {
-            let user_id: UserId = row.get("user_id");
-            let in_db = self.pool.clone();
-            let emails = construct_emails_for_user(&in_db, &user_id).await;
-            let phone_numbers = construct_phone_numbers_for_user(&in_db, &user_id).await;
-            row_to_user(row, emails, phone_numbers)
-        });
-
-        match row {
-            Some(user) => Ok(Some(user.await)),
-            None => Ok(None),
-        }
+        Ok(row.as_ref().map(row_to_user))
     }
 
     async fn get_all(&self) -> Result<Vec<User>, anyhow::Error> {
@@ -131,25 +73,9 @@ impl DaoTrait<UsersDao, User> for UsersDao {
             .pool
             .get()
             .await?
-            .query(
-                "select
-                    user_id, user_name, user_joined, password_hash, role_name
-                from registered_user
-                    join user_role on registered_user.role_id = user_role.role_id
-                ;",
-                &[],
-            )
+            .query("select * from registered_user_with_contacts;", &[])
             .await?;
-
-        Ok(future::join_all(rows.iter().map(|row| async move {
-            let user_id: UserId = row.get("user_id");
-            let in_db = self.pool.clone();
-            let emails = construct_emails_for_user(&in_db, &user_id).await;
-            let phone_numbers = construct_phone_numbers_for_user(&in_db, &user_id).await;
-
-            row_to_user(row, emails, phone_numbers)
-        }))
-        .await)
+        Ok(rows.iter().map(row_to_user).collect())
     }
 }
 
@@ -353,40 +279,47 @@ impl UsersDao {
     }
 
     pub async fn get_one_by_email(&self, email: &str) -> Result<Option<User>, anyhow::Error> {
-        let user = self
-            .get_all()
+        let row = self
+            .pool
+            .get()
             .await?
-            .into_iter()
-            .map(|user| user)
-            .find(|user| user.emails.contains(&email.to_string()));
-        Ok(user)
+            .query_opt(
+                "select * from registered_user_with_contacts where $1 = any(emails) limit 1;",
+                &[&email],
+            )
+            .await?;
+        Ok(row.as_ref().map(row_to_user))
     }
 
     pub async fn get_one_by_phone_number(
         &self,
         phone_number: &str,
     ) -> Result<Option<User>, anyhow::Error> {
-        let user = self
-            .get_all()
+        let row = self
+            .pool
+            .get()
             .await?
-            .into_iter()
-            .map(|user| user)
-            .find(|user| user.phone_numbers.contains(&phone_number.to_string()));
-
-        Ok(user)
+            .query_opt(
+                "select * from registered_user_with_contacts where $1 = any(phone_numbers) limit 1;",
+                &[&phone_number],
+            )
+            .await?;
+        Ok(row.as_ref().map(row_to_user))
     }
 
     pub async fn get_one_by_user_name(
         &self,
         username: &str,
     ) -> Result<Option<User>, anyhow::Error> {
-        let user = self
-            .get_all()
+        let row = self
+            .pool
+            .get()
             .await?
-            .into_iter()
-            .map(|user| user)
-            .find(|user| user.username == username);
-
-        Ok(user)
+            .query_opt(
+                "select * from registered_user_with_contacts where user_name = $1 limit 1;",
+                &[&username],
+            )
+            .await?;
+        Ok(row.as_ref().map(row_to_user))
     }
 }

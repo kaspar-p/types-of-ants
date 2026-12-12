@@ -1,4 +1,3 @@
-import { isServer } from "@tanstack/react-query";
 import { PHASE_PRODUCTION_BUILD } from "next/dist/shared/lib/constants";
 import { z } from "zod";
 
@@ -58,7 +57,7 @@ export async function getFetchOptions(): Promise<RequestInit> {
   );
 
   const headers = {
-    Cookie: isServer
+    Cookie: !isClientSide
       ? (await (await import("next/headers")).cookies()).toString()
       : "",
   };

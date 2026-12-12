@@ -24,6 +24,8 @@ use std::sync::Arc;
 use tracing::info;
 
 pub struct AntDataFarmClient {
+    /// The pool every DAO queries through, for its metrics, see Telemetry::register_pool.
+    pub pool: Arc<ConnectionPool>,
     pub ants: AntsDao,
     pub releases: ReleasesDao,
     pub users: UsersDao,
@@ -83,6 +85,7 @@ impl AntDataFarmClient {
         let pool: Arc<ConnectionPool> = Arc::new(pool);
 
         Ok(AntDataFarmClient {
+            pool: pool.clone(),
             ants: AntsDao::new(pool.clone()).await?,
             api_tokens: ApiTokensDao::new(pool.clone()).await?,
             releases: ReleasesDao::new(pool.clone()).await,

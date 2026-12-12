@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { z } from "zod";
 import { getEndpoint, getFetchOptions } from "./lib";
 import { backendFetch } from "./backend";
@@ -46,11 +47,17 @@ export const releasedAntSchema = z.object({
 });
 export type ReleasedAnt = z.infer<typeof releasedAntSchema>;
 
+/** Each name's hash, kept: an ant's name never changes, and the list has a thousand of them. */
+const hashes = new Map<string, number>();
+
 const contentHash = async (content: string): Promise<number> => {
+  const known = hashes.get(content);
+  if (known !== undefined) return known;
   const encoder = new TextEncoder();
   const buf = await crypto.subtle.digest("SHA-512", encoder.encode(content));
   const view = new DataView(buf);
   const hash = Math.abs(view.getInt32(0, false));
+  hashes.set(content, hash);
   return hash;
 };
 
@@ -126,7 +133,6 @@ const queries = {
   getReleasedAnts: {
     name: "getReleasedAnts",
     path: "/api/ants/released-ants",
-    queryParams: ["page"],
     schema: z.object({
       ants: z.array(antSchema),
       hasNextPage: z.boolean(),
@@ -247,11 +253,13 @@ async function constructQuery<Q extends Query>(
   };
 }
 
-export const getVersion = () => constructQuery(queries.getVersion);
-export const getLatestAnts = () => constructQuery(queries.getLatestAnts);
-export const getTotalAnts = () => constructQuery(queries.getTotalAnts);
-export const getReleasedAnts = async (page: number) =>
-  await constructQuery(queries.getReleasedAnts, { page });
+// Each is asked for once per request, however many components show it: React's cache.
+export const getVersion = cache(() => constructQuery(queries.getVersion));
+export const getLatestAnts = cache(() => constructQuery(queries.getLatestAnts));
+export const getTotalAnts = cache(() => constructQuery(queries.getTotalAnts));
+export const getReleasedAnts = cache(() =>
+  constructQuery(queries.getReleasedAnts),
+);
 export const getUnseenAnts = (page: number) =>
   constructQuery(queries.getUnseenAnts, { page });
 export const getLatestRelease = () => constructQuery(queries.getLatestRelease);

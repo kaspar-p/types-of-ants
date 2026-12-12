@@ -1,35 +1,26 @@
 import { AntBanner } from "../components/AntBanner";
-import { getReleasedAnts } from "../server/queries";
+import { getLatestAnts, getReleasedAnts } from "../server/queries";
 import { ErrorBoundary } from "@/components/UnhappyPath";
 import { InputBanner } from "@/components/InputBanner";
 import { AntColumns } from "@/components/AntColumns";
+import { getAuth } from "@/state/user";
 
 export default async function Home() {
-  const releasedAnts = [];
-  let nextPage: number | undefined = 0;
-  let isError: boolean = false;
-  do {
-    const res = await getReleasedAnts(nextPage);
-    isError = !res.success;
-
-    if (res.success) {
-      const data = await res.data;
-      if (data.hasNextPage) {
-        nextPage += 1;
-      } else {
-        nextPage = undefined;
-      }
-      releasedAnts.push(...(data.ants ?? []));
-    } else {
-      break;
-    }
-  } while (nextPage !== undefined);
+  // Together, and with the header's: the page waits for ant-on-the-web once.
+  const [released, latest, user] = await Promise.all([
+    getReleasedAnts(),
+    getLatestAnts(),
+    getAuth(),
+  ]);
 
   return (
-    <ErrorBoundary isError={isError}>
+    <ErrorBoundary isError={!released.success}>
       <InputBanner />
-      <AntBanner />
-      <AntColumns ants={releasedAnts} />
+      <AntBanner ants={latest} />
+      <AntColumns
+        ants={released.success ? (await released.data).ants : []}
+        canLike={user.loggedIn}
+      />
     </ErrorBoundary>
   );
 }

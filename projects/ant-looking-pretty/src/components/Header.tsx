@@ -1,9 +1,4 @@
 import { getTotalAnts, getVersion } from "@/server/queries";
-import {
-  dehydrate,
-  HydrationBoundary,
-  QueryClient,
-} from "@tanstack/react-query";
 import { Link } from "./Link";
 import { Button } from "./Button";
 import { LogoutButton } from "./LogoutButton";
@@ -12,19 +7,8 @@ import { AntsDiscoveredToDate } from "./AntsDiscoveredToDate";
 import { getAuth } from "@/state/user";
 
 export async function Header() {
-  const user = await getAuth();
-
-  const queryClient = new QueryClient();
-
-  await queryClient.prefetchQuery({
-    queryKey: ["totalAnts"],
-    queryFn: () => getTotalAnts(),
-  });
-
-  await queryClient.prefetchQuery({
-    queryKey: ["version"],
-    queryFn: getVersion,
-  });
+  // Started together, and the version and total below share these requests.
+  const [user] = await Promise.all([getAuth(), getTotalAnts(), getVersion()]);
 
   return (
     <>
@@ -34,18 +18,13 @@ export async function Header() {
             types of ants{" "}
             <span className="text-xs font-mono">
               v1.
-              <HydrationBoundary state={dehydrate(queryClient)}>
-                <VersionNumber />
-              </HydrationBoundary>
+              <VersionNumber />
             </span>
           </h1>
         </div>
 
         <h3 className="text-center m-0">
-          ants discovered to date:{" "}
-          <HydrationBoundary state={dehydrate(queryClient)}>
-            <AntsDiscoveredToDate />
-          </HydrationBoundary>
+          ants discovered to date: <AntsDiscoveredToDate />
         </h3>
 
         <div className="flex flex-col gap-y-2 py-4 max-w-md mx-auto">

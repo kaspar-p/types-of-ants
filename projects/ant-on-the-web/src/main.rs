@@ -41,7 +41,8 @@ async fn main() {
     let app =
         ant_on_the_web::make_routes(&state, ApiOptions { tps: 250 }).expect("route init failed");
 
-    let telemetry = ant_library::metrics::Telemetry::new("ant-on-the-web");
+    let mut telemetry = ant_library::metrics::Telemetry::new("ant-on-the-web");
+    telemetry.register_pool(state.dao.pool.clone());
     let app = telemetry.instrument(app);
     telemetry.serve().await.expect("failed to serve metrics");
 

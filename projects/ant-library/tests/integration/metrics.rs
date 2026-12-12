@@ -1,0 +1,78 @@
+use std::sync::Arc;
+
+use ant_library::{db::database_connection, metrics::Telemetry};
+use ant_library_test::db::TestDatabase;
+use axum::body::Body;
+use http::{Request, StatusCode};
+use tower::ServiceExt;
+use tracing_test::traced_test;
+
+async fn scrape(telemetry: &Telemetry) -> String {
+    let res = telemetry
+        .metrics_router()
+        .oneshot(Request::get("/metrics").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8(body.to_vec()).unwrap()
+}
+
+/// The value of one series, by its exact name and labels.
+fn sample(text: &str, series: &str) -> Option<f64> {
+    text.lines()
+        .find(|line| line.starts_with(&format!("{series} ")))
+        .map(|line| line.rsplit(' ').next().unwrap().parse().unwrap())
+}
+
+/// Every checkout is a query in the DAOs' style, so checkouts per request is queries per request.
+#[tokio::test]
+#[traced_test]
+async fn metrics_returns_200_db_pool_checkouts_and_connections() {
+    let db = TestDatabase::new("ant-data-farm").await;
+    let pool = Arc::new(database_connection(&db.config).await.unwrap());
+
+    let mut telemetry = Telemetry::new("ant-on-the-web");
+    telemetry.register_pool(pool.clone());
+    let before = scrape(&telemetry).await;
+    let started = sample(&before, "ant_on_the_web_db_pool_checkouts_total{wait=\"immediate\"}")
+        .unwrap_or(0.0)
+        + sample(&before, "ant_on_the_web_db_pool_checkouts_total{wait=\"waited\"}").unwrap_or(0.0);
+
+    for _ in 0..3 {
+        let con = pool.get().await.unwrap();
+        con.query_one("select 1", &[]).await.unwrap();
+    }
+    let held = pool.get().await.unwrap();
+
+    let text = scrape(&telemetry).await;
+    let checkouts = sample(&text, "ant_on_the_web_db_pool_checkouts_total{wait=\"immediate\"}")
+        .unwrap()
+        + sample(&text, "ant_on_the_web_db_pool_checkouts_total{wait=\"waited\"}").unwrap();
+    assert_eq!(checkouts - started, 4.0, "{text}");
+    assert_eq!(
+        sample(&text, "ant_on_the_web_db_pool_checkouts_total{wait=\"timed_out\"}"),
+        Some(0.0),
+        "{text}"
+    );
+    assert!(
+        sample(&text, "ant_on_the_web_db_pool_checkout_wait_seconds_total").is_some(),
+        "{text}"
+    );
+    assert_eq!(
+        sample(&text, "ant_on_the_web_db_pool_connections{state=\"in_use\"}"),
+        Some(1.0),
+        "{text}"
+    );
+    assert!(
+        sample(&text, "ant_on_the_web_db_pool_connections{state=\"idle\"}").is_some(),
+        "{text}"
+    );
+    assert!(
+        sample(&text, "ant_on_the_web_db_pool_connections_opened_total").unwrap() >= 1.0,
+        "{text}"
+    );
+    drop(held);
+}

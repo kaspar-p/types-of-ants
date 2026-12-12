@@ -2,12 +2,12 @@ import { getLatestAnts } from "../server/queries";
 import { ErrorBoundary } from "./UnhappyPath";
 import { AntBannerInner } from "./AntBannerInner";
 
-export async function AntBanner() {
-  const ants = await getLatestAnts();
-
+export function AntBanner(props: {
+  ants: Awaited<ReturnType<typeof getLatestAnts>>;
+}) {
   return (
-    <ErrorBoundary isError={!ants.success}>
-      <AntBannerInner bannerAnts={ants.data} />
+    <ErrorBoundary isError={!props.ants.success}>
+      <AntBannerInner bannerAnts={props.ants.data} />
     </ErrorBoundary>
   );
 }

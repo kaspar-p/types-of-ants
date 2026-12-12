@@ -40,22 +40,26 @@ export function AntBannerInner({
           {formatDate(bannerAnts?.date || new Date())}:
         </div>
 
-        <Marquee
-          autoFill
-          play={scroll}
-          speed={75}
-          className="items-center flex justify-between"
-        >
-          {bannerAnts?.ants.map((ant, i) => (
-            <div
-              key={i}
-              className="inline-block whitespace-nowrap pr-4 pl-4"
-              style={{ paddingRight: "15px", paddingLeft: "15px" }}
-            >
-              {ant}
-            </div>
-          ))}
-        </Marquee>
+        {/* The marquee only renders in the browser: its line is kept from the start, so nothing
+            below moves when it fills. */}
+        <div style={{ minHeight: "1lh" }}>
+          <Marquee
+            autoFill
+            play={scroll}
+            speed={75}
+            className="items-center flex justify-between"
+          >
+            {bannerAnts?.ants.map((ant, i) => (
+              <div
+                key={i}
+                className="inline-block whitespace-nowrap pr-4 pl-4"
+                style={{ paddingRight: "15px", paddingLeft: "15px" }}
+              >
+                {ant}
+              </div>
+            ))}
+          </Marquee>
+        </div>
       </>
     </div>
   );
