@@ -1,8 +1,11 @@
 "use client";
 
 import { webAction } from "@/server/posts";
+import { useRouter } from "next/navigation";
 
-export function RefreshButton(props: { onRefresh?: () => void }) {
+/** Renders the feed again on the server, without an action a deploy would rename. */
+export function RefreshButton() {
+  const { refresh } = useRouter();
   return (
     <button
       id="feed-refresh"
@@ -12,7 +15,7 @@ export function RefreshButton(props: { onRefresh?: () => void }) {
           targetType: "button",
           target: "feed-refresh",
         });
-        props.onRefresh?.();
+        refresh();
       }}
     >
       refresh

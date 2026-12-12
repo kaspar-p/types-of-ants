@@ -1,7 +1,6 @@
 import { InputBanner } from "@/components/InputBanner";
 import { ErrorBoundary } from "@/components/UnhappyPath";
 import { Ant, getUnseenAnts } from "@/server/queries";
-import { revalidatePath } from "next/cache";
 import Link from "next/link";
 import { RefreshButton } from "./RefreshButton";
 import { Suspense } from "react";
@@ -74,19 +73,12 @@ export default async function FeedPage() {
     }
   } while (nextPage !== undefined);
 
-  async function refreshAction() {
-    "use server";
-
-    revalidatePath("/");
-  }
-
   return (
     <div>
-      <InputBanner onSuggestion={refreshAction} />
+      <InputBanner refreshOnSuggestion />
 
       <h3 className="mb-1">
-        latest ant submissions ({unseenAnts?.length ?? 0}):{" "}
-        <RefreshButton onRefresh={refreshAction} />
+        latest ant submissions ({unseenAnts?.length ?? 0}): <RefreshButton />
       </h3>
 
       <ErrorBoundary isError={isError}>

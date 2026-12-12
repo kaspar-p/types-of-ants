@@ -4,17 +4,12 @@ import { Header } from "@/components/Header";
 import Footer from "@/components/Footer";
 import { Providers } from "@/app/providers";
 import { getAuth } from "@/state/user";
-import { revalidatePath } from "next/cache";
 import { WebVitals } from "@/app/WebVitals";
 
 export const dynamic = "force-dynamic";
 
 export default function RootLayout({ children }: PropsWithChildren) {
   const user = getAuth();
-  async function resetUser() {
-    "use server";
-    revalidatePath("/");
-  }
 
   return (
     <html lang="en">
@@ -23,7 +18,7 @@ export default function RootLayout({ children }: PropsWithChildren) {
         style={{ fontFamily: "serif" }}
       >
         <WebVitals />
-        <Providers user={user} resetUser={resetUser}>
+        <Providers user={user}>
           <Header />
           <div className="mb-auto p-2">{children}</div>
           <Footer />

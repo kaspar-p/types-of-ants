@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { suggestAnt, webAction } from "../server/posts";
 import { useHandle } from "@/utils/useHandle";
+import { useRouter } from "next/navigation";
 
 function validator(text: string): { valid: boolean; msg: string } {
   let msg = "";
@@ -19,11 +20,13 @@ function validator(text: string): { valid: boolean; msg: string } {
 }
 
 export type SuggestionBoxProps = {
-  onSuggestion?: () => Promise<void> | void;
+  /** Render the page again after a suggestion, like the feed listing them. */
+  refreshOnSuggestion?: boolean;
 };
 
 export function SuggestionBox(props: SuggestionBoxProps) {
   const [ant, setAnt] = useState("");
+  const { refresh } = useRouter();
   const { validMsg, loadingMsg, errorMsg, handle } = useHandle({
     postAction: suggestAnt,
     constructInputData: (val: string) => ({ suggestionContent: val }),
@@ -60,7 +63,7 @@ export function SuggestionBox(props: SuggestionBoxProps) {
             target: "submit-ant-suggestion",
           });
           await handle(event);
-          if (props.onSuggestion !== undefined) await props.onSuggestion();
+          if (props.refreshOnSuggestion) refresh();
         }}
       >
         <input

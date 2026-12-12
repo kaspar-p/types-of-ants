@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { createContext, use, useContext } from "react";
 import { PropsWithChildren } from "react";
 
@@ -31,15 +32,13 @@ export const UserContext = createContext<
 >(undefined);
 
 export function UserProvider(
-  props: PropsWithChildren<{
-    user: Promise<TUserContext>;
-    resetUser: () => void;
-  }>,
+  props: PropsWithChildren<{ user: Promise<TUserContext> }>,
 ) {
+  // Renders the page again on the server, which reads the user anew: no server action, whose
+  // name a deploy would change under an open tab.
+  const { refresh } = useRouter();
   return (
-    <UserContext.Provider
-      value={{ user: props.user, resetUser: props.resetUser }}
-    >
+    <UserContext.Provider value={{ user: props.user, resetUser: refresh }}>
       {props.children}
     </UserContext.Provider>
   );

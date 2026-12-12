@@ -621,3 +621,19 @@ test("profile_returns_200_without_logging_the_users_contacts", async () => {
   assert.ok(!stdout.includes("someone@example.com"), stdout);
   assert.ok(!stdout.includes("+15555550123"), stdout);
 });
+
+/**
+ * Every build names its server actions anew, so a tab opened before a deploy calls actions the
+ * new server doesn't have, gets a 404, and its page never updates. The site has none.
+ */
+test("build_has_no_server_actions_a_deploy_would_break", async () => {
+  const { readFileSync } = await import("node:fs");
+  const manifest = JSON.parse(
+    readFileSync(
+      join(STANDALONE, ".next/server/server-reference-manifest.json"),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(Object.keys(manifest.node), []);
+  assert.deepEqual(Object.keys(manifest.edge), []);
+});
