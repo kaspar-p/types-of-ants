@@ -1,0 +1,340 @@
+import assert from "node:assert/strict";
+import { ChildProcess, spawn } from "node:child_process";
+import { existsSync, mkdtempSync } from "node:fs";
+import { createServer, Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+
+/**
+ * The standalone build, run like a host runs it: it finds ant-on-the-web through a real Consul
+ * agent, and serves its metrics on METRICS_PORT. `npm run test:integration` builds it first.
+ */
+const STANDALONE = join(import.meta.dirname, "../../.next/standalone");
+
+const base = 19000 + Math.floor(Math.random() * 400);
+const CONSUL_PORT = base;
+const PORT = base + 400;
+const METRICS_PORT = base + 800;
+const site = `http://127.0.0.1:${PORT}`;
+const metricsUrl = `http://127.0.0.1:${METRICS_PORT}/metrics`;
+
+let consul: ChildProcess;
+let frontend: ChildProcess;
+let backend: Server;
+let stdout = "";
+
+const ant = (n: number) => ({
+  antId: `00000000-0000-0000-0000-00000000000${n}`,
+  antName: `ant number ${n}`,
+  createdAt: "2026-12-01T00:00:00Z",
+  createdByUsername: "nobody",
+  favoritedAt: null,
+  release: {
+    createdAt: "2026-12-01T00:00:00Z",
+    createdBy: "nobody",
+    releaseNumber: 1,
+    releaseLabel: "first",
+  },
+});
+
+/** Answers what the pages ask ant-on-the-web for, as an anonymous visitor. */
+function fakeBackend(): Promise<Server> {
+  const server = createServer((req, res) => {
+    const path = (req.url ?? "").split("?")[0];
+    const json = (status: number, body: unknown) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    switch (path) {
+      case "/api/version":
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("675");
+        return;
+      case "/api/ants/total":
+        return json(200, { total: 2 });
+      case "/api/ants/latest-ants":
+        return json(200, { date: 1765400000, ants: [ant(1), ant(2)] });
+      case "/api/ants/released-ants":
+        return json(200, { ants: [ant(1), ant(2)], hasNextPage: false });
+      case "/api/users/user":
+        return json(401, { __type: "AccessDenied", msg: "access denied." });
+      default:
+        return json(404, {});
+    }
+  });
+  return new Promise((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve(server)),
+  );
+}
+
+async function until(ready: () => Promise<boolean>, what: string) {
+  for (let attempt = 0; attempt < 300; attempt++) {
+    try {
+      if (await ready()) return;
+    } catch {
+      // Not listening yet.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`${what} never became ready`);
+}
+
+before(async () => {
+  assert.ok(
+    existsSync(join(STANDALONE, "server.js")),
+    "no standalone build, run `npm run test:integration`",
+  );
+
+  consul = spawn(
+    "consul",
+    [
+      "agent",
+      "-dev",
+      "-node",
+      "test-node1",
+      "-bind",
+      "127.0.0.1",
+      "-client",
+      "127.0.0.1",
+      "-http-port",
+      String(CONSUL_PORT),
+      "-serf-lan-port",
+      String(CONSUL_PORT + 1200),
+      "-server-port",
+      String(CONSUL_PORT + 1600),
+      "-dns-port",
+      "-1",
+      "-grpc-port",
+      "-1",
+      "-data-dir",
+      mkdtempSync(join(tmpdir(), "consul-")),
+    ],
+    { stdio: "ignore" },
+  );
+  await until(async () => {
+    const res = await fetch(`http://127.0.0.1:${CONSUL_PORT}/v1/status/leader`);
+    return res.ok && (await res.text()).length > 2;
+  }, "consul");
+
+  backend = await fakeBackend();
+  const res = await fetch(
+    `http://127.0.0.1:${CONSUL_PORT}/v1/agent/service/register`,
+    {
+      method: "PUT",
+      body: JSON.stringify({
+        ID: "ant-on-the-web",
+        Name: "ant-on-the-web",
+        Address: "127.0.0.1",
+        Port: (backend.address() as AddressInfo).port,
+        Meta: { role: "test" },
+      }),
+    },
+  );
+  assert.equal(res.status, 200);
+
+  frontend = spawn(process.execPath, ["server.js"], {
+    cwd: STANDALONE,
+    env: {
+      NODE_ENV: "production",
+      PATH: process.env.PATH,
+      HOSTNAME: "127.0.0.1",
+      PORT: String(PORT),
+      METRICS_PORT: String(METRICS_PORT),
+      TYPESOFANTS_ENV: "test",
+      ANT_MATCHMAKER_HTTP_PORT: String(CONSUL_PORT),
+      VERSION: "test-version",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  frontend.stdout?.on("data", (d) => (stdout += d.toString()));
+  frontend.stderr?.on("data", (d) => (stdout += d.toString()));
+  await until(async () => (await fetch(metricsUrl)).ok, "the frontend");
+});
+
+after(() => {
+  frontend?.kill();
+  consul?.kill();
+  backend?.close();
+});
+
+async function metrics(): Promise<string> {
+  const res = await fetch(metricsUrl);
+  assert.equal(res.status, 200);
+  return await res.text();
+}
+
+/** The value of one series, by its exact name and labels. */
+function sample(text: string, series: string): number | undefined {
+  const line = text.split("\n").find((l) => l.startsWith(series + " "));
+  return line === undefined ? undefined : Number(line.split(" ")[1]);
+}
+
+test("page_returns_200_counted_and_timed_by_route", async () => {
+  const res = await fetch(`${site}/`);
+  assert.equal(res.status, 200);
+  await res.text();
+
+  const text = await metrics();
+  const labels = '{method="GET",route="/",status="200"}';
+  assert.ok(
+    (sample(text, `ant_looking_pretty_http_requests_total${labels}`) ?? 0) >= 1,
+    text,
+  );
+  assert.ok(
+    (sample(
+      text,
+      `ant_looking_pretty_http_request_duration_seconds_count${labels}`,
+    ) ?? 0) >= 1,
+    text,
+  );
+});
+
+test("page_returns_200_its_backend_calls_timed_by_path", async () => {
+  const res = await fetch(`${site}/`);
+  assert.equal(res.status, 200);
+  await res.text();
+
+  const text = await metrics();
+  for (const [path, status] of [
+    ["/api/version", 200],
+    ["/api/ants/released-ants", 200],
+    ["/api/users/user", 401],
+  ]) {
+    const labels = `{method="GET",path="${path}",status="${status}"}`;
+    assert.ok(
+      (sample(
+        text,
+        `ant_looking_pretty_backend_request_duration_seconds_count${labels}`,
+      ) ?? 0) >= 1,
+      `${labels} in:\n${text}`,
+    );
+  }
+});
+
+test("page_returns_200_logs_the_request_at_info", async () => {
+  const res = await fetch(`${site}/?from=log-test`);
+  assert.equal(res.status, 200);
+  await res.text();
+
+  // ant-lumberjack reads a line's level from its second field, like tracing's lines.
+  const line = stdout
+    .split("\n")
+    .find((l) => l.includes("uri=/?from=log-test"));
+  assert.ok(line, stdout);
+  assert.match(line, /^\S+\s+INFO\s/);
+  assert.match(line, /route=\/ /);
+  assert.match(line, /status=200/);
+  assert.match(line, /latency=\d+ ms/);
+});
+
+/** A scanner's paths never become labels, or one scan could make thousands of series. */
+test("page_returns_404_unknown_path_not_a_label", async () => {
+  const res = await fetch(`${site}/.git/HEAD`);
+  assert.equal(res.status, 404);
+  await res.text();
+
+  const text = await metrics();
+  assert.ok(!text.includes(".git"), text);
+});
+
+test("vitals_returns_204_recorded_in_seconds_by_route", async () => {
+  const res = await fetch(`${site}/vitals/`, {
+    method: "POST",
+    // sendBeacon sends a string as text/plain.
+    headers: { "Content-Type": "text/plain;charset=UTF-8" },
+    body: JSON.stringify({
+      pathname: "/im/someone/",
+      metrics: [
+        { name: "LCP", value: 2100 },
+        { name: "CLS", value: 0.02 },
+        { name: "DocumentSize", value: 1301822 },
+      ],
+    }),
+  });
+  assert.equal(res.status, 204);
+
+  const text = await metrics();
+  const route = '{route="/im/[profile]"}';
+  assert.equal(
+    sample(text, `ant_looking_pretty_web_vital_lcp_seconds_count${route}`),
+    1,
+    text,
+  );
+  assert.equal(
+    sample(text, `ant_looking_pretty_web_vital_lcp_seconds_sum${route}`),
+    2.1,
+    text,
+  );
+  assert.equal(
+    sample(
+      text,
+      `ant_looking_pretty_web_vital_lcp_seconds_bucket{le="2.5",route="/im/[profile]"}`,
+    ),
+    1,
+    text,
+  );
+  assert.equal(
+    sample(text, `ant_looking_pretty_web_vital_cls_sum${route}`),
+    0.02,
+    text,
+  );
+  assert.equal(
+    sample(text, `ant_looking_pretty_web_document_size_bytes_sum${route}`),
+    1301822,
+    text,
+  );
+});
+
+test("vitals_returns_204_unknown_page_recorded_as_unmatched", async () => {
+  const res = await fetch(`${site}/vitals/`, {
+    method: "POST",
+    body: JSON.stringify({
+      pathname: "/wp-admin/install.php",
+      metrics: [{ name: "FCP", value: 300 }],
+    }),
+  });
+  assert.equal(res.status, 204);
+
+  const text = await metrics();
+  assert.ok(!text.includes("wp-admin"), text);
+  assert.ok(
+    (sample(
+      text,
+      `ant_looking_pretty_web_vital_fcp_seconds_count{route="unmatched"}`,
+    ) ?? 0) >= 1,
+    text,
+  );
+});
+
+test("vitals_returns_400_unknown_metric", async () => {
+  const res = await fetch(`${site}/vitals/`, {
+    method: "POST",
+    body: JSON.stringify({
+      pathname: "/",
+      metrics: [{ name: "made_up", value: 1 }],
+    }),
+  });
+  assert.equal(res.status, 400);
+  assert.ok(!(await metrics()).includes("made_up"));
+});
+
+test("vitals_returns_400_not_json", async () => {
+  const res = await fetch(`${site}/vitals/`, { method: "POST", body: "{" });
+  assert.equal(res.status, 400);
+});
+
+test("metrics_returns_200_build_and_event_loop", async () => {
+  const text = await metrics();
+  assert.equal(
+    sample(text, 'ant_looking_pretty_build_info{version="test-version"}'),
+    1,
+    text,
+  );
+  assert.ok(
+    text.includes("ant_looking_pretty_nodejs_eventloop_lag_p99_seconds"),
+    text,
+  );
+  assert.ok(text.includes("ant_looking_pretty_http_requests_in_flight"), text);
+});

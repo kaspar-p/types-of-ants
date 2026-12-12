@@ -16,6 +16,7 @@
     }
   ],
   "ports": {
-    "primary": 3240
+    "primary": 3240,
+    "metrics": 3259
   }
 }

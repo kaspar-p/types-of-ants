@@ -1,6 +1,7 @@
 import { TUserContext } from "@/app/UserProvider";
 import { getUser, getUserSchema } from "@/server/queries";
 import { cache } from "react";
+import { log } from "@/server/log";
 
 export const getAuth = cache(async (): Promise<TUserContext> => {
   const u = await getUser();
@@ -9,6 +10,6 @@ export const getAuth = cache(async (): Promise<TUserContext> => {
     const user = getUserSchema.transformer(getUserSchema.schema.parse(res));
     return { loggedIn: true, user: user.user };
   }
-  console.log("no user");
+  log.debug("ant_looking_pretty::user", "no user");
   return { loggedIn: false };
 });

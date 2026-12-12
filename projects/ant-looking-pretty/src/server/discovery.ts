@@ -1,4 +1,5 @@
 import Consul from "consul";
+import { log } from "./log.ts";
 
 /** Where an instance of a service answers. */
 export type Endpoint = {
@@ -64,7 +65,10 @@ export class ServiceDiscovery {
     });
     watch.on("error", (e: Error) => {
       // The watch retries with backoff, lookups keep the last instances meanwhile.
-      console.error(`ANT-ERR-165: watching ${service} in Consul: ${e}`);
+      log.error(
+        "ant_looking_pretty::discovery",
+        `ANT-ERR-165: watching ${service} in Consul: ${e}`,
+      );
     });
     this.watches.push(watch);
   }

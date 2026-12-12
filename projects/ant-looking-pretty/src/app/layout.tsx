@@ -6,6 +6,7 @@ import Footer from "@/components/Footer";
 import { Providers } from "@/app/providers";
 import { getAuth } from "@/state/user";
 import { revalidatePath } from "next/cache";
+import { WebVitals } from "@/app/WebVitals";
 
 const inter = Inter({ subsets: ["latin"] });
 
@@ -24,6 +25,7 @@ export default function RootLayout({ children }: PropsWithChildren) {
         className={inter.className + " flex flex-col h-screen m-0"}
         style={{ fontFamily: "serif" }}
       >
+        <WebVitals />
         <Providers user={user} resetUser={resetUser}>
           <Header />
           <div className="mb-auto p-2">{children}</div>

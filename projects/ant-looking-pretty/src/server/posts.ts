@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { getEndpoint, getFetchOptions } from "./lib";
 import { QueryResponse } from "./rpc";
+import { backendFetch } from "./backend";
 
 const posts = {
   suggestAnt: {
@@ -151,14 +152,12 @@ async function constructPost<Q extends Query>(
   const input = inputDataSchema.parse(inputData);
   const endpoint = await getEndpoint(path);
 
-  console.log("POST: ", endpoint.toString());
-
   const opts = await getFetchOptions();
   const headers = {
     ...(opts.headers ?? {}),
     "Content-Type": "application/json",
   };
-  const res = await fetch(endpoint, {
+  const res = await backendFetch(endpoint, {
     ...opts,
     cache: "no-store",
     method: "POST",

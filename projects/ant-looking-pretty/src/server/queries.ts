@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { getEndpoint, getFetchOptions } from "./lib";
+import { backendFetch } from "./backend";
 
 const antSchema = z.object({
   antId: z.string(),
@@ -228,9 +229,7 @@ async function constructQuery<Q extends Query>(
     }
   }
 
-  console.log("GET: ", endpoint.toString());
-
-  const res = await fetch(endpoint, await getFetchOptions());
+  const res = await backendFetch(endpoint, await getFetchOptions());
 
   if (!res.ok) {
     return { success: false, data: undefined, error: await res.text() };
@@ -271,8 +270,7 @@ async function constructQuery2<Q extends Query>(
     }
   }
 
-  console.log("GET: ", endpoint.toString());
-  const response = await fetch(endpoint, await getFetchOptions());
+  const response = await backendFetch(endpoint, await getFetchOptions());
 
   return response;
 }
