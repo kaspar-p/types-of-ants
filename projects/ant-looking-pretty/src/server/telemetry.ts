@@ -1,6 +1,14 @@
+import { subscribe } from "node:diagnostics_channel";
 import { readFileSync } from "node:fs";
-import { createServer, Server } from "node:http";
+import {
+  createServer,
+  type IncomingMessage,
+  Server,
+  type ServerResponse,
+} from "node:http";
+import type { Socket } from "node:net";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import {
   AlwaysOnSampler,
   NodeTracerProvider,
@@ -31,30 +39,81 @@ const REQUEST_SPAN = "BaseServer.handleRequest";
 
 /** 5ms to about 10s, like ant_library's. */
 const REQUEST_BUCKETS = exponentialBuckets(0.005, 2, 12);
+/** 64 bytes to 1GiB, like ant_library's. */
+const RESPONSE_SIZE_BUCKETS = exponentialBuckets(64, 4, 13);
 
 /** Around web.dev's thresholds: FCP is good under 1.8s, LCP under 2.5s, INP under 200ms. */
 const VITAL_SECONDS_BUCKETS = [
   0.05, 0.1, 0.2, 0.5, 0.8, 1, 1.8, 2.5, 4, 6, 10, 20,
 ];
+/** A vital's parts are often a few milliseconds. */
+const PHASE_SECONDS_BUCKETS = [0.005, 0.01, 0.025, ...VITAL_SECONDS_BUCKETS];
 /** CLS is good under 0.1 and poor over 0.25. */
 const CLS_BUCKETS = [0.01, 0.05, 0.1, 0.25, 0.5, 1];
 /** 1KiB to 64MiB. */
 const DOCUMENT_BUCKETS = exponentialBuckets(1024, 4, 9);
+
+/** The parts web-vitals' attribution build splits each vital into, see app/WebVitals.tsx. */
+const PHASES: Record<string, readonly string[]> = {
+  TTFB: ["waiting", "cache", "dns", "connection", "request"],
+  FCP: ["ttfb", "first_byte_to_fcp"],
+  LCP: [
+    "ttfb",
+    "resource_load_delay",
+    "resource_load_duration",
+    "element_render_delay",
+  ],
+  INP: ["input_delay", "processing", "presentation"],
+  CLS: [],
+  DocumentSize: [],
+};
 
 /** What the browser beacons to /vitals/, see app/WebVitals.tsx. */
 export const vitalsSchema = z.object({
   pathname: z.string().max(2048),
   metrics: z
     .array(
-      z.object({
-        name: z.enum(["TTFB", "FCP", "LCP", "INP", "CLS", "DocumentSize"]),
-        value: z.number().nonnegative().max(1e9),
-      }),
+      z
+        .object({
+          name: z.enum(["TTFB", "FCP", "LCP", "INP", "CLS", "DocumentSize"]),
+          value: z.number().nonnegative().max(1e9),
+          // The element that was the vital's culprit, as a CSS selector.
+          target: z.string().max(300).optional(),
+          // Milliseconds, by the vital's own parts.
+          phases: z
+            .record(z.string(), z.number().nonnegative().max(1e9))
+            .optional(),
+        })
+        .refine(
+          (m) =>
+            Object.keys(m.phases ?? {}).every((p) =>
+              PHASES[m.name].includes(p),
+            ),
+          "a phase the vital doesn't have",
+        ),
     )
     .max(10),
+  errors: z
+    .array(
+      z.object({
+        kind: z.enum(["error", "unhandledrejection"]),
+        message: z.string().max(1000),
+        source: z.string().max(1000).optional(),
+      }),
+    )
+    .max(10)
+    .optional(),
 });
 
 type Vitals = z.infer<typeof vitalsSchema>;
+
+/** What Next.js tells onRequestError about the request, see instrumentation.ts. */
+export type FailedRequest = { path: string; method: string };
+export type FailedRender = {
+  routePath: string;
+  routeType: string;
+  renderSource?: string;
+};
 
 /**
  * The app route a browser's path is a page of, like "/im/[profile]" for "/im/someone/". Anything
@@ -80,8 +139,8 @@ export function routeOf(pathname: string, routes: readonly string[]): string {
   return "unmatched";
 }
 
-/** The pages this build has, from the manifest next build writes next to the server. */
-function pageRoutes(): string[] {
+/** The pages and route handlers this build has, from the manifest next build writes. */
+function appRoutes(): string[] {
   try {
     const manifest = JSON.parse(
       readFileSync(
@@ -90,7 +149,7 @@ function pageRoutes(): string[] {
       ),
     ) as Record<string, string>;
     return Object.entries(manifest)
-      .filter(([file]) => file.endsWith("/page"))
+      .filter(([file]) => file.endsWith("/page") || file.endsWith("/route"))
       .map(([, route]) => route)
       .filter((route) => !route.startsWith("/_"));
   } catch (e) {
@@ -100,6 +159,11 @@ function pageRoutes(): string[] {
     );
     return [];
   }
+}
+
+/** One line of a string a browser sent, for a log line. */
+function oneLine(text: string): string {
+  return text.replace(/[\r\n\t]+/g, " ");
 }
 
 export class Telemetry implements BackendRecorder {
@@ -125,6 +189,19 @@ export class Telemetry implements BackendRecorder {
     labelNames: ["method"],
     registers: [this.registry],
   });
+  private responseSize = new Histogram({
+    name: `${PREFIX}http_response_size_bytes`,
+    help: "Bytes sent per HTTP response on the wire, headers too, by method, route and status. Static files are /_next/static.",
+    labelNames: ["method", "route", "status"],
+    buckets: RESPONSE_SIZE_BUCKETS,
+    registers: [this.registry],
+  });
+  private renderErrors = new Counter({
+    name: `${PREFIX}render_errors_total`,
+    help: "Errors Next.js reported while answering, by route, kind of route and what was rendering.",
+    labelNames: ["route", "route_type", "source"],
+    registers: [this.registry],
+  });
   private backendRequests = new Counter({
     name: `${PREFIX}backend_requests_total`,
     help: "Calls to ant-on-the-web while rendering, by method, path and status.",
@@ -135,6 +212,19 @@ export class Telemetry implements BackendRecorder {
     name: `${PREFIX}backend_request_duration_seconds`,
     help: "Seconds a call to ant-on-the-web took while rendering, by method, path and status.",
     labelNames: ["method", "path", "status"],
+    buckets: REQUEST_BUCKETS,
+    registers: [this.registry],
+  });
+  private backendPhase = new Histogram({
+    name: `${PREFIX}backend_request_phase_seconds`,
+    help: "Seconds of a call to ant-on-the-web, waiting for its headers or downloading its body, by method and path.",
+    labelNames: ["method", "path", "phase"],
+    buckets: REQUEST_BUCKETS,
+    registers: [this.registry],
+  });
+  private backendConnect = new Histogram({
+    name: `${PREFIX}backend_connect_seconds`,
+    help: "Seconds to open a new connection to ant-on-the-web. Calls on kept-alive connections open none.",
     buckets: REQUEST_BUCKETS,
     registers: [this.registry],
   });
@@ -170,6 +260,19 @@ export class Telemetry implements BackendRecorder {
       DOCUMENT_BUCKETS,
     ),
   };
+  private vitalPhase = new Histogram({
+    name: `${PREFIX}web_vital_phase_seconds`,
+    help: "Seconds of each part of a vital, as visitors' browsers measured it, by vital, part and route.",
+    labelNames: ["phase", "route", "vital"],
+    buckets: PHASE_SECONDS_BUCKETS,
+    registers: [this.registry],
+  });
+  private browserErrors = new Counter({
+    name: `${PREFIX}browser_errors_total`,
+    help: "Uncaught errors and unhandled rejections in visitors' browsers, by kind and route.",
+    labelNames: ["kind", "route"],
+    registers: [this.registry],
+  });
 
   constructor(version: string, routes: string[]) {
     this.routes = routes;
@@ -180,6 +283,20 @@ export class Telemetry implements BackendRecorder {
       labelNames: ["version"],
       registers: [this.registry],
     }).set({ version }, 1);
+
+    // How busy the event loop was since the last scrape: near 1 is a server that can't keep up,
+    // before its lag shows it.
+    let last = performance.eventLoopUtilization();
+    new Gauge({
+      name: `${PREFIX}nodejs_eventloop_utilization_ratio`,
+      help: "Share of time the event loop was busy since the last scrape.",
+      registers: [this.registry],
+      collect() {
+        const now = performance.eventLoopUtilization();
+        this.set(performance.eventLoopUtilization(now, last).utilization);
+        last = now;
+      },
+    });
   }
 
   private vital(name: string, what: string, buckets: number[]): Histogram {
@@ -197,13 +314,81 @@ export class Telemetry implements BackendRecorder {
     this.backendDuration.observe({ method, path, status }, seconds);
   }
 
-  /** One beacon's metrics, in seconds where the browser measured milliseconds. */
+  recordBackendPhase(
+    method: string,
+    path: string,
+    phase: "waiting" | "download",
+    seconds: number,
+  ) {
+    this.backendPhase.observe({ method, path, phase }, seconds);
+  }
+
+  recordBackendConnect(seconds: number) {
+    this.backendConnect.observe(seconds);
+  }
+
+  /** A response the server sent, static files too, by the route its path is. */
+  recordResponse(method: string, url: string, status: number, bytes: number) {
+    const pathname = url.split("?")[0];
+    const route = pathname.startsWith("/_next/static/")
+      ? "/_next/static"
+      : routeOf(pathname, this.routes);
+    this.responseSize.observe({ method, route, status: String(status) }, bytes);
+  }
+
+  recordRenderError(
+    err: unknown,
+    request: FailedRequest,
+    context: FailedRender,
+  ) {
+    this.renderErrors.inc({
+      route: context.routePath,
+      route_type: context.routeType,
+      source: context.renderSource ?? "none",
+    });
+    const digest = (err as { digest?: string })?.digest;
+    log.error(
+      "ant_looking_pretty",
+      `ANT-ERR-175: ${request.method} ${request.path} failed in ${context.routeType} ${context.routePath}` +
+        `${context.renderSource ? ` (${context.renderSource})` : ""}: ${oneLine(String(err))}` +
+        `${digest ? ` digest=${digest}` : ""}`,
+    );
+  }
+
+  /** One beacon: its metrics in seconds where the browser measured milliseconds, and errors. */
   recordVitals(vitals: Vitals) {
     const route = routeOf(vitals.pathname, this.routes);
-    for (const { name, value } of vitals.metrics) {
-      const scaled =
-        name === "CLS" || name === "DocumentSize" ? value : value / 1000;
-      this.vitals[name].observe({ route }, scaled);
+    const culprits: string[] = [];
+    for (const { name, value, target, phases } of vitals.metrics) {
+      const unitless = name === "CLS" || name === "DocumentSize";
+      this.vitals[name].observe({ route }, unitless ? value : value / 1000);
+      for (const [phase, millis] of Object.entries(phases ?? {})) {
+        this.vitalPhase.observe({ phase, route, vital: name }, millis / 1000);
+      }
+      if (target !== undefined || phases !== undefined) {
+        const parts = Object.entries(phases ?? {})
+          .map(([phase, millis]) => `${phase}=${Math.round(millis)}`)
+          .join(" ");
+        culprits.push(
+          `${name}=${unitless ? value : `${Math.round(value)} ms`}` +
+            (target ? ` target=${oneLine(target)}` : "") +
+            (parts ? ` (${parts})` : ""),
+        );
+      }
+    }
+    if (culprits.length > 0) {
+      log.info(
+        "ant_looking_pretty::vitals",
+        `vitals{route=${route} path=${oneLine(vitals.pathname)}}: ${culprits.join(", ")}`,
+      );
+    }
+    for (const { kind, message, source } of vitals.errors ?? []) {
+      this.browserErrors.inc({ kind, route });
+      log.warn(
+        "ant_looking_pretty::browser",
+        `browser{route=${route} kind=${kind}}: ${oneLine(message)}` +
+          (source ? ` at ${oneLine(source)}` : ""),
+      );
     }
   }
 
@@ -262,6 +447,102 @@ function method(span: Span | ReadableSpan): string {
   return String(span.attributes["http.method"] ?? "UNKNOWN");
 }
 
+type ServerMessage = {
+  request: IncomingMessage;
+  response: ServerResponse;
+  socket: Socket;
+  server: Server;
+};
+type UndiciRequest = { method: string; path: string };
+type UndiciConnect = { connectParams: { hostname: string; port: string } };
+
+/**
+ * Node.js publishes its HTTP server's and fetch's (undici's) progress on diagnostics channels:
+ * every response's size, static files too, and each backend call's parts.
+ */
+function watchNode(telemetry: Telemetry, metricsServer: Server | undefined) {
+  // A socket serves one request after another, so a response's bytes are what it adds.
+  const written = new WeakMap<ServerResponse, number>();
+  subscribe("http.server.request.start", (message) => {
+    const { response, socket, server } = message as ServerMessage;
+    if (server === metricsServer) return;
+    written.set(response, socket.bytesWritten);
+  });
+  subscribe("http.server.response.finish", (message) => {
+    const { request, response, socket } = message as ServerMessage;
+    const before = written.get(response);
+    if (before === undefined) return;
+    telemetry.recordResponse(
+      request.method ?? "UNKNOWN",
+      request.url ?? "",
+      response.statusCode,
+      socket.bytesWritten - before,
+    );
+  });
+
+  const calls = new WeakMap<
+    UndiciRequest,
+    { start: number; headers?: number }
+  >();
+  const label = (request: UndiciRequest) => ({
+    method: request.method,
+    path: request.path.split("?")[0],
+  });
+  subscribe("undici:request:create", (message) => {
+    calls.set((message as { request: UndiciRequest }).request, {
+      start: performance.now(),
+    });
+  });
+  subscribe("undici:request:headers", (message) => {
+    const { request } = message as { request: UndiciRequest };
+    const call = calls.get(request);
+    if (call === undefined) return;
+    call.headers = performance.now();
+    const { method, path } = label(request);
+    telemetry.recordBackendPhase(
+      method,
+      path,
+      "waiting",
+      (call.headers - call.start) / 1000,
+    );
+  });
+  subscribe("undici:request:trailers", (message) => {
+    const { request } = message as { request: UndiciRequest };
+    const call = calls.get(request);
+    if (call?.headers === undefined) return;
+    const { method, path } = label(request);
+    telemetry.recordBackendPhase(
+      method,
+      path,
+      "download",
+      (performance.now() - call.headers) / 1000,
+    );
+    calls.delete(request);
+  });
+
+  // undici publishes a new connectParams to each, so connections are matched by where they go,
+  // oldest first.
+  const connecting = new Map<string, number[]>();
+  const destination = ({ connectParams }: UndiciConnect) =>
+    `${connectParams.hostname}:${connectParams.port}`;
+  subscribe("undici:client:beforeConnect", (message) => {
+    const key = destination(message as UndiciConnect);
+    connecting.set(key, [...(connecting.get(key) ?? []), performance.now()]);
+  });
+  subscribe("undici:client:connected", (message) => {
+    const key = destination(message as UndiciConnect);
+    const [start, ...rest] = connecting.get(key) ?? [];
+    connecting.set(key, rest);
+    if (start !== undefined) {
+      telemetry.recordBackendConnect((performance.now() - start) / 1000);
+    }
+  });
+  subscribe("undici:client:connectError", (message) => {
+    const key = destination(message as UndiciConnect);
+    connecting.set(key, (connecting.get(key) ?? []).slice(1));
+  });
+}
+
 /**
  * This process's telemetry. Next.js bundles instrumentation and each route on their own, so the
  * one instance lives on globalThis, where backend.ts finds it too.
@@ -270,14 +551,14 @@ export function telemetry(): Telemetry {
   const global = globalThis as { [TELEMETRY]?: Telemetry };
   global[TELEMETRY] ??= new Telemetry(
     process.env.VERSION ?? "unknown",
-    pageRoutes(),
+    appRoutes(),
   );
   return global[TELEMETRY];
 }
 
 /**
- * Has Next.js's spans reach the telemetry, and serves it. Every span is sampled: a visitor's
- * traceparent header saying otherwise would hide their request.
+ * Has Next.js's spans and Node.js's channels reach the telemetry, and serves it. Every span is
+ * sampled: a visitor's traceparent header saying otherwise would hide their request.
  */
 export function startTelemetry() {
   const instance = telemetry();
@@ -287,12 +568,14 @@ export function startTelemetry() {
   }).register();
 
   const port = Number(process.env.METRICS_PORT);
+  let metricsServer: Server | undefined;
   if (Number.isInteger(port) && port > 0) {
-    instance.serve(port);
+    metricsServer = instance.serve(port);
   } else {
     log.warn(
       "ant_looking_pretty::telemetry",
       "ANT-ERR-174: no METRICS_PORT, declare ports.metrics in anthill.json; metrics aren't served",
     );
   }
+  watchNode(instance, metricsServer);
 }

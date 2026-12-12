@@ -24,6 +24,8 @@ let consul: ChildProcess;
 let frontend: ChildProcess;
 let backend: Server;
 let stdout = "";
+/** When set, ant-on-the-web answers released ants with a body that isn't JSON. */
+let brokenReleasedAnts = false;
 
 const ant = (n: number) => ({
   antId: `00000000-0000-0000-0000-00000000000${n}`,
@@ -57,6 +59,11 @@ function fakeBackend(): Promise<Server> {
       case "/api/ants/latest-ants":
         return json(200, { date: 1765400000, ants: [ant(1), ant(2)] });
       case "/api/ants/released-ants":
+        if (brokenReleasedAnts) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end("{ not json");
+          return;
+        }
         return json(200, { ants: [ant(1), ant(2)], hasNextPage: false });
       case "/api/users/user":
         return json(401, { __type: "AccessDenied", msg: "access denied." });
@@ -107,6 +114,9 @@ before(async () => {
       "-dns-port",
       "-1",
       "-grpc-port",
+      "-1",
+      // Another agent on this machine has the default WAN port.
+      "-serf-wan-port",
       "-1",
       "-data-dir",
       mkdtempSync(join(tmpdir(), "consul-")),
@@ -337,4 +347,199 @@ test("metrics_returns_200_build_and_event_loop", async () => {
     text,
   );
   assert.ok(text.includes("ant_looking_pretty_http_requests_in_flight"), text);
+});
+
+test("page_returns_500_render_error_counted_by_route_and_logged", async () => {
+  brokenReleasedAnts = true;
+  try {
+    const res = await fetch(`${site}/?from=render-error-test`);
+    assert.equal(res.status, 500);
+    await res.text();
+  } finally {
+    brokenReleasedAnts = false;
+  }
+
+  const text = await metrics();
+  assert.ok(
+    (sample(
+      text,
+      'ant_looking_pretty_render_errors_total{route="/",route_type="render",source="react-server-components"}',
+    ) ?? 0) >= 1,
+    text,
+  );
+  const line = stdout
+    .split("\n")
+    .find(
+      (l) =>
+        l.includes("ANT-ERR-175") && l.includes("/?from=render-error-test"),
+    );
+  assert.ok(line, stdout);
+  assert.match(line, /^\S+\s+ERROR\s/);
+});
+
+test("vitals_returns_204_phases_recorded_and_culprits_logged", async () => {
+  const res = await fetch(`${site}/vitals/`, {
+    method: "POST",
+    body: JSON.stringify({
+      pathname: "/login/",
+      metrics: [
+        {
+          name: "INP",
+          value: 304,
+          target: "div.flex>div.w-10/12",
+          phases: { input_delay: 4, processing: 250, presentation: 50 },
+        },
+        {
+          name: "LCP",
+          value: 532,
+          target: "h1.mb-0",
+          phases: {
+            ttfb: 53,
+            resource_load_delay: 0,
+            resource_load_duration: 0,
+            element_render_delay: 479,
+          },
+        },
+      ],
+    }),
+  });
+  assert.equal(res.status, 204);
+
+  const text = await metrics();
+  const series = (vital: string, phase: string) =>
+    `ant_looking_pretty_web_vital_phase_seconds_sum{phase="${phase}",route="/login",vital="${vital}"}`;
+  assert.equal(sample(text, series("INP", "processing")), 0.25, text);
+  assert.equal(
+    sample(text, series("LCP", "element_render_delay")),
+    0.479,
+    text,
+  );
+  // Selectors are any string a page makes, so they're logged, never labels.
+  assert.ok(!text.includes("w-10/12"), text);
+  const line = stdout
+    .split("\n")
+    .find((l) => l.includes("div.flex>div.w-10/12"));
+  assert.ok(line, stdout);
+  assert.match(line, /^\S+\s+INFO\s/);
+  assert.match(line, /route=\/login/);
+});
+
+test("vitals_returns_400_unknown_phase", async () => {
+  const res = await fetch(`${site}/vitals/`, {
+    method: "POST",
+    body: JSON.stringify({
+      pathname: "/",
+      metrics: [{ name: "CLS", value: 0.1, phases: { made_up: 1 } }],
+    }),
+  });
+  assert.equal(res.status, 400);
+  assert.ok(!(await metrics()).includes("made_up"));
+});
+
+test("vitals_returns_204_browser_errors_counted_by_route_and_logged", async () => {
+  const res = await fetch(`${site}/vitals/`, {
+    method: "POST",
+    body: JSON.stringify({
+      pathname: "/feed/",
+      metrics: [],
+      errors: [
+        {
+          kind: "error",
+          message: "TypeError: ant.release is undefined",
+          source: "/_next/static/chunks/app.js:1:200",
+        },
+        { kind: "unhandledrejection", message: "Failed to fetch" },
+      ],
+    }),
+  });
+  assert.equal(res.status, 204);
+
+  const text = await metrics();
+  assert.equal(
+    sample(
+      text,
+      'ant_looking_pretty_browser_errors_total{kind="error",route="/feed"}',
+    ),
+    1,
+    text,
+  );
+  assert.equal(
+    sample(
+      text,
+      'ant_looking_pretty_browser_errors_total{kind="unhandledrejection",route="/feed"}',
+    ),
+    1,
+    text,
+  );
+  const line = stdout
+    .split("\n")
+    .find((l) => l.includes("ant.release is undefined"));
+  assert.ok(line, stdout);
+  assert.match(line, /^\S+\s+WARN\s/);
+  assert.match(line, /app\.js:1:200/);
+});
+
+test("page_returns_200_backend_calls_split_into_waiting_and_download", async () => {
+  const res = await fetch(`${site}/`);
+  assert.equal(res.status, 200);
+  await res.text();
+
+  const text = await metrics();
+  for (const phase of ["waiting", "download"]) {
+    const series = `ant_looking_pretty_backend_request_phase_seconds_count{method="GET",path="/api/ants/released-ants",phase="${phase}"}`;
+    assert.ok((sample(text, series) ?? 0) >= 1, `${series} in:\n${text}`);
+  }
+  assert.ok(
+    (sample(text, "ant_looking_pretty_backend_connect_seconds_count") ?? 0) >=
+      1,
+    text,
+  );
+});
+
+test("static_returns_200_counted_with_its_size", async () => {
+  const page = await (await fetch(`${site}/`)).text();
+  const script = page.match(/\/_next\/static\/[^"]+\.js/)?.[0];
+  assert.ok(script, page);
+  // Uncompressed, so the body's length is what crossed the wire.
+  const res = await fetch(`${site}${script}`, {
+    headers: { "Accept-Encoding": "identity" },
+  });
+  assert.equal(res.status, 200);
+  const bytes = (await res.arrayBuffer()).byteLength;
+
+  const text = await metrics();
+  const labels = '{method="GET",route="/_next/static",status="200"}';
+  assert.ok(
+    (sample(
+      text,
+      `ant_looking_pretty_http_response_size_bytes_count${labels}`,
+    ) ?? 0) >= 1,
+    text,
+  );
+  // On the wire: the body and its headers.
+  assert.ok(
+    (sample(text, `ant_looking_pretty_http_response_size_bytes_sum${labels}`) ??
+      0) >= bytes,
+    text,
+  );
+  assert.ok(
+    (sample(
+      text,
+      'ant_looking_pretty_http_response_size_bytes_count{method="GET",route="/",status="200"}',
+    ) ?? 0) >= 1,
+    text,
+  );
+  assert.ok(!text.includes('route="/metrics"'), text);
+});
+
+test("metrics_returns_200_event_loop_utilization", async () => {
+  const text = await metrics();
+  const utilization = sample(
+    text,
+    "ant_looking_pretty_nodejs_eventloop_utilization_ratio",
+  );
+  assert.ok(
+    utilization !== undefined && utilization >= 0 && utilization <= 1,
+    text,
+  );
 });

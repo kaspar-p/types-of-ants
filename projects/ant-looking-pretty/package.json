@@ -8,7 +8,7 @@
     "start": "NEXT_PUBLIC_TYPESOFANTS_ENV=dev next start",
     "lint": "eslint",
     "test": "node --test 'src/**/*.test.ts'",
-    "test:integration": "commit_sha=integration-test npm run build && node --test 'tests/**/*.test.ts'"
+    "test:integration": "commit_sha=integration-test npm run build && cp -r public .next/standalone/ && cp -r .next/static .next/standalone/.next/ && node --test 'tests/**/*.test.ts'"
   },
   "dependencies": {
     "@opentelemetry/api": "^1.9.0",
@@ -34,6 +34,7 @@
     "tailwindcss": "^4.1.17",
     "typescript": "^5.9.3",
     "usehooks-ts": "^3.1.1",
+    "web-vitals": "^6.2.3",
     "zod": "^4.1.13"
   },
   "devDependencies": {
