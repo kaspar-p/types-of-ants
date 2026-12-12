@@ -134,7 +134,10 @@ pub(super) async fn lines(
 ) -> Result<(Vec<(chrono::DateTime<Utc>, String, String)>, bool), anyhow::Error> {
     let answer: QueryResponse<Streams> = send(
         reqwest::Client::new()
-            .get(format!("{}/loki/api/v1/query_range", prod_url("ant-sawmill")?))
+            .get(format!(
+                "{}/loki/api/v1/query_range",
+                prod_url("ant-sawmill")?
+            ))
             .query(&[
                 ("query", query),
                 ("start", &range.start.to_rfc3339()),

@@ -152,7 +152,12 @@ impl Consul {
             .send()
             .await
             .with_context(|| format!("{}{path}", self.base))?;
-        anyhow::ensure!(res.status().is_success(), "{}{path}: {}", self.base, res.status());
+        anyhow::ensure!(
+            res.status().is_success(),
+            "{}{path}: {}",
+            self.base,
+            res.status()
+        );
         Ok(res.json().await?)
     }
 }
@@ -265,7 +270,10 @@ pub fn render_members(members: &[Member], raft: &[RaftServer]) -> Vec<String> {
                 Some(_) => "non-voter",
                 None => "",
             };
-            let build = m.tags.get("build").map(|b| b.split(':').next().unwrap_or(b));
+            let build = m
+                .tags
+                .get("build")
+                .map(|b| b.split(':').next().unwrap_or(b));
             vec![
                 m.name.clone(),
                 m.addr.clone(),
@@ -305,7 +313,13 @@ pub fn render_services(instances: &[Instance]) -> Vec<String> {
                 .checks
                 .iter()
                 .filter(|c| c.status != "passing")
-                .map(|c| format!("{}: {}", c.name, c.output.lines().next().unwrap_or("").trim()))
+                .map(|c| {
+                    format!(
+                        "{}: {}",
+                        c.name,
+                        c.output.lines().next().unwrap_or("").trim()
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("; ");
             vec![
@@ -379,14 +393,20 @@ pub fn render_events(events: &[Event]) -> Vec<String> {
     );
     let mut counts: BTreeMap<&str, BTreeMap<&Happened, usize>> = BTreeMap::new();
     for e in events {
-        *counts.entry(&e.member).or_default().entry(&e.happened).or_default() += 1;
+        *counts
+            .entry(&e.member)
+            .or_default()
+            .entry(&e.happened)
+            .or_default() += 1;
     }
     if !counts.is_empty() {
         lines.push(String::new());
     }
     for (member, happened) in counts {
-        let summary: Vec<String> =
-            happened.iter().map(|(h, n)| format!("{n} {}", name(h))).collect();
+        let summary: Vec<String> = happened
+            .iter()
+            .map(|(h, n)| format!("{n} {}", name(h)))
+            .collect();
         lines.push(format!("{member}: {}", summary.join(", ")));
     }
     lines
@@ -416,7 +436,12 @@ pub fn events(lines: &[(DateTime<Utc>, String, String)]) -> Vec<Event> {
                 *last = *at;
             }
             _ => {
-                events.push(Event { at: *at, member, happened: kind, reporters: 1 });
+                events.push(Event {
+                    at: *at,
+                    member,
+                    happened: kind,
+                    reporters: 1,
+                });
                 open.insert(key, (events.len() - 1, vec![host.clone()], *at));
             }
         }
@@ -448,17 +473,37 @@ mod test {
             member("antworker004", 1, "consul"),
         ];
         let raft = vec![
-            RaftServer { node: "antworker004".to_string(), leader: true, voter: true },
-            RaftServer { node: "antworker003".to_string(), leader: false, voter: true },
+            RaftServer {
+                node: "antworker004".to_string(),
+                leader: true,
+                voter: true,
+            },
+            RaftServer {
+                node: "antworker003".to_string(),
+                leader: false,
+                voter: true,
+            },
         ];
 
         let lines = render_members(&members, &raft);
 
         assert_eq!(lines.len(), 3, "{lines:#?}");
-        assert!(lines[0].starts_with("antworker003"), "servers first: {lines:#?}");
-        assert!(lines[0].contains("failed") && lines[0].contains("server"), "{lines:#?}");
-        assert!(lines[1].contains("antworker004") && lines[1].contains("leader"), "{lines:#?}");
-        assert!(lines[2].contains("antworker005") && lines[2].contains("client"), "{lines:#?}");
+        assert!(
+            lines[0].starts_with("antworker003"),
+            "servers first: {lines:#?}"
+        );
+        assert!(
+            lines[0].contains("failed") && lines[0].contains("server"),
+            "{lines:#?}"
+        );
+        assert!(
+            lines[1].contains("antworker004") && lines[1].contains("leader"),
+            "{lines:#?}"
+        );
+        assert!(
+            lines[2].contains("antworker005") && lines[2].contains("client"),
+            "{lines:#?}"
+        );
         assert!(lines[2].contains("alive"), "{lines:#?}");
     }
 
@@ -482,18 +527,27 @@ mod test {
 
         let on_003 = lines.iter().find(|l| l.contains("antworker003")).unwrap();
         assert!(on_003.contains("critical"), "{lines:#?}");
-        assert!(on_003.contains("Serf Health Status: Agent not live or unreachable"), "{lines:#?}");
+        assert!(
+            on_003.contains("Serf Health Status: Agent not live or unreachable"),
+            "{lines:#?}"
+        );
         let on_005 = lines.iter().find(|l| l.contains("antworker005")).unwrap();
-        assert!(on_005.contains("passing") && !on_005.contains("Agent alive"), "{lines:#?}");
+        assert!(
+            on_005.contains("passing") && !on_005.contains("Agent alive"),
+            "{lines:#?}"
+        );
     }
 
     fn at(time: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(time).unwrap().with_timezone(&Utc)
+        DateTime::parse_from_rfc3339(time)
+            .unwrap()
+            .with_timezone(&Utc)
     }
 
     #[test]
     fn events_are_read_once_however_many_agents_logged_them() {
-        let line = |time: &str, host: &str, text: &str| (at(time), host.to_string(), text.to_string());
+        let line =
+            |time: &str, host: &str, text: &str| (at(time), host.to_string(), text.to_string());
         let lines = vec![
             line("2026-12-12T07:22:22.720Z", "antworker007", "[INFO]  agent.client.memberlist.lan: memberlist: Suspect antworker003 has failed, no acks received"),
             line("2026-12-12T07:22:22.923Z", "antworker001", "[INFO]  agent.server.memberlist.lan: memberlist: Suspect antworker003 has failed, no acks received"),
@@ -509,8 +563,10 @@ mod test {
 
         let events = events(&lines);
 
-        let what: Vec<(Happened, usize)> =
-            events.iter().map(|e| (e.happened.clone(), e.reporters)).collect();
+        let what: Vec<(Happened, usize)> = events
+            .iter()
+            .map(|e| (e.happened.clone(), e.reporters))
+            .collect();
         assert_eq!(
             what,
             vec![
@@ -522,7 +578,14 @@ mod test {
                 (Happened::Failed, 1),
             ]
         );
-        assert!(events.iter().all(|e| e.member == "antworker003"), "{events:#?}");
-        assert_eq!(events[0].at, at("2026-12-12T07:22:22.720Z"), "the first report's time");
+        assert!(
+            events.iter().all(|e| e.member == "antworker003"),
+            "{events:#?}"
+        );
+        assert_eq!(
+            events[0].at,
+            at("2026-12-12T07:22:22.720Z"),
+            "the first report's time"
+        );
     }
 }

@@ -15,7 +15,7 @@ pub struct AntMonitorCmd {
 
 #[derive(clap::Subcommand)]
 enum Action {
-    /// Every dashboard's uid and title.
+    /// Every dashboard's uid, title and folder.
     List,
     /// A dashboard's JSON, as `write` takes it back: `ah tool ant-monitor read log/ant-archive > d.json`.
     Read {
@@ -23,12 +23,16 @@ enum Action {
         dashboard: String,
     },
     /// Creates or updates a dashboard from a file `read` wrote. Without a uid it's a new
-    /// dashboard. Grafana refuses the write if the dashboard changed since the read.
+    /// dashboard. Grafana refuses the write if the dashboard changed since the read. It stays in
+    /// the folder it was read from.
     Write {
         file: PathBuf,
         /// Kept in the dashboard's version history.
         #[arg(long, short)]
         message: Option<String>,
+        /// Saves it into this folder, by title, like beta, made when there's none.
+        #[arg(long)]
+        folder: Option<String>,
     },
 }
 
@@ -39,9 +43,10 @@ pub async fn ant_monitor(cmd: AntMonitorCmd) -> Result<(), anyhow::Error> {
         Action::List => {
             for dashboard in grafana.search().await?.as_array().into_iter().flatten() {
                 println!(
-                    "{}\t{}",
+                    "{}\t{}\t{}",
                     dashboard["uid"].as_str().unwrap_or_default(),
-                    dashboard["title"].as_str().unwrap_or_default()
+                    dashboard["title"].as_str().unwrap_or_default(),
+                    dashboard["folderTitle"].as_str().unwrap_or("General")
                 );
             }
         }
@@ -57,8 +62,20 @@ pub async fn ant_monitor(cmd: AntMonitorCmd) -> Result<(), anyhow::Error> {
                 .await?;
             println!("{}", serde_json::to_string_pretty(&read)?);
         }
-        Action::Write { file, message } => {
-            let request = save_request(&read_json(&file)?, message.as_deref())?;
+        Action::Write {
+            file,
+            message,
+            folder,
+        } => {
+            let folder_uid = match folder {
+                Some(title) => Some(grafana.folder(&title).await?),
+                None => None,
+            };
+            let request = save_request(
+                &read_json(&file)?,
+                message.as_deref(),
+                folder_uid.as_deref(),
+            )?;
             let saved = grafana
                 .send(
                     grafana
@@ -123,6 +140,31 @@ impl Grafana {
         .await
     }
 
+    /// The uid of the folder titled `title`, made when there's none.
+    async fn folder(&self, title: &str) -> Result<String, anyhow::Error> {
+        let folders = self.send(self.client.get(self.url("/api/folders"))).await?;
+        let found = folders
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|f| f["title"] == title)
+            .and_then(|f| f["uid"].as_str());
+        if let Some(uid) = found {
+            return Ok(uid.to_string());
+        }
+        let made = self
+            .send(
+                self.client
+                    .post(self.url("/api/folders"))
+                    .json(&serde_json::json!({ "title": title })),
+            )
+            .await?;
+        made["uid"]
+            .as_str()
+            .map(str::to_string)
+            .with_context(|| format!("made folder {title}, but Grafana gave no uid: {made}"))
+    }
+
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value, anyhow::Error> {
         let res = request
             .bearer_auth(&self.token)
@@ -149,17 +191,30 @@ fn find_dashboard(search: &Value, name: &str) -> Option<String> {
 }
 
 /// Grafana's save request for `file`, a dashboard as `read` printed it, with its meta, or bare.
-fn save_request(file: &Value, message: Option<&str>) -> Result<Value, anyhow::Error> {
+/// It goes into `folder_uid`, or back into the folder it was read from: without one Grafana
+/// saves it into General.
+fn save_request(
+    file: &Value,
+    message: Option<&str>,
+    folder_uid: Option<&str>,
+) -> Result<Value, anyhow::Error> {
     let dashboard = file.get("dashboard").unwrap_or(file);
     anyhow::ensure!(
         dashboard["title"].is_string(),
         "a dashboard needs a title, not {dashboard}"
     );
-    Ok(serde_json::json!({
+    let mut request = serde_json::json!({
         "dashboard": dashboard,
         "overwrite": false,
         "message": message.unwrap_or_default(),
-    }))
+    });
+    let read_from = file["meta"]["folderUid"]
+        .as_str()
+        .filter(|uid| !uid.is_empty());
+    if let Some(uid) = folder_uid.or(read_from) {
+        request["folderUid"] = Value::String(uid.to_string());
+    }
+    Ok(request)
 }
 
 #[cfg(test)]
@@ -196,7 +251,7 @@ mod test {
         });
 
         assert_eq!(
-            save_request(&read, Some("prod only")).unwrap(),
+            save_request(&read, Some("prod only"), None).unwrap(),
             json!({
                 "dashboard": { "uid": "adg4wdw", "title": "log/ant-archive", "version": 2 },
                 "overwrite": false,
@@ -210,7 +265,7 @@ mod test {
         let bare = json!({ "title": "log/beta/ant-gateway", "panels": [] });
 
         assert_eq!(
-            save_request(&bare, None).unwrap(),
+            save_request(&bare, None, None).unwrap(),
             json!({
                 "dashboard": { "title": "log/beta/ant-gateway", "panels": [] },
                 "overwrite": false,
@@ -219,8 +274,43 @@ mod test {
         );
     }
 
+    /// Grafana saves a dashboard into General unless told its folder: one read from a folder is
+    /// written back there.
+    #[test]
+    fn save_request_keeps_the_folder_it_was_read_from() {
+        let read = json!({
+            "meta": { "folderUid": "beta-folder" },
+            "dashboard": { "uid": "beae0da9", "title": "log/beta/ant-gateway", "version": 1 }
+        });
+
+        let request = save_request(&read, None, None).unwrap();
+
+        assert_eq!(request["folderUid"], "beta-folder");
+    }
+
+    #[test]
+    fn save_request_moves_a_dashboard_into_another_folder() {
+        let read = json!({
+            "meta": { "folderUid": "" },
+            "dashboard": { "uid": "beae0da9", "title": "log/beta/ant-gateway", "version": 1 }
+        });
+
+        let request = save_request(&read, None, Some("beta-folder")).unwrap();
+
+        assert_eq!(request["folderUid"], "beta-folder");
+    }
+
+    #[test]
+    fn save_request_of_a_dashboard_in_general_names_no_folder() {
+        let bare = json!({ "title": "ops", "panels": [] });
+
+        let request = save_request(&bare, None, None).unwrap();
+
+        assert!(request.get("folderUid").is_none(), "{request}");
+    }
+
     #[test]
     fn save_request_needs_a_title() {
-        assert!(save_request(&json!({ "panels": [] }), None).is_err());
+        assert!(save_request(&json!({ "panels": [] }), None, None).is_err());
     }
 }

@@ -276,7 +276,10 @@ mod test {
 
     #[test]
     fn newest_deployment_is_the_one_in_flight() {
-        assert_eq!(newest_deployment(&list(), "ant-lumberjack").unwrap(), "pipe-l3");
+        assert_eq!(
+            newest_deployment(&list(), "ant-lumberjack").unwrap(),
+            "pipe-l3"
+        );
     }
 
     #[test]

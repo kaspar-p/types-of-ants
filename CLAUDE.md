@@ -74,7 +74,8 @@ so its stdout can be piped.
   dashboards (ant-monitor-fe), as the agents' service account. Change a
   dashboard with `read <title> > d.json`, edit, `write d.json -m "why"`. Without
   a `uid` the file is a new dashboard. Grafana refuses a write if the dashboard
-  changed since the read.
+  changed since the read. A dashboard stays in the folder it was read from;
+  `write d.json --folder beta` puts it into that folder, made if there's none.
 - `ah tool cluster` reads the Consul cluster (ant-matchmaker) from a server's agent, no
   local client needed. `members` lists every member alive, failed or left, with the Raft
   leader; `services [service...]` each instance's health and its failing checks' output, which
@@ -87,7 +88,8 @@ so its stdout can be piped.
   `retry <node-id>` runs a failed step again, and `cancel <pipe-id>` stops a
   deployment. It reaches ant-zookeeper at localhost:3235, as `ah deploy` does.
 - Log dashboards are `log/<service>` for prod and `log/beta/<service>` for
-  beta, each filtered by `role`, and `log/host` for hosts' own lines.
+  beta, in the `beta` folder, each filtered by `role`, and `log/host` for hosts'
+  own lines.
 - `ah curl <service>:<env>/<path> [curl args]` calls a service found in Consul,
   any instance of it, or one host's with `--host antworker007`, like a service's
   ant-host-agent: `ah curl ant-host-agent:infra/service/service --host
