@@ -19,6 +19,9 @@ pub enum AntArchiveClientError {
     #[error("Error: no endpoint for ant-archive found in service discovery.")]
     AntArchiveNotFound,
 
+    #[error("Error: reading what's uploaded: {0}")]
+    File(#[from] std::io::Error),
+
     #[error("Error({status}): {method} failed for {bucket} {key}: {body}")]
     ObjectRequestFailed {
         status: StatusCode,
@@ -48,17 +51,28 @@ impl AntArchiveClient {
         Ok(format!("http://{}:{}", endpoint.address, endpoint.port))
     }
 
-    pub async fn put_object<'a>(
+    /// Stores an object as `body` yields it, `length` bytes in all. ant-archive places the
+    /// object's shards by that Content-Length before the first byte arrives, so the body never
+    /// has to be in memory whole: a file read in chunks with tokio_util's ReaderStream streams,
+    /// bytes already in memory are a stream of one.
+    pub async fn put_object<S>(
         &self,
         bucket: &str,
         key: &str,
-        bytes: bytes::Bytes,
-    ) -> Result<(), AntArchiveClientError> {
+        body: S,
+        length: u64,
+    ) -> Result<(), AntArchiveClientError>
+    where
+        S: futures_core::TryStream + Send + 'static,
+        S::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+        bytes::Bytes: From<S::Ok>,
+    {
         let res = self
             .client
             .put(format!("{}/o/{}/{}", self.url().await?, bucket, key))
             .bearer_auth(&self.token)
-            .body(bytes)
+            .header(reqwest::header::CONTENT_LENGTH, length)
+            .body(reqwest::Body::wrap_stream(body))
             .send()
             .await?;
 

@@ -7,5 +7,14 @@ edition = "2024"
 ant-archive = { version = "1.0.0", path = "../ant-archive" }
 ant-library = { version = "1.0.0", path = "../ant-library" }
 bytes = "1.12.0"
-reqwest = { version = "0.13.4", features = ["json"] }
+reqwest = { version = "0.13.4", features = ["json", "stream"] }
 thiserror = "2.0.18"
+futures-core = "0.3.32"
+
+[dev-dependencies]
+ant-library-test = { path = "../ant-library-test" }
+axum = "0.8.4"
+futures = "0.3.31"
+tempfile = "3.27.0"
+tokio = { version = "1.47.1", features = ["full"] }
+tokio-util = { version = "0.7.19", features = ["io"] }

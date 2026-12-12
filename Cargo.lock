@@ -189,9 +189,16 @@ version = "0.1.0"
 dependencies = [
  "ant-archive",
  "ant-library",
+ "ant-library-test",
+ "axum",
  "bytes",
+ "futures",
+ "futures-core",
  "reqwest 0.13.4",
+ "tempfile",
  "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -268,7 +275,6 @@ dependencies = [
  "anyhow",
  "axum",
  "bb8-postgres",
- "bytes",
  "chrono",
  "clap",
  "dotenv",
@@ -287,6 +293,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tokio-postgres",
+ "tokio-util",
  "tower",
  "tower-http",
  "tracing",

@@ -3,7 +3,6 @@ use std::format;
 use ant_archive_client::{AntArchiveClient, AntArchiveClientError};
 use ant_library::routes::Routes;
 use axum::{extract::State, response::IntoResponse, routing::post, Json, Router};
-use bytes::Bytes;
 use chrono::{DateTime, Datelike, Timelike, Utc};
 use http::{header, Method, StatusCode};
 use postgresql_commands::{pg_dump::PgDumpBuilder, CommandBuilder};
@@ -79,11 +78,12 @@ async fn post_backup(
     );
     let local_sql_path = root_dir.join(&local_sql_filename);
 
-    let mut cmd = pg_dump(&db_params, &local_sql_path);
+    let cmd = pg_dump(&db_params, &local_sql_path);
 
     info!("Executing backup: {}", command_for_log(&cmd));
 
-    let out = cmd.output().map_err(|e| {
+    // Awaited, not blocking one of the runtime's threads for the minutes a dump takes.
+    let out = tokio::process::Command::from(cmd).output().await.map_err(|e| {
         error!(
             "ANT-ERR-008: pg_dump execution: {}",
             ant_library::errors::chain(&e)
@@ -116,16 +116,13 @@ async fn post_backup(
 
     let md: std::fs::Metadata = std::fs::metadata(&local_sql_path).unwrap();
 
-    info!(
-        "Reading {} backup SQL: {}",
-        humansize::format_size(md.len(), humansize::DECIMAL),
-        local_sql_path.display()
-    );
-    let sql_plaintext = std::fs::read(&local_sql_path).unwrap();
-
     {
-        info!("Saving plaintext to ant-archive...");
-        let plaintext_bytes = Bytes::from(sql_plaintext);
+        // Streamed from the file: read whole, a gigabyte dump pushed its 2GB host into swap.
+        info!(
+            "Saving {} backup SQL to ant-archive: {}",
+            humansize::format_size(md.len(), humansize::DECIMAL),
+            local_sql_path.display()
+        );
 
         let key = format!(
             "{}pgdumpbackup.{}-{}-{}.{}-{}-{}.bak.sql.zip",
@@ -144,7 +141,7 @@ async fn post_backup(
             "b-typesofants",
             &req.source_project,
             &key,
-            plaintext_bytes,
+            &local_sql_path,
         )
         .await
         .map_err(|e| {

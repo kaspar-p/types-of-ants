@@ -1,5 +1,5 @@
 use ant_archive_client::{AntArchiveClient, AntArchiveClientError};
-use bytes::Bytes;
+use std::path::Path;
 use chrono::Utc;
 use tracing::info;
 
@@ -25,6 +25,9 @@ pub(crate) enum RotationError {
     AlreadyDeleted(String),
 }
 
+/// How much of a backup is read and sent at once: memory holds a few of these, not the dump.
+const UPLOAD_CHUNK: usize = 4 * 1024 * 1024;
+
 /// Where backups are stored, so rotation can be tested without a running ant-archive.
 pub(crate) trait BackupStore {
     async fn list_backups(
@@ -33,11 +36,12 @@ pub(crate) trait BackupStore {
         key_prefix: &str,
     ) -> Result<Vec<SlotEntry>, AntArchiveClientError>;
 
+    /// Stores the file at `path`, read as it's sent: a backup can be bigger than memory.
     async fn put_backup(
         &self,
         bucket: &str,
         key: &str,
-        bytes: Bytes,
+        path: &Path,
     ) -> Result<(), AntArchiveClientError>;
 
     /// Returns false if there was no object at `key`.
@@ -67,9 +71,12 @@ impl BackupStore for AntArchiveClient {
         &self,
         bucket: &str,
         key: &str,
-        bytes: Bytes,
+        path: &Path,
     ) -> Result<(), AntArchiveClientError> {
-        self.put_object(bucket, key, bytes).await
+        let file = tokio::fs::File::open(path).await?;
+        let length = file.metadata().await?.len();
+        let chunks = tokio_util::io::ReaderStream::with_capacity(file, UPLOAD_CHUNK);
+        self.put_object(bucket, key, chunks, length).await
     }
 
     async fn delete_backup(&self, bucket: &str, key: &str) -> Result<bool, AntArchiveClientError> {
@@ -90,9 +97,9 @@ pub(crate) async fn save_backup(
     bucket: &str,
     source_project: &str,
     key: &str,
-    bytes: Bytes,
+    path: &Path,
 ) -> Result<(), AntArchiveClientError> {
-    store.put_backup(bucket, key, bytes).await?;
+    store.put_backup(bucket, key, path).await?;
     metrics
         .last_backup_timestamp_seconds
         .get_or_create(&backup_labels(source_project))
@@ -166,7 +173,7 @@ mod test {
     use std::sync::Mutex;
 
     use ant_archive_client::AntArchiveClientError;
-    use bytes::Bytes;
+    use std::path::Path;
     use chrono::{DateTime, Duration, Utc};
     use pretty_assertions::assert_eq;
     use prometheus_client::registry::Registry;
@@ -228,7 +235,7 @@ mod test {
             &self,
             _bucket: &str,
             key: &str,
-            _bytes: Bytes,
+            _path: &Path,
         ) -> Result<(), AntArchiveClientError> {
             self.objects.lock().unwrap().push(SlotEntry {
                 id: format!("object-{key}"),
@@ -300,7 +307,7 @@ mod test {
             "b-typesofants",
             "ant-data-farm",
             "ant-backing-it-up/backups/ant-data-farm/pgdumpbackup.0.bak.sql",
-            Bytes::from_static(b"dump"),
+            Path::new("dump.sql"),
         )
         .await
         .unwrap();
