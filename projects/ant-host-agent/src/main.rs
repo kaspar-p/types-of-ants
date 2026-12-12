@@ -32,10 +32,10 @@ async fn main() {
 
     info!("Init directory: {}", state.archive_root_dir.display());
     fs::create_dir_all(&state.archive_root_dir)
-        .expect(format!("Failed mkdir: {}", state.archive_root_dir.display()).as_str());
+        .unwrap_or_else(|_| panic!("Failed mkdir: {}", state.archive_root_dir.display()));
     info!("Init directory: {}", state.install_root_dir.display());
     fs::create_dir_all(&state.install_root_dir)
-        .expect(format!("Failed mkdir: {}", state.install_root_dir.display()).as_str());
+        .unwrap_or_else(|_| panic!("Failed mkdir: {}", state.install_root_dir.display()));
 
     info!("Initializing routes...");
     let api = make_routes(state.clone()).expect("init api");
@@ -87,7 +87,7 @@ async fn main() {
     );
     let listener = tokio::net::TcpListener::bind(addr)
         .await
-        .expect(format!("failed to bind to {port}").as_str());
+        .unwrap_or_else(|_| panic!("failed to bind to {port}"));
 
     axum::serve(listener, api).await.expect("server failed");
 }

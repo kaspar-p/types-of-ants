@@ -61,5 +61,5 @@ pub fn make_routes(s: AntZookeeperState) -> Result<Router, anyhow::Error> {
                 ))),
         );
 
-    return Ok(app);
+    Ok(app)
 }

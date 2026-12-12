@@ -14,7 +14,7 @@ pub(crate) fn artifact_file_name(
     format!(
         "{}.{}.{}.bld",
         project,
-        arch.map(|a| a.as_str()).unwrap_or("noarch").to_string(),
+        arch.map(|a| a.as_str()).unwrap_or("noarch"),
         version
     )
 }

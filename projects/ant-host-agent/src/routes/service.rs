@@ -76,7 +76,7 @@ fn symlink(symlink: &Path, to: &Path) -> Result<(), anyhow::Error> {
     std::os::unix::fs::symlink(to, &tmp_link).context("creating <symlink>.new")?;
 
     info!("Renaming {} to {}", tmp_link.display(), symlink.display());
-    std::fs::rename(&tmp_link, &symlink).context("renaming <symlink>.new to <symlink>")?;
+    std::fs::rename(&tmp_link, symlink).context("renaming <symlink>.new to <symlink>")?;
 
     Ok(())
 }
@@ -396,10 +396,12 @@ fn resolve_latest_versioned_install_dir(
 
         // From v523-2025-12-12-01-01-01-deadbeef.99, extract the .99
         if let Some(dir_attempt) = dir_name.strip_prefix(&format!("{version}.")) {
-            let dir_attempt = dir_attempt.parse::<i32>().expect(&format!(
-                "entry {dir_name} in {} malformed attempt number!",
-                base_dir.display()
-            ));
+            let dir_attempt = dir_attempt.parse::<i32>().unwrap_or_else(|_| {
+                panic!(
+                    "entry {dir_name} in {} malformed attempt number!",
+                    base_dir.display()
+                )
+            });
 
             // If 99 is the highest we've seen so far, set best.
             if latest
@@ -532,17 +534,17 @@ async fn install_service(
             .map_err(|e| match e.reason() {
                 handlebars::RenderErrorReason::MissingVariable(Some(var)) => {
                     debug!("Replacement variables: {:#?}", variables);
-                    return AntHostAgentError::validation_msg(&format!(
+                    AntHostAgentError::validation_msg(&format!(
                         "Unknown template variable replacement attempt of [{var}] in file: {}",
                         unit_name(&req.service_id)
-                    ));
+                    ))
                 }
                 r => {
                     error!("Failed to render template: {r}");
-                    return AntHostAgentError::validation_msg(&format!(
+                    AntHostAgentError::validation_msg(&format!(
                         "Failed to replace template: {}",
                         unit_name(&req.service_id)
-                    ));
+                    ))
                 }
             })?;
 

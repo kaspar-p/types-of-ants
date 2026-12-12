@@ -47,7 +47,7 @@ impl AntZookeeperClient {
         path: &str,
         req: Option<Req>,
     ) -> Result<Res, anyhow::Error> {
-        let mut request = self.client.request(method.clone(), &self.endpoint(path));
+        let mut request = self.client.request(method.clone(), self.endpoint(path));
         if let Some(req) = req {
             request = request.json(&req);
         }
@@ -80,7 +80,8 @@ impl AntZookeeperClient {
         &self,
         req: UpsertRevisionRequest,
     ) -> Result<UpsertRevisionResponse, anyhow::Error> {
-        self.send(Method::POST, "/service/revision", Some(req)).await
+        self.send(Method::POST, "/service/revision", Some(req))
+            .await
     }
 
     /// Every service with its latest finished deployment and those in flight.

@@ -37,5 +37,5 @@ pub fn make_routes(state: AntHostAgentState) -> Result<Router, anyhow::Error> {
                 ))),
         );
 
-    return Ok(api);
+    Ok(api)
 }

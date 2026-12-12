@@ -9,6 +9,7 @@ use ant_gateway_config::{
 use ant_host_agent::{
     client::{AntHostAgentClient, AntHostAgentClientConfig, AntHostAgentClientFactory},
     state::AntHostAgentState,
+    systemd::memory::MemorySystemd,
 };
 use ant_library::{
     db::TypesOfAntsDatabase, sd::writer::ServiceDiscoveryWriter, services::Services,
@@ -139,14 +140,14 @@ impl Dns for TestDns {
 
         domain_records
             .entry(domain.to_string())
-            .or_insert_with(|| vec![])
+            .or_insert_with(std::vec::Vec::new)
             .push(record.clone());
 
         Ok(record)
     }
 
     async fn delete_txt_record(&self, record_id: &str) -> Result<(), anyhow::Error> {
-        for (_, v) in self.records.lock().await.iter_mut() {
+        for v in self.records.lock().await.values_mut() {
             v.iter_mut()
                 .position(|record| record.id == record_id)
                 .map(|idx| v.remove(idx));
@@ -292,14 +293,19 @@ impl Fixture {
 
         let ant_host_agent_state = AntHostAgentState {
             sd: Arc::new(ServiceDiscoveryWriter::new(consul.port())),
+            systemd: Arc::new(MemorySystemd::new(root_dir.join("hostagent-install"))),
             archive_root_dir: root_dir.join("hostagent-archive"),
             install_root_dir: root_dir.join("hostagent-install"),
             credstore_dir: root_dir.join("hostagent-credstore"),
+            unit_dir: root_dir.join("hostagent-systemd"),
         };
         create_dir_all(&ant_host_agent_state.archive_root_dir)
             .await
             .unwrap();
         create_dir_all(&ant_host_agent_state.install_root_dir)
+            .await
+            .unwrap();
+        create_dir_all(&ant_host_agent_state.unit_dir)
             .await
             .unwrap();
 
@@ -365,10 +371,9 @@ impl Fixture {
 
                 ant_gateway_env
                     .write_all(
-                        format!(
-                            "ANT_GATEWAY_FLAGS_FROM_ENV=\"--flag=val1 --flag2=\\\"val2\\\"\"\n",
-                        )
-                        .as_bytes(),
+                        "ANT_GATEWAY_FLAGS_FROM_ENV=\"--flag=val1 --flag2=\\\"val2\\\"\"\n"
+                            .to_string()
+                            .as_bytes(),
                     )
                     .await
                     .unwrap();
@@ -428,7 +433,7 @@ impl Fixture {
             services: Arc::new(services),
             acme_url: acme_lib::DirectoryUrl::LetsEncryptStaging,
             acme_contact_email: "integ-test@typesofants.org".to_string(),
-            root_dir: root_dir,
+            root_dir,
             db,
             engine,
             ant_host_agent_factory: Arc::new(Mutex::new(

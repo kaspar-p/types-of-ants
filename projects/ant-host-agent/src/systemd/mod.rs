@@ -5,6 +5,7 @@ use tokio::time::sleep;
 use tracing::{info, instrument, warn};
 use zbus_systemd::{systemd1::ManagerProxy, zbus};
 
+pub mod memory;
 pub mod scan;
 pub mod slice;
 

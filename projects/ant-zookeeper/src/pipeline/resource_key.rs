@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn same_variant_different_fields_unique() {
-        let keys = vec![
+        let keys = [
             DeploymentResource::HostService {
                 host_id: id("antworker001"),
                 service_id: id("ant-on-the-web"),

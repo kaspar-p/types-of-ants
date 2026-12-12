@@ -1,7 +1,7 @@
 use std::fs::{self, File};
 use std::io::Write;
 
-use crate::fixture::{self, Fixture};
+use crate::fixture::Fixture;
 use ant_zookeeper::routes::deployment::{
     GetDeploymentResponse, ListDeploymentsResponse, ServiceDeployments,
 };

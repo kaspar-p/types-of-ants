@@ -15,8 +15,7 @@ pub struct ConsulFixture {
 
 impl Drop for ConsulFixture {
     fn drop(&mut self) {
-        info!("Closing consul...");
-        let _ = self._consul.kill();
+        // The agent itself stops as `_consul` drops: it's spawned kill_on_drop.
         info!("Dropping read handles");
         for handle in &self.handles {
             handle.abort();

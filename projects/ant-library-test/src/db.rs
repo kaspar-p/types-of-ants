@@ -50,7 +50,7 @@ impl TestDatabase {
         }
 
         let config = DatabaseConfig {
-            port: pg.settings().port.clone(),
+            port: pg.settings().port,
             host: pg.settings().host.clone(),
             database_name: "typesofants".to_string(),
             database_password: pg.settings().password.clone(),
@@ -58,6 +58,6 @@ impl TestDatabase {
             migration_dirs,
         };
 
-        return Self { _db: pg, config };
+        Self { _db: pg, config }
     }
 }

@@ -77,7 +77,7 @@ pub(crate) fn record_attempt(certs_dir: &Path, at: DateTime<Utc>) -> Result<(), 
 
 /// Whether to renew a certificate with `days_left`, none meaning there's no certificate.
 pub(crate) fn renewal_due(days_left: Option<i64>) -> bool {
-    days_left.map_or(true, |days| days < RENEW_WITHIN_DAYS)
+    days_left.is_none_or(|days| days < RENEW_WITHIN_DAYS)
 }
 
 /// Days until the PEM certificate at `path` expires, none when there's no file.
@@ -157,7 +157,7 @@ async fn clean_acme_records(
         }
     }
 
-    return Ok(cleaned);
+    Ok(cleaned)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -279,7 +279,7 @@ async fn provision_certificate(
                 .dns
                 .lock()
                 .await
-                .put_txt_record(&acme_domain(&auth.domain_name()), challenge.dns_proof())
+                .put_txt_record(&acme_domain(auth.domain_name()), challenge.dns_proof())
                 .await?;
 
             loop {
@@ -288,7 +288,7 @@ async fn provision_certificate(
                     .dns
                     .lock()
                     .await
-                    .list_txt_records(&acme_domain(&auth.domain_name()))
+                    .list_txt_records(&acme_domain(auth.domain_name()))
                     .await?
                     .iter()
                     .find(|record| record.content == challenge.dns_proof())
@@ -336,7 +336,7 @@ async fn provision_certificate(
         files.valid_days_left()
     );
 
-    return Ok((StatusCode::OK, "Certificate provisioned.".to_string()));
+    Ok((StatusCode::OK, "Certificate provisioned.".to_string()))
 }
 
 pub fn routes() -> Routes<AntZookeeperState> {

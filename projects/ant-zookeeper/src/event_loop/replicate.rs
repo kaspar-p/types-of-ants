@@ -111,14 +111,14 @@ fn source_env_variables(
     environment: &str,
 ) -> Result<HashMap<String, String>, anyhow::Error> {
     let source_files = vec![
-        envs_persist_dir(&state.root_dir).join(global_envs_file_name(&environment)),
-        envs_persist_dir(&state.root_dir).join(project_envs_file_name(&project, &environment)),
+        envs_persist_dir(&state.root_dir).join(global_envs_file_name(environment)),
+        envs_persist_dir(&state.root_dir).join(project_envs_file_name(project, environment)),
     ];
 
     let mut variables = HashMap::<String, String>::new();
     for path in source_files {
         let v = ant_library::env::env_vars_to_map(&path)?;
-        variables.extend(v.into_iter());
+        variables.extend(v);
     }
 
     variables.insert(
@@ -254,11 +254,11 @@ pub async fn replicate_artifact_step(
     environment: &str,
     host: &str,
 ) -> Result<(), anyhow::Error> {
-    let (_, host_arch) = state.db.get_host(&host).await?.expect("host exists");
+    let (_, host_arch) = state.db.get_host(host).await?.expect("host exists");
 
     let (_, version, artifact_relative_path) = state
         .db
-        .get_artifact_by_revision(&revision, project, Some(&host_arch))
+        .get_artifact_by_revision(revision, project, Some(&host_arch))
         .await?
         .unwrap();
 
@@ -273,7 +273,7 @@ pub async fn replicate_artifact_step(
 
     // Construct a new tarball using the build artifact in artifact_path and inject .env and other files.
     let service_file_path = {
-        let mut dir = tempdir_in(&state.root_dir.join("tmp"))?;
+        let mut dir = tempdir_in(state.root_dir.join("tmp"))?;
         dir.disable_cleanup(true);
 
         // Unpack to a directory
@@ -304,9 +304,9 @@ pub async fn replicate_artifact_step(
                 service_instance,
                 &manifest,
                 &unpack_dir_path,
-                &project,
+                project,
                 &version,
-                &environment,
+                environment,
             )
             .await?;
 
@@ -317,9 +317,9 @@ pub async fn replicate_artifact_step(
                 service_instance,
                 &manifest,
                 &unpack_dir_path,
-                &project,
+                project,
                 &version,
-                &environment,
+                environment,
             )
             .await?;
 
@@ -352,7 +352,7 @@ pub async fn replicate_artifact_step(
 
         create_dir_all(services_persist_dir(&state.root_dir)).await?;
         let service_file_path = services_persist_dir(&state.root_dir).join(services_file_name(
-            &project,
+            project,
             Some(&host_arch),
             &version,
         ));
@@ -380,7 +380,7 @@ pub async fn replicate_artifact_step(
 
     info!("Replicating service file to: {host}");
     ant_host_agent
-        .register_service(&project, &version, service_file)
+        .register_service(project, &version, service_file)
         .await?;
 
     info!("Installing service file file to: {host}");

@@ -30,5 +30,5 @@ pub fn prefix_log(prefix: &str, child: &mut Child) -> Result<Vec<JoinHandle<()>>
         })
     };
 
-    return Ok(vec![stdout_task, stderr_task]);
+    Ok(vec![stdout_task, stderr_task])
 }

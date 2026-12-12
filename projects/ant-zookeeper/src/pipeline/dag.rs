@@ -474,7 +474,7 @@ mod tests {
         assert_eq!(prod_events.len(), 9);
 
         // Edges: beta has 2 internal + prod wave structure
-        assert!(edges.len() > 0);
+        assert!(!edges.is_empty());
 
         // Beta verify → gate → prod wave 1 replicate (sequential environments)
         let beta_verify_id = nodes

@@ -136,7 +136,7 @@ async fn main() -> Result<(), anyhow::Error> {
     );
     let listener = tokio::net::TcpListener::bind(addr)
         .await
-        .expect(format!("failed to bind server to {port}").as_str());
+        .unwrap_or_else(|_| panic!("failed to bind server to {port}"));
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await

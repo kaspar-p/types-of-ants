@@ -116,7 +116,7 @@ impl Dns for CloudFlareDns {
         let request = dns::CreateDnsRecord {
             zone_identifier: &self.zone_id,
             params: dns::CreateDnsRecordParams {
-                name: &domain,
+                name: domain,
                 content: DnsContent::TXT { content: val },
                 ttl: Some(1), // automatic
                 priority: None,
@@ -140,7 +140,7 @@ impl Dns for CloudFlareDns {
     async fn delete_txt_record(&self, record_id: &str) -> Result<(), anyhow::Error> {
         let request = dns::DeleteDnsRecord {
             zone_identifier: &self.zone_id,
-            identifier: &record_id,
+            identifier: record_id,
         };
 
         debug!("cloudflare:DeleteDnsRecord:request {request:?}");

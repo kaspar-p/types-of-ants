@@ -138,7 +138,7 @@ fn validate_secret_exists(
                     &state.root_dir,
                     environment,
                     secret.name(),
-                    &host_id,
+                    host_id,
                 );
                 if !exists(&secret_file)? {
                     return Err(AntZookeeperError::validation_msg(
@@ -188,10 +188,10 @@ async fn register_artifact(
 
     // VALIDATIONS
     {
-        if !state.db.get_project(&project_id).await? {
+        if !state.db.get_project(project_id).await? {
             info!("Registering project [{}] for the first time...", project_id);
             let is_owned = true; // Building our own images means an owned project!
-            state.db.register_project(&project_id, is_owned).await?;
+            state.db.register_project(project_id, is_owned).await?;
         }
 
         let revision = state.db.get_revision(&revision.0).await?;
@@ -276,7 +276,7 @@ async fn register_artifact(
 
             let file_name = path
                 .file_name()
-                .expect(format!("entry {} has file name", path.display()).as_str())
+                .unwrap_or_else(|| panic!("entry {} has file name", path.display()))
                 .to_owned();
 
             info!("Unpacked {}", file_name.display());
@@ -317,7 +317,7 @@ async fn register_artifact(
                 }
 
                 for secret in manifest.secrets {
-                    validate_secret_exists(&state, &project_id, &secret)?;
+                    validate_secret_exists(&state, project_id, &secret)?;
                 }
             }
         }
@@ -330,7 +330,7 @@ async fn register_artifact(
     }
 
     // Write the file to final location
-    let filepath = dir.join(artifact_file_name(&project_id, arch.0.as_ref(), &version.0));
+    let filepath = dir.join(artifact_file_name(project_id, arch.0.as_ref(), &version.0));
     {
         info!("Writing tarball to [{}]", filepath.display());
         tokio::fs::copy(&temp_dir.path().join("input.tar.gz"), &filepath).await?;
@@ -344,13 +344,15 @@ async fn register_artifact(
     info!("Registering or updating artifact...");
     let artifact_id = state
         .db
-        .get_artifact_by_revision(&revision.0, &project_id, arch.0.as_ref())
+        .get_artifact_by_revision(&revision.0, project_id, arch.0.as_ref())
         .await?;
-    let relative_path = filepath.strip_prefix(&dir).expect(&format!(
-        "[{}] was not parent of [{}]",
-        dir.display(),
-        filepath.display()
-    ));
+    let relative_path = filepath.strip_prefix(&dir).unwrap_or_else(|_| {
+        panic!(
+            "[{}] was not parent of [{}]",
+            dir.display(),
+            filepath.display()
+        )
+    });
 
     match artifact_id {
         Some((artifact_id, _, previous_relative_path)) => {
@@ -363,7 +365,7 @@ async fn register_artifact(
             info!("Updating existing artifact");
             state
                 .db
-                .update_artifact(&artifact_id, &version.0, &relative_path)
+                .update_artifact(&artifact_id, &version.0, relative_path)
                 .await?;
         }
         None => {
@@ -372,10 +374,10 @@ async fn register_artifact(
                 .db
                 .register_artifact(
                     &revision.0,
-                    &project_id,
+                    project_id,
                     arch.0.as_ref(),
                     &version.0,
-                    &relative_path,
+                    relative_path,
                     size_bytes,
                     &fingerprint,
                 )
@@ -385,7 +387,7 @@ async fn register_artifact(
 
     // Determine if the revision (with this new artifact) is now activated/immutable
     {
-        let required_service_arches = state.services.list_architectures_for_service(&project_id);
+        let required_service_arches = state.services.list_architectures_for_service(project_id);
 
         let registered_global_arches: HashSet<HostArchitecture> = state
             .db
@@ -409,7 +411,7 @@ async fn register_artifact(
 
         let should_revision_activate = all_on_same_version && all_architectures_present;
         if should_revision_activate {
-            let hosts = state.services.list_hosts_with_service(&project_id);
+            let hosts = state.services.list_hosts_with_service(project_id);
             let beta_hosts: Vec<String> = hosts
                 .iter()
                 .filter(|(_, s)| matches!(s.env, ant_library::services::ServiceEnv::Beta))
@@ -550,12 +552,12 @@ async fn upsert_revision(
         }
     };
 
-    return Ok((
+    Ok((
         StatusCode::OK,
         Json(UpsertRevisionResponse {
             revision: revision_id,
         }),
-    ));
+    ))
 }
 
 pub fn routes() -> Routes<AntZookeeperState> {

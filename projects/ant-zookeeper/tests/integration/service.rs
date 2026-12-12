@@ -205,7 +205,7 @@ async fn service_artifact_returns_200_happy_path() {
     };
 
     let archive = fixture.make_tarfile_fixture("ant-gateway-v1");
-    let input_digest = digest(&archive.path());
+    let input_digest = digest(archive.path());
 
     let req = reqwest::multipart::Form::new()
         .file("file", archive.path())
@@ -283,7 +283,7 @@ async fn service_artifact_includes_env_file() {
             };
 
             let archive = fixture.make_tarfile_fixture("ant-host-agent-and-proj1-v1");
-            let input_digest = digest(&archive.path());
+            let input_digest = digest(archive.path());
 
             let req = reqwest::multipart::Form::new()
                 .file("file", &archive.path())

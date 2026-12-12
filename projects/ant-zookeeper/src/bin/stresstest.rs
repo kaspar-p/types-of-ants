@@ -34,7 +34,7 @@ async fn main() {
 
     let mut iter: u64 = 0;
     loop {
-        if iter % 100 == 0 {
+        if iter.is_multiple_of(100) {
             tracing::info!(
                 "iteration={iter} dispatches={}",
                 total_dispatches.load(Ordering::SeqCst)
@@ -249,7 +249,7 @@ async fn run_scenario_mixed_resources(
         .create_pipeline("ant-on-the-web", &rev1)
         .await
         .unwrap();
-    let a = engine
+    engine
         .add_node(
             &p1,
             NodeSpec {
@@ -260,7 +260,7 @@ async fn run_scenario_mixed_resources(
         )
         .await
         .unwrap();
-    let b = engine
+    engine
         .add_node(
             &p1,
             NodeSpec {

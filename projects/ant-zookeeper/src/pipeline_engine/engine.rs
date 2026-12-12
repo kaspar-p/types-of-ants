@@ -1237,7 +1237,7 @@ impl PipelineEngine {
                 &[],
             )
             .await
-            .with_context(|| format!("{}", function_name!()))?;
+            .with_context(|| function_name!().to_string())?;
 
         let nodes = rows
             .iter()
@@ -1277,7 +1277,7 @@ impl PipelineEngine {
                 &[&node_ids],
             )
             .await
-            .with_context(|| format!("{}", function_name!()))?;
+            .with_context(|| function_name!().to_string())?;
 
         assert_all_nodes_claimed(node_ids.len(), claimed);
 
@@ -1443,7 +1443,7 @@ impl PipelineEngine {
             .collect();
 
         let released_refs: Vec<&str> = released_nodes.iter().map(|s| s.as_str()).collect();
-        log_node_transitions_bulk(&tx, &released_refs, "executable", "release_stale").await?;
+        log_node_transitions_bulk(tx, &released_refs, "executable", "release_stale").await?;
 
         tx.execute(
             "
@@ -1588,7 +1588,7 @@ impl PipelineEngine {
                 &[],
             )
             .await
-            .with_context(|| format!("{}", function_name!()))?
+            .with_context(|| function_name!().to_string())?
             .iter()
             .map(|r| r.get("node_id"))
             .collect();
@@ -1738,16 +1738,14 @@ impl PipelineEngine {
 
         for node in &nodes {
             in_degree.entry(node.node_id.as_str()).or_insert(0);
-            successors
-                .entry(node.node_id.as_str())
-                .or_insert_with(Vec::new);
+            successors.entry(node.node_id.as_str()).or_default();
         }
 
         for edge in &edges {
             *in_degree.entry(edge.to_node_id.as_str()).or_insert(0) += 1;
             successors
                 .entry(edge.from_node_id.as_str())
-                .or_insert_with(Vec::new)
+                .or_default()
                 .push(edge.to_node_id.as_str());
         }
 
@@ -2278,7 +2276,7 @@ impl PipelineEngine {
                     &[],
                 )
                 .await
-                .with_context(|| format!("{}", function_name!()))?
+                .with_context(|| function_name!().to_string())?
                 .iter()
                 .map(|r| r.get("pipeline_id"))
                 .collect();
@@ -2316,7 +2314,7 @@ impl PipelineEngine {
                 &[],
             )
             .await
-            .with_context(|| format!("{}", function_name!()))?
+            .with_context(|| function_name!().to_string())?
             .iter()
             .map(|r| r.get("pipeline_id"))
             .collect();
@@ -2362,7 +2360,7 @@ impl PipelineEngine {
                 &[],
             )
             .await
-            .with_context(|| format!("{}", function_name!()))?
+            .with_context(|| function_name!().to_string())?
             .iter()
             .map(|r| r.get("pipeline_id"))
             .collect();
@@ -2417,13 +2415,13 @@ impl PipelineEngine {
                 &[],
             )
             .await
-            .with_context(|| format!("{}", function_name!()))?
+            .with_context(|| function_name!().to_string())?
             .iter()
             .map(|r| r.get("pipeline_id"))
             .collect();
 
         for pipeline_id in &triggered {
-            log_pipeline_transition(&tx, pipeline_id, "unwinding", "auto_unwind").await?;
+            log_pipeline_transition(tx, pipeline_id, "unwinding", "auto_unwind").await?;
             info!(pipeline_id = %pipeline_id, "auto-unwind triggered");
 
             // Cancel pending/executable nodes in the full unwind scope.
@@ -2481,7 +2479,7 @@ impl PipelineEngine {
                 .collect();
 
             let cancelled_refs: Vec<&str> = cancelled.iter().map(|s| s.as_str()).collect();
-            log_node_transitions_bulk(&tx, &cancelled_refs, "cancelled", "unwind_scope_cancel")
+            log_node_transitions_bulk(tx, &cancelled_refs, "cancelled", "unwind_scope_cancel")
                 .await?;
         }
 
@@ -2554,7 +2552,7 @@ impl PipelineEngine {
                 &[],
             )
             .await
-            .with_context(|| format!("{}", function_name!()))?;
+            .with_context(|| function_name!().to_string())?;
 
         let nodes = rows
             .iter()
@@ -2596,7 +2594,7 @@ impl PipelineEngine {
                 &[&node_ids],
             )
             .await
-            .with_context(|| format!("{}", function_name!()))?;
+            .with_context(|| function_name!().to_string())?;
 
         assert_all_nodes_claimed(node_ids.len(), claimed);
 
