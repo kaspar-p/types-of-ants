@@ -52,14 +52,28 @@ tests:
   - name: a site the probe can't reach is down
     interval: 30s
     input_series:
-      - series: 'probe_success{job="ant-just-checking-in", instance="https://www.typesofants.org"}'
+      - series: 'probe_success{job="ant-just-checking-in", instance="https://www.typesofants.org", ip="IPv4"}'
         values: "1 0 0 0 0 0 0 0"
     alert_rule_test:
       - eval_time: 4m
         alertname: site.down
         exp_alerts:
-          - exp_labels: {severity: critical, job: ant-just-checking-in, instance: "https://www.typesofants.org"}
-            exp_annotations: {summary: "https://www.typesofants.org is unreachable from outside"}
+          - exp_labels: {severity: critical, job: ant-just-checking-in, instance: "https://www.typesofants.org", ip: IPv4}
+            exp_annotations: {summary: "https://www.typesofants.org is unreachable from outside over IPv4"}
+
+  - name: a site an IPv6-only visitor can't reach is down, though IPv4 still works
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="ant-just-checking-in", instance="https://www.typesofants.org", ip="IPv4"}'
+        values: "1 1 1 1 1 1 1 1"
+      - series: 'probe_success{job="ant-just-checking-in", instance="https://www.typesofants.org", ip="IPv6"}'
+        values: "1 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: site.down
+        exp_alerts:
+          - exp_labels: {severity: critical, job: ant-just-checking-in, instance: "https://www.typesofants.org", ip: IPv6}
+            exp_annotations: {summary: "https://www.typesofants.org is unreachable from outside over IPv6"}
 
   - name: a certificate expiring within a week alerts
     interval: 1m

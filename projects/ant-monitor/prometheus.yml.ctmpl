@@ -123,6 +123,8 @@ scrape_configs:
         replacement: "ant-just-checking-in"
       - source_labels: [__param_target]
         target_label: instance
+      - target_label: ip
+        replacement: "IPv4"
   - job_name: "blackbox www.typesofants.org"
     scrape_interval: 30s
     metrics_path: /probe
@@ -171,3 +173,64 @@ scrape_configs:
       target: ["https://6krill.com"]
     consul_sd_configs: *blackbox_exporter
     relabel_configs: *blackbox_relabel
+
+  # The same URLs again for a visitor with only IPv6. Cloudflare answers them over IPv6 and reaches
+  # the gateway over IPv4, so these fail if a name stops being proxied or Cloudflare stops serving
+  # IPv6. beta.typesofants.org isn't proxied, so it has no IPv6 yet.
+  - job_name: "blackbox ipv6 typesofants.org"
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx_ipv6]
+      target: ["https://typesofants.org"]
+    consul_sd_configs: *blackbox_exporter
+    relabel_configs: &blackbox_relabel_ipv6
+      - source_labels: [__meta_consul_address, __meta_consul_service_port]
+        separator: ":"
+        target_label: __address__
+      - target_label: job
+        replacement: "ant-just-checking-in"
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: ip
+        replacement: "IPv6"
+  - job_name: "blackbox ipv6 www.typesofants.org"
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx_ipv6]
+      target: ["https://www.typesofants.org"]
+    consul_sd_configs: *blackbox_exporter
+    relabel_configs: *blackbox_relabel_ipv6
+  - job_name: "blackbox ipv6 typeofants.org"
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx_ipv6]
+      target: ["https://typeofants.org"]
+    consul_sd_configs: *blackbox_exporter
+    relabel_configs: *blackbox_relabel_ipv6
+  - job_name: "blackbox ipv6 typesofant.org"
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx_ipv6]
+      target: ["https://typesofant.org"]
+    consul_sd_configs: *blackbox_exporter
+    relabel_configs: *blackbox_relabel_ipv6
+  - job_name: "blackbox ipv6 typeofant.org"
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx_ipv6]
+      target: ["https://typeofant.org"]
+    consul_sd_configs: *blackbox_exporter
+    relabel_configs: *blackbox_relabel_ipv6
+  - job_name: "blackbox ipv6 6krill.com"
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx_ipv6]
+      target: ["https://6krill.com"]
+    consul_sd_configs: *blackbox_exporter
+    relabel_configs: *blackbox_relabel_ipv6

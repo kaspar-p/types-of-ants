@@ -42,7 +42,11 @@ async fn ants_total_returns_200_taking_four_database_connections() {
             .state
             .dao
             .users
-            .create_user(format!("user{n}"), "password".to_string(), "user".to_string())
+            .create_user(
+                format!("user{n}"),
+                "password".to_string(),
+                "user".to_string(),
+            )
             .await
             .unwrap();
     }
@@ -66,7 +70,13 @@ async fn ants_released_ants_returns_200_every_released_ant_without_a_page() {
     assert_eq!(res.status(), StatusCode::OK);
     let ants: ReleasedAntsResponse = res.json().await;
 
-    let total: TotalResponse = fixture.client.get("/api/ants/total").send().await.json().await;
+    let total: TotalResponse = fixture
+        .client
+        .get("/api/ants/total")
+        .send()
+        .await
+        .json()
+        .await;
     assert_eq!(ants.ants.len() as i64, total.total);
     assert!(!ants.has_next_page);
 }

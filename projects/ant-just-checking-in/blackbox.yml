@@ -1,4 +1,6 @@
 modules:
+  # A visitor with only IPv4, and one with only IPv6: neither falls back to the other protocol, or a
+  # site down for one would pass.
   http_2xx:
     prober: http
     timeout: 10s
@@ -6,6 +8,16 @@ modules:
       valid_status_codes: [200]
       fail_if_not_ssl: true
       preferred_ip_protocol: ip4
+      ip_protocol_fallback: false
+
+  http_2xx_ipv6:
+    prober: http
+    timeout: 10s
+    http:
+      valid_status_codes: [200]
+      fail_if_not_ssl: true
+      preferred_ip_protocol: ip6
+      ip_protocol_fallback: false
 
   http_2xx_no_tls:
     prober: http

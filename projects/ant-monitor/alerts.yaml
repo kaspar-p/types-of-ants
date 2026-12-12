@@ -61,14 +61,14 @@ groups:
 
   - name: sites
     rules:
-      # ant-just-checking-in's probes, from outside like a visitor.
+      # ant-just-checking-in's probes, from outside like a visitor, once over each IP protocol.
       - alert: site.down
         expr: probe_success == 0
         for: 2m
         labels:
           severity: critical
         annotations:
-          summary: "{{ $labels.instance }} is unreachable from outside"
+          summary: "{{ $labels.instance }} is unreachable from outside over {{ $labels.ip }}"
 
       - alert: cert.expiring
         expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 7

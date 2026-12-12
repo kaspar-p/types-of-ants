@@ -1,4 +1,4 @@
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use tower_governor::{
     key_extractor::{KeyExtractor, SmartIpKeyExtractor},
     GovernorError,
@@ -38,7 +38,7 @@ impl KeyExtractor for ThrottleExtractor {
         req: &http::Request<T>,
     ) -> Result<Self::Key, tower_governor::GovernorError> {
         let k = match self.inner.extract(req) {
-            Ok(r) => ThrottleKey::Ip(r),
+            Ok(r) => ThrottleKey::Ip(client_of(r)),
             Err(GovernorError::UnableToExtractKey) => ThrottleKey::S("ant-on-the-web".to_owned()),
             Err(e) => return Err(e),
         };
@@ -55,6 +55,15 @@ impl KeyExtractor for ThrottleExtractor {
 
     fn name(&self) -> &'static str {
         "ant-on-the-web"
+    }
+}
+
+/// The addresses one client can send from: an IPv4 address is one client, but a home or phone gets
+/// a whole IPv6 /64 and rotates through it, so any address in it is the same client.
+fn client_of(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(_) => ip,
+        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & !(u128::MAX >> 64))),
     }
 }
 
