@@ -39,7 +39,7 @@ pub struct BackupResponse {
 }
 
 /// The databases backed up, hourly. Only these are recorded in metrics: a request names its own.
-pub const SOURCE_PROJECTS: [&str; 1] = ["ant-data-farm"];
+pub const SOURCE_PROJECTS: [&str; 2] = ["ant-data-farm", "ant-archive-db"];
 
 async fn post_backup(
     State(AntBackingItUpState {
