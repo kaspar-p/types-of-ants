@@ -37,5 +37,9 @@
   ],
   "observability": {
     "alerts": "alerts.yaml"
+  },
+  "systemd": {
+    "socket": true,
+    "notify": true
   }
 }

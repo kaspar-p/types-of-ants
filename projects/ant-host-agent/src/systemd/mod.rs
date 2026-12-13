@@ -6,6 +6,7 @@ use tracing::{info, instrument, warn};
 use zbus_systemd::{systemd1::ManagerProxy, zbus};
 
 pub mod memory;
+pub mod rollback;
 pub mod scan;
 pub mod slice;
 
@@ -37,6 +38,10 @@ pub trait Systemd: Send + Sync + std::fmt::Debug {
     /// Restarts `unit` and waits until it runs, or fails to.
     async fn restart_unit(&self, unit: &str)
         -> Result<Result<(), SystemdUnitError>, anyhow::Error>;
+
+    /// Asks systemd to restart `unit`, without waiting for it: the agent's own restart stops the
+    /// process that would wait.
+    async fn queue_restart_unit(&self, unit: &str) -> Result<(), anyhow::Error>;
 }
 
 /// The host's systemd, over D-Bus. It connects for each call, like `systemctl`, so the agent
@@ -153,6 +158,16 @@ impl Systemd for DbusSystemd {
         unit: &str,
     ) -> Result<Result<(), SystemdUnitError>, anyhow::Error> {
         restart_unit(&self.manager().await?, unit).await
+    }
+
+    async fn queue_restart_unit(&self, unit: &str) -> Result<(), anyhow::Error> {
+        info!("Queueing a restart of {unit}...");
+        self.manager()
+            .await?
+            .restart_unit(unit.to_string(), "replace".to_string())
+            .await
+            .with_context(|| format!("restart {unit}"))?;
+        Ok(())
     }
 }
 

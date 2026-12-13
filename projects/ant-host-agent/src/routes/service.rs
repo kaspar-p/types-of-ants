@@ -1,5 +1,5 @@
 use ant_library::headers::{XAntServiceIdHeader, XAntVersionHeader};
-use anthill_manifest::AnthillManifest;
+use anthill_manifest::{AnthillManifest, AnthillSystemd};
 use anyhow::Context;
 use flate2::read::GzDecoder;
 use handlebars::{no_escape, Handlebars};
@@ -30,12 +30,17 @@ use std::default::Default;
 
 use crate::{
     err::AntHostAgentError,
+    installation::{restore_symlink, run_again, symlink, AGENT_SERVICE_ID},
     state::AntHostAgentState,
-    systemd::{slice::SLICE_NAME, Systemd, SystemdUnitError},
+    systemd::{rollback::ROLLBACK_UNIT, slice::SLICE_NAME, Systemd, SystemdUnitError},
 };
 
 fn unit_name(service_id: &str) -> String {
     format!("{service_id}.service")
+}
+
+fn socket_name(service_id: &str) -> String {
+    format!("{service_id}.socket")
 }
 
 /// Service IDs and versions become file names, directory names and systemd unit names, so they
@@ -63,28 +68,17 @@ pub struct EnableServiceRequest {
     pub version: String,
 }
 
-/// Make a symlink `symlink` pointing to `to`, atomically, via making a temp file and moving it into place.
-fn symlink(symlink: &Path, to: &Path) -> Result<(), anyhow::Error> {
-    info!(
-        "Changing symlink {} to point to {}",
-        symlink.display(),
-        to.display()
-    );
-    let tmp_link = symlink.with_added_extension("new");
-
-    info!("Creating temporary: {}", tmp_link.display());
-    std::os::unix::fs::symlink(to, &tmp_link).context("creating <symlink>.new")?;
-
-    info!("Renaming {} to {}", tmp_link.display(), symlink.display());
-    std::fs::rename(&tmp_link, symlink).context("renaming <symlink>.new to <symlink>")?;
-
-    Ok(())
-}
-
 /// Every project has the same-looking systemd file. It delegates to the relevant version by
 /// resolving through symlinks in the ExecStart declaration. Each of the manifest's `secrets` is
-/// loaded from the credstore by systemd, visible only to this unit while it runs.
-fn systemd_unit_file_content(service_id: &str, secrets: &[&str], credstore_dir: &Path) -> String {
+/// loaded from the credstore by systemd, visible only to this unit while it runs. A project that
+/// takes its socket gets it from `{service_id}.socket`, and one that notifies is started once
+/// it says it's ready.
+fn systemd_unit_file_content(
+    service_id: &str,
+    systemd: &AnthillSystemd,
+    secrets: &[&str],
+    credstore_dir: &Path,
+) -> String {
     let credentials: String = secrets
         .iter()
         .map(|name| {
@@ -98,13 +92,27 @@ fn systemd_unit_file_content(service_id: &str, secrets: &[&str], credstore_dir: 
         })
         .collect();
 
+    // The agent can't roll itself back from a version that doesn't start: systemd runs the last
+    // one that did.
+    let on_failure = match service_id {
+        AGENT_SERVICE_ID => format!("OnFailure={ROLLBACK_UNIT}\n"),
+        _ => String::new(),
+    };
+
+    let service_type = if systemd.notify { "notify" } else { "simple" };
+    let sockets = if systemd.socket {
+        format!("Sockets={}\n", socket_name(service_id))
+    } else {
+        String::new()
+    };
+
     format!(
         "[Unit]
 Description={service_id}
-
+{on_failure}
 [Service]
-Type=simple
-EnvironmentFile=/home/ant/service/{service_id}/current/.env
+Type={service_type}
+{sockets}EnvironmentFile=/home/ant/service/{service_id}/current/.env
 {credentials}Environment=TYPESOFANTS_SECRET_DIR=/run/credentials/%n
 ExecStart=/home/ant/service/{service_id}/current/run.sh
 WorkingDirectory=/home/ant/service/{service_id}/current
@@ -117,8 +125,44 @@ WantedBy=multi-user.target
     )
 }
 
+/// The socket holding every port the project listens on, across its process's restarts.
+fn socket_unit_file_content(service_id: &str, ports: &[u16]) -> String {
+    let listen: String = ports
+        .iter()
+        .map(|port| format!("ListenStream={port}\n"))
+        .collect();
+    format!(
+        "[Unit]
+Description={service_id}'s ports
+
+[Socket]
+{listen}
+[Install]
+WantedBy=sockets.target
+"
+    )
+}
+
 fn unit_path(unit_dir: &Path, service_id: &str) -> PathBuf {
     unit_dir.join(unit_name(service_id))
+}
+
+fn socket_path(unit_dir: &Path, service_id: &str) -> PathBuf {
+    unit_dir.join(socket_name(service_id))
+}
+
+/// Stops and removes a service's socket, so nothing listens for it and no connection starts it
+/// again. Already gone is fine.
+async fn remove_socket(
+    systemd: &dyn Systemd,
+    unit_dir: &Path,
+    service_id: &str,
+) -> Result<(), anyhow::Error> {
+    let socket = socket_name(service_id);
+    systemd.disable_unit_file(&socket).await?;
+    systemd.stop_unit(&socket).await?;
+    systemd.reset_failed_unit(&socket).await?;
+    remove_unit_file(&socket_path(unit_dir, service_id))
 }
 
 /// Remove a service's unit file, so nothing can start it again. Already gone is fine.
@@ -151,18 +195,6 @@ fn write_unit_file(unit_path: &Path, content: &str) -> Result<bool, anyhow::Erro
     Ok(true)
 }
 
-/// Point `link` back at `to`, or remove it when it pointed nowhere before.
-fn restore_symlink(link: &Path, to: Option<&Path>) -> Result<(), anyhow::Error> {
-    match to {
-        Some(to) => symlink(link, to),
-        None => match std::fs::remove_file(link) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e).with_context(|| format!("remove {}", link.display())),
-        },
-    }
-}
-
 /// Creates a global systemd unit file for this service, the ExecStart of which points to
 /// the symlinked "current" directory, which can switch per version.
 #[instrument(skip(manifest))]
@@ -173,21 +205,44 @@ async fn ensure_systemd(
     credstore_dir: &Path,
     unit_dir: &Path,
 ) -> Result<(), anyhow::Error> {
+    let mut changed = false;
+
+    let socket_path = socket_path(unit_dir, service_id);
+    if manifest.systemd.socket {
+        let content = socket_unit_file_content(service_id, &manifest.listen_ports());
+        if write_unit_file(&socket_path, &content)? {
+            info!(
+                "The socket {} didn't exist or was outdated",
+                socket_path.display()
+            );
+            // The restart starts it again with its new ports. The running process keeps the old
+            // ones until it stops.
+            systemd.stop_unit(&socket_name(service_id)).await?;
+            systemd.enable_unit_file(&socket_path).await?;
+            changed = true;
+        }
+    } else if socket_path.exists() {
+        info!("{service_id} binds its ports itself, removing its socket");
+        remove_socket(systemd, unit_dir, service_id).await?;
+        changed = true;
+    }
+
     let unit_path = unit_path(unit_dir, service_id);
-
     let secrets: Vec<&str> = manifest.secrets.iter().map(|s| s.name()).collect();
-    let content = systemd_unit_file_content(service_id, &secrets, credstore_dir);
-
+    let content = systemd_unit_file_content(service_id, &manifest.systemd, &secrets, credstore_dir);
     if write_unit_file(&unit_path, &content)? {
         info!(
             "The systemd file {} didn't exist or was outdated",
             unit_path.display()
         );
-
         systemd.enable_unit_file(&unit_path).await?;
+        changed = true;
+    }
+
+    if changed {
         systemd.reload().await?;
     } else {
-        info!("The systemd file was healthy, skipping.");
+        info!("The systemd files were healthy, skipping.");
     }
 
     return Ok(());
@@ -249,6 +304,12 @@ async fn enable_service(
     .await
     .context("ensure systemd")
     {
+        Ok(()) if req.service_id == AGENT_SERVICE_ID => {
+            // Waiting on its own restart would wait on the process systemd stops: this one. Its
+            // drain answers this request first, and the new agent reports what runs.
+            state.systemd.queue_restart_unit(&unit_name).await?;
+            return Ok((StatusCode::ACCEPTED, "Agent restarting."));
+        }
         Ok(()) => {
             info!("Starting service...");
             bounce(state.systemd.as_ref(), &unit_name).await
@@ -261,21 +322,34 @@ async fn enable_service(
             "{} didn't start, restoring current and previous",
             req.service_id
         );
-        restore_symlink(&current_dir, active_version_dir.as_deref())?;
         restore_symlink(&previous_dir, previous_version_dir.as_deref())?;
-        // A version that crashed on start stopped the one before it. One systemd refused to start
-        // never stopped it, and it's still running.
-        if active_version_dir.is_some() && !state.systemd.is_active(&unit_name).await? {
-            info!("Starting the version before again...");
-            // Restart=always ran the crashing version into its start limit, and systemd refuses
-            // to start the unit again until it's reset.
-            state.systemd.reset_failed_unit(&unit_name).await?;
-            if !bounce(state.systemd.as_ref(), &unit_name).await? {
-                error!(
-                    "ANT-ERR-172: {} failed to start, and so did the version before it",
-                    req.service_id
-                );
+        // The units were written for the new version, which may take a socket or report ready
+        // where the version before doesn't.
+        if let Some(active) = &active_version_dir {
+            let manifest = AnthillManifest::from_file(&active.join("anthill.json"))?;
+            ensure_systemd(
+                state.systemd.as_ref(),
+                &req.service_id,
+                &manifest,
+                &state.credstore_dir,
+                &state.unit_dir,
+            )
+            .await
+            .context("restore the version before's units")?;
+        }
+        match &active_version_dir {
+            // A version that crashed on start stopped the one before it. One systemd refused to
+            // start never stopped it, and it's still running.
+            Some(active) if !state.systemd.is_active(&unit_name).await? => {
+                info!("Starting the version before again...");
+                if !run_again(state.systemd.as_ref(), &unit_name, &current_dir, active).await? {
+                    error!(
+                        "ANT-ERR-172: {} failed to start, and so did the version before it",
+                        req.service_id
+                    );
+                }
             }
+            active => restore_symlink(&current_dir, active.as_deref())?,
         }
     }
     if !started? {
@@ -636,6 +710,7 @@ async fn disable_service(
     // A failed unit stays failed after it stops, and systemd reports it until it's reset.
     systemd.reset_failed_unit(&unit_name).await?;
     remove_unit_file(&unit_path(&state.unit_dir, &req.service_id))?;
+    remove_socket(systemd, &state.unit_dir, &req.service_id).await?;
     // A stopped service's installations are only code and logs, ~/persist keeps its data.
     crate::eviction::remove_service(
         &state.install_root_dir,
@@ -774,6 +849,8 @@ mod test {
 
     use std::time::Duration;
 
+    use anthill_manifest::AnthillSystemd;
+
     use super::{
         docker, move_installation, remove_unit_file, systemd_unit_file_content, write_unit_file,
     };
@@ -824,6 +901,7 @@ mod test {
     fn systemd_unit_loads_each_secret_as_a_credential() {
         let unit = systemd_unit_file_content(
             "ant-on-the-web",
+            &AnthillSystemd::default(),
             &["jwt", "db_password"],
             std::path::Path::new("/etc/credstore/typesofants"),
         );
@@ -842,6 +920,7 @@ mod test {
     fn systemd_unit_without_secrets_loads_no_credentials() {
         let unit = systemd_unit_file_content(
             "ant-host-agent",
+            &AnthillSystemd::default(),
             &[],
             std::path::Path::new("/etc/credstore/typesofants"),
         );

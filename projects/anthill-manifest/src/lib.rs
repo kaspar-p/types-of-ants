@@ -57,6 +57,28 @@ pub struct AnthillManifest {
     /// ```
     #[serde(default)]
     pub secrets: Vec<AnthillSecret>,
+
+    /// How the project's process works with systemd, which ant-host-agent writes into its units:
+    /// ```json
+    /// { "systemd": { "socket": true, "notify": true } }
+    /// ```
+    /// A Rust project that serves with `ant_library::serve` does both.
+    #[serde(default)]
+    pub systemd: AnthillSystemd,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct AnthillSystemd {
+    /// systemd holds the project's `ports` in a socket unit and hands them to each process it
+    /// starts, so a restart refuses no connection: they queue until the next process accepts. The
+    /// process must take them (`LISTEN_FDS`), it can't bind them itself.
+    #[serde(default)]
+    pub socket: bool,
+
+    /// The process tells systemd when it's ready (`Type=notify`), so a version that never does
+    /// failed to start, like one that crashes.
+    #[serde(default)]
+    pub notify: bool,
 }
 
 /// Files in the project, by their path in it, that `anthill build` packs into the artifact.
@@ -397,6 +419,19 @@ impl AnthillManifest {
     /// Returns port-derived environment variables for the given project name.
     /// Produces both short names (PORT, METRICS_PORT, CONFIG_PORT) and
     /// project-scoped names (ANT_FOO_PORT, ANT_FOO_METRICS_PORT, ANT_FOO_CONFIG_PORT).
+    /// Every port the project listens on, each once: what its socket unit holds.
+    pub fn listen_ports(&self) -> Vec<u16> {
+        let mut ports: Vec<u16> = self
+            .ports
+            .iter()
+            .flat_map(|p| [p.primary, p.metrics.as_ref().map(|m| m.port()), p.config])
+            .flatten()
+            .collect();
+        ports.sort();
+        ports.dedup();
+        ports
+    }
+
     pub fn to_port_env_vars(&self, project: &str) -> HashMap<String, String> {
         let mut vars = HashMap::new();
         let upcase = project.to_uppercase().replace('-', "_");

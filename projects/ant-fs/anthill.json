@@ -7,5 +7,9 @@
   },
   "secrets": [
     "ant_fs_users"
-  ]
+  ],
+  "systemd": {
+    "socket": true,
+    "notify": true
+  }
 }

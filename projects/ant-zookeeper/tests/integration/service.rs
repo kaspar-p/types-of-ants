@@ -143,7 +143,7 @@ async fn service_artifact_returns_400_if_asking_for_unknown_secrets() {
         .json()
         .await;
 
-    let archive = fixture.make_tarfile_fixture("ant-gateway-v1");
+    let archive = fixture.make_tarfile_fixture("ant-gateway-v1", "v1");
 
     let req = reqwest::multipart::Form::new()
         .file("file", archive.path())
@@ -204,7 +204,7 @@ async fn service_artifact_returns_200_happy_path() {
         body.revision
     };
 
-    let archive = fixture.make_tarfile_fixture("ant-gateway-v1");
+    let archive = fixture.make_tarfile_fixture("ant-gateway-v1", "v1");
     let input_digest = digest(archive.path());
 
     let req = reqwest::multipart::Form::new()
@@ -282,7 +282,7 @@ async fn service_artifact_includes_env_file() {
                 body.revision
             };
 
-            let archive = fixture.make_tarfile_fixture("ant-host-agent-and-proj1-v1");
+            let archive = fixture.make_tarfile_fixture("ant-host-agent-and-proj1-v1", "v1");
             let input_digest = digest(archive.path());
 
             let req = reqwest::multipart::Form::new()
@@ -449,7 +449,7 @@ async fn service_artifact_docker_compose_includes_variables() {
                 body.revision
             };
 
-            let archive = fixture.make_tarfile_fixture("ant-gateway-v1");
+            let archive = fixture.make_tarfile_fixture("ant-gateway-v1", "v1");
             let input_digest = digest(archive.path());
 
             // register artifact
@@ -651,7 +651,7 @@ async fn service_revision_returns_200_with_same_if_architectures_unfinished() {
         body.revision
     };
 
-    let archive = fixture.make_tarfile_fixture("ant-host-agent-and-proj1-v1");
+    let archive = fixture.make_tarfile_fixture("ant-host-agent-and-proj1-v1", "v1");
 
     // register artifact (x86)
     {
@@ -813,7 +813,7 @@ async fn service_revision_returns_200_with_same_if_version_differs() {
         body.revision
     };
 
-    let archive = fixture.make_tarfile_fixture("ant-host-agent-and-proj1-v1");
+    let archive = fixture.make_tarfile_fixture("ant-host-agent-and-proj1-v1", "v1");
 
     // register artifact (x86 v1)
     {
@@ -1032,7 +1032,7 @@ async fn service_artifact_returns_400_project_runs_on_no_host() {
         .await
         .json()
         .await;
-    let archive = fixture.make_tarfile_fixture("ant-siren-v1");
+    let archive = fixture.make_tarfile_fixture("ant-siren-v1", "v1");
 
     let res = fixture
         .client

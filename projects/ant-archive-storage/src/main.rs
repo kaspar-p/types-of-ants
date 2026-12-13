@@ -1,4 +1,4 @@
-use std::{net::SocketAddr, path::PathBuf};
+use std::path::PathBuf;
 
 use tracing::debug;
 
@@ -26,13 +26,14 @@ async fn main() {
 
     let app = ant_archive_storage::make_routes(state, &telemetry).expect("failed to init api");
     telemetry.serve().await.expect("failed to serve metrics");
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
     debug!(
-        "Starting [{}] server on [{addr}]...",
+        "Starting [{}] server on [{port}]...",
         ant_library::get_mode(),
     );
-    let listener = tokio::net::TcpListener::bind(addr)
+    let listener = ant_library::serve::listener(port)
         .await
-        .expect(format!("failed to bind server to {port}").as_str());
-    axum::serve(listener, app).await.expect("server failed");
+        .unwrap_or_else(|e| panic!("failed to listen on {port}: {e:#}"));
+    ant_library::serve::serve(listener, app)
+        .await
+        .expect("server failed");
 }

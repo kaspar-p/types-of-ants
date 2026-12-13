@@ -1,6 +1,11 @@
-use ant_host_agent::{make_routes, state::AntHostAgentState, systemd::slice::SLICE_NAME};
+use ant_host_agent::{
+    installation::{mark_last_good, AGENT_SERVICE_ID},
+    make_routes,
+    state::AntHostAgentState,
+    systemd::{rollback::ensure_rollback_unit, slice::SLICE_NAME},
+};
 use ant_library::sd::writer::ServiceDiscoveryWriter;
-use std::{fs, net::SocketAddr, path::PathBuf, sync::Arc};
+use std::{fs, path::PathBuf, sync::Arc};
 use tracing::{debug, error, info, instrument};
 
 #[tokio::main]
@@ -79,15 +84,41 @@ async fn main() {
         .parse::<u16>()
         .expect("PORT environment variable needs to be a valid port!");
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
     debug!(
-        "Starting [{}] server on [{}]...",
-        ant_library::get_mode(),
-        addr.to_string()
+        "Starting [{}] server on [{port}]...",
+        ant_library::get_mode()
     );
-    let listener = tokio::net::TcpListener::bind(addr)
+    let listener = ant_library::serve::listener(port)
         .await
-        .unwrap_or_else(|_| panic!("failed to bind to {port}"));
+        .unwrap_or_else(|e| panic!("failed to listen on {port}: {e:#}"));
 
-    axum::serve(listener, api).await.expect("server failed");
+    // Started and listening: this version is one the rollback can go back to.
+    started(&state).await;
+
+    ant_library::serve::serve(listener, api)
+        .await
+        .expect("server failed");
+}
+
+/// Marks the installation this agent runs from as `last-good`, and writes the rollback unit that
+/// runs it again when a later version fails. An agent run from elsewhere, like a temporary one
+/// installing a host's first, isn't an installation to go back to.
+async fn started(state: &AntHostAgentState) {
+    let service_dir = state.install_root_dir.join(AGENT_SERVICE_ID);
+    // The kernel resolved `current` when systemd changed into it: this is the installation.
+    match std::env::current_dir() {
+        Ok(installation) if installation.starts_with(&service_dir) => {
+            if let Err(e) = mark_last_good(&service_dir, &installation) {
+                error!(
+                    "ANT-ERR-181: failed to mark {} last-good: {e:#}",
+                    installation.display()
+                );
+            }
+        }
+        Ok(elsewhere) => info!("Running from {}, not an installation", elsewhere.display()),
+        Err(e) => error!("ANT-ERR-182: no working directory: {e}"),
+    }
+    if let Err(e) = ensure_rollback_unit(state.systemd.as_ref(), &state.unit_dir).await {
+        error!("ANT-ERR-183: failed to write the rollback unit: {e:#}");
+    }
 }

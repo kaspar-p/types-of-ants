@@ -1,4 +1,4 @@
-use std::{fs::create_dir_all, net::SocketAddr, path::PathBuf};
+use std::{fs::create_dir_all, path::PathBuf};
 
 use tracing::debug;
 
@@ -22,14 +22,14 @@ async fn main() {
         .parse()
         .expect("PORT was not u16");
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
     debug!(
-        "Starting [{}] server on [{}]...",
-        ant_library::get_mode(),
-        addr.to_string()
+        "Starting [{}] server on [{port}]...",
+        ant_library::get_mode()
     );
-    let listener = tokio::net::TcpListener::bind(addr)
+    let listener = ant_library::serve::listener(port)
         .await
-        .expect(format!("failed to bind server to {port}").as_str());
-    axum::serve(listener, app).await.expect("server failed");
+        .unwrap_or_else(|e| panic!("failed to listen on {port}: {e:#}"));
+    ant_library::serve::serve(listener, app)
+        .await
+        .expect("server failed");
 }

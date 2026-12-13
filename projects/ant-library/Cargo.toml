@@ -47,7 +47,7 @@ serde_json = "1.0.140"
 serde_with = "3.18.0"
 sha2 = "0.11.0"
 thiserror = "2.0.18"
-tokio = "1.45.0"
+tokio = { version = "1.45.0", features = ["macros", "net", "signal"] }
 tokio-postgres = "0.7.15"
 tower = { version = "0.5", features = ["util"] }
 prometheus-client = "0.26.0"
@@ -57,6 +57,18 @@ tracing = { version = "0.1.41", features = ["max_level_debug"] }
 tracing-appender = "0.2.3"
 tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
 ant-library-db = { version = "0.1.0", path = "../ant-library-db" }
+hyper = "1.9.0"
+hyper-util = { version = "0.1.20", features = [
+  "http1",
+  "http2",
+  "server",
+  "server-auto",
+  "server-graceful",
+  "service",
+  "tokio",
+] }
+listenfd = "1"
+sd-notify = "0.4"
 
 [dev-dependencies]
 ant-library-test = { path = "../ant-library-test" }

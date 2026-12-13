@@ -37,22 +37,6 @@ use tokio::{
     task::JoinHandle,
 };
 
-/// Enabling a service writes to /etc/systemd/system and talks to systemd over D-Bus, which a test
-/// process can't do. Every other ant-host-agent route runs for real.
-async fn fake_systemd_enable(
-    req: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
-    if req.method() == http::Method::POST && req.uri().path() == "/service/service" {
-        return axum::response::IntoResponse::into_response((
-            http::StatusCode::OK,
-            "Service enabled.",
-        ));
-    }
-
-    next.run(req).await
-}
-
 struct TestDns {
     records: Mutex<HashMap<String, Vec<TxtRecord>>>,
     /// The zone's other records, kept apart from the TXT challenge records above.
@@ -309,9 +293,8 @@ impl Fixture {
             .await
             .unwrap();
 
-        let ant_host_agent_service = ant_host_agent::make_routes(ant_host_agent_state.clone())
-            .unwrap()
-            .layer(axum::middleware::from_fn(fake_systemd_enable));
+        let ant_host_agent_service =
+            ant_host_agent::make_routes(ant_host_agent_state.clone()).unwrap();
 
         {
             create_dir_all(root_dir.join("envs")).await.unwrap();
@@ -465,8 +448,9 @@ impl Fixture {
         }
     }
 
-    /// Create a tarfile from a test directory in the "archives/" directory
-    pub fn make_tarfile_fixture(&self, tar_dir_name: &str) -> NamedTempFile {
+    /// Create a tarfile from a test directory in the "archives/" directory, with the VERSION file
+    /// `anthill build` writes into every artifact.
+    pub fn make_tarfile_fixture(&self, tar_dir_name: &str, version: &str) -> NamedTempFile {
         let dst = NamedTempFile::new().unwrap();
 
         let enc_dst = GzEncoder::new(&dst, Compression::fast());
@@ -483,6 +467,13 @@ impl Fixture {
                         .join("test-archives")
                         .join(tar_dir_name),
                 )
+                .unwrap();
+
+            let mut header = tar::Header::new_gnu();
+            header.set_size(version.len() as u64);
+            header.set_mode(0o644);
+            tarfile
+                .append_data(&mut header, "VERSION", version.as_bytes())
                 .unwrap();
 
             tarfile.finish().unwrap();

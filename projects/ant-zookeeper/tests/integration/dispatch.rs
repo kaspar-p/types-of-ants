@@ -27,7 +27,7 @@ async fn upload_artifact(fixture: &Fixture, rev_id: &str, arch: &str, version: &
 }
 
 async fn upload_archive(fixture: &Fixture, archive: &str, rev_id: &str, arch: &str, version: &str) {
-    let archive = fixture.make_tarfile_fixture(archive);
+    let archive = fixture.make_tarfile_fixture(archive, version);
     let req = reqwest::multipart::Form::new()
         .file("file", archive.path())
         .await
@@ -133,14 +133,26 @@ async fn dispatch_artifact_replication_registers_and_installs_service() {
     );
 }
 
-#[test]
-#[traced_test]
-async fn dispatch_deployment_verification_returns_ok() {
-    let fixture = Fixture::new(function_name!()).await;
+/// The host's ant-host-agent installation `current`, its VERSION `version`.
+fn host_runs(fixture: &Fixture, version: &str) {
+    let installation = fixture
+        .ant_host_agent_state
+        .install_root_dir
+        .join("ant-host-agent")
+        .join(format!("{version}.1"));
+    fs::create_dir_all(&installation).unwrap();
+    fs::write(installation.join("VERSION"), version).unwrap();
+    std::os::unix::fs::symlink(
+        &installation,
+        installation.parent().unwrap().join("current"),
+    )
+    .unwrap();
+}
 
+fn deployment_verification_dispatch(revision_id: &str) -> Dispatch {
     let node = Node {
         node_id: "test-node-dv".to_string(),
-        revision_id: "rev-test".to_string(),
+        revision_id: revision_id.to_string(),
         event: serde_json::json!({
             "type": "deployment_verification",
             "host_id": "antworker001",
@@ -151,13 +163,43 @@ async fn dispatch_deployment_verification_returns_ok() {
         state: "executable".to_string(),
         resource_key: None,
     };
-    let d = Dispatch {
+    Dispatch {
         direction: DispatchDirection::Deploy,
-        revision_id: "rev-test".to_string(),
+        revision_id: revision_id.to_string(),
         node,
-    };
+    }
+}
 
-    dispatch(fixture.state.clone(), d).await.unwrap();
+#[test]
+#[traced_test]
+async fn dispatch_deployment_verification_passes_when_the_host_runs_the_revision() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = revision_with_secret(&fixture, b"secret").await;
+    host_runs(&fixture, "v1");
+
+    dispatch(
+        fixture.state.clone(),
+        deployment_verification_dispatch(&revision_id),
+    )
+    .await
+    .unwrap();
+}
+
+#[test]
+#[traced_test]
+async fn dispatch_deployment_verification_fails_when_the_host_runs_another_version() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = revision_with_secret(&fixture, b"secret").await;
+    host_runs(&fixture, "v0");
+
+    let err = dispatch(
+        fixture.state.clone(),
+        deployment_verification_dispatch(&revision_id),
+    )
+    .await
+    .unwrap_err();
+
+    assert_contains!(err.to_string(), "v0");
 }
 
 /// Writes the "jwt" secret that ant-host-agent-and-proj1-v1/anthill.json requires, then uploads

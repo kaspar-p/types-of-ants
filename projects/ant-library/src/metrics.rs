@@ -9,7 +9,6 @@
 //! start time, build) and serves all of it at `/metrics` on `METRICS_PORT`.
 
 use std::{
-    net::SocketAddr,
     panic::AssertUnwindSafe,
     pin::Pin,
     sync::{Arc, RwLock},
@@ -298,11 +297,10 @@ impl Telemetry {
     ) -> Result<tokio::task::JoinHandle<()>, anyhow::Error> {
         let port =
             port.context("no METRICS_PORT, declare ports.metrics in the project's anthill.json")?;
-        let addr = SocketAddr::from(([0, 0, 0, 0], port));
-        let listener = tokio::net::TcpListener::bind(addr)
+        let listener = crate::serve::listener(port)
             .await
-            .with_context(|| format!("bind metrics on {addr}"))?;
-        info!("Serving metrics on {addr}");
+            .with_context(|| format!("metrics on {port}"))?;
+        info!("Serving metrics on {port}");
         let router = self.metrics_router();
         Ok(tokio::spawn(async move {
             if let Err(e) = axum::serve(listener, router).await {

@@ -15,5 +15,9 @@
     {
       "name": "ant_archive_storage_client_auths"
     }
-  ]
+  ],
+  "systemd": {
+    "socket": true,
+    "notify": true
+  }
 }

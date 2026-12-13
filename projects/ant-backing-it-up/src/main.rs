@@ -8,7 +8,6 @@ use ant_backing_it_up::{
 use ant_fs_client::{AntFsClient, AntFsHostPorts};
 use ant_library::sd::reader::ServiceDiscovery;
 use anyhow::Context;
-use futures::future::join_all;
 use stdext::prelude::DurationExt;
 use tokio::time::sleep;
 use tracing::{debug, error, info};
@@ -103,15 +102,12 @@ async fn main() {
         ant_library::get_mode(),
         addr.to_string()
     );
-    let listener = tokio::net::TcpListener::bind(addr)
+    let listener = ant_library::serve::listener(primary_port)
         .await
-        .unwrap_or_else(|_| panic!("failed to bind server to {primary_port}"));
+        .unwrap_or_else(|e| panic!("failed to listen on {primary_port}: {e:#}"));
 
-    let api_handle = tokio::spawn(async {
-        axum::serve(listener, app).await.expect("server failed");
-    });
-
-    let cron_handle = tokio::spawn(async move {
+    // The backups stop with the process, once the server has drained.
+    tokio::spawn(async move {
         let client = reqwest::Client::new();
 
         loop {
@@ -144,5 +140,7 @@ async fn main() {
         }
     });
 
-    join_all(vec![api_handle, cron_handle]).await;
+    ant_library::serve::serve(listener, app)
+        .await
+        .expect("server failed");
 }

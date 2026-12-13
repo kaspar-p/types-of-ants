@@ -2,7 +2,7 @@ use tracing::info;
 
 use crate::{
     event_loop::{
-        deploy::deploy_artifact,
+        deploy::{deploy_artifact, verify_deployment},
         migrate::migrate_step,
         observability::{push_alerts_step, push_log_metrics_step},
         replicate::{push_secrets_step, replicate_artifact_step},
@@ -14,8 +14,8 @@ use crate::{
     state::AntZookeeperState,
 };
 
-/// The revision whose config a route or observability step applies: a rollback restores the config
-/// of the revision it goes back to, none if there's none.
+/// The revision a step applies: a rollback restores the one
+/// it goes back to, none if there's none.
 fn routed_revision(d: &Dispatch) -> Option<&str> {
     match &d.direction {
         DispatchDirection::Deploy => Some(d.revision_id.as_str()),
@@ -23,6 +23,37 @@ fn routed_revision(d: &Dispatch) -> Option<&str> {
             restore_revision_id,
         } => restore_revision_id.as_deref(),
     }
+}
+
+/// The version of the project's artifact for the host's architecture that a host deployment puts
+/// on the host: the revision's, or on an unwind the one it goes back to, none if there's none.
+async fn deployed_version(
+    state: &AntZookeeperState,
+    d: &Dispatch,
+    service_id: &str,
+    host_id: &str,
+) -> Result<Option<String>, anyhow::Error> {
+    let Some(target_revision) = routed_revision(d) else {
+        return Ok(None);
+    };
+
+    let (_, arch) = state
+        .db
+        .get_host(host_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("host not found: {host_id}"))?;
+
+    let (_, version, _) = state
+        .db
+        .get_artifact_by_revision(target_revision, service_id, Some(&arch))
+        .await?
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "no artifact for revision={target_revision} service={service_id} arch={arch:?}"
+            )
+        })?;
+
+    Ok(Some(version))
 }
 
 pub async fn dispatch(state: AntZookeeperState, d: Dispatch) -> Result<(), anyhow::Error> {
@@ -61,50 +92,25 @@ pub async fn dispatch(state: AntZookeeperState, d: Dispatch) -> Result<(), anyho
             host_id,
             service_id,
             environment: _,
-        } => {
-            let target_revision = match &d.direction {
-                DispatchDirection::Deploy => &d.revision_id,
-                DispatchDirection::Unwind {
-                    restore_revision_id,
-                } => match restore_revision_id {
-                    Some(rev) => rev,
-                    None => {
-                        info!(host_id = %host_id, service_id = %service_id,
-                            "HostDeployment unwind: no previous revision, stopping service");
-                        // TODO: implement service stop
-                        return Ok(());
-                    }
-                },
-            };
-
-            let (_, arch) = state
-                .db
-                .get_host(&host_id)
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("host not found: {host_id}"))?;
-
-            let (_, version, _) = state
-                .db
-                .get_artifact_by_revision(target_revision, &service_id, Some(&arch))
-                .await?
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "no artifact for revision={target_revision} service={service_id} arch={arch:?}"
-                    )
-                })?;
-
-            deploy_artifact(&state, &service_id, &version, &host_id).await
-        }
+        } => match deployed_version(&state, &d, &service_id, &host_id).await? {
+            Some(version) => deploy_artifact(&state, &service_id, &version, &host_id).await,
+            None => {
+                info!(host_id = %host_id, service_id = %service_id,
+                    "HostDeployment unwind: no previous revision, stopping service");
+                // TODO: implement service stop
+                Ok(())
+            }
+        },
 
         DeploymentEvent::DeploymentVerification {
             host_id,
             service_id,
-            environment,
-        } => {
-            info!(host_id = %host_id, service_id = %service_id, environment = %environment,
-                "DeploymentVerification: not yet implemented");
-            Ok(())
-        }
+            environment: _,
+        } => match deployed_version(&state, &d, &service_id, &host_id).await? {
+            Some(version) => verify_deployment(&state, &service_id, &version, &host_id).await,
+            // Nothing was deployed: an unwind without a revision to go back to.
+            None => Ok(()),
+        },
 
         DeploymentEvent::RouteProxyUpdate {
             service_id,

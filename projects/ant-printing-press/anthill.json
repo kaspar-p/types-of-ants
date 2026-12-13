@@ -5,5 +5,9 @@
   "ports": {
     "primary": 3251,
     "metrics": 3252
+  },
+  "systemd": {
+    "socket": true,
+    "notify": true
   }
 }

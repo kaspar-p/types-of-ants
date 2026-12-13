@@ -11,5 +11,9 @@
       "name": "ant_archive_storage_auth",
       "host_specific": true
     }
-  ]
+  ],
+  "systemd": {
+    "socket": true,
+    "notify": true
+  }
 }

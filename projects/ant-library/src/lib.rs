@@ -24,6 +24,7 @@ pub mod rng;
 pub mod routes;
 pub mod sd;
 pub mod secret;
+pub mod serve;
 pub mod services;
 
 /// The standard ping that all typesofants web servers should use.

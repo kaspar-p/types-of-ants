@@ -51,3 +51,4 @@ anthill-manifest = { version = "0.1.0", path = "../anthill-manifest" }
 ant-library-test = { path = "../ant-library-test" }
 assertables = "9.9.0"
 tar = "0.4.44"
+testcontainers = "0.25.0"

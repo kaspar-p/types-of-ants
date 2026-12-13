@@ -59,7 +59,7 @@ pub fn evictable_installations(
     for entry in std::fs::read_dir(service_dir)? {
         let entry = entry?;
         if !entry.file_type()?.is_dir() {
-            continue; // current, previous and their .new temporaries are symlinks
+            continue; // current, previous, last-good and their .new temporaries are symlinks
         }
         let path = std::fs::canonicalize(entry.path())?;
         let created = created(&path)?;
@@ -73,6 +73,8 @@ pub fn evictable_installations(
 
     let mut keep: HashSet<PathBuf> = HashSet::from([current.clone()]);
     keep.extend(previous.clone());
+    // ant-host-agent's rollback runs it, however many deploys ago it started.
+    keep.extend(canonical_link(&service_dir.join("last-good")));
     for (path, created) in &installs {
         if *created > current_created {
             keep.insert(path.clone());
@@ -304,6 +306,23 @@ mod test {
         .unwrap();
 
         assert_eq!(names(evictable), vec!["1.1", "2.1"]);
+    }
+
+    /// ant-host-agent's rollback runs the last version that started, however many deploys ago.
+    #[test]
+    fn evictable_installations_keep_the_last_good_installation() {
+        let (install_root, _archives) = host(&["1.1", "2.1", "3.1", "4.1", "5.1"]);
+        link(install_root.path(), "last-good", "1.1");
+        link(install_root.path(), "previous", "4.1");
+        link(install_root.path(), "current", "5.1");
+
+        let evictable = evictable_installations(
+            &install_root.path().join("ant-on-the-web"),
+            &install_root.path().join("no-such.service"),
+        )
+        .unwrap();
+
+        assert_eq!(names(evictable), vec!["2.1"]);
     }
 
     /// Replication installs a version before the deploy step enables it.

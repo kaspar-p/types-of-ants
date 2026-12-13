@@ -17,16 +17,15 @@ pub struct DeployCmd {
     )]
     projects: Vec<String>,
 
-    /// Deploy every project in services.json. Leaves out ant-host-agent and ant-matchmaker, whose
-    /// restarts would break the other deployments.
+    /// Deploy every project in services.json. Leaves out ant-matchmaker, whose restart would break
+    /// the other deployments.
     #[arg(long)]
     all: bool,
 }
 
 /// Deployed on their own, because their restarts break every other deployment in flight:
-/// ant-host-agent drops the connections, and ant-matchmaker takes Consul down while services
-/// register with it.
-const DEPLOYED_ALONE: [&str; 2] = ["ant-host-agent", "ant-matchmaker"];
+/// ant-matchmaker takes Consul down while services register with it.
+const DEPLOYED_ALONE: [&str; 1] = ["ant-matchmaker"];
 
 /// The projects `--all` deploys: those running on a host that takes deployments, with a
 /// `projects/{project}/anthill.json` to build from. Sorted.
@@ -203,7 +202,11 @@ mod test {
 
         assert_eq!(
             deployable_projects(&services, projects_dir.path()),
-            vec!["ant-data-farm".to_string(), "ant-on-the-web".to_string()]
+            vec![
+                "ant-data-farm".to_string(),
+                "ant-host-agent".to_string(),
+                "ant-on-the-web".to_string()
+            ]
         );
     }
 }

@@ -19,6 +19,10 @@ pub struct TestFixture {
     pub test_root_dir: PathBuf,
     /// Where secrets go, /etc/credstore/typesofants in prod.
     pub credstore_dir: PathBuf,
+    /// Where installations go, /home/ant/service on a host.
+    pub install_root_dir: PathBuf,
+    /// Where unit files go, /etc/systemd/system on a host.
+    pub unit_dir: PathBuf,
     pub systemd: Arc<MemorySystemd>,
     pub client: TestClient,
 }
@@ -67,6 +71,8 @@ impl TestFixture {
             test_root_dir,
             credstore_dir,
             archive_root_dir,
+            install_root_dir,
+            unit_dir,
         }
     }
 

@@ -1,8 +1,7 @@
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use ant_archive_db::AntArchiveDb;
 use ant_library::{rng::SystemRng, sd::reader::ServiceDiscovery};
-use futures::future::join_all;
 use tokio::time::sleep;
 use tracing::{debug, error, info};
 
@@ -48,7 +47,7 @@ async fn main() {
     };
 
     let vacuum_state = state.clone();
-    let vacuum_handle = tokio::spawn(async move {
+    tokio::spawn(async move {
         loop {
             // Cheap when nothing has changed, since the vacuum skips itself.
             match ant_archive::routes::vacuum::vacuum(&vacuum_state).await {
@@ -65,17 +64,15 @@ async fn main() {
 
     let app = telemetry.instrument(app);
     telemetry.serve().await.expect("failed to serve metrics");
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
     debug!(
-        "Starting [{}] server on [{addr}]...",
+        "Starting [{}] server on [{port}]...",
         ant_library::get_mode()
     );
-    let listener = tokio::net::TcpListener::bind(addr)
+    // The vacuum stops with the process, once the server has drained.
+    let listener = ant_library::serve::listener(port)
         .await
-        .unwrap_or_else(|_| panic!("failed to bind server to {port}"));
-    let api_handle = tokio::spawn(async {
-        axum::serve(listener, app).await.expect("server failed");
-    });
-
-    join_all(vec![api_handle, vacuum_handle]).await;
+        .unwrap_or_else(|e| panic!("failed to listen on {port}: {e:#}"));
+    ant_library::serve::serve(listener, app)
+        .await
+        .expect("server failed");
 }

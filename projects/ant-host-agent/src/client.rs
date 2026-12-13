@@ -7,7 +7,10 @@ use tracing::info;
 
 use crate::routes::{
     secret::PutSecretRequest,
-    service::{DisableServiceRequest, EnableServiceRequest, InstallServiceRequest},
+    service::{
+        DisableServiceRequest, EnableServiceRequest, GetServiceRequest, GetServiceResponse,
+        InstallServiceRequest,
+    },
 };
 
 #[derive(Clone)]
@@ -88,6 +91,21 @@ impl AntHostAgentClient {
             .error_for_status()?;
 
         Ok(())
+    }
+
+    pub async fn get_service(
+        &self,
+        req: GetServiceRequest,
+    ) -> Result<GetServiceResponse, anyhow::Error> {
+        Ok(self
+            .client
+            .get(self.endpoint("/service/service"))
+            .query(&req)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
     }
 
     /// Sends the value as raw bytes, never decoded or logged.

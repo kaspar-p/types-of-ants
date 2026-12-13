@@ -1,9 +1,9 @@
-use std::{net::SocketAddr, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use ant_gateway_config::{
     make_routes, nginx::CommandNginx, render::RenderConfig, state::AntGatewayConfigState,
 };
-use tracing::{error, info};
+use tracing::error;
 
 /// Where ant-gateway's container mounts routes.d from, see its volume in docker-compose.yml.
 const NGINX_CONF: &str = "/home/ant/persist/ant-gateway/routes.d/routes.conf";
@@ -63,11 +63,13 @@ async fn main() {
     }
 
     let port: u16 = var("PORT").parse().expect("PORT was not u16");
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
-    info!("Listening on {addr}");
-    let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
     let telemetry = ant_library::metrics::Telemetry::new("ant-gateway-config");
     let app = telemetry.instrument(make_routes(state));
     telemetry.serve().await.expect("failed to serve metrics");
-    axum::serve(listener, app).await.unwrap();
+    let listener = ant_library::serve::listener(port)
+        .await
+        .unwrap_or_else(|e| panic!("failed to listen on {port}: {e:#}"));
+    ant_library::serve::serve(listener, app)
+        .await
+        .expect("server failed");
 }

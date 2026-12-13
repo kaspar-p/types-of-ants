@@ -589,7 +589,19 @@ async fn disable_service_returns_200_forgets_a_failed_unit() {
 
 /// Registers and installs proj1 at `version`, ready to enable.
 async fn install(fixture: &TestFixture, version: &str) {
-    let file = fixture.make_tarfile_fixture("deployment.proj1.v1");
+    install_archive(fixture, "deployment.proj1.v1", version).await
+}
+
+/// proj1's version that serves from systemd's socket on [`PORT`] and reports ready.
+async fn install_socketed(fixture: &TestFixture, version: &str) {
+    install_archive(fixture, "deployment.proj1.v1.socket", version).await
+}
+
+/// The primary port of deployment.proj1.v1.socket.
+const PORT: u16 = 4000;
+
+async fn install_archive(fixture: &TestFixture, archive: &str, version: &str) {
+    let file = fixture.make_tarfile_fixture(archive);
     let response = fixture
         .client
         .post("/service/service-registration")
@@ -724,6 +736,102 @@ async fn enable_service_returns_500_keeps_the_version_before_when_systemd_refuse
     assert_eq!(linked(&fixture, "current").as_deref(), Some("v1.1"));
     assert_eq!(linked(&fixture, "previous"), None);
     assert_eq!(fixture.systemd.unit("proj1.service"), running("v1.1"));
+}
+
+#[test]
+#[traced_test]
+async fn enable_service_returns_200_keeps_accepting_connections_through_the_restart() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_socketed(&fixture, "v1").await;
+    install_socketed(&fixture, "v2").await;
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    assert_eq!(enable(&fixture, "v2").await, StatusCode::OK);
+
+    assert_eq!(fixture.systemd.unit("proj1.service"), running("v2.1"));
+    assert!(fixture.systemd.listening(PORT));
+    assert!(!fixture.systemd.dropped(PORT));
+}
+
+/// A service that bound its port itself moves onto the socket that outlives it.
+#[test]
+#[traced_test]
+async fn enable_service_returns_200_moves_a_service_onto_its_socket() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install(&fixture, "v1").await;
+    install_socketed(&fixture, "v2").await;
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    assert_eq!(enable(&fixture, "v2").await, StatusCode::OK);
+
+    assert_eq!(fixture.systemd.unit("proj1.service"), running("v2.1"));
+    assert_eq!(
+        fixture.systemd.unit("proj1.socket").map(|u| u.active),
+        Some("active".to_string())
+    );
+    assert!(fixture.systemd.listening(PORT));
+}
+
+/// systemd counts a version that never reports ready as failed to start, like one that crashed,
+/// and the socket keeps the port while the version before starts again.
+#[test]
+#[traced_test]
+async fn enable_service_returns_422_runs_the_version_before_when_the_version_never_reports_ready() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_socketed(&fixture, "v1").await;
+    install_socketed(&fixture, "v2").await;
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+    fixture.systemd.never_ready("v2.1");
+
+    assert_eq!(
+        enable(&fixture, "v2").await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    assert_eq!(linked(&fixture, "current").as_deref(), Some("v1.1"));
+    assert_eq!(fixture.systemd.unit("proj1.service"), running("v1.1"));
+    assert!(!fixture.systemd.dropped(PORT));
+}
+
+/// The version before binds its port itself and never reports ready: it runs again with its own
+/// unit, not the one written for the version that crashed.
+#[test]
+#[traced_test]
+async fn enable_service_returns_422_runs_the_version_before_on_its_own_unit() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install(&fixture, "v1").await;
+    install_socketed(&fixture, "v2").await;
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+    fixture.systemd.crash_on_start("v2.1");
+
+    assert_eq!(
+        enable(&fixture, "v2").await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    assert_eq!(linked(&fixture, "current").as_deref(), Some("v1.1"));
+    assert_eq!(fixture.systemd.unit("proj1.service"), running("v1.1"));
+}
+
+/// A stopped service's socket would start it again on the next connection.
+#[test]
+#[traced_test]
+async fn disable_service_returns_200_stops_listening() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_socketed(&fixture, "v1").await;
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    let response = fixture
+        .client
+        .delete("/service/service")
+        .json(&json!({ "service_id": "proj1" }))
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!fixture.systemd.listening(PORT));
+    assert_eq!(fixture.systemd.unit("proj1.socket"), None);
+    assert_eq!(fixture.systemd.unit("proj1.service"), None);
 }
 
 #[test]

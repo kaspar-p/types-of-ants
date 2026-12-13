@@ -25,7 +25,7 @@ fn setup_gateway_secrets(fixture: &Fixture) {
 }
 
 async fn upload_artifact(fixture: &Fixture, rev_id: &str, arch: &str, version: &str) {
-    let tarfile = fixture.make_tarfile_fixture("ant-gateway-v1");
+    let tarfile = fixture.make_tarfile_fixture("ant-gateway-v1", version);
     let file_bytes = fs::read(tarfile.path()).unwrap();
 
     let form = reqwest::multipart::Form::new().part(
