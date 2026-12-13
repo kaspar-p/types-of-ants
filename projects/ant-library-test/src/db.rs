@@ -1,8 +1,13 @@
 use std::{fs::exists, path::PathBuf};
 
-use postgresql_embedded::PostgreSQL;
+use postgresql_embedded::{PostgreSQL, VersionReq};
 
 use ant_library_db::DatabaseConfig;
+
+/// The Postgres every database runs in production, the one pgautoupgrade/pgautoupgrade:18-trixie
+/// installs. Unpinned, tests run on the newest release, and a query newer than production's version
+/// passes them and breaks in production.
+const POSTGRES_VERSION: &str = "=18.7.0";
 
 pub struct TestDatabase {
     _db: PostgreSQL,
@@ -26,6 +31,7 @@ impl TestDatabase {
         let pg_tmp_dir = root.join("build").join("pgtmp");
         std::fs::create_dir_all(&pg_tmp_dir).unwrap();
 
+        settings.version = VersionReq::parse(POSTGRES_VERSION).unwrap();
         settings.temporary = true;
         settings.installation_dir = pg_tmp_dir;
         let mut pg = PostgreSQL::new(settings);

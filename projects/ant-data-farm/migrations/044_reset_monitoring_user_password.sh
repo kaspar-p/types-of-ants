@@ -5,8 +5,14 @@ set -euo pipefail
 DB_USER_FILEPATH="${1:-/run/secrets/ant_data_farm_user}"
 DB_NAME_FILEPATH="${2:-/run/secrets/ant_data_farm_db}"
 MONITORING_PASSWORD_FILEPATH="${3:-/run/secrets/ant_db_monitoring_password}"
-HOST="${4:-localhost}"
+# ant-zookeeper passes the database's host and port. The image's first start passes none: its
+# temporary server listens only on the local socket, so no host means that socket.
+HOST="${4:-}"
 PORT="${5:-5432}"
+CONNECTION=(--port "$PORT")
+if [[ -n "$HOST" ]]; then
+  CONNECTION+=(--host "$HOST")
+fi
 
 echo "Reading monitoring password..."
 MONITORING_PW="$(cat "$MONITORING_PASSWORD_FILEPATH")"
@@ -23,7 +29,6 @@ COMMIT;
 "
 
 psql -c "$MIGRATION" \
-  --host "$HOST" \
-  --port "$PORT" \
+  "${CONNECTION[@]}" \
   --username "$(cat "$DB_USER_FILEPATH")" \
   --dbname "$(cat "$DB_NAME_FILEPATH")"

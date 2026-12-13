@@ -56,7 +56,7 @@ async fn put_object_returns_201_streaming_a_file_in_chunks() {
 
     let consul = ConsulFixture::new().await;
     ServiceDiscoveryWriter::new(consul.port())
-        .register_remote_service("ant-archive", "test-node1", "127.0.0.1", port, Role::Prod)
+        .register_remote_service("ant-archive", "archive-node", "127.0.0.1", port, Role::Prod)
         .await
         .unwrap();
     let client = AntArchiveClient::new(

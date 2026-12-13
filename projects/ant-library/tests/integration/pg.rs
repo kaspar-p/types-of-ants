@@ -5,6 +5,7 @@ use ant_library::sd::{
 };
 use ant_library_test::{consul_fixture::ConsulFixture, db::TestDatabase};
 use postgresql_embedded::Settings;
+use tokio_postgres::NoTls;
 use tracing_test::traced_test;
 
 #[tokio::test]
@@ -36,11 +37,13 @@ async fn pool_recycles_on_endpoint_change() {
 
     let consul = ConsulFixture::new().await;
 
+    // On a node of its own, as the database's host is: the test Consul agent's own node is
+    // test-node1, and its anti-entropy would drop a service registered on it from outside.
     {
         ServiceDiscoveryWriter::new(consul.port())
             .register_remote_service(
                 "ant-data-farm",
-                "test-node1",
+                "db-node",
                 "127.0.0.1",
                 db1.config.port,
                 Role::Prod,
@@ -79,7 +82,7 @@ async fn pool_recycles_on_endpoint_change() {
         ServiceDiscoveryWriter::new(consul.port())
             .register_remote_service(
                 "ant-data-farm",
-                "test-node1",
+                "db-node",
                 "127.0.0.1",
                 db2.config.port,
                 Role::Prod,
@@ -92,4 +95,34 @@ async fn pool_recycles_on_endpoint_change() {
     let conn = pool.get().await.unwrap();
     conn.query_one("SELECT 1", &[]).await.unwrap();
     assert_eq!(conn.port, db2.config.port);
+}
+
+/// Tests run on the Postgres every database runs in production, the one pgautoupgrade's image
+/// installs: a query newer than production's version passes the tests and breaks in production.
+#[tokio::test]
+#[traced_test]
+async fn test_database_runs_postgres_18_7() {
+    let db = TestDatabase::new("ant-data-farm").await;
+    let (client, connection) = tokio_postgres::connect(
+        &format!(
+            "host={} port={} user={} password={} dbname={}",
+            db.config.host,
+            db.config.port,
+            db.config.database_user,
+            db.config.database_password,
+            db.config.database_name
+        ),
+        NoTls,
+    )
+    .await
+    .unwrap();
+    tokio::spawn(connection);
+
+    let version: String = client
+        .query_one("show server_version", &[])
+        .await
+        .unwrap()
+        .get(0);
+
+    assert_eq!(version, "18.7");
 }

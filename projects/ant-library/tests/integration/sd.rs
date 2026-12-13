@@ -184,7 +184,7 @@ async fn register_remote_service_sets_role_meta() {
     sd_writer
         .register_remote_service(
             "ant-measuring-the-database",
-            "test-node1",
+            "infra-node",
             "127.0.0.1",
             20016,
             Role::Infra,

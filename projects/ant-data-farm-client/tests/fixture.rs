@@ -2,7 +2,8 @@ use anyhow::Context;
 use rstest::fixture;
 use std::{path::PathBuf, process::Command};
 use testcontainers::{
-    core::client::docker_client_instance, ContainerRequest, GenericImage, ImageExt,
+    core::{client::docker_client_instance, Mount},
+    ContainerRequest, GenericImage, ImageExt,
 };
 use tracing::debug;
 
@@ -53,7 +54,15 @@ pub async fn test_fixture(tag: &str, override_port: Option<u16>) -> TestFixture 
         .with_env_var("PGDATA", "/var/lib/postgresql/data")
         .with_env_var("POSTGRES_DB", "typesofants")
         .with_env_var("POSTGRES_PASSWORD", "test")
-        .with_env_var("POSTGRES_USER", "test");
+        .with_env_var("POSTGRES_USER", "test")
+        // The secrets the database's compose file gives it, which its shell migrations read.
+        .with_mount(Mount::bind_mount(
+            cwd.join("tests")
+                .join("test-secrets")
+                .to_string_lossy()
+                .into_owned(),
+            "/run/secrets",
+        ));
 
     if let Some(port) = override_port {
         image = image.with_mapped_port(port, testcontainers::core::ContainerPort::Tcp(5432));
