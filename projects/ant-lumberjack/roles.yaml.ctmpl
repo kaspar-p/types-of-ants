@@ -11,9 +11,15 @@ transforms:
         "{{ .Service }}": "{{ index .Meta "role" }}",
 {{- end }}
       }
-      # The host's lines are labeled already, in labeled.
+      # The host's lines are labeled already, in labeled. A database's hand, like
+      # ant-data-farm-hand, is a container in the database's installation and has its role.
       if .role != "host" {
-        .role = get(roles, [string(.app) ?? ""]) ?? null
+        app = string(.app) ?? ""
+        role = get(roles, [app]) ?? null
+        if role == null {
+          role = get(roles, [replace(app, r'-hand$', "")]) ?? null
+        }
+        .role = role
       }
       .role = string(.role) ?? "unknown"
 {{- range $role := (split " " "dev beta prod infra") }}

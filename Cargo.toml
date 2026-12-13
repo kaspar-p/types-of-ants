@@ -25,6 +25,7 @@ members = [
   "projects/ant-archive-storage-client",
   "projects/ant-library-db",
   "projects/ant-library-process",
+  "projects/ant-base-db",
 ]
 
 # ant-zookeeper runs as a debug build and gzips every artifact once per host: unoptimized, the

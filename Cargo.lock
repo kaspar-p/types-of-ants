@@ -272,9 +272,11 @@ dependencies = [
  "ant-archive-client",
  "ant-fs-client",
  "ant-library",
+ "ant-library-test",
  "anyhow",
  "axum",
  "bb8-postgres",
+ "bytes",
  "chrono",
  "clap",
  "dotenv",
@@ -282,7 +284,6 @@ dependencies = [
  "hex",
  "http 1.4.0",
  "humansize",
- "postgresql_commands 0.20.2",
  "pretty_assertions",
  "prometheus-client",
  "reqwest 0.12.28",
@@ -290,6 +291,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "stdext",
+ "tempfile",
  "thiserror 2.0.18",
  "tokio",
  "tokio-postgres",
@@ -297,7 +299,29 @@ dependencies = [
  "tower",
  "tower-http",
  "tracing",
+ "tracing-test",
  "zip",
+]
+
+[[package]]
+name = "ant-base-db"
+version = "0.1.0"
+dependencies = [
+ "ant-library",
+ "ant-library-test",
+ "anyhow",
+ "axum",
+ "futures",
+ "http 1.4.0",
+ "prometheus-client",
+ "tempfile",
+ "tokio",
+ "tokio-postgres",
+ "tokio-util",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-test",
 ]
 
 [[package]]
@@ -4720,16 +4744,6 @@ dependencies = [
 
 [[package]]
 name = "postgresql_commands"
-version = "0.20.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "446b4cef09bfbe79023089b63505f3e5c87854cf495fd608579df2a80bdde9e0"
-dependencies = [
- "thiserror 2.0.18",
- "tracing",
-]
-
-[[package]]
-name = "postgresql_commands"
 version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dcb516dddcb0eac0bf360564b2dd086eceddb2779ed7fcd97b32135521ddec80"
@@ -4745,7 +4759,7 @@ checksum = "402b68210be4ef25bf9903b530ecf522ca76699dced416b847aa73e0c9dc5f44"
 dependencies = [
  "anyhow",
  "postgresql_archive",
- "postgresql_commands 0.22.0",
+ "postgresql_commands",
  "rand 0.10.5",
  "semver",
  "sqlx",

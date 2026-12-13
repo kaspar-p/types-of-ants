@@ -8,4 +8,5 @@ exec /snap/bin/docker-compose \
   up \
   --no-build \
   --force-recreate \
-  ant-data-farm
+  ant-data-farm \
+  ant-data-farm-hand

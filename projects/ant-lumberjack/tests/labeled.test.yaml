@@ -71,6 +71,22 @@ tests:
               assert_eq!(.role, "prod")
               assert_eq!(.level, "warn")
 
+  - name: a database's hand has its database's role
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026-12-13T23:25:00.000000Z  INFO ant_db_hand: Dumped typesofants."
+          container_name: ant-archive-hand
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.app, "ant-archive-hand")
+              assert_eq!(.role, "prod")
+              assert_eq!(.level, "info")
+
   - name: a kernel error counts toward the host's kernel errors
     inputs:
       - insert_at: labeled

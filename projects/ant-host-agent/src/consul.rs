@@ -29,8 +29,8 @@ pub fn metrics_endpoint(manifest: &AnthillManifest) -> Option<MetricsEndpoint> {
     })
 }
 
-/// Register an installed service with Consul, tagged with its role, archetype and where its metrics
-/// are. Every service
+/// Register an installed service with Consul, tagged with its role, archetype, where its metrics
+/// are and, for a database, where its hand is. Every service
 /// registers with the host's one Consul agent; the role tells global infrastructure apart.
 pub async fn register(
     state: &AntHostAgentState,
@@ -50,6 +50,7 @@ pub async fn register(
             role,
             archetype,
             metrics_endpoint(manifest).as_ref(),
+            manifest.ports.as_ref().and_then(|p| p.hand),
         )
         .await
         .with_context(|| format!("register {service_id} as {role} with Consul"))

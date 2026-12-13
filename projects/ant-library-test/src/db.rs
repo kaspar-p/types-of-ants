@@ -4,13 +4,13 @@ use postgresql_embedded::{PostgreSQL, VersionReq};
 
 use ant_library_db::DatabaseConfig;
 
-/// The Postgres every database runs in production, the one pgautoupgrade/pgautoupgrade:18-trixie
-/// installs. Unpinned, tests run on the newest release, and a query newer than production's version
+/// The Postgres every database runs in production, the one ant-base-db:18.7 installs,
+/// see projects/ant-base-db/Dockerfile. Unpinned, tests run on the newest release, and a query newer than production's version
 /// passes them and breaks in production.
 const POSTGRES_VERSION: &str = "=18.7.0";
 
 pub struct TestDatabase {
-    _db: PostgreSQL,
+    db: PostgreSQL,
     pub config: DatabaseConfig,
 }
 
@@ -64,6 +64,11 @@ impl TestDatabase {
             migration_dirs,
         };
 
-        Self { _db: pg, config }
+        Self { db: pg, config }
+    }
+
+    /// The directory with this Postgres's own binaries, like pg_dump and psql.
+    pub fn binary_dir(&self) -> PathBuf {
+        self.db.settings().binary_dir()
     }
 }

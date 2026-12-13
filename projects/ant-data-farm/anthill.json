@@ -11,12 +11,15 @@
     }
   },
   "ports": {
-    "primary": 7000
+    "primary": 7000,
+    "hand": 3273,
+    "metrics": 3274
   },
   "secrets": [
     "ant_data_farm_db",
     "ant_data_farm_user",
     "ant_data_farm_password",
-    "ant_db_monitoring_password"
+    "ant_db_monitoring_password",
+    "ant_db_hand_clients"
   ]
 }

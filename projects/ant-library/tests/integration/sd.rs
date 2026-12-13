@@ -29,7 +29,7 @@ async fn service_discovery_finds_service_if_writer_before_reader() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-matchmaker", 20012, Role::Prod, None, None)
+        .register_local_service("ant-matchmaker", 20012, Role::Prod, None, None, None)
         .await
         .unwrap();
 
@@ -57,7 +57,7 @@ async fn service_discovery_finds_if_reader_before_writer() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-matchmaker", 20013, Role::Prod, None, None)
+        .register_local_service("ant-matchmaker", 20013, Role::Prod, None, None, None)
         .await
         .unwrap();
 
@@ -86,7 +86,7 @@ async fn service_discovery_finds_nothing_when_removed() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-matchmaker", 20013, Role::Prod, None, None)
+        .register_local_service("ant-matchmaker", 20013, Role::Prod, None, None, None)
         .await
         .unwrap();
 
@@ -145,7 +145,7 @@ async fn register_local_service_sets_role_meta() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-on-the-web", 20014, Role::Beta, None, None)
+        .register_local_service("ant-on-the-web", 20014, Role::Beta, None, None, None)
         .await
         .unwrap();
 
@@ -162,7 +162,7 @@ async fn register_local_service_sets_archetype_meta() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-data-farm", 20015, Role::Prod, Some("postgres"), None)
+        .register_local_service("ant-data-farm", 20015, Role::Prod, Some("postgres"), None, None)
         .await
         .unwrap();
 
@@ -205,7 +205,7 @@ async fn list_local_services_skips_services_registered_by_hand() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-on-the-web", 20017, Role::Prod, None, None)
+        .register_local_service("ant-on-the-web", 20017, Role::Prod, None, None, None)
         .await
         .unwrap();
     // Like ant-fs-greg01 on the hosts: registered on the agent by hand, without the tag.
@@ -310,6 +310,7 @@ async fn register_local_service_sets_metrics_meta() {
                 port: 20019,
                 path: None,
             }),
+            None,
         )
         .await
         .unwrap();
@@ -323,6 +324,7 @@ async fn register_local_service_sets_metrics_meta() {
                 port: 20020,
                 path: Some("/v1/agent/metrics".to_string()),
             }),
+            None,
         )
         .await
         .unwrap();
@@ -342,4 +344,97 @@ async fn register_local_service_sets_metrics_meta() {
             ("metrics_path".to_string(), "/v1/agent/metrics".to_string()),
         ])
     );
+}
+
+/// ant-backing-it-up finds a database's hand through the database's own registration.
+#[test]
+#[traced_test]
+async fn register_local_service_sets_hand_meta() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+
+    sd_writer
+        .register_local_service(
+            "ant-data-farm",
+            20021,
+            Role::Prod,
+            Some("postgres"),
+            None,
+            Some(20022),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        service_meta(&consul, "ant-data-farm").await,
+        HashMap::from([
+            ("role".to_string(), "prod".to_string()),
+            ("archetype".to_string(), "postgres".to_string()),
+            ("hand_port".to_string(), "20022".to_string()),
+        ])
+    );
+}
+
+#[test]
+#[traced_test]
+async fn service_discovery_finds_a_databases_hand() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+    sd_writer
+        .register_local_service(
+            "ant-data-farm",
+            20023,
+            Role::Prod,
+            Some("postgres"),
+            None,
+            Some(20024),
+        )
+        .await
+        .unwrap();
+
+    let sd = ServiceDiscovery::new(consul.port(), Role::Prod);
+    let hand = sd.resolve_hand("ant-data-farm").await.unwrap().unwrap();
+
+    assert_eq!(
+        hand.address,
+        local_ip_address::local_ip().unwrap().to_string()
+    );
+    assert_eq!(hand.port, 20024);
+}
+
+#[test]
+#[traced_test]
+async fn service_discovery_finds_no_hand_for_a_database_without_one() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+    sd_writer
+        .register_local_service("ant-data-farm", 20025, Role::Prod, Some("postgres"), None, None)
+        .await
+        .unwrap();
+
+    let sd = ServiceDiscovery::new(consul.port(), Role::Prod);
+
+    assert!(sd.resolve_hand("ant-data-farm").await.unwrap().is_none());
+}
+
+#[test]
+#[traced_test]
+async fn service_discovery_finds_no_hand_in_another_role() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+    sd_writer
+        .register_local_service(
+            "ant-data-farm",
+            20026,
+            Role::Beta,
+            Some("postgres"),
+            None,
+            Some(20027),
+        )
+        .await
+        .unwrap();
+
+    let sd = ServiceDiscovery::new(consul.port(), Role::Prod);
+
+    assert!(sd.resolve_hand("ant-data-farm").await.unwrap().is_none());
 }

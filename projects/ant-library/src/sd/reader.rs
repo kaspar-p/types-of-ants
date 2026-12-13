@@ -35,6 +35,32 @@ pub struct ServiceDiscovery {
 
     /// URL-encoded Consul filter: only instances of this caller's role, or infrastructure.
     filter: Arc<String>,
+
+    /// The local agent's HTTP API, for what rs-consul doesn't read, like a service's meta.
+    consul_address: Arc<String>,
+}
+
+/// One entry of Consul's /v1/health/service/{service} response, only what's read of it.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct HealthEntry {
+    node: HealthNode,
+    service: HealthService,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct HealthNode {
+    node: String,
+    address: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct HealthService {
+    address: String,
+    #[serde(default)]
+    meta: HashMap<String, String>,
 }
 
 /// Consul's filter expression for the instances `role` may use. rs-consul appends the filter to the
@@ -62,8 +88,9 @@ impl ServiceDiscovery {
         // rustls 0.23 requires an explicit CryptoProvider; install ring here so any
         // caller doesn't need to know about this detail.
         let _ = rustls::crypto::ring::default_provider().install_default();
+        let consul_address = format!("http://localhost:{ant_matchmaker_http_port}");
         let consul = Consul::new(rs_consul::Config {
-            address: format!("http://localhost:{ant_matchmaker_http_port}"),
+            address: consul_address.clone(),
             ..Default::default()
         });
 
@@ -72,7 +99,45 @@ impl ServiceDiscovery {
             refreshers: Arc::new(RwLock::new(HashMap::new())),
             cache: Arc::new(RwLock::new(HashMap::new())),
             filter: Arc::new(role_filter(role)),
+            consul_address: Arc::new(consul_address),
         }
+    }
+
+    /// Where `database`'s hand listens: the database's host, at the `hand_port` in its meta. None
+    /// when no healthy instance of the database in this role has a hand. Asked of Consul each time,
+    /// not cached: it's read once a backup.
+    pub async fn resolve_hand(
+        &self,
+        database: &str,
+    ) -> Result<Option<ServiceEndpoint>, anyhow::Error> {
+        let entries: Vec<HealthEntry> = reqwest::get(format!(
+            "{}/v1/health/service/{database}?passing=true&filter={}",
+            self.consul_address, self.filter
+        ))
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+        for entry in entries {
+            let Some(port) = entry.service.meta.get(super::writer::HAND_PORT_META) else {
+                continue;
+            };
+            let port = port.parse::<u16>().map_err(|e| {
+                anyhow::anyhow!("{database}'s {}: {port}: {e}", super::writer::HAND_PORT_META)
+            })?;
+            let address = Some(entry.service.address)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(entry.node.address);
+
+            return Ok(Some(ServiceEndpoint {
+                node: entry.node.node,
+                address,
+                port,
+            }));
+        }
+
+        Ok(None)
     }
 
     pub async fn resolve(&self, service: &str) -> Option<ServiceEndpoint> {

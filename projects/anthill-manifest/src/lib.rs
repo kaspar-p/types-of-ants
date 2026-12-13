@@ -270,6 +270,10 @@ pub struct Ports {
     ///
     /// The deployment system will use this port for deploy-time dynamic actions.
     pub config: Option<u16>,
+
+    /// A database's hand: the container next to it, on its image, that dumps it. ant-backing-it-up
+    /// finds it in Consul, as the database's `hand_port`.
+    pub hand: Option<u16>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -445,6 +449,11 @@ impl AnthillManifest {
             vars.insert(format!("{upcase}_CONFIG_PORT"), port.to_string());
         }
 
+        if let Some(port) = self.ports.as_ref().and_then(|p| p.hand) {
+            vars.insert("HAND_PORT".to_string(), port.to_string());
+            vars.insert(format!("{upcase}_HAND_PORT"), port.to_string());
+        }
+
         vars
     }
 
@@ -549,6 +558,26 @@ mod test {
         assert_eq!(
             route("typesofants.org").domain_in("beta").as_deref(),
             Some("beta.typesofants.org")
+        );
+    }
+
+    /// The database's Compose file publishes its hand's port from this variable.
+    #[test]
+    fn hand_port_is_a_port_variable() {
+        let manifest: AnthillManifest = serde_json::from_value(serde_json::json!({
+            "project": "ant-data-farm",
+            "description": "the typesofants database",
+            "build": "docker",
+            "ports": { "primary": 7000, "hand": 3273 }
+        }))
+        .unwrap();
+
+        let vars = manifest.to_port_env_vars("ant-data-farm");
+
+        assert_eq!(vars.get("HAND_PORT").map(String::as_str), Some("3273"));
+        assert_eq!(
+            vars.get("ANT_DATA_FARM_HAND_PORT").map(String::as_str),
+            Some("3273")
         );
     }
 

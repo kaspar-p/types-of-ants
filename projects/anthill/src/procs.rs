@@ -116,6 +116,7 @@ pub async fn maybe_register(
             role,
             manifest.archetype.as_ref().map(|a| a.name()),
             metrics.as_ref(),
+            manifest.ports.as_ref().and_then(|p| p.hand),
         )
         .await
     {

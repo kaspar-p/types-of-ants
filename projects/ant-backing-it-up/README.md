@@ -7,7 +7,11 @@ Takes hourly backups of databases and stores them in `ant-archive`.
 A loop in `main.rs` calls `POST /backup` once per hour for each configured
 project (only `ant-data-farm` today). Each backup:
 
-1. Runs `pg_dump` to a local file in the persistence directory.
+1. Asks the database's hand for a dump, `GET /dump` with its
+   `ant_db_hand_token`, and streams it to a local file in the persistence
+   directory. The hand is found in Consul, at the database's `hand_port`. A
+   dump that doesn't arrive whole fails the backup and leaves no file. See
+   `projects/ant-base-db`.
 2. Uploads it to ant-archive, in the `b-typesofants` bucket under
    `ant-backing-it-up/backups/{project}/`.
 3. Deletes the local file.

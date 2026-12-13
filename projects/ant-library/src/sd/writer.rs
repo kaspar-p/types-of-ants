@@ -11,6 +11,9 @@ use super::Role;
 /// Marks the services typesofants deploys, as opposed to ones registered on an agent by hand.
 const SERVICE_TAG: &str = "typesofants:service";
 
+/// The service meta key holding a database's hand's port.
+pub(crate) const HAND_PORT_META: &str = "hand_port";
+
 #[derive(Debug)]
 pub struct ServiceDiscoveryWriter {
     consul_endpoint: String,
@@ -52,10 +55,12 @@ pub struct MetricsEndpoint {
 /// `role` scopes lookups to a part of the fleet, `archetype` (e.g. "postgres") lets tooling like
 /// Prometheus find every service of a kind, and `metrics` tells Prometheus where to scrape: a
 /// service's port is the one its consumers use, which isn't always where its metrics are.
+/// `hand_port` is where a database's hand listens, on the database's host.
 fn service_meta(
     role: Role,
     archetype: Option<&str>,
     metrics: Option<&MetricsEndpoint>,
+    hand_port: Option<u16>,
 ) -> HashMap<String, String> {
     let mut meta = HashMap::from([("role".to_string(), role.to_string())]);
     if let Some(archetype) = archetype {
@@ -66,6 +71,9 @@ fn service_meta(
         if let Some(path) = &metrics.path {
             meta.insert("metrics_path".to_string(), path.clone());
         }
+    }
+    if let Some(port) = hand_port {
+        meta.insert(HAND_PORT_META.to_string(), port.to_string());
     }
     meta
 }
@@ -133,7 +141,7 @@ impl ServiceDiscoveryWriter {
                 ID: None,
                 TaggedAddresses: HashMap::new(),
                 Tags: vec![],
-                Meta: service_meta(role, None, None),
+                Meta: service_meta(role, None, None, None),
                 Port: Some(port),
             }),
             TaggedAddresses: HashMap::new(),
@@ -196,13 +204,14 @@ impl ServiceDiscoveryWriter {
         role: Role,
         archetype: Option<&str>,
         metrics: Option<&MetricsEndpoint>,
+        hand_port: Option<u16>,
     ) -> Result<(), anyhow::Error> {
         let req = RegisterServiceRequest {
             address: None,
             name: service.to_string(),
             port,
             tags: vec![SERVICE_TAG.to_string()],
-            meta: service_meta(role, archetype, metrics),
+            meta: service_meta(role, archetype, metrics, hand_port),
         };
 
         self.register_service(req).await

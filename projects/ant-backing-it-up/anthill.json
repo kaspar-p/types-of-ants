@@ -8,15 +8,13 @@
     "metrics": 3264
   },
   "secrets": [
-    "ant_data_farm_db",
-    "ant_data_farm_user",
-    "ant_data_farm_password",
     "ant_backing_it_up_db_db",
     "ant_backing_it_up_db_user",
     "ant_backing_it_up_db_password",
     "ant_backing_it_up_key",
     "ant_fs_client_creds",
-    "ant_archive_token"
+    "ant_archive_token",
+    "ant_db_hand_token"
   ],
   "observability": {
     "alerts": "alerts.yaml"

@@ -78,6 +78,10 @@ async fn main() {
         );
     }
 
+    let hand_token = ant_library::secret::load_secret("ant_db_hand_token")
+        .context("no ant_db_hand_token found")
+        .unwrap();
+
     let state = AntBackingItUpState {
         sd: sd.clone(),
         root_dir,
@@ -85,6 +89,8 @@ async fn main() {
         ant_fs,
         ant_archive,
         metrics,
+        http: reqwest::Client::new(),
+        hand_token,
     };
 
     let app = ant_backing_it_up::make_routes(state).expect("failed to init api");

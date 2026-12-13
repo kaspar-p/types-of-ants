@@ -30,6 +30,18 @@ pub async fn test_fixture(tag: &str, override_port: Option<u16>) -> TestFixture 
         .context("docker must be installed!")
         .unwrap();
 
+    // ant-data-farm is built FROM ant-base-db, a local image, as its `make release` builds it.
+    let base = Command::new("make")
+        .arg("-C")
+        .arg(cwd.join("..").join("ant-base-db"))
+        .arg("image")
+        .output()
+        .expect("Running make for ant-base-db worked!");
+    if !base.status.success() {
+        eprintln!("stderr: {}", String::from_utf8(base.stderr).unwrap());
+        panic!("Unable to build ant-base-db");
+    }
+
     // Build the test images in the repository
     let output = Command::new("docker")
         .arg("build")
