@@ -57,28 +57,6 @@ pub struct AnthillManifest {
     /// ```
     #[serde(default)]
     pub secrets: Vec<AnthillSecret>,
-
-    /// How the project's process works with systemd, which ant-host-agent writes into its units:
-    /// ```json
-    /// { "systemd": { "socket": true, "notify": true } }
-    /// ```
-    /// A Rust project that serves with `ant_library::serve` does both.
-    #[serde(default)]
-    pub systemd: AnthillSystemd,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
-pub struct AnthillSystemd {
-    /// systemd holds the project's `ports` in a socket unit and hands them to each process it
-    /// starts, so a restart refuses no connection: they queue until the next process accepts. The
-    /// process must take them (`LISTEN_FDS`), it can't bind them itself.
-    #[serde(default)]
-    pub socket: bool,
-
-    /// The process tells systemd when it's ready (`Type=notify`), so a version that never does
-    /// failed to start, like one that crashes.
-    #[serde(default)]
-    pub notify: bool,
 }
 
 /// Files in the project, by their path in it, that `anthill build` packs into the artifact.
@@ -362,6 +340,9 @@ pub enum AnthillArchetype {
         migration_dir: String,
     },
 
+    /// A typesofants service served by `ant_library::serve`. systemd holds its `ports` in a
+    /// socket unit and hands them to each process it starts, so a restart refuses no connection,
+    /// and counts it started once it reports ready (`Type=notify`).
     #[serde(rename = "webservice")]
     Webservice,
 }
@@ -419,6 +400,11 @@ impl AnthillManifest {
     /// Returns port-derived environment variables for the given project name.
     /// Produces both short names (PORT, METRICS_PORT, CONFIG_PORT) and
     /// project-scoped names (ANT_FOO_PORT, ANT_FOO_METRICS_PORT, ANT_FOO_CONFIG_PORT).
+    /// Served by `ant_library::serve`: it takes its ports from systemd's socket and reports ready.
+    pub fn is_webservice(&self) -> bool {
+        matches!(self.archetype, Some(AnthillArchetype::Webservice))
+    }
+
     /// Every port the project listens on, each once: what its socket unit holds.
     pub fn listen_ports(&self) -> Vec<u16> {
         let mut ports: Vec<u16> = self

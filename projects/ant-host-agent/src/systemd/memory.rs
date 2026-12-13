@@ -169,22 +169,20 @@ impl State {
             .filter(|s| self.units.get(*s).is_some_and(|u| u.active == "active"))
             .flat_map(|s| self.files.get(s).cloned().unwrap_or_default().listen)
             .collect();
-        let takes_sockets = manifest.as_ref().is_some_and(|m| m.systemd.socket);
+        let webservice = manifest.as_ref().is_some_and(|m| m.is_webservice());
         let ports = manifest
             .as_ref()
             .map(|m| m.listen_ports())
             .unwrap_or_default();
         let binds: Vec<u16> = ports
             .into_iter()
-            .filter(|p| !(takes_sockets && handed.contains(p)))
+            .filter(|p| !(webservice && handed.contains(p)))
             .collect();
         // Binding a port something else has open: "Address already in use", and it exits.
         if binds.iter().any(|p| self.held.contains_key(p)) {
             return false;
         }
-        let ready = !file.notify
-            || (manifest.as_ref().is_some_and(|m| m.systemd.notify)
-                && !self.never_ready.contains(installation));
+        let ready = !file.notify || (webservice && !self.never_ready.contains(installation));
         if !ready {
             return false;
         }
@@ -207,9 +205,8 @@ impl State {
 /// - a crashing unit is restarted by `Restart=always` until it hits its start limit ("Start request
 ///   repeated too quickly"). Then systemd refuses to start it at all until it's reset. With
 ///   `Type=notify`, a process that never reports ready fails the same way.
-/// - a process works as its installation's anthill.json says: it takes the sockets it's handed
-///   with `systemd.socket`, binds its ports itself without, and exits when one is taken. It reports
-///   ready with `systemd.notify`.
+/// - a process works as its installation's anthill.json says: a webservice takes the sockets it's
+///   handed and reports ready. Others bind their ports themselves, and exit when one is taken.
 /// - a socket holds its ports while it runs, and the service it was handed to keeps them while
 ///   that runs. A port nothing holds refuses connections, see `dropped`.
 #[derive(Debug)]

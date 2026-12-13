@@ -27,8 +27,8 @@ running the version before again when the new one can't start.
 
 ### 1. The socket outlives the process
 
-A project opts in with `"systemd": { "socket": true }` in its anthill.json.
-ant-host-agent then writes a `{service}.socket` unit beside its `.service`, one
+A project served by `ant_library::serve` is `"archetype": "webservice"` in its
+anthill.json. ant-host-agent writes a `{service}.socket` unit beside its `.service`, one
 `ListenStream=` for each of its `ports` (primary, metrics, config, each once),
 and the service unit takes it with `Sockets=`. systemd holds the ports across a
 restart, and the kernel queues connections until the next process accepts them,
@@ -55,9 +55,9 @@ systemd 249 restarts a service that bound its port itself onto a new socket for
 it: the restart stops the process before it starts the socket.
 
 When `enable_service` fails, it writes the units again from the anthill.json of
-the version before, before running that version again. The new version's units
-may hand it a socket, or wait for it to report ready, where the old version does
-neither.
+the version before, before running that version again. The new version may be a
+webservice where the old one isn't, and its units would hand the old one a
+socket and wait for it to report ready.
 
 Rust services that serve with it: ant-archive, ant-archive-storage,
 ant-backing-it-up, ant-fs, ant-gateway-config, ant-host-agent, ant-on-the-web,
@@ -67,7 +67,7 @@ it has drained.
 
 ### 2. Units report ready: `Type=notify`
 
-With `"systemd": { "notify": true }`, the unit is `Type=notify`.
+A webservice's unit is `Type=notify`.
 `ant_library::serve::serve` tells systemd it's ready (`READY=1`) as it starts
 serving, once the service has started up, so "active" means serving. One that
 never does within `TimeoutStartSec` failed to start, like one that crashes.
@@ -115,9 +115,9 @@ rest, and leaves out only ant-matchmaker.
   none of them fails.
 - `tests/integration`'s in-memory systemd (`systemd::memory`) reads the unit
   files it's given (`Type=`, `Sockets=`, `ListenStream=`).
-  - Each fake process acts as its installation's anthill.json says: it takes the
-    sockets it's handed, or binds its ports itself and exits when one is taken,
-    and it reports ready or doesn't.
+  - Each fake process acts as its installation's anthill.json says: a
+    webservice takes the sockets it's handed and reports ready. Others bind
+    their ports themselves, and exit when one is taken.
   - It records which ports stopped accepting connections at some moment
     (`dropped`), so tests assert that a deploy refused no connection.
   - The rollback and socket logic are tested against it.

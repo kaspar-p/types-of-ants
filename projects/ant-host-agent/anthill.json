@@ -3,13 +3,10 @@
   "description": "the typesofants host agent",
   "build": "makefile",
   "cluster": "global_infrastructure",
+  "archetype": "webservice",
   "secrets": [],
   "ports": {
     "primary": 3232,
     "metrics": 3263
-  },
-  "systemd": {
-    "socket": true,
-    "notify": true
   }
 }

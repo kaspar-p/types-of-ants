@@ -2,6 +2,7 @@
   "project": "ant-on-the-web",
   "description": "the typesofants web server",
   "build": "makefile",
+  "archetype": "webservice",
   "routing": [
     {
       "domain": "typesofants.org",
@@ -37,9 +38,5 @@
   ],
   "observability": {
     "alerts": "alerts.yaml"
-  },
-  "systemd": {
-    "socket": true,
-    "notify": true
   }
 }

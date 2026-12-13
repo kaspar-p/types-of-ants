@@ -2,6 +2,7 @@
   "project": "ant-archive-storage",
   "description": "the typesofants archive storage node",
   "build": "makefile",
+  "archetype": "webservice",
   "ports": {
     "primary": 3253,
     "metrics": 3254
@@ -11,9 +12,5 @@
       "name": "ant_archive_storage_auth",
       "host_specific": true
     }
-  ],
-  "systemd": {
-    "socket": true,
-    "notify": true
-  }
+  ]
 }

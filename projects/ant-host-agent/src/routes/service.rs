@@ -1,5 +1,5 @@
 use ant_library::headers::{XAntServiceIdHeader, XAntVersionHeader};
-use anthill_manifest::{AnthillManifest, AnthillSystemd};
+use anthill_manifest::AnthillManifest;
 use anyhow::Context;
 use flate2::read::GzDecoder;
 use handlebars::{no_escape, Handlebars};
@@ -70,12 +70,11 @@ pub struct EnableServiceRequest {
 
 /// Every project has the same-looking systemd file. It delegates to the relevant version by
 /// resolving through symlinks in the ExecStart declaration. Each of the manifest's `secrets` is
-/// loaded from the credstore by systemd, visible only to this unit while it runs. A project that
-/// takes its socket gets it from `{service_id}.socket`, and one that notifies is started once
-/// it says it's ready.
+/// loaded from the credstore by systemd, visible only to this unit while it runs. A webservice
+/// takes its ports from `{service_id}.socket`, and is started once it says it's ready.
 fn systemd_unit_file_content(
     service_id: &str,
-    systemd: &AnthillSystemd,
+    webservice: bool,
     secrets: &[&str],
     credstore_dir: &Path,
 ) -> String {
@@ -99,11 +98,10 @@ fn systemd_unit_file_content(
         _ => String::new(),
     };
 
-    let service_type = if systemd.notify { "notify" } else { "simple" };
-    let sockets = if systemd.socket {
-        format!("Sockets={}\n", socket_name(service_id))
+    let (service_type, sockets) = if webservice {
+        ("notify", format!("Sockets={}\n", socket_name(service_id)))
     } else {
-        String::new()
+        ("simple", String::new())
     };
 
     format!(
@@ -208,7 +206,7 @@ async fn ensure_systemd(
     let mut changed = false;
 
     let socket_path = socket_path(unit_dir, service_id);
-    if manifest.systemd.socket {
+    if manifest.is_webservice() {
         let content = socket_unit_file_content(service_id, &manifest.listen_ports());
         if write_unit_file(&socket_path, &content)? {
             info!(
@@ -229,7 +227,12 @@ async fn ensure_systemd(
 
     let unit_path = unit_path(unit_dir, service_id);
     let secrets: Vec<&str> = manifest.secrets.iter().map(|s| s.name()).collect();
-    let content = systemd_unit_file_content(service_id, &manifest.systemd, &secrets, credstore_dir);
+    let content = systemd_unit_file_content(
+        service_id,
+        manifest.is_webservice(),
+        &secrets,
+        credstore_dir,
+    );
     if write_unit_file(&unit_path, &content)? {
         info!(
             "The systemd file {} didn't exist or was outdated",
@@ -849,8 +852,6 @@ mod test {
 
     use std::time::Duration;
 
-    use anthill_manifest::AnthillSystemd;
-
     use super::{
         docker, move_installation, remove_unit_file, systemd_unit_file_content, write_unit_file,
     };
@@ -901,7 +902,7 @@ mod test {
     fn systemd_unit_loads_each_secret_as_a_credential() {
         let unit = systemd_unit_file_content(
             "ant-on-the-web",
-            &AnthillSystemd::default(),
+            false,
             &["jwt", "db_password"],
             std::path::Path::new("/etc/credstore/typesofants"),
         );
@@ -920,7 +921,7 @@ mod test {
     fn systemd_unit_without_secrets_loads_no_credentials() {
         let unit = systemd_unit_file_content(
             "ant-host-agent",
-            &AnthillSystemd::default(),
+            false,
             &[],
             std::path::Path::new("/etc/credstore/typesofants"),
         );

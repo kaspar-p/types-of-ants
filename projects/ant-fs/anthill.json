@@ -2,14 +2,11 @@
   "project": "ant-fs",
   "description": "the typesofants file storage server",
   "build": "makefile",
+  "archetype": "webservice",
   "ports": {
     "primary": 3237
   },
   "secrets": [
     "ant_fs_users"
-  ],
-  "systemd": {
-    "socket": true,
-    "notify": true
-  }
+  ]
 }

@@ -2,6 +2,7 @@
   "project": "ant-backing-it-up",
   "description": "the typesofants backup processor",
   "build": "makefile",
+  "archetype": "webservice",
   "ports": {
     "primary": 3238,
     "metrics": 3264
@@ -19,9 +20,5 @@
   ],
   "observability": {
     "alerts": "alerts.yaml"
-  },
-  "systemd": {
-    "socket": true,
-    "notify": true
   }
 }

@@ -1,12 +1,9 @@
 {
   "project": "ant-host-agent",
   "build": "makefile",
+  "archetype": "webservice",
   "ports": {
     "primary": 4000,
     "metrics": 4001
-  },
-  "systemd": {
-    "socket": true,
-    "notify": true
   }
 }

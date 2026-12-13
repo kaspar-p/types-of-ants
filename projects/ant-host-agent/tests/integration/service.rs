@@ -592,12 +592,12 @@ async fn install(fixture: &TestFixture, version: &str) {
     install_archive(fixture, "deployment.proj1.v1", version).await
 }
 
-/// proj1's version that serves from systemd's socket on [`PORT`] and reports ready.
-async fn install_socketed(fixture: &TestFixture, version: &str) {
-    install_archive(fixture, "deployment.proj1.v1.socket", version).await
+/// proj1 as a webservice: it serves from systemd's socket on [`PORT`] and reports ready.
+async fn install_webservice(fixture: &TestFixture, version: &str) {
+    install_archive(fixture, "deployment.proj1.v1.webservice", version).await
 }
 
-/// The primary port of deployment.proj1.v1.socket.
+/// The primary port of deployment.proj1.v1.webservice.
 const PORT: u16 = 4000;
 
 async fn install_archive(fixture: &TestFixture, archive: &str, version: &str) {
@@ -742,8 +742,8 @@ async fn enable_service_returns_500_keeps_the_version_before_when_systemd_refuse
 #[traced_test]
 async fn enable_service_returns_200_keeps_accepting_connections_through_the_restart() {
     let fixture = TestFixture::new(function_name!()).await;
-    install_socketed(&fixture, "v1").await;
-    install_socketed(&fixture, "v2").await;
+    install_webservice(&fixture, "v1").await;
+    install_webservice(&fixture, "v2").await;
     assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
 
     assert_eq!(enable(&fixture, "v2").await, StatusCode::OK);
@@ -759,7 +759,7 @@ async fn enable_service_returns_200_keeps_accepting_connections_through_the_rest
 async fn enable_service_returns_200_moves_a_service_onto_its_socket() {
     let fixture = TestFixture::new(function_name!()).await;
     install(&fixture, "v1").await;
-    install_socketed(&fixture, "v2").await;
+    install_webservice(&fixture, "v2").await;
     assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
 
     assert_eq!(enable(&fixture, "v2").await, StatusCode::OK);
@@ -778,8 +778,8 @@ async fn enable_service_returns_200_moves_a_service_onto_its_socket() {
 #[traced_test]
 async fn enable_service_returns_422_runs_the_version_before_when_the_version_never_reports_ready() {
     let fixture = TestFixture::new(function_name!()).await;
-    install_socketed(&fixture, "v1").await;
-    install_socketed(&fixture, "v2").await;
+    install_webservice(&fixture, "v1").await;
+    install_webservice(&fixture, "v2").await;
     assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
     fixture.systemd.never_ready("v2.1");
 
@@ -800,7 +800,7 @@ async fn enable_service_returns_422_runs_the_version_before_when_the_version_nev
 async fn enable_service_returns_422_runs_the_version_before_on_its_own_unit() {
     let fixture = TestFixture::new(function_name!()).await;
     install(&fixture, "v1").await;
-    install_socketed(&fixture, "v2").await;
+    install_webservice(&fixture, "v2").await;
     assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
     fixture.systemd.crash_on_start("v2.1");
 
@@ -818,7 +818,7 @@ async fn enable_service_returns_422_runs_the_version_before_on_its_own_unit() {
 #[traced_test]
 async fn disable_service_returns_200_stops_listening() {
     let fixture = TestFixture::new(function_name!()).await;
-    install_socketed(&fixture, "v1").await;
+    install_webservice(&fixture, "v1").await;
     assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
 
     let response = fixture
