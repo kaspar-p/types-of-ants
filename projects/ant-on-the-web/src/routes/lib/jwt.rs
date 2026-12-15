@@ -49,6 +49,22 @@ pub fn decode_jwt<T: DeserializeOwned>(token: &str) -> Result<T, AntOnTheWebErro
     return Ok(a.claims);
 }
 
+/// Decode a JWT made for one audience, its `aud` claim. [`decode_jwt`] refuses any token with an
+/// `aud`, so a token for an audience is good for nothing else.
+pub fn decode_jwt_for_audience<T: DeserializeOwned>(
+    token: &str,
+    audience: &str,
+) -> Result<T, AntOnTheWebError> {
+    let mut validation = jsonwebtoken::Validation::default();
+    validation.set_audience(&[audience]);
+
+    let a = jsonwebtoken::decode(token, &JWT_SECRET_KEYS.decoding, &validation).map_err(|e| {
+        AntOnTheWebError::AccessDenied(Some("tampered jwt: ".to_string() + &e.to_string()))
+    })?;
+
+    return Ok(a.claims);
+}
+
 #[cfg(test)]
 mod test {
     use std::env::set_var;

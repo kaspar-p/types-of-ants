@@ -36,3 +36,59 @@ test("logged in, a link from another site arrives logged in", async ({
   await expect(page).toHaveURL("http://127.0.0.1:3299/");
   await expect(page.getByRole("button", { name: "profile" })).toBeVisible();
 });
+
+/** Forgot password by email: a code, a new password, and in, without logging in again. */
+test("a forgotten password reset by email ends logged in", async ({ page }) => {
+  await page.goto("/login/forgot-password/");
+
+  await page.fill('input[name="contact"]', "someone@example.com");
+  await page.click('input[value="send one-time code"]');
+  await expect(
+    page.getByText("enter the one-time code sent to someone@example.com."),
+  ).toBeVisible();
+
+  await page.fill('input[name="otp"]', "ant-abcde");
+  await page.click('input[value="submit one-time code"]');
+
+  await page.fill('input[name="password1"]', "a new ant password");
+  await page.fill('input[name="password2"]', "a new ant password");
+  await page.click('input[value="change password"]');
+
+  await expect(page).toHaveURL("http://127.0.0.1:3299/");
+  await expect(page.getByRole("button", { name: "profile" })).toBeVisible();
+});
+
+test("a wrong one-time code says so, and asks for no password", async ({
+  page,
+}) => {
+  await page.goto("/login/forgot-password/");
+
+  await page.fill('input[name="contact"]', "+1 (111) 222-3333");
+  await page.click('input[value="send one-time code"]');
+  await expect(
+    page.getByText("enter the one-time code sent to +1 (111) 222-3333."),
+  ).toBeVisible();
+
+  await page.fill('input[name="otp"]', "ant-wrong");
+  await page.click('input[value="submit one-time code"]');
+
+  await expect(page.getByText("invalid code.")).toBeVisible();
+  await expect(page.locator('input[name="password1"]')).not.toBeVisible();
+});
+
+/** Two-factor by email after the password, ending on the home page logged in. */
+test("login with two-factor by email ends logged in", async ({ page }) => {
+  await page.goto("/login/");
+  await page.fill('input[name="unique"]', "someone");
+  await page.fill('input[name="password"]', "a password");
+  await page.click('input[value="login"]');
+  await expect(page).toHaveURL(/\/login\/two-factor\/?$/);
+
+  await page.fill('input[name="key"]', "someone@example.com");
+  await page.click('input[value="send one-time code"]');
+  await page.fill('input[name="otp"]', "ant-abcde");
+  await page.click('input[value="submit"]');
+
+  await expect(page).toHaveURL("http://127.0.0.1:3299/");
+  await expect(page.getByRole("button", { name: "profile" })).toBeVisible();
+});

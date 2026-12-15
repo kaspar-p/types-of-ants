@@ -2,16 +2,20 @@
 
 import { ChangePasswordsBox } from "@/components/ChangePasswordsBox";
 import { passwordResetCode, passwordResetSecret } from "@/server/posts";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
+import { useUser } from "../../UserProvider";
+
+/** Text with an @ is an email, anything else a phone number. */
+function isEmail(contact: string): boolean {
+  return contact.includes("@");
+}
 
 export default function Page() {
-  const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
+  const [step, setStep] = useState<0 | 1 | 2>(0);
 
-  const [username, setUsername] = useState("");
-  const [usernameValidationMsg, setUsernameValidationMsg] = useState("");
-  const [phoneNumber, setPhoneNumber] = useState("");
-  const [phoneNumberValidationMsg, setPhoneNumberValidationMsg] = useState("");
+  const [contact, setContact] = useState("");
+  const [contactValidationMsg, setContactValidationMsg] = useState("");
   const [codeRequestValidationMsg, setCodeRequestValidationMsg] = useState<{
     valid: boolean;
     msg: string;
@@ -25,10 +29,15 @@ export default function Page() {
 
   const [secret, setSecret] = useState("");
 
+  const { resetUser } = useUser();
+  const { push } = useRouter();
+
   async function handleCodeRequest(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    const res = await passwordResetCode({ username, phoneNumber });
+    const res = await passwordResetCode({
+      method: isEmail(contact) ? { email: contact } : { phone: contact },
+    });
     switch (res.__status) {
       case 200: {
         setCodeRequestValidationMsg({
@@ -39,18 +48,9 @@ export default function Page() {
         break;
       }
       case 400: {
-        for (const err of res.errors) {
-          switch (err.field) {
-            case "phoneNumber": {
-              setPhoneNumberValidationMsg(err.msg.toLocaleLowerCase());
-              break;
-            }
-            case "username": {
-              setUsernameValidationMsg(err.msg.toLocaleLowerCase());
-              break;
-            }
-          }
-        }
+        setContactValidationMsg(
+          isEmail(contact) ? "invalid email" : "invalid phone number",
+        );
         break;
       }
       default: {
@@ -66,7 +66,11 @@ export default function Page() {
   async function handleSecretRequest(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    const res = await passwordResetSecret({ phoneNumber, otp });
+    const res = await passwordResetSecret({
+      method: isEmail(contact)
+        ? { email: { email: contact, otp } }
+        : { phone: { phoneNumber: contact, otp } },
+    });
     switch (res.__status) {
       case 200: {
         setSecret(res.secret);
@@ -96,50 +100,31 @@ export default function Page() {
       <div className="m-4 w-full md:w-8/12 xl:w-3/12">
         <h2>reset your password</h2>
         <div>
-          enter your details to reset your password. you will receive a one-time
-          code.
+          enter the email or phone number on your account. you will receive a
+          one-time code there.
         </div>
 
         <form autoComplete="off" onSubmit={(e) => handleCodeRequest(e)}>
           <div className="grid grid-cols-3 gap-0">
-            <span className="flex flex-col justify-center">your username:</span>
-            <input
-              className="m-1"
-              type="text"
-              name="username"
-              autoComplete="off"
-              placeholder="kaspar"
-              value={username}
-              onChange={(e) => {
-                setUsername(e.target.value);
-                setUsernameValidationMsg("");
-              }}
-            />
-            <span
-              className={`flex flex-col justify-center m-1 text-red-600 content-center`}
-            >
-              {usernameValidationMsg}
-            </span>
-
             <span className="flex flex-col justify-center">
-              your phone number:
+              your email or phone number:
             </span>
             <input
               className="m-1"
               type="text"
-              name="phoneNumber"
+              name="contact"
               autoComplete="off"
-              placeholder="+1 (000) 111-2222"
-              value={phoneNumber}
+              placeholder="email@domain.com"
+              value={contact}
               onChange={(e) => {
-                setPhoneNumber(e.target.value);
-                setPhoneNumberValidationMsg("");
+                setContact(e.target.value);
+                setContactValidationMsg("");
               }}
             />
             <span
               className={`flex flex-col justify-center m-1 text-red-600 content-center`}
             >
-              {phoneNumberValidationMsg}
+              {contactValidationMsg}
             </span>
           </div>
 
@@ -158,7 +143,7 @@ export default function Page() {
         {step >= 1 && (
           <>
             <h2>submit your one-time code</h2>
-            <div>enter the one-time code sent to your phone.</div>
+            <div>enter the one-time code sent to {contact}.</div>
 
             <form autoComplete="off" onSubmit={(e) => handleSecretRequest(e)}>
               <div className="grid grid-cols-3 gap-0">
@@ -198,10 +183,15 @@ export default function Page() {
         )}
 
         {step >= 2 && (
-          <ChangePasswordsBox secret={secret} onValid={() => setStep(3)} />
+          <ChangePasswordsBox
+            secret={secret}
+            onValid={() => {
+              // Setting the new password logged the user in.
+              push("/");
+              resetUser();
+            }}
+          />
         )}
-
-        {step >= 3 && <Link href="/login">go back and log in</Link>}
       </div>
     </div>
   );

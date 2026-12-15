@@ -84,16 +84,30 @@ const posts = {
     responseType: "PasswordResetCodeResponse",
     path: "/api/users/password-reset-code",
     inputDataSchema: z.object({
-      username: z.string(),
-      phoneNumber: z.string(),
+      method: z.union([
+        z.object({ email: z.string() }),
+        z.object({ phone: z.string() }),
+      ]),
     }),
   },
   passwordResetSecret: {
     responseType: "PasswordResetSecretResponse",
     path: "/api/users/password-reset-secret",
     inputDataSchema: z.object({
-      phoneNumber: z.string(),
-      otp: z.string(),
+      method: z.union([
+        z.object({
+          email: z.object({
+            email: z.string(),
+            otp: z.string(),
+          }),
+        }),
+        z.object({
+          phone: z.object({
+            phoneNumber: z.string(),
+            otp: z.string(),
+          }),
+        }),
+      ]),
     }),
   },
   password: {

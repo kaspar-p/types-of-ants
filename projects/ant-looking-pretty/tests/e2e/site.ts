@@ -156,6 +156,45 @@ async function antOnTheWeb(req: IncomingMessage, res: ServerResponse) {
         : (res.setHeader("Set-Cookie", AUTH_COOKIE),
           json(200, { __type: "LoginResponse" }));
     }
+    case "POST /api/users/email":
+      return json(200, { __type: "AddEmailResponse", resolution: "added" });
+    case "POST /api/users/verification-attempt": {
+      const { method } = await body(req);
+      const submission = Object.values(method as object)[0] as { otp: string };
+      return submission.otp === "ant-abcde"
+        ? (res.setHeader("Set-Cookie", AUTH_COOKIE),
+          json(200, {
+            __type: "VerificationAttemptResponse",
+            type: "success",
+          }))
+        : json(400, {
+            __type: "ValidationError",
+            errors: [{ msg: "Invalid token." }],
+          });
+    }
+    case "POST /api/users/password-reset-code":
+      return json(200, {
+        __type: "PasswordResetCodeResponse",
+        msg: "One-time code sent.",
+      });
+    case "POST /api/users/password-reset-secret": {
+      // One code works, the one "sent" to whatever contact was typed.
+      const { method } = await body(req);
+      const submission = Object.values(method as object)[0] as { otp: string };
+      return submission.otp === "ant-abcde"
+        ? json(200, {
+            __type: "PasswordResetSecretResponse",
+            secret: "a-secret",
+          })
+        : json(400, {
+            __type: "ValidationError",
+            errors: [{ msg: "Invalid code." }],
+          });
+    }
+    case "POST /api/users/password":
+      // A reset logs the user in, see password() in users.rs.
+      res.setHeader("Set-Cookie", AUTH_COOKIE);
+      return json(200, { __type: "PasswordResetResponse" });
     case "POST /api/web-actions/action":
       return json(200, { __type: "WebActionResponse" });
     default:

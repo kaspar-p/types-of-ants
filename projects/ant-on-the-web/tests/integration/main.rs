@@ -9,6 +9,7 @@ pub mod hosts;
 pub mod password_reset;
 pub mod ping;
 pub mod security;
+pub mod sms;
 pub mod throttle;
 pub mod two_factor;
 pub mod users;

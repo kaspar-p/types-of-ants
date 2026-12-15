@@ -47,6 +47,8 @@ pub async fn dev(cmd: DevCmd) -> Result<(), anyhow::Error> {
     let mut env = ant_library::env::env_vars_to_map(&build_cfg)
         .context("failed to read secrets/dev/build.cfg")?;
 
+    // Dev's own ports, in the environment and in Consul, where build.cfg sets them.
+    let manifest = manifest.with_ports_from(&cmd.project, &env);
     env.extend(manifest.to_port_env_vars(&cmd.project));
     env.insert(
         "TYPESOFANTS_SECRET_DIR".to_string(),

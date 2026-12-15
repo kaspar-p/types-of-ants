@@ -1001,3 +1001,219 @@ async fn users_email_returns_200_and_cancels_previous_codes() {
         assert_ne!(new_cookie, cookie);
     }
 }
+
+/// Logs "user" in with their password, returning the weak cookie that only reaches two-factor.
+async fn log_in(fixture: &TestFixture) -> String {
+    let req = LoginRequest {
+        method: ant_on_the_web::users::LoginMethod::Username("user".to_string()),
+        password: "my-ant-password".to_string(),
+    };
+
+    let res = fixture
+        .client
+        .post("/api/users/login")
+        .json(&req)
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::OK);
+
+    get_auth_cookie(res.headers())
+}
+
+/// Finishes two-factor by email for a weak cookie, returning the full cookie.
+async fn two_factor_by_email(fixture: &TestFixture, weak_cookie: &str, email: &str) -> String {
+    {
+        let req = AddEmailRequest {
+            email: email.to_string(),
+            force_send: true,
+        };
+
+        let res = fixture
+            .client
+            .post("/api/users/email")
+            .header("Cookie", weak_cookie)
+            .json(&req)
+            .send()
+            .await;
+
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    let sender = fixture.state.email.as_ref() as &dyn Any;
+    let sender = sender.downcast_ref::<TestEmailSender>().unwrap();
+
+    let req = VerificationAttemptRequest {
+        method: VerificationSubmission::Email {
+            email: email.to_string(),
+            otp: sender.last_otp().await,
+        },
+    };
+
+    let res = fixture
+        .client
+        .post("/api/users/verification-attempt")
+        .header("Cookie", weak_cookie)
+        .json(&req)
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::OK);
+
+    get_auth_cookie(res.headers())
+}
+
+/// Every login's two-factor leaves one more verified code for the email, and the email stays
+/// verified however many there are.
+#[tokio::test]
+#[traced_test]
+async fn users_email_returns_200_sends_code_to_email_verified_twice() {
+    let (fixture, _) = TestFixture::with_auth(FixtureOptions::new()).await;
+
+    let weak_cookie = log_in(&fixture).await;
+    two_factor_by_email(&fixture, &weak_cookie, "email@domain.com").await;
+
+    let weak_cookie = log_in(&fixture).await;
+    {
+        let req = AddEmailRequest {
+            email: "email@domain.com".to_string(),
+            force_send: true,
+        };
+
+        let res = fixture
+            .client
+            .post("/api/users/email")
+            .header("Cookie", &weak_cookie)
+            .json(&req)
+            .send()
+            .await;
+
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let sender = fixture.state.email.as_ref() as &dyn Any;
+        let sender = sender.downcast_ref::<TestEmailSender>().unwrap();
+        let msgs = sender.all_msgs().await;
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs.last().unwrap().recipient, "email@domain.com");
+    }
+}
+
+#[tokio::test]
+#[traced_test]
+async fn users_verification_attempt_returns_200_email_verified_twice() {
+    let (fixture, _) = TestFixture::with_auth(FixtureOptions::new()).await;
+
+    let weak_cookie = log_in(&fixture).await;
+    two_factor_by_email(&fixture, &weak_cookie, "email@domain.com").await;
+
+    let weak_cookie = log_in(&fixture).await;
+    let cookie = two_factor_by_email(&fixture, &weak_cookie, "email@domain.com").await;
+
+    let res = fixture
+        .client
+        .get("/api/users/user")
+        .header("Cookie", &cookie)
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+/// An email the newsletter added was never verified, so two-factor refuses it before sending
+/// anything, issue #3160.
+#[tokio::test]
+#[traced_test]
+async fn users_email_returns_401_email_never_verified() {
+    let (fixture, cookie) = TestFixture::with_auth(FixtureOptions::new()).await;
+
+    {
+        let res = fixture
+            .client
+            .post("/api/users/subscribe-newsletter")
+            .header("Cookie", &cookie)
+            .json(&json!({ "email": "newsletter@domain.com" }))
+            .send()
+            .await;
+
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    let weak_cookie = log_in(&fixture).await;
+    {
+        let req = AddEmailRequest {
+            email: "newsletter@domain.com".to_string(),
+            force_send: true,
+        };
+
+        let res = fixture
+            .client
+            .post("/api/users/email")
+            .header("Cookie", &weak_cookie)
+            .json(&req)
+            .send()
+            .await;
+
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+        let sender = fixture.state.email.as_ref() as &dyn Any;
+        let sender = sender.downcast_ref::<TestEmailSender>().unwrap();
+        let msgs = sender.all_msgs().await;
+        assert!(msgs.iter().all(|m| m.recipient != "newsletter@domain.com"));
+    }
+}
+
+/// Anyone who can read the logs could otherwise log in as the user.
+#[tokio::test]
+#[traced_test]
+async fn users_email_returns_200_logs_no_code() {
+    let (fixture, cookie) = TestFixture::with_weak_auth(FixtureOptions::new()).await;
+
+    {
+        let req = AddEmailRequest {
+            email: "email@domain.com".to_string(),
+            force_send: true,
+        };
+
+        let res = fixture
+            .client
+            .post("/api/users/email")
+            .header("Cookie", &cookie)
+            .json(&req)
+            .send()
+            .await;
+
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    let sender = fixture.state.email.as_ref() as &dyn Any;
+    let sender = sender.downcast_ref::<TestEmailSender>().unwrap();
+    assert!(!logs_contain(&sender.last_otp().await));
+}
+
+/// Anyone who can read the logs could otherwise log in as the user.
+#[tokio::test]
+#[traced_test]
+async fn users_phone_number_returns_200_logs_no_code() {
+    let (fixture, cookie) = TestFixture::with_weak_auth(FixtureOptions::new()).await;
+
+    {
+        let req = AddPhoneNumberRequest {
+            phone_number: "+1 (111) 222-3333".to_string(),
+            force_send: true,
+        };
+
+        let res = fixture
+            .client
+            .post("/api/users/phone-number")
+            .header("Cookie", &cookie)
+            .json(&req)
+            .send()
+            .await;
+
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    let sender = fixture.state.sms.as_ref() as &dyn Any;
+    let sender = sender.downcast_ref::<TestSmsSender>().unwrap();
+    assert!(!logs_contain(&sender.last_otp().await));
+}

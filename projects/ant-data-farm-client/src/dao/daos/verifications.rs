@@ -31,27 +31,30 @@ impl VerificationsDao {
         user_id: &UserId,
         phone_number: &str,
     ) -> Result<bool, anyhow::Error> {
-        let verifications = self
+        let row = self
             .pool
             .get()
             .await?
-            .query(
+            .query_one(
                 "
-        select
-            verification_id
-        from
-            verification_attempt
-        where
-            user_id = $1::uuid and
-            verification_method = 'phone' and
-            unique_key = $2 and
-            is_verified = true
+        select exists (
+            select
+                verification_id
+            from
+                verification_attempt
+            where
+                user_id = $1::uuid and
+                verification_method = 'phone' and
+                unique_key = $2 and
+                is_verified = true
+        )
         ",
                 &[&user_id.0, &phone_number],
             )
             .await?;
 
-        Ok(verifications.len() == 1)
+        // Every two-factor login verifies another code for the same contact, so there can be many.
+        Ok(row.get(0))
     }
 
     pub async fn is_email_verified(
@@ -59,27 +62,30 @@ impl VerificationsDao {
         user_id: &UserId,
         email: &str,
     ) -> Result<bool, anyhow::Error> {
-        let verifications = self
+        let row = self
             .pool
             .get()
             .await?
-            .query(
+            .query_one(
                 "
-        select
-            verification_id
-        from
-            verification_attempt
-        where
-            user_id = $1::uuid and
-            verification_method = 'email' and
-            unique_key = $2 and
-            is_verified = true
+        select exists (
+            select
+                verification_id
+            from
+                verification_attempt
+            where
+                user_id = $1::uuid and
+                verification_method = 'email' and
+                unique_key = $2 and
+                is_verified = true
+        )
         ",
                 &[&user_id.0, &email],
             )
             .await?;
 
-        Ok(verifications.len() == 1)
+        // Every two-factor login verifies another code for the same contact, so there can be many.
+        Ok(row.get(0))
     }
 
     /// Cancel all outstanding phone number verifications for a phone number.
@@ -305,7 +311,7 @@ impl VerificationsDao {
         let otp: String = row.get("one_time_code");
         let verification_id: Uuid = row.get("verification_id");
 
-        info!("comparing attempt to {otp} for {verification_id}");
+        info!("comparing attempt for {verification_id}");
 
         if verify_password_hash(&attempt, &otp).await? {
             info!("otp attempt succeeded, marking {verification_id} as verified");

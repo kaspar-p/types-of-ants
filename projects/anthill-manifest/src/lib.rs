@@ -422,6 +422,51 @@ impl AnthillManifest {
         ports
     }
 
+    /// The manifest with each port it declares taken from `env` instead, where `env` sets it
+    /// under the name [`Self::to_port_env_vars`] gives it, like `ANT_DATA_FARM_PORT`. Dev's
+    /// build.cfg runs projects on their own ports, apart from prod's.
+    pub fn with_ports_from(mut self, project: &str, env: &HashMap<String, String>) -> Self {
+        let upcase = project.to_uppercase().replace('-', "_");
+        let port = |names: &[String]| -> Option<u16> {
+            names
+                .iter()
+                .find_map(|name| env.get(name).and_then(|p| p.parse().ok()))
+        };
+
+        if let Some(ports) = self.ports.as_mut() {
+            if ports.primary.is_some() {
+                if let Some(p) = port(&[format!("{upcase}_PORT"), format!("{upcase}_PRIMARY_PORT")])
+                {
+                    ports.primary = Some(p);
+                }
+            }
+
+            if let Some(p) = port(&[format!("{upcase}_METRICS_PORT")]) {
+                ports.metrics = match ports.metrics.take() {
+                    Some(Metrics::Port(_)) => Some(Metrics::Port(p)),
+                    Some(Metrics::PortAndPath { path, .. }) => {
+                        Some(Metrics::PortAndPath { port: p, path })
+                    }
+                    None => None,
+                };
+            }
+
+            if ports.config.is_some() {
+                if let Some(p) = port(&[format!("{upcase}_CONFIG_PORT")]) {
+                    ports.config = Some(p);
+                }
+            }
+
+            if ports.hand.is_some() {
+                if let Some(p) = port(&[format!("{upcase}_HAND_PORT")]) {
+                    ports.hand = Some(p);
+                }
+            }
+        }
+
+        self
+    }
+
     pub fn to_port_env_vars(&self, project: &str) -> HashMap<String, String> {
         let mut vars = HashMap::new();
         let upcase = project.to_uppercase().replace('-', "_");
@@ -492,7 +537,7 @@ impl AnthillManifest {
 
 #[cfg(test)]
 mod test {
-    use std::path::PathBuf;
+    use std::{collections::HashMap, path::PathBuf};
 
     use crate::{AnthillArchetype, AnthillManifest, Route, RouteVisibility};
 
@@ -579,6 +624,60 @@ mod test {
             vars.get("ANT_DATA_FARM_HAND_PORT").map(String::as_str),
             Some("3273")
         );
+    }
+
+    fn data_farm() -> AnthillManifest {
+        serde_json::from_value(serde_json::json!({
+            "project": "ant-data-farm",
+            "description": "the typesofants database",
+            "build": "docker",
+            "ports": { "primary": 7000, "hand": 3273, "metrics": 3274 }
+        }))
+        .unwrap()
+    }
+
+    /// Dev runs on its own ports, not prod's: prod's ant-data-farm port is 7000, which macOS's
+    /// AirPlay Receiver listens on.
+    #[test]
+    fn dev_ports_replace_the_manifests() {
+        let env = HashMap::from([
+            ("ANT_DATA_FARM_PORT".to_string(), "3236".to_string()),
+            ("ANT_DATA_FARM_METRICS_PORT".to_string(), "3284".to_string()),
+        ]);
+
+        let manifest = data_farm().with_ports_from("ant-data-farm", &env);
+        let ports = manifest.ports.as_ref().unwrap();
+
+        assert_eq!(ports.primary, Some(3236));
+        assert_eq!(ports.metrics.as_ref().map(|m| m.port()), Some(3284));
+        assert_eq!(ports.hand, Some(3273));
+
+        let vars = manifest.to_port_env_vars("ant-data-farm");
+        assert_eq!(vars.get("PRIMARY_PORT").map(String::as_str), Some("3236"));
+        assert_eq!(
+            vars.get("ANT_DATA_FARM_PORT").map(String::as_str),
+            Some("3236")
+        );
+    }
+
+    /// Only a port the project has: a dev variable doesn't give it a new one.
+    #[test]
+    fn dev_ports_add_no_ports() {
+        let manifest: AnthillManifest = serde_json::from_value(serde_json::json!({
+            "project": "ant-lumberjack",
+            "description": "logs",
+            "build": "docker",
+            "ports": { "metrics": 3269 }
+        }))
+        .unwrap();
+        let env = HashMap::from([(
+            "ANT_LUMBERJACK_PRIMARY_PORT".to_string(),
+            "3248".to_string(),
+        )]);
+
+        let manifest = manifest.with_ports_from("ant-lumberjack", &env);
+
+        assert_eq!(manifest.ports.as_ref().unwrap().primary, None);
     }
 
     #[test]

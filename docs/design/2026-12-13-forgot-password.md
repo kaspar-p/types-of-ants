@@ -92,14 +92,20 @@ new behavior.
 The login code's email body stays "a login or sign-in request generated a
 one-time code".
 
+After a code is accepted the page calls `resetUser()`, `router.refresh()`, then
+`push("/")`. The push drops the refresh, and the root layout, which holds the
+user, doesn't render again on a client navigation, so home shows logged out
+until a reload. The page pushes first and refreshes after.
+
 ### Forgot password by contact
 
-Steps 1 and 2 take the contact the way `/verification-attempt` does, a
-`VerificationSubmission`-shaped enum, and no username:
+Steps 1 and 2 take the contact as the two-factor code already names one, and
+no username: step 1 a `VerificationMethod`, step 2 a `VerificationSubmission`,
+as `/verification-attempt` takes.
 
 ```json
-{ "method": { "email": { "email": "a@b.c" } } }
-{ "method": { "phone": { "phoneNumber": "+1..." } } }
+{ "method": { "email": "a@b.c" } }
+{ "method": { "phone": "+1..." } }
 { "method": { "email": { "email": "a@b.c", "otp": "ant-abcde" } } }
 ```
 
@@ -107,16 +113,18 @@ Step 1 finds the user with `get_one_by_email` or `get_one_by_phone_number`,
 which are unique across users, and sends a code only when that user verified
 the contact. It still answers 200 otherwise. Email codes go out through
 `resend_email_verification_code` with a subject and body that say a password
-reset asked for them, so the two send functions take the message as an
-argument.
+reset asked for them, so the two send functions take a `CodePurpose`,
+`TwoFactor` or `PasswordReset`, which picks the message.
 
 Step 2 checks the code with `receive_email_verification_code_for_anyone` or
-its phone twin and returns the secret.
+its phone twin and returns the secret, only if the contact is on the user's
+account. A code sent to an email the user is still adding proves nothing about
+the account yet.
 
 Step 3, on success, sets the full auth cookie with `make_auth_cookie`: the
 user proved a verified contact and knows the new password, which is what login
-and two-factor prove. The page calls `resetUser()` and goes to `/`, like the
-two-factor page does.
+and two-factor prove. The page goes to `/` and refreshes, as the two-factor page
+does.
 
 The page has one field, "your email or phone number", the frontend sends
 `email` when the text has an `@` and `phone` otherwise, and step 2 says where
@@ -124,13 +132,13 @@ the code went.
 
 ### The secret
 
-`PasswordResetClaims` gets an `aud` of `password-reset`. `AuthClaims` gets
-`aud: "auth"`, and decoding it refuses any other `aud`, so a reset secret is
-never a cookie. Existing cookies have no `aud`, and `AuthClaims` accepts a
-missing one so nobody is logged out.
+`PasswordResetClaims` gets an `aud` of `password-reset`, decoded with
+`jwt::decode_jwt_for_audience`. `decode_jwt`, which decodes cookies, sets no
+audience, and jsonwebtoken refuses a token with an `aud` when none is expected,
+so a reset secret is never a cookie. Cookies keep having no `aud`.
 
-The secret carries a hash of the user's `password_hash` when it was made.
-`password` refuses it once the hash no longer matches, so it works once.
+The secret carries `make_token_hash` of the user's `password_hash` when it was
+made. `password` refuses it once the hash no longer matches, so it works once.
 
 ### Logs
 
@@ -142,10 +150,14 @@ The two `info!` lines stop printing the code. `attempt_verification`'s
 `Sms::send_msg` sends `to_phone` and `content`. `Sms` sends with `reqwest`
 instead of the `twilio` crate, which hardcodes `https://api.twilio.com`: one
 form `POST` to `{base}/2010-04-01/Accounts/{account}/Messages.json` with `To`,
-`From` and `Body`. `base` is an argument of `Sms::new`, `https://api.twilio.com`
-in `main.rs`, so a test runs `Sms` against a local axum server standing in for
-Twilio and checks the `To` and `Body` it got. Twilio's 400 stays
-`SmsError::BadPhoneNumber`. This ships on its own, before the rest.
+`From` and `Body`. `Sms::new` takes `base`, which `main.rs` reads from
+`ANT_ON_THE_WEB_TWILIO_URL`, set to `https://api.twilio.com` in
+`prod.build.cfg`, `beta.build.cfg` and `secrets/dev/build.cfg` next to the
+Mailjet settings, so a test runs `Sms` against a local axum server standing in
+for Twilio and checks the `To` and `Body` it got. The content, which holds the
+code, isn't logged. Twilio's 400 stays
+`SmsError::BadPhoneNumber`. It comes last: until the number passes 10DLC
+registration Twilio delivers nothing, so only the fake can check it.
 
 ### Tests
 
@@ -156,20 +168,26 @@ In `projects/ant-on-the-web/tests/integration/`, named
   - `users_email_returns_200_sends_code_to_email_verified_twice`
   - `users_email_returns_401_email_never_verified`
   - `users_verification_attempt_returns_200_email_verified_twice`
+  - `users_email_returns_200_logs_no_code` and its phone twin
 - `password_reset.rs`, its tests renamed to the convention and the username
   dropped
   - `users_password_reset_code_returns_200_sends_email_to_verified_email`
   - `users_password_reset_code_returns_200_sends_nothing_to_unverified_email`
   - `users_password_reset_code_returns_200_sends_nothing_to_unknown_email`
-  - `users_password_reset_secret_returns_200_email_otp`
+  - `users_password_reset_secret_returns_200_email_code`
+  - `users_password_reset_secret_returns_400_email_not_yet_added`
   - `users_password_returns_200_sets_auth_cookie`
   - `users_password_returns_401_secret_used_twice`
-  - `users_user_returns_401_password_reset_secret_as_cookie`
-- `sms.rs`: `Sms` against the fake Twilio.
+  - `users_email_returns_401_password_reset_secret_as_cookie`
+- `sms.rs`: `Sms` against the fake Twilio, `twilio_messages_returns_201_...`
+  and `..._400_bad_phone_number`.
 
-Codes come from `TestEmailSender` and `TestSmsSender`, never from logs, so the
-log change breaks nothing. `projects/ant-looking-pretty/tests/e2e/login.spec.ts`
-gets a forgot-password case by email through the page, ending logged in.
+Codes come from `TestEmailSender::last_otp` and `TestSmsSender::last_otp`,
+never from logs. `projects/ant-looking-pretty/tests/e2e/login.spec.ts` gets a
+forgot-password case by email and a wrong code through the page, and a login
+with two-factor by email, each ending on `/` logged in. The fake ant-on-the-web
+in `tests/e2e/site.ts` answers the reset calls and two-factor's, with one code
+it accepts and the auth cookie set on success.
 
 ## Later
 

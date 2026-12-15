@@ -30,7 +30,9 @@ async fn main() {
         dao: Arc::new(dao),
 
         // Twilio client for sending texts
-        sms: Arc::new(Sms::new()),
+        sms: Arc::new(Sms::new(
+            &dotenv::var("ANT_ON_THE_WEB_TWILIO_URL").expect("No ANT_ON_THE_WEB_TWILIO_URL."),
+        )),
 
         // Mailjet client for sending emails
         email: Arc::new(MailjetEmailSender::new()),

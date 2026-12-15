@@ -9,9 +9,12 @@ use crate::{
         two_factor,
     },
     state::{ApiRoutes, ApiState, InnerApiState},
-    two_factor::VerificationReceipt,
+    two_factor::{CodePurpose, VerificationMethod, VerificationReceipt},
 };
-use ant_data_farm::users::{User, UserId};
+use ant_data_farm::{
+    users::{User, UserId},
+    DaoTrait,
+};
 use ant_library::routes::Routes;
 use axum::{
     extract::{Path, State},
@@ -29,7 +32,7 @@ use super::lib::{
         optional_authenticate, AuthClaims,
     },
     err::AntOnTheWebError,
-    jwt::{decode_jwt, encode_jwt},
+    jwt::{decode_jwt_for_audience, encode_jwt},
 };
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -492,6 +495,7 @@ async fn add_phone_number(
             rng.as_ref(),
             &user.user_id,
             &canonical_phone_number,
+            CodePurpose::TwoFactor,
         )
         .await?;
     }
@@ -578,6 +582,7 @@ async fn add_email(
             rng.as_ref(),
             &user.user_id,
             &canonical_email,
+            CodePurpose::TwoFactor,
         )
         .await?
     }
@@ -591,10 +596,8 @@ async fn add_email(
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct PasswordResetCodeRequest {
-    pub username: String,
-    pub phone_number: String,
+    pub method: VerificationMethod,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -602,30 +605,93 @@ pub struct PasswordResetCodeResponse {
     pub msg: String,
 }
 
-/// The first step in the password reset process, the user submits their information and receives
-/// a one-time code if they exist.
+/// A contact as the user typed it, canonical, or the validation error naming its field.
+fn canonicalize_method(
+    method: &VerificationMethod,
+) -> Result<VerificationMethod, AntOnTheWebError> {
+    match method {
+        VerificationMethod::Email(email) => canonicalize_email(email)
+            .map(VerificationMethod::Email)
+            .map_err(|_| {
+                AntOnTheWebError::ValidationError(ValidationError::one(ValidationMessage::invalid(
+                    "email",
+                )))
+            }),
+        VerificationMethod::Phone(phone_number) => canonicalize_phone_number(phone_number)
+            .map(VerificationMethod::Phone)
+            .map_err(|_| {
+                AntOnTheWebError::ValidationError(ValidationError::one(ValidationMessage::invalid(
+                    "phoneNumber",
+                )))
+            }),
+    }
+}
+
+/// The first step in the password reset process, the user submits a contact and receives a
+/// one-time code there, if a user verified it.
 async fn password_reset_code(
-    State(InnerApiState { dao, rng, sms, .. }): ApiState,
+    State(InnerApiState {
+        dao,
+        rng,
+        sms,
+        email,
+        ..
+    }): ApiState,
     Json(req): Json<PasswordResetCodeRequest>,
 ) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
-    let phone_number = canonicalize_phone_number(&req.phone_number).map_err(|_| {
-        AntOnTheWebError::ValidationError(ValidationError::one(ValidationMessage::invalid(
-            "phoneNumber",
-        )))
-    })?;
+    let method = canonicalize_method(&req.method)?;
 
-    let user = dao.users.get_one_by_user_name(&req.username).await?;
-    match user {
-        Some(u) if u.phone_numbers.contains(&phone_number) => {
-            match two_factor::resend_phone_verification_code(
-                &dao,
-                sms.as_ref(),
-                rng.as_ref(),
-                &u.user_id,
-                &phone_number,
-            )
-            .await
-            {
+    let user = match &method {
+        VerificationMethod::Email(e) => dao.users.get_one_by_email(e).await?,
+        VerificationMethod::Phone(p) => dao.users.get_one_by_phone_number(p).await?,
+    };
+
+    let verified_user = match user {
+        None => None,
+        Some(u) => {
+            let verified = match &method {
+                VerificationMethod::Email(e) => {
+                    dao.verifications.is_email_verified(&u.user_id, e).await?
+                }
+                VerificationMethod::Phone(p) => {
+                    dao.verifications
+                        .is_phone_number_verified(&u.user_id, p)
+                        .await?
+                }
+            };
+            verified.then_some(u)
+        }
+    };
+
+    match verified_user {
+        None => info!("no user verified {method:?}"),
+        Some(u) => {
+            let sent = match &method {
+                VerificationMethod::Email(e) => {
+                    two_factor::resend_email_verification_code(
+                        &dao,
+                        email.as_ref(),
+                        rng.as_ref(),
+                        &u.user_id,
+                        e,
+                        CodePurpose::PasswordReset,
+                    )
+                    .await
+                }
+                VerificationMethod::Phone(p) => {
+                    two_factor::resend_phone_verification_code(
+                        &dao,
+                        sms.as_ref(),
+                        rng.as_ref(),
+                        &u.user_id,
+                        p,
+                        CodePurpose::PasswordReset,
+                    )
+                    .await
+                }
+            };
+
+            match sent {
                 Ok(_) => Ok(()),
                 Err(AntOnTheWebError::InternalServerError { id, err }) => {
                     Err(AntOnTheWebError::InternalServerError { id, err })
@@ -637,15 +703,6 @@ async fn password_reset_code(
                     Ok(())
                 }
             }?;
-        }
-        Some(_) => {
-            info!(
-                "user '{}' did not have phone number '{}'",
-                req.username, phone_number
-            );
-        }
-        None => {
-            info!("no user '{}'", req.username);
         }
     }
 
@@ -659,10 +716,7 @@ async fn password_reset_code(
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PasswordResetSecretRequest {
-    #[serde(rename = "phoneNumber")]
-    pub phone_number: String,
-
-    pub otp: String,
+    pub method: VerificationSubmission,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -676,27 +730,61 @@ async fn password_reset_secret(
     State(InnerApiState { dao, .. }): ApiState,
     Json(req): Json<PasswordResetSecretRequest>,
 ) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
-    let phone_number = canonicalize_phone_number(&req.phone_number)?;
-
-    match two_factor::receive_phone_verification_code_for_anyone(&dao, &phone_number, &req.otp)
-        .await?
-    {
-        VerificationReceipt::Failed => {
-            return Err(AntOnTheWebError::ValidationError(ValidationError::one(
-                ValidationMessage::msg("Invalid code."),
-            )));
+    let (method, otp) = match &req.method {
+        VerificationSubmission::Email { email, otp } => {
+            (VerificationMethod::Email(email.clone()), otp)
         }
-
-        VerificationReceipt::Success { user_id } => {
-            let secret_claims = PasswordResetClaims::new(user_id, phone_number);
-            let jwt = encode_jwt(&secret_claims)?;
-
-            return Ok(AntOnTheWebResponse::PasswordResetSecretResponse(
-                PasswordResetSecretResponse { secret: jwt },
-            ));
+        VerificationSubmission::Phone { phone_number, otp } => {
+            (VerificationMethod::Phone(phone_number.clone()), otp)
         }
     };
+    let method = canonicalize_method(&method)?;
+
+    let receipt = match &method {
+        VerificationMethod::Email(e) => {
+            two_factor::receive_email_verification_code_for_anyone(&dao, e, otp).await?
+        }
+        VerificationMethod::Phone(p) => {
+            two_factor::receive_phone_verification_code_for_anyone(&dao, p, otp).await?
+        }
+    };
+
+    let invalid = || {
+        AntOnTheWebError::ValidationError(ValidationError::one(ValidationMessage::msg(
+            "Invalid code.",
+        )))
+    };
+
+    let user_id = match receipt {
+        VerificationReceipt::Failed => return Err(invalid()),
+        VerificationReceipt::Success { user_id } => user_id,
+    };
+
+    // A code for a contact the user is still adding proves nothing about their account yet.
+    let user = dao
+        .users
+        .get_one_by_id(&user_id)
+        .await?
+        .ok_or_else(invalid)?;
+    let on_account = match &method {
+        VerificationMethod::Email(e) => user.emails.contains(e),
+        VerificationMethod::Phone(p) => user.phone_numbers.contains(p),
+    };
+    if !on_account {
+        info!("code for {method:?} is not on user {user_id}'s account");
+        return Err(invalid());
+    }
+
+    let secret_claims = PasswordResetClaims::new(&user);
+    let jwt = encode_jwt(&secret_claims)?;
+
+    return Ok(AntOnTheWebResponse::PasswordResetSecretResponse(
+        PasswordResetSecretResponse { secret: jwt },
+    ));
 }
+
+/// The `aud` of a password reset secret. Auth cookies have none, so neither passes for the other.
+const PASSWORD_RESET_AUDIENCE: &str = "password-reset";
 
 #[derive(Debug, Serialize, Deserialize)]
 struct PasswordResetClaims {
@@ -708,17 +796,21 @@ struct PasswordResetClaims {
     /// https://docs.rs/jsonwebtoken/latest/src/jsonwebtoken/validation.rs.html#188
     exp: u64,
 
-    /// EXTRA
-    /// the phone number they performed the otp process with
-    pub phone_number: String,
+    /// jwt audience, from the standard, always [`PASSWORD_RESET_AUDIENCE`].
+    aud: String,
+
+    /// A hash of the user's password hash when the secret was made. Once the password changes it
+    /// no longer matches, so the secret works once.
+    password: String,
 }
 
 impl PasswordResetClaims {
-    pub fn new(user_id: UserId, phone_number: String) -> Self {
+    pub fn new(user: &User) -> Self {
         Self {
-            sub: user_id,
+            sub: user.user_id.clone(),
             exp: (Utc::now() + Duration::minutes(15)).timestamp() as u64,
-            phone_number,
+            aud: PASSWORD_RESET_AUDIENCE.to_string(),
+            password: ant_library::crypto::make_token_hash(&user.password_hash),
         }
     }
 }
@@ -731,12 +823,13 @@ pub struct PasswordRequest {
 }
 
 /// The third and final step in the password reset process. The user returns the secret and their
-/// new password, and the server overwrites that user's password.
+/// new password, and the server overwrites that user's password and logs them in.
 ///
 /// The auth claims are optional because if they aren't included, it's a "forgot my password"
 /// but if they are, it's just changing your password.
 async fn password(
     auth: Option<AuthClaims>,
+    cookies: Cookies,
     State(InnerApiState { dao, .. }): ApiState,
     Json(req): Json<PasswordRequest>,
 ) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
@@ -767,18 +860,32 @@ async fn password(
         }
 
         None => {
-            if req.password1 != req.password2 {
-                return Err(AntOnTheWebError::ValidationError(ValidationError::one(
-                    ValidationMessage::new("password", "Passwords must match"),
-                )));
+            let claims = decode_jwt_for_audience::<PasswordResetClaims>(
+                &req.secret,
+                PASSWORD_RESET_AUDIENCE,
+            )?;
+
+            let user = dao
+                .users
+                .get_one_by_id(&claims.sub)
+                .await?
+                .ok_or(AntOnTheWebError::AccessDenied(None))?;
+
+            if claims.password != ant_library::crypto::make_token_hash(&user.password_hash) {
+                info!(
+                    "password reset secret for {} was already used",
+                    user.user_id
+                );
+                return Err(AntOnTheWebError::AccessDenied(None));
             }
 
-            let claims = decode_jwt::<PasswordResetClaims>(&req.secret)?;
-            let user_id = claims.sub;
-
             dao.users
-                .overwrite_user_password(&user_id, &req.password1)
+                .overwrite_user_password(&user.user_id, &req.password1)
                 .await?;
+
+            // They proved a verified contact and know the new password, what login and
+            // two-factor prove.
+            cookies.add(make_auth_cookie(user.user_id.clone())?.1);
 
             return Ok(AntOnTheWebResponse::PasswordResetResponse);
         }

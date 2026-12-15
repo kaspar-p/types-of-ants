@@ -26,6 +26,19 @@ impl TestEmailSender {
 
         return msgs.iter().map(|m| m.clone()).collect::<Vec<TestEmail>>();
     }
+
+    /// The one-time code in the last email sent.
+    pub async fn last_otp(&self) -> String {
+        let msgs = self.sent.lock().await;
+        let content = &msgs.last().expect("no email sent").content;
+
+        regex::Regex::new(r"ant-[a-z0-9]{5}")
+            .unwrap()
+            .find(content)
+            .expect("no one-time code in the email")
+            .as_str()
+            .to_string()
+    }
 }
 
 #[async_trait::async_trait]

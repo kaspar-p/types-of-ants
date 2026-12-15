@@ -76,8 +76,9 @@ export const TwoFactorVerificationBox = () => {
       }
       case 200: {
         setKey("");
-        resetUser();
+        // Refreshing before the push is lost to it, and home would render logged out.
         push("/");
+        resetUser();
         break;
       }
       default: {

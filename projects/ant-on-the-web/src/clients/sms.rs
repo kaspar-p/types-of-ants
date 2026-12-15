@@ -1,7 +1,7 @@
 use std::any::Any;
 
+use serde::Deserialize;
 use tracing::{debug, error, info};
-use twilio::{Client, OutboundMessage, TwilioError};
 
 #[async_trait::async_trait]
 pub trait SmsSender: Any + Send + Sync {
@@ -10,10 +10,15 @@ pub trait SmsSender: Any + Send + Sync {
     async fn send_msg(&self, to_phone: &str, content: &str) -> Result<String, SmsError>;
 }
 
+/// Sends texts through Twilio's Messages API.
 pub struct Sms {
+    /// Twilio's API, like https://api.twilio.com, or a stand-in for it in tests.
+    twilio_url: String,
+    account_id: String,
+    auth_token: String,
     source_phone: String,
 
-    client: Client,
+    client: reqwest::Client,
 }
 
 pub enum SmsError {
@@ -21,53 +26,81 @@ pub enum SmsError {
     BadPhoneNumber,
 }
 
+/// The part of Twilio's message resource we keep.
+#[derive(Deserialize)]
+struct TwilioMessage {
+    sid: String,
+}
+
 impl Sms {
-    pub fn new() -> Self {
+    pub fn new(twilio_url: &str) -> Self {
         Sms {
+            twilio_url: twilio_url.to_string(),
+            account_id: ant_library::secret::load_secret("twilio_account_id").unwrap(),
+            auth_token: ant_library::secret::load_secret("twilio_auth_token").unwrap(),
             source_phone: ant_library::secret::load_secret("twilio_phone_number").unwrap(),
-            client: twilio::Client::new(
-                ant_library::secret::load_secret("twilio_account_id")
-                    .unwrap()
-                    .as_str(),
-                ant_library::secret::load_secret("twilio_auth_token")
-                    .unwrap()
-                    .as_str(),
-            ),
+            client: reqwest::Client::new(),
         }
+    }
+
+    async fn post_message(&self, to_phone: &str, content: &str) -> Result<String, SmsError> {
+        let url = format!(
+            "{}/2010-04-01/Accounts/{}/Messages.json",
+            self.twilio_url, self.account_id
+        );
+
+        let res = self
+            .client
+            .post(url)
+            .basic_auth(&self.account_id, Some(&self.auth_token))
+            .form(&[
+                ("To", to_phone),
+                ("From", self.source_phone.as_str()),
+                ("Body", content),
+            ])
+            .send()
+            .await
+            .map_err(|e| SmsError::InternalServerError(anyhow::anyhow!(e)))?;
+
+        let status = res.status();
+        let body = res
+            .text()
+            .await
+            .map_err(|e| SmsError::InternalServerError(anyhow::anyhow!(e)))?;
+
+        // Twilio answers 400 for a number that can't receive texts.
+        if status == reqwest::StatusCode::BAD_REQUEST {
+            info!("sending sms to that number failed: {body}");
+            return Err(SmsError::BadPhoneNumber);
+        }
+
+        if !status.is_success() {
+            return Err(SmsError::InternalServerError(anyhow::anyhow!(
+                "twilio answered {status}: {body}"
+            )));
+        }
+
+        let msg: TwilioMessage = serde_json::from_str(&body)
+            .map_err(|e| SmsError::InternalServerError(anyhow::anyhow!(e)))?;
+
+        Ok(msg.sid)
     }
 }
 
 #[async_trait::async_trait]
 impl SmsSender for Sms {
     async fn send_msg(&self, to_phone: &str, content: &str) -> Result<String, SmsError> {
-        debug!("Sending SMS {to_phone}: {content}");
-        let msg = self
-            .client
-            .send_message(OutboundMessage {
-                from: &self.source_phone,
-                to: "+19704812142",
-                body: "hello",
-            })
-            .await;
-        let msg = match msg {
-            Ok(msg) => msg,
-            Err(e) => match e {
-                TwilioError::BadRequest => {
-                    info!("sending sms to that number failed");
-                    return Err(SmsError::BadPhoneNumber);
-                }
-                _ => {
-                    error!(
-                        "ANT-ERR-048: sending sms failed: {}",
-                        ant_library::errors::chain(&e)
-                    );
-                    return Err(SmsError::InternalServerError(anyhow::anyhow!(e)));
-                }
-            },
-        };
+        // The content holds a one-time code, so it stays out of the logs.
+        debug!("Sending SMS to {to_phone}");
+        let sid = self.post_message(to_phone, content).await;
 
-        debug!("Sent SMS {:?}", msg);
+        if let Err(SmsError::InternalServerError(e)) = &sid {
+            error!("ANT-ERR-048: sending sms failed: {e:#}");
+        }
 
-        Ok(msg.sid)
+        let sid = sid?;
+        debug!("Sent SMS {sid}");
+
+        Ok(sid)
     }
 }

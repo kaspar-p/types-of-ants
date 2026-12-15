@@ -72,6 +72,57 @@ pub enum VerificationReceipt {
     Failed,
 }
 
+/// What a one-time code is for, which its message tells the user.
+#[derive(Clone, Copy)]
+pub enum CodePurpose {
+    /// Signing up, logging in, or adding a contact.
+    TwoFactor,
+    PasswordReset,
+}
+
+impl CodePurpose {
+    fn email(&self, otp: &str) -> (String, String) {
+        match self {
+            CodePurpose::TwoFactor => (
+                "your one-time code".to_string(),
+                format!(
+                    "hello,
+
+a login or sign-in request generated a one-time code: {otp}
+
+if you did not generate this code, someone may be trying to access your account, please reset \
+                     your password as soon as possible.
+
+with love,
+    the typesofants.org team"
+                ),
+            ),
+            CodePurpose::PasswordReset => (
+                "your password reset code".to_string(),
+                format!(
+                    "hello,
+
+someone asked to reset your typesofants.org password. your one-time code is: {otp}
+
+if you did not ask for this, you can ignore this email, your password has not changed.
+
+with love,
+    the typesofants.org team"
+                ),
+            ),
+        }
+    }
+
+    fn text(&self, otp: &str) -> String {
+        match self {
+            CodePurpose::TwoFactor => format!("[typesofants.org] your one-time code is: {otp}"),
+            CodePurpose::PasswordReset => {
+                format!("[typesofants.org] your password reset code is: {otp}")
+            }
+        }
+    }
+}
+
 /// Send a verification code to a user's email address.
 /// Assumes there are no previous verification requests out, it is invalid to have more than 1 at a time.
 async fn send_email_verification_code(
@@ -80,6 +131,7 @@ async fn send_email_verification_code(
     rng: &dyn Rng,
     user_id: &UserId,
     email: &str,
+    purpose: CodePurpose,
 ) -> Result<(), AntOnTheWebError> {
     let otp = "ant-".to_string()
         + &rand::distr::Alphanumeric
@@ -87,7 +139,7 @@ async fn send_email_verification_code(
             .to_lowercase();
     let otp_hash = ant_library::crypto::make_password_hash(&otp).await?;
 
-    info!("Starting email verification for {user_id} on {email} with {otp}");
+    info!("Starting email verification for {user_id} on {email}");
     let verification = dao
         .verifications
         .start_email_verification(&user_id, &email, Duration::minutes(5), &otp_hash)
@@ -95,18 +147,7 @@ async fn send_email_verification_code(
 
     info!("Sending one-time password. Omitting logging it.");
 
-    let subject = "your one-time code".to_string();
-    let content = format!(
-        "hello,
-
-a login or sign-in request generated a one-time code: {otp}
-
-if you did not generate this code, someone may be trying to access your account, please reset your \
-         password as soon as possible.
-
-with love,
-    the typesofants.org team"
-    );
+    let (subject, content) = purpose.email(&otp);
 
     let send_id = email_sender
         .send_email(email, subject, content)
@@ -133,12 +174,13 @@ pub async fn resend_email_verification_code(
     rng: &dyn Rng,
     user_id: &UserId,
     email: &str,
+    purpose: CodePurpose,
 ) -> Result<(), AntOnTheWebError> {
     dao.verifications
         .cancel_outstanding_email_verifications(email)
         .await?;
 
-    return send_email_verification_code(dao, email_sender, rng, user_id, email).await;
+    return send_email_verification_code(dao, email_sender, rng, user_id, email, purpose).await;
 }
 
 async fn receive_email_verification_code(
@@ -231,6 +273,7 @@ async fn send_phone_verification_code(
     rng: &dyn Rng,
     user_id: &UserId,
     phone_number: &str,
+    purpose: CodePurpose,
 ) -> Result<(), AntOnTheWebError> {
     let otp = "ant-".to_string()
         + &rand::distr::Alphanumeric
@@ -238,14 +281,14 @@ async fn send_phone_verification_code(
             .to_lowercase();
     let otp_hash = ant_library::crypto::make_password_hash(&otp).await?;
 
-    info!("Starting phone number verification for {user_id} on {phone_number} with {otp}");
+    info!("Starting phone number verification for {user_id} on {phone_number}");
     let verification = dao
         .verifications
         .start_phone_number_verification(&user_id, &phone_number, Duration::minutes(5), &otp_hash)
         .await?;
 
     info!("Sending one-time password. Omitting logging it.");
-    let content = format!("[typesofants.org] your one-time code is: {otp}");
+    let content = purpose.text(&otp);
 
     let send_id = sms
         .send_msg(&phone_number, &content)
@@ -275,12 +318,13 @@ pub async fn resend_phone_verification_code(
     rng: &dyn Rng,
     user_id: &UserId,
     phone_number: &str,
+    purpose: CodePurpose,
 ) -> Result<(), AntOnTheWebError> {
     dao.verifications
         .cancel_outstanding_phone_number_verifications(phone_number)
         .await?;
 
-    return send_phone_verification_code(dao, sms, rng, user_id, phone_number).await;
+    return send_phone_verification_code(dao, sms, rng, user_id, phone_number, purpose).await;
 }
 
 /// Based on the received phone verification request.
