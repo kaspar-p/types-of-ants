@@ -8,7 +8,9 @@ Never work on a branch, all work should be committed on, and pushed to, only
 ## Style: always follow pre-existing patterns
 
 Pre-existing style always takes precedent. Before adding new code, look at how
-nearby code is structured and match it exactly.
+nearby code is structured and match it.
+
+Avoid hardcoding anything that's data.
 
 ## Test naming (integration tests)
 
@@ -25,14 +27,16 @@ Always write a failing test before changing the implementation. Never write a
 test asserting buggy behavior — only assert the correct end-state. If a correct
 test can't be made to fail, fix the testing infrastructure first.
 
+Prefer testing real code over fakes, but prefer fakes over mocks. Never mock
+code in the same repository.
+
 Remove tautological and useless tests that just assert the implementation was
 made as intended.
 
 ## Naming
 
-Never suffix types with `Info`, `Data`, `Details`, `Item`, or `Object`. If it's
-a Job, call it `Job`. If it's a Pipeline, call it `Pipeline`. The type IS the
-thing.
+Never suffix types with `Info`, `Data`, `Details`, `Item`, or `Object`. Example:
+If it's a Job, call it `Job`. The type IS the thing.
 
 ## Comments
 
@@ -50,8 +54,8 @@ Never use `#[allow(...)]`. Fix the underlying issue instead.
 Use `ah` instead of hand-written curls against the fleet. Its logs go to stderr,
 so its stdout can be piped.
 
-- `ah tool logs <service>[:env]...` reads services' logs from ant-sawmill (Loki),
-  several at once in one timeline. `env` defaults to prod. Narrow with
+- `ah tool logs <service>[:env]...` reads services' logs from ant-sawmill
+  (Loki), several at once in one timeline. `env` defaults to prod. Narrow with
   `--grep 'ANT-ERR-14[67]'`, `--exclude 'ant-monitor|/metrics'`,
   `--host antworker004`, `--level error`, `--limit 500`, and LogQL stages with
   `--pipeline '| json | status="499"'`. `--stats [--by status]` counts lines
@@ -62,9 +66,9 @@ so its stdout can be piped.
   units' errors under the unit's name, like `logrotate:host`.
 - `ah tool metrics` reads ant-monitor (Prometheus), every environment's metrics,
   told apart by `role`. `names 'probe_.*'` lists metrics, `labels probe_success`
-  their labels and values, `query '<promql>'` a moment or a range.
-  `--changes` prints only the samples that differ from the one before. Alert
-  history is `query 'ALERTS' --since 1d --changes`; emails ant-siren sent are
+  their labels and values, `query '<promql>'` a moment or a range. `--changes`
+  prints only the samples that differ from the one before. Alert history is
+  `query 'ALERTS' --since 1d --changes`; emails ant-siren sent are
   `query 'increase(alertmanager_notifications_total[10m]) > 0' --since 1d`.
 - Both take the same time flags. Logs read the last hour and metrics read now,
   unless given `--since 6h` or a window in UTC,
@@ -76,27 +80,29 @@ so its stdout can be piped.
   a `uid` the file is a new dashboard. Grafana refuses a write if the dashboard
   changed since the read. A dashboard stays in the folder it was read from;
   `write d.json --folder beta` puts it into that folder, made if there's none.
-- `ah tool cluster` reads the Consul cluster (ant-matchmaker) from a server's agent, no
-  local client needed. `members` lists every member alive, failed or left, with the Raft
-  leader; `services [service...]` each instance's health and its failing checks' output, which
-  is what service discovery skips; `events --since 1d [--host antworker003]` a timeline of
-  members turning suspect, failing, being removed, joining and calling elections, from
-  ant-matchmaker's logs, counted per member. `--agent <host>` asks that host's agent instead.
-- `ah tool deployments` reads ant-zookeeper's deployment API. `list [service...]`
-  prints what each service runs and its deployments in flight or failed,
-  `show <service|pipe-id>` each step on each host with its error and node id,
-  `retry <node-id>` runs a failed step again, and `cancel <pipe-id>` stops a
-  deployment. It reaches ant-zookeeper at localhost:3235, as `ah deploy` does.
-- Log dashboards are `log/<service>` for prod and `log/beta/<service>` for
-  beta, in the `beta` folder, each filtered by `role` and a `host` selector, and
+- `ah tool cluster` reads the Consul cluster (ant-matchmaker) from a server's
+  agent, no local client needed. `members` lists every member alive, failed or
+  left, with the Raft leader; `services [service...]` each instance's health and
+  its failing checks' output, which is what service discovery skips;
+  `events --since 1d [--host antworker003]` a timeline of members turning
+  suspect, failing, being removed, joining and calling elections, from
+  ant-matchmaker's logs, counted per member. `--agent <host>` asks that host's
+  agent instead.
+- `ah tool deployments` reads ant-zookeeper's deployment API.
+  `list [service...]` prints what each service runs and its deployments in
+  flight or failed, `show <service|pipe-id>` each step on each host with its
+  error and node id, `retry <node-id>` runs a failed step again, and
+  `cancel <pipe-id>` stops a deployment. It reaches ant-zookeeper at
+  localhost:3235, as `ah deploy` does.
+- Log dashboards are `log/<service>` for prod and `log/beta/<service>` for beta,
+  in the `beta` folder, each filtered by `role` and a `host` selector, and
   `log/host` for hosts' own lines. ant-gateway-config's logs are a panel in
   `log/ant-gateway`. `ah tool ant-monitor delete <title>` removes a dashboard.
 - `ah curl <service>:<env>/<path> [curl args]` calls a service found in Consul,
   any instance of it, or one host's with `--host antworker007`, like a service's
-  ant-host-agent: `ah curl ant-host-agent:infra/service/service --host
-  antworker007 -X DELETE -H 'Content-Type: application/json' -d
-  '{"service_id":"ant-zoo-storage"}'`. It needs `ah dev ant-matchmaker client`
-  running.
+  ant-host-agent:
+  `ah curl ant-host-agent:infra/service/service --host antworker007 -X DELETE -H 'Content-Type: application/json' -d '{"service_id":"ant-zoo-storage"}'`.
+  It needs `ah dev ant-matchmaker client` running.
 
-New tools go under `ah tool <name>`, and power a capability every project shares,
-like logs and metrics, rather than one project.
+New tools go under `ah tool <name>`, and power a capability every project
+shares, like logs and metrics, rather than one project.
