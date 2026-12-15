@@ -253,6 +253,72 @@ fn gateway(body: &ListDeploymentsResponse) -> &ServiceDeployments {
         .expect("ant-gateway listed")
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[traced_test]
+async fn service_artifact_returns_200_architectures_uploaded_at_once() {
+    let fixture = Fixture::new(function_name!()).await;
+    setup_gateway_secrets(&fixture);
+
+    // anthill uploads every architecture's build at once, so the last ones can each see the
+    // revision complete. Racing is luck, so race several revisions.
+    for build in 0..8 {
+        let version = format!("build-{build}");
+        let res = fixture
+            .client
+            .post("/service/revision")
+            .json(&UpsertRevisionRequest {
+                project: "ant-gateway".to_string(),
+            })
+            .send()
+            .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let rev_id = res.json::<UpsertRevisionResponse>().await.revision;
+
+        tokio::join!(
+            upload_artifact(&fixture, &rev_id, "x86_64", &version),
+            upload_artifact(&fixture, &rev_id, "armv7", &version),
+            upload_artifact(&fixture, &rev_id, "aarch64", &version),
+        );
+
+        let body = list_deployments(&fixture).await;
+        let deployments = gateway(&body)
+            .active
+            .iter()
+            .filter(|d| d.revision_id == rev_id)
+            .count();
+        assert_eq!(deployments, 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[traced_test]
+async fn revision_activates_once() {
+    let fixture = Fixture::new(function_name!()).await;
+
+    let res = fixture
+        .client
+        .post("/service/revision")
+        .json(&UpsertRevisionRequest {
+            project: "ant-gateway".to_string(),
+        })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let rev_id = res.json::<UpsertRevisionResponse>().await.revision;
+
+    let activations = futures::future::join_all(
+        (0..8).map(|_| fixture.state.db.activate_revision(&rev_id)),
+    )
+    .await;
+
+    let activated = activations
+        .into_iter()
+        .map(|a| a.unwrap())
+        .filter(|activated| *activated)
+        .count();
+    assert_eq!(activated, 1);
+}
+
 #[tokio::test]
 #[traced_test]
 async fn deployment_deployments_returns_200_no_deployments() {

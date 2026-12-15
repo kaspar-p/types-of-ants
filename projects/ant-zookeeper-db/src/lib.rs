@@ -424,24 +424,26 @@ impl AntZooStorageClient {
     }
 
     /// Once we've determined that all required artifacts for a revision are registered, mark it activated
-    /// and it is now immutable.
-    pub async fn activate_revision(&self, revision_id: &str) -> Result<(), anyhow::Error> {
+    /// and it is now immutable. Architectures' uploads finish at once and can each find the revision
+    /// complete, so only the one that activates it gets true and goes on to deploy it.
+    pub async fn activate_revision(&self, revision_id: &str) -> Result<bool, anyhow::Error> {
         let con = self.db.get().await?;
 
-        con.execute(
-            "
-            update revision
-            set
-                activated_at = now(),
-                updated_at = now()
-            where
-                revision_id = $1
-            ",
-            &[&revision_id],
-        )
-        .await?;
+        let activated = con
+            .execute(
+                "
+                update revision
+                set
+                    activated_at = now(),
+                    updated_at = now()
+                where
+                    revision_id = $1 and activated_at is null
+                ",
+                &[&revision_id],
+            )
+            .await?;
 
-        Ok(())
+        Ok(activated == 1)
     }
 
     pub async fn get_host(

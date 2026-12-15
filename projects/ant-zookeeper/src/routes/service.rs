@@ -432,7 +432,10 @@ async fn register_artifact(
             }
 
             info!("Activating revision: {}", &revision.0);
-            state.db.activate_revision(&revision.0).await?;
+            if !state.db.activate_revision(&revision.0).await? {
+                info!("Revision {} was activated by another upload", &revision.0);
+                return Ok((StatusCode::OK, "Version registered"));
+            }
 
             let config = crate::pipeline::dag::ProjectConfig {
                 project_id: project_id.clone(),
