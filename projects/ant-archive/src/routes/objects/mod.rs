@@ -14,6 +14,10 @@ mod kek;
 pub mod put_object;
 mod tek;
 
+/// The biggest object ant-archive takes, in bytes. ant-data-farm's hourly backup outgrew a
+/// gibibyte, and ant-backing-it-up alerts on its backups nearing this.
+pub const MAX_OBJECT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
 pub fn make_routes(state: AntArchiveState) -> Router {
     use ant_library::routes::Routes;
 
@@ -33,6 +37,6 @@ pub fn make_routes(state: AntArchiveState) -> Router {
                     ant_library::middleware::print_request_response,
                 )))
                 .layer(DefaultBodyLimit::disable())
-                .layer(RequestBodyLimitLayer::new(1024 * 1024 * 1024)),
+                .layer(RequestBodyLimitLayer::new(MAX_OBJECT_BYTES as usize)),
         )
 }

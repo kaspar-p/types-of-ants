@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use ant_archive::routes::metadata::list_objects::ListObjectsResponse;
+pub use ant_archive::routes::objects::MAX_OBJECT_BYTES;
 use ant_library::sd::reader::ServiceDiscovery;
 use reqwest::{Client, StatusCode};
 

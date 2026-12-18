@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use ant_archive::routes::{metadata::list_objects::ListObjectsResponse, vacuum::VacuumReport};
+use ant_archive::routes::{
+    metadata::list_objects::ListObjectsResponse, objects::MAX_OBJECT_BYTES, vacuum::VacuumReport,
+};
 use http::StatusCode;
 use stdext::function_name;
 use tracing_test::traced_test;
@@ -1295,6 +1297,53 @@ async fn get_object_returns_200_reuploaded_after_delete() {
             vec!["phoenix"]
         );
     }
+}
+
+/// A body that never arrives. The server answers these from Content-Length alone, and closes
+/// with nothing unread: closing on bytes it never read resets the connection, and the client can
+/// lose the answer.
+fn unsent_body() -> reqwest::Body {
+    reqwest::Body::wrap_stream(futures::stream::pending::<Result<Vec<u8>, std::io::Error>>())
+}
+
+/// ant-data-farm's hourly backup grew past a gibibyte, and was refused for it until the limit was
+/// raised. With no room it's placement that refuses it, before reading any of it.
+#[tokio::test]
+#[traced_test]
+async fn put_object_returns_507_over_1_gib_with_no_capacity() {
+    let fixture = Fixture::new_with_capacity(function_name!(), 0).await;
+    let ids = fixture.bucket_ids().await;
+    let len = 1024 * 1024 * 1024 + 1;
+
+    let res = fixture
+        .client
+        .put(&format!("/o/{}/backup.sql", ids.private_id))
+        .header("Authorization", &format!("Bearer {TEST_BEARER_TOKEN}"))
+        .header("Content-Length", &len.to_string())
+        .body(unsent_body())
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::INSUFFICIENT_STORAGE);
+}
+
+#[tokio::test]
+#[traced_test]
+async fn put_object_returns_413_over_max_object_bytes() {
+    let fixture = Fixture::new(function_name!()).await;
+    let ids = fixture.bucket_ids().await;
+    let len = MAX_OBJECT_BYTES + 1;
+
+    let res = fixture
+        .client
+        .put(&format!("/o/{}/backup.sql", ids.private_id))
+        .header("Authorization", &format!("Bearer {TEST_BEARER_TOKEN}"))
+        .header("Content-Length", &len.to_string())
+        .body(unsent_body())
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
 }
 
 // A 3-byte object is one chunk of 3 + 16 (AES-GCM tag) bytes, and replication stores

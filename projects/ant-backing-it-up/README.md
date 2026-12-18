@@ -12,10 +12,25 @@ project (only `ant-data-farm` today). Each backup:
    directory. The hand is found in Consul, at the database's `hand_port`. A
    dump that doesn't arrive whole fails the backup and leaves no file. See
    `projects/ant-base-db`.
-2. Uploads it to ant-archive, in the `b-typesofants` bucket under
-   `ant-backing-it-up/backups/{project}/`.
-3. Deletes the local file.
-4. Rotates that project's backups.
+2. Compresses it with zstd, a piece at a time, and deletes the SQL.
+3. Deletes the project's older local backups. The newest stays on the host, in
+   case ant-archive has none of it: one, however many uploads fail.
+4. Uploads it to ant-archive, in the `b-typesofants` bucket under
+   `ant-backing-it-up/backups/{project}/`, as `pgdumpbackup.{time}.bak.sql.zst`.
+   ant-archive takes objects up to 2 GiB (`MAX_OBJECT_BYTES`), and
+   `ant-backing-it-up.backup.near_size_limit` warns at 80% of it.
+5. Rotates that project's backups.
+
+Backups taken before compression end in `.bak.sql.zip` but were never zipped:
+they're plain SQL, and only the name says otherwise.
+
+## Restoring
+
+`cargo run --bin fetch-backup -- ant-data-farm --source ant-archive` writes the
+project's newest backup's SQL under `restore/{env}/`, decompressing a `.zst`
+and copying a `.zip` as it is. It finds ant-archive through a local Consul
+client at `build.cfg`'s `ANT_MATCHMAKER_HTTP_PORT`, like
+`ah dev ant-matchmaker client`.
 
 ## Rotation
 
@@ -30,8 +45,8 @@ a backup, and deletes the rest:
 | calendar month | 3 |
 
 That's at most 14 backups at once with hourly backups, the periods overlap. Each
-is stored 3 times across 4 storage nodes, so with ant-data-farm's ~850 MB dump
-that's about 9 GB per node of their 15 GiB. The newest backup is always kept.
+is stored 3 times across 4 storage nodes, so with ant-data-farm's ~1 GB dump
+before compression that was about 10 GB per node of their 15 GiB. The newest backup is always kept.
 Periods are fixed windows of UTC time, so a backup that rotation deletes is
 never one a later run would have kept, and if backups stop being taken, no
 backups are rotated away.

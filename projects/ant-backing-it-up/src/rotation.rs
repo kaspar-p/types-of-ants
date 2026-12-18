@@ -129,7 +129,7 @@ pub(crate) async fn record_latest_backups(
 
 /// Ends in a slash, so one project's prefix never matches another project whose name starts
 /// with it.
-pub(crate) fn backup_key_prefix(source_project: &str) -> String {
+pub fn backup_key_prefix(source_project: &str) -> String {
     format!("ant-backing-it-up/backups/{}/", source_project)
 }
 

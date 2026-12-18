@@ -39,3 +39,30 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, role: prod, source_project: ant-data-farm}
             exp_annotations: {summary: "ant-data-farm hasn't been backed up in 2h 43m 0s"}
+
+  # ant-archive refuses a backup bigger than its limit, 2 GiB, so the alert comes first.
+  - name: a backup over 80% of ant-archive's limit is near it
+    interval: 1m
+    input_series:
+      - series: 'ant_backing_it_up_last_backup_size_bytes{role="prod", source_project="ant-data-farm"}'
+        values: "1718000000x30"
+      - series: 'ant_backing_it_up_backup_size_limit_bytes{role="prod"}'
+        values: "2147483648x30"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ant-backing-it-up.backup.near_size_limit
+        exp_alerts:
+          - exp_labels: {severity: warning, role: prod, source_project: ant-data-farm}
+            exp_annotations: {summary: "ant-data-farm's backup is 80% of the most ant-archive takes"}
+
+  - name: a backup under 80% of ant-archive's limit is fine
+    interval: 1m
+    input_series:
+      - series: 'ant_backing_it_up_last_backup_size_bytes{role="prod", source_project="ant-data-farm"}'
+        values: "1080000000x30"
+      - series: 'ant_backing_it_up_backup_size_limit_bytes{role="prod"}'
+        values: "2147483648x30"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ant-backing-it-up.backup.near_size_limit
+        exp_alerts: []

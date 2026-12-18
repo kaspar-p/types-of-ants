@@ -10,16 +10,14 @@ use tower::ServiceBuilder;
 use tower_http::{catch_panic::CatchPanicLayer, cors::CorsLayer};
 use tracing::{debug, error, info, warn};
 
-use crate::{
-    metrics::Metrics,
-    rotation::{backup_key_prefix, RotationError},
-    state::AntBackingItUpState,
-};
+use crate::{metrics::Metrics, rotation::RotationError, state::AntBackingItUpState};
 
+pub mod backup_file;
 pub mod crypto;
 pub mod hand;
 pub mod metrics;
 mod rotation;
+pub use rotation::backup_key_prefix;
 mod slots;
 pub mod state;
 pub mod storage_client;
@@ -36,6 +34,9 @@ pub struct BackupRequest {
 pub struct BackupResponse {
     occurred_at: DateTime<Utc>,
 }
+
+/// The ant-archive bucket backups are stored in.
+pub const BACKUP_BUCKET: &str = "b-typesofants";
 
 /// The databases backed up, hourly. Only these are recorded in metrics: a request names its own.
 pub const SOURCE_PROJECTS: [&str; 1] = ["ant-data-farm"];
@@ -90,49 +91,76 @@ async fn run_backup(
 
     // The database's hand dumps it, with the server's own pg_dump.
     info!("Dumping {} through its hand", req.source_project);
-    let size = hand::dump(
-        sd,
-        http,
-        hand_token,
-        &req.source_project,
-        &local_sql_path,
-    )
-    .await
-    .map_err(|e| {
-        error!(
-            "ANT-ERR-011: dumping {}: {}",
+    let size = hand::dump(sd, http, hand_token, &req.source_project, &local_sql_path)
+        .await
+        .map_err(|e| {
+            error!(
+                "ANT-ERR-011: dumping {}: {}",
+                req.source_project,
+                ant_library::errors::chain(&e)
+            );
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+
+    // Compressed a piece at a time, like the dump is written: plain SQL outgrew what ant-archive
+    // takes, and compresses to a fraction of it.
+    let (local_path, compressed_size) = {
+        let sql = local_sql_path.clone();
+        tokio::task::spawn_blocking(move || backup_file::compress(&sql))
+            .await
+            .expect("compression panicked")
+            .map_err(|e| {
+                error!(
+                    "ANT-ERR-193: compressing {}: {}",
+                    local_sql_path.display(),
+                    ant_library::errors::chain(&e)
+                );
+                StatusCode::INTERNAL_SERVER_ERROR
+            })?
+    };
+    info!(
+        "Compressed {} of SQL to {}",
+        humansize::format_size(size, humansize::DECIMAL),
+        humansize::format_size(compressed_size, humansize::DECIMAL)
+    );
+    crate::metrics::record_backup_size(metrics, &req.source_project, compressed_size);
+
+    // The newest stays, in case ant-archive has none of it: one, however many uploads fail.
+    if let Err(e) = backup_file::keep_only(root_dir, &req.source_project, &local_path) {
+        warn!(
+            "ANT-ERR-194: removing older local backups of {}: {}",
             req.source_project,
             ant_library::errors::chain(&e)
         );
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
+    }
 
     {
         // Streamed from the file: read whole, a gigabyte dump pushed its 2GB host into swap.
         info!(
-            "Saving {} backup SQL to ant-archive: {}",
-            humansize::format_size(size, humansize::DECIMAL),
-            local_sql_path.display()
+            "Saving {} backup to ant-archive: {}",
+            humansize::format_size(compressed_size, humansize::DECIMAL),
+            local_path.display()
         );
 
         let key = format!(
-            "{}pgdumpbackup.{}-{}-{}.{}-{}-{}.bak.sql.zip",
+            "{}pgdumpbackup.{}-{}-{}.{}-{}-{}{}",
             backup_key_prefix(&req.source_project),
             now.year(),
             now.month(),
             now.day(),
             now.hour(),
             now.minute(),
-            now.second()
+            now.second(),
+            backup_file::EXTENSION
         );
 
         rotation::save_backup(
             ant_archive,
             metrics,
-            "b-typesofants",
+            BACKUP_BUCKET,
             &req.source_project,
             &key,
-            &local_sql_path,
+            &local_path,
         )
         .await
         .map_err(|e| {
@@ -144,11 +172,7 @@ async fn run_backup(
         })?;
     }
 
-    info!("Removing backup SQL: {}", local_sql_path.display());
-    std::fs::remove_file(&local_sql_path)
-        .unwrap_or_else(|_| panic!("removing pg_dump output: {}", local_sql_path.display()));
-
-    rotation::rotate_backups(ant_archive, "b-typesofants", &req.source_project)
+    rotation::rotate_backups(ant_archive, BACKUP_BUCKET, &req.source_project)
         .await
         .map_err(|e| {
             error!(
@@ -174,7 +198,7 @@ async fn clean_backups(
     State(AntBackingItUpState { ant_archive, .. }): State<AntBackingItUpState>,
     Json(req): Json<CleanBackupsRequest>,
 ) -> Result<StatusCode, StatusCode> {
-    rotation::rotate_backups(&ant_archive, "b-typesofants", &req.source_project)
+    rotation::rotate_backups(&ant_archive, BACKUP_BUCKET, &req.source_project)
         .await
         .map_err(|e| match e {
             RotationError::UnsupportedProject(_) => {
@@ -198,7 +222,7 @@ pub async fn record_latest_backups(
     ant_archive: &AntArchiveClient,
     metrics: &Metrics,
 ) -> Result<(), AntArchiveClientError> {
-    rotation::record_latest_backups(ant_archive, metrics, "b-typesofants").await
+    rotation::record_latest_backups(ant_archive, metrics, BACKUP_BUCKET).await
 }
 
 pub fn make_routes(s: AntBackingItUpState) -> Result<Router, anyhow::Error> {

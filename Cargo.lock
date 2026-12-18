@@ -301,6 +301,7 @@ dependencies = [
  "tracing",
  "tracing-test",
  "zip",
+ "zstd",
 ]
 
 [[package]]

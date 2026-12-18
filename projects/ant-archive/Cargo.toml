@@ -44,3 +44,5 @@ ant-library-test = { version = "1.0.0", path = "../ant-library-test" }
 ant-archive-storage = { version = "1.0.0", path = "../ant-archive-storage" }
 tracing-test = { version = "0.2.5", features = ["no-env-filter"] }
 stdext = "0.3.3"
+# To send a body as it's made, so a test can declare an object of gigabytes without holding it.
+reqwest = { version = "0.12", features = ["stream"] }
