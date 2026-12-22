@@ -22,6 +22,21 @@ pub fn host_address(host_id: &str) -> String {
     format!("{host_id}.{HOSTS_DOMAIN}")
 }
 
+/// The host ID for a host however it's written: `008`, `antworker008`, or its address,
+/// `antworker008.hosts.typesofants.org`, are all `antworker008`. Hosts not named antworker, like
+/// greg01, are written out.
+pub fn host_id(name: &str) -> String {
+    let name = name.trim_end_matches('.');
+    let name = name
+        .strip_suffix(HOSTS_DOMAIN)
+        .and_then(|host| host.strip_suffix('.'))
+        .unwrap_or(name);
+    match !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()) {
+        true => format!("antworker{name:0>3}"),
+        false => name.to_string(),
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct HostConfig {
     /// Sometimes I step on a host...
@@ -245,7 +260,28 @@ impl Services {
 
 #[cfg(test)]
 mod test {
-    use super::Services;
+    use super::{host_address, host_id, Services};
+
+    #[test]
+    fn host_id_of_a_number_is_its_antworker() {
+        assert_eq!(host_id("008"), "antworker008");
+        assert_eq!(host_id("8"), "antworker008");
+    }
+
+    #[test]
+    fn host_id_of_a_host_id_is_itself() {
+        assert_eq!(host_id("antworker008"), "antworker008");
+        assert_eq!(host_id("greg01"), "greg01");
+    }
+
+    #[test]
+    fn host_id_of_an_address_is_its_host() {
+        assert_eq!(host_id(&host_address("antworker008")), "antworker008");
+        assert_eq!(
+            host_id("antworker008.hosts.typesofants.org."),
+            "antworker008"
+        );
+    }
 
     fn services() -> Services {
         let host = |env: &str| {

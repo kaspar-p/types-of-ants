@@ -50,7 +50,7 @@ name.
 | `ah host <host> services`                                | every typesofants unit: active state, slice, the install directory its unit resolves to, installed version, `current` version | new `GET /service/services`                     |
 | `ah host <host> logs <service> [--since 1h] [--grep re]` | journald lines for one unit                                                                                                   | new `GET /service/logs`                         |
 | `ah host <host> consul [service] [--port 3245]`          | the local Consul agent's catalog with `ServiceMeta`                                                                           | new `GET /consul/catalog`, proxied to localhost |
-| `ah host <host> facts`                                   | OS, kernel, systemd, docker, sshd settings, the same data as `images/*.describe.json`                                         | new `GET /facts`                                |
+| `ah host <host> facts`                                   | OS, kernel, systemd, docker, sshd settings, the same data as `images/hosts.describe.json`                                     | new `GET /facts`                                |
 
 `ah fleet <command>` runs an `ah host` command on every host in services.json
 and merges the results, so "the version of ant-host-agent on every host" or
@@ -69,9 +69,8 @@ and merges the results, so "the version of ant-host-agent on every host" or
 - **ant-host-agent `GET /service/logs`:** `journalctl -u <service>.service` with
   `--since` and a line limit.
 - **ant-host-agent `GET /consul/catalog`:** forwards to the local agent on 3245.
-- **ant-host-agent `GET /facts`:** runs the same checks as
-  `scripts/probe-systemd.sh`, `scripts/probe-dockerd.sh` and `sshd -T`,
-  read-only.
+- **ant-host-agent `GET /facts`:** runs the same checks as `ah system probe`
+  (`anthill/src/cmd/system/probe.sh`), read-only.
 
 ant-host-agent has no authentication and listens on `0.0.0.0` (see
 `2026-11-15-secrets.md`). Logs and facts are new information to expose on the

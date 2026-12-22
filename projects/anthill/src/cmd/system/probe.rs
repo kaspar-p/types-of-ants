@@ -1,0 +1,437 @@
+//! What each host is: its hardware, OS, kernel and what they can do, learned over SSH by
+//! `probe.sh` and kept in `images/hosts.describe.json`, the fleet's host knowledge.
+
+use std::{
+    collections::BTreeMap,
+    io::ErrorKind,
+    process::Stdio,
+    time::{Duration, Instant},
+};
+
+use ant_library::services::{host_address, host_id, Services};
+use anyhow::Context;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::io::AsyncWriteExt;
+
+use crate::git::GitState;
+
+/// Learns what each host is: its hardware, OS, kernel, and which systemd, Docker and eBPF features
+/// work there, tried with throwaway units. Each host's facts replace what
+/// images/hosts.describe.json knew of it; a host that fails keeps what was known. Asks once for
+/// the ant user's sudo password, the same on every host.
+#[derive(clap::Args)]
+pub struct ProbeCmd {
+    /// The hosts to probe, each as 008, antworker008 or antworker008.hosts.typesofants.org.
+    /// Without any, every host ant-host-agent deploys to.
+    hosts: Vec<String>,
+}
+
+/// The version of `images/hosts.describe.json`'s shape.
+const SCHEMA_VERSION: &str = "1";
+
+/// The fleet's host knowledge, from the repository's root.
+const DESCRIBE_PATH: &str = "images/hosts.describe.json";
+
+/// Run on each host as root.
+const PROBE_SH: &str = include_str!("probe.sh");
+
+/// Run by the ant user's login shell. It reads the password's line, then the script, from stdin,
+/// and hands only the password to sudo: the script's own stdin is then empty, so nothing it runs
+/// can read the script, or the password.
+const REMOTE_COMMAND: &str = r#"IFS= read -r password; script="$(cat)"; printf '%s\n' "$password" | sudo -S -p '' bash -c "$script""#;
+
+pub async fn probe(cmd: ProbeCmd) -> Result<(), anyhow::Error> {
+    let root = GitState::new().context("failed to find git root")?.root;
+    let mut hosts: Vec<String> = match cmd.hosts.is_empty() {
+        true => fleet(
+            &Services::from_path(&root.join("services.json")).context("reading services.json")?,
+        ),
+        false => cmd.hosts.iter().map(|host| host_id(host)).collect(),
+    };
+    hosts.sort();
+    hosts.dedup();
+
+    let password = rpassword::prompt_password("sudo password for ant: ")
+        .context("reading the sudo password")?;
+    tracing::info!("Probing {} host(s)...", hosts.len());
+    let outcomes =
+        futures::future::join_all(hosts.iter().map(|host| probe_host(host, &password))).await;
+
+    let mut probed = vec![];
+    let mut failed = 0;
+    for (host, (took, result)) in hosts.iter().zip(outcomes) {
+        let outcome = match result {
+            Ok(facts) => {
+                probed.push((host.clone(), facts));
+                Outcome::Probed(took)
+            }
+            Err(why) => {
+                failed += 1;
+                Outcome::Failed(why)
+            }
+        };
+        println!("{}", report_line(&host_address(host), &outcome));
+    }
+
+    if !probed.is_empty() {
+        let path = root.join(DESCRIBE_PATH);
+        let existing = match std::fs::read_to_string(&path) {
+            Ok(content) => serde_json::from_str(&content)
+                .with_context(|| format!("parsing {DESCRIBE_PATH}"))?,
+            Err(e) if e.kind() == ErrorKind::NotFound => Describe::default(),
+            Err(e) => return Err(e).with_context(|| format!("reading {DESCRIBE_PATH}")),
+        };
+        let merged = serde_json::to_string_pretty(&merge(existing, probed))?;
+        std::fs::write(&path, merged + "\n").with_context(|| format!("writing {DESCRIBE_PATH}"))?;
+        tracing::info!("Wrote {}", path.display());
+    }
+
+    anyhow::ensure!(failed == 0, "{failed} of {} host(s) failed", hosts.len());
+    Ok(())
+}
+
+/// Runs probe.sh on `host` as root, over SSH.
+async fn probe_host(host: &str, password: &str) -> (Duration, Result<Node, String>) {
+    let started = Instant::now();
+    let result = run_probe(host, password).await;
+    (started.elapsed(), result)
+}
+
+async fn run_probe(host: &str, password: &str) -> Result<Node, String> {
+    let home = std::env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
+    let mut child = tokio::process::Command::new("ssh")
+        // An unknown host key or a missing key fails, never prompts.
+        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-i"])
+        .arg(format!("{home}/.ssh/id_typesofants_ed25519"))
+        .arg(format!("ant@{}", host_address(host)))
+        .arg(REMOTE_COMMAND)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("running ssh: {e}"))?;
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    stdin
+        .write_all(format!("{password}\n{PROBE_SH}").as_bytes())
+        .await
+        .map_err(|e| format!("writing to ssh: {e}"))?;
+    drop(stdin);
+
+    let output = child
+        .wait_with_output()
+        .await
+        .map_err(|e| format!("waiting on ssh: {e}"))?;
+    if !output.status.success() {
+        return Err(failure(
+            &String::from_utf8_lossy(&output.stderr),
+            output.status.code(),
+        ));
+    }
+    parse(&String::from_utf8_lossy(&output.stdout)).map_err(|e| format!("{e:#}"))
+}
+
+/// One host's facts, as `probe.sh` reports them: every leaf a string, a key ending in `[]` a list.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub(crate) enum Node {
+    Leaf(String),
+    List(Vec<String>),
+    Map(BTreeMap<String, Node>),
+}
+
+/// `images/hosts.describe.json`.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(crate) struct Describe {
+    pub schema_version: String,
+    pub hosts: BTreeMap<String, Value>,
+}
+
+/// How one host's probe went.
+pub(crate) enum Outcome {
+    Probed(Duration),
+    Failed(String),
+}
+
+/// The hosts probed when none is named: every host ant-host-agent deploys to.
+pub(crate) fn fleet(services: &Services) -> Vec<String> {
+    let mut hosts: Vec<String> = services
+        .hosts
+        .iter()
+        .filter(|(_, host)| !host.ineligible_for_deployments())
+        .map(|(id, _)| id.clone())
+        .collect();
+    hosts.sort();
+    hosts
+}
+
+/// `probe.sh`'s output, `key<TAB>value` lines, as one tree. A dot nests a key, and a key ending in
+/// `[]` appends to a list.
+pub(crate) fn parse(output: &str) -> Result<Node, anyhow::Error> {
+    let mut root = BTreeMap::new();
+    for (number, line) in output.lines().enumerate() {
+        if line.is_empty() {
+            continue;
+        }
+        let (key, value) = line
+            .split_once('\t')
+            .with_context(|| format!("line {}, {line:?}, has no tab", number + 1))?;
+        let (path, list) = match key.strip_suffix("[]") {
+            Some(path) => (path, true),
+            None => (key, false),
+        };
+        insert(&mut root, path, value, list).with_context(|| format!("line {}", number + 1))?;
+    }
+    Ok(Node::Map(root))
+}
+
+fn insert(
+    root: &mut BTreeMap<String, Node>,
+    path: &str,
+    value: &str,
+    list: bool,
+) -> Result<(), anyhow::Error> {
+    let mut map = root;
+    let mut parts = path.split('.').peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            return match (map.get_mut(part), list) {
+                (None, false) => {
+                    map.insert(part.to_string(), Node::Leaf(value.to_string()));
+                    Ok(())
+                }
+                (None, true) => {
+                    map.insert(part.to_string(), Node::List(vec![value.to_string()]));
+                    Ok(())
+                }
+                (Some(Node::List(values)), true) => {
+                    values.push(value.to_string());
+                    Ok(())
+                }
+                (Some(_), _) => anyhow::bail!("{path} is given twice, or as both a list and not"),
+            };
+        }
+        let next = map
+            .entry(part.to_string())
+            .or_insert_with(|| Node::Map(BTreeMap::new()));
+        map = match next {
+            Node::Map(map) => map,
+            _ => anyhow::bail!("{path} is under a value, not a section"),
+        };
+    }
+    anyhow::bail!("{path:?} is an empty key")
+}
+
+/// The host knowledge with each probed host's facts replacing what was known of it. A host that
+/// failed keeps what was known, so probing again never loses anything.
+pub(crate) fn merge(existing: Describe, probed: Vec<(String, Node)>) -> Describe {
+    let mut hosts = existing.hosts;
+    for (host, facts) in probed {
+        hosts.insert(
+            host,
+            serde_json::to_value(facts).expect("a tree of strings serializes"),
+        );
+    }
+    Describe {
+        schema_version: SCHEMA_VERSION.to_string(),
+        hosts,
+    }
+}
+
+/// One line per host, as `ah system probe` reports it.
+pub(crate) fn report_line(address: &str, outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Probed(took) => format!("{address} probed {}ms", took.as_millis()),
+        Outcome::Failed(why) => format!("{address} failed {why}"),
+    }
+}
+
+/// Why a probe failed: the last thing ssh, sudo or the script said, or how it exited.
+pub(crate) fn failure(stderr: &str, status: Option<i32>) -> String {
+    match stderr.lines().map(str::trim).rfind(|line| !line.is_empty()) {
+        Some(line) => line.to_string(),
+        None => match status {
+            Some(code) => format!("exit {code}"),
+            None => "killed by a signal".to_string(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use std::{collections::BTreeMap, time::Duration};
+
+    use ant_library::services::Services;
+    use serde_json::json;
+
+    use super::{failure, fleet, merge, parse, report_line, Describe, Node, Outcome};
+
+    fn leaf(value: &str) -> Node {
+        Node::Leaf(value.to_string())
+    }
+
+    #[test]
+    fn fleet_is_every_active_deployable_host_in_order() {
+        let services: Services = serde_json::from_value(json!({
+            "hosts": {
+                "antworker002": { "auto_deployable": true, "architecture": "aarch64", "services": [] },
+                "antworker001": { "auto_deployable": true, "architecture": "aarch64", "services": [] },
+                "antworker000": {
+                    "inactive": true, "auto_deployable": true, "architecture": "aarch64", "services": []
+                },
+                "greg01": { "auto_deployable": false, "architecture": "x86_64", "services": [] }
+            }
+        }))
+        .unwrap();
+
+        assert_eq!(fleet(&services), vec!["antworker001", "antworker002"]);
+    }
+
+    #[test]
+    fn parse_nests_dotted_keys() {
+        let node =
+            parse("host\tantworker001\nkernel.config.CONFIG_BPF_SYSCALL\ty\nkernel.btf\ttrue\n")
+                .unwrap();
+
+        assert_eq!(
+            node,
+            Node::Map(BTreeMap::from([
+                ("host".to_string(), leaf("antworker001")),
+                (
+                    "kernel".to_string(),
+                    Node::Map(BTreeMap::from([
+                        ("btf".to_string(), leaf("true")),
+                        (
+                            "config".to_string(),
+                            Node::Map(BTreeMap::from([(
+                                "CONFIG_BPF_SYSCALL".to_string(),
+                                leaf("y")
+                            )]))
+                        ),
+                    ]))
+                ),
+            ]))
+        );
+    }
+
+    #[test]
+    fn parse_appends_to_lists_in_order() {
+        let node = parse("cgroups.controllers[]\tmemory\ncgroups.controllers[]\tcpu\n").unwrap();
+
+        assert_eq!(
+            serde_json::to_value(&node).unwrap(),
+            json!({ "cgroups": { "controllers": ["memory", "cpu"] } })
+        );
+    }
+
+    #[test]
+    fn parse_keeps_tabs_after_the_first_in_the_value() {
+        let node = parse("sshd.effective.allowusers\tant\tother\n").unwrap();
+
+        assert_eq!(
+            serde_json::to_value(&node).unwrap(),
+            json!({ "sshd": { "effective": { "allowusers": "ant\tother" } } })
+        );
+    }
+
+    #[test]
+    fn parse_refuses_a_line_without_a_tab() {
+        let err = parse("host\tantworker001\nnot a fact\n").unwrap_err();
+
+        assert!(format!("{err:#}").contains("line 2"), "{err:#}");
+    }
+
+    #[test]
+    fn parse_refuses_a_key_that_is_both_a_value_and_a_section() {
+        let err = parse("kernel\t6.1\nkernel.btf\ttrue\n").unwrap_err();
+
+        assert!(format!("{err:#}").contains("kernel.btf"), "{err:#}");
+    }
+
+    #[test]
+    fn parse_refuses_a_key_given_twice() {
+        let err = parse("host\ta\nhost\tb\n").unwrap_err();
+
+        assert!(format!("{err:#}").contains("host"), "{err:#}");
+    }
+
+    #[test]
+    fn merge_replaces_probed_hosts_and_keeps_the_rest() {
+        let existing = Describe {
+            schema_version: "1".to_string(),
+            hosts: BTreeMap::from([
+                ("antworker001".to_string(), json!({ "host": "old" })),
+                ("antworker002".to_string(), json!({ "host": "kept" })),
+            ]),
+        };
+
+        let merged = merge(
+            existing,
+            vec![
+                ("antworker001".to_string(), parse("host\tnew\n").unwrap()),
+                ("antworker003".to_string(), parse("host\tadded\n").unwrap()),
+            ],
+        );
+
+        assert_eq!(
+            serde_json::to_value(&merged).unwrap(),
+            json!({
+                "schema_version": "1",
+                "hosts": {
+                    "antworker001": { "host": "new" },
+                    "antworker002": { "host": "kept" },
+                    "antworker003": { "host": "added" }
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn merge_into_nothing_starts_the_schema() {
+        let merged = merge(
+            Describe::default(),
+            vec![("antworker001".to_string(), parse("host\tnew\n").unwrap())],
+        );
+
+        assert_eq!(merged.schema_version, "1");
+    }
+
+    #[test]
+    fn report_line_says_how_long_a_probe_took() {
+        let line = report_line(
+            "antworker001.hosts.typesofants.org",
+            &Outcome::Probed(Duration::from_millis(1234)),
+        );
+
+        assert_eq!(line, "antworker001.hosts.typesofants.org probed 1234ms");
+    }
+
+    #[test]
+    fn report_line_says_why_a_probe_failed() {
+        let line = report_line(
+            "antworker008.hosts.typesofants.org",
+            &Outcome::Failed("Connection timed out".to_string()),
+        );
+
+        assert_eq!(
+            line,
+            "antworker008.hosts.typesofants.org failed Connection timed out"
+        );
+    }
+
+    #[test]
+    fn failure_is_the_last_line_said() {
+        let stderr = "[antworker001] hardware\nsudo: 1 incorrect password attempt\n\n";
+
+        assert_eq!(
+            failure(stderr, Some(1)),
+            "sudo: 1 incorrect password attempt"
+        );
+    }
+
+    #[test]
+    fn failure_without_a_word_is_how_it_exited() {
+        assert_eq!(failure("", Some(255)), "exit 255");
+        assert_eq!(failure("  \n", None), "killed by a signal");
+    }
+}

@@ -13,10 +13,9 @@ system. Facts go in `DESIGN.md` instead.
       describes?
 - [ ] Is the old instance's persistence directory still on `antworker001`, and
       what's in it?
-- [ ] antworker008 and 009 (x86 image): systemd version and credential support
-      (`scripts/probe-systemd.sh`), docker setup (`scripts/probe-dockerd.sh`),
-      and effective sshd settings. The amd64 autoinstall sets
-      `ssh: allow-pw: true`.
+- [ ] antworker008 and 009 (x86 image): systemd version and credential support,
+      docker setup, and effective sshd settings: `ah system probe 008 009`. The
+      amd64 autoinstall sets `ssh: allow-pw: true`.
 - [ ] On hosts other than antworker001, does anything run docker as `ant` (cron
       jobs, hand-made units)? This decides whether `ant` can leave the `docker`
       group.
@@ -29,21 +28,22 @@ system. Facts go in `DESIGN.md` instead.
       (docs/design/2026-12-06-kernel-logs.md).
 - [ ] Lines per day at `err` or worse outside `typesofants.slice`:
       `journalctl -p 3 --since -1d | wc -l`.
+- [ ] Is antworker005's SD card still corrupting? Its btrfs corruption count
+      rose from 20 to 347 between 2026-11-30 and 2026-12-06, and the card was
+      not replaced: `node_btrfs_device_errors_total{type="corruption"}`.
 - [ ] What corrupted antworker006's btrfs, and is it still growing?
       `sudo btrfs device stats /` and a scrub (`sudo btrfs scrub start -B /`)
       would say which files.
 - [ ] Why did `logrotate.service` fail on antworker005
       (`journalctl -u logrotate -n 30`)?
-- [ ] Do the hosts' kernels allow cgroup eBPF
-      (docs/design/2026-12-22-egress.md)?
-      `grep -E 'CONFIG_CGROUP_BPF|CONFIG_BPF_SYSCALL' /boot/config-$(uname -r)`
-      on an arm host (vendor 6.1 kernel) and an x86 one, and
-      `stat -fc %T /sys/fs/cgroup` says `cgroup2fs`.
-- [ ] Is the BPF JIT on (`sysctl net.core.bpf_jit_enable`, 1 or JIT always on)?
-      Interpreted, the egress program costs several times more per packet.
-- [ ] Where does snap's dockerd put a container's cgroup:
-      `system.slice/docker-<id>.scope` or `docker/<id>`?
-      `cat /proc/$(docker inspect -f '{{.State.Pid}}' ant-gateway)/cgroup`.
+- [ ] Do antworker008 and 009 (x86) allow what docs/design/2026-12-22-egress.md
+      needs: cgroup eBPF, the BPF JIT, cgroup v2, tracefs's
+      `cgroup:cgroup_mkdir`, no lockdown refusing BPF? `ah system probe 008 009`
+      records it in `images/hosts.describe.json`; 001 to 007 allow all of it.
+- [ ] Is snapd meant to upgrade Docker on its own? On 2026-12-22, 002 ran the
+      docker snap's revision 3619 (29.8.0) and 001, 003 to 007 revision 3678
+      (29.10.0), with no deploy between (`images/hosts.describe.json`,
+      `docker.snap`).
 - [ ] What does tailscaled on a host connect to outside the LAN and the tailnet,
       today? In particular, does it ever reach Tailscale's own DERP servers
       through its built-in bootstrap DNS fallback (Go package

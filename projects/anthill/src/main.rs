@@ -15,6 +15,7 @@ enum Cli {
     Run(crate::cmd::run::RunCmd),
     Curl(crate::cmd::curl::CurlCmd),
     Tool(crate::cmd::tool::ToolCmd),
+    System(crate::cmd::system::SystemCmd),
 }
 
 #[tokio::main(flavor = "local")]
@@ -45,6 +46,9 @@ async fn main() -> Result<()> {
         }
         Cli::Tool(cmd) => {
             crate::cmd::tool::tool(cmd).await?;
+        }
+        Cli::System(cmd) => {
+            crate::cmd::system::system(cmd).await?;
         }
     }
 

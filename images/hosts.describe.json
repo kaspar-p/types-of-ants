@@ -1,0 +1,2165 @@
+{
+  "schema_version": "1",
+  "hosts": {
+    "antworker001": {
+      "access": {
+        "ant_groups": [
+          "ant",
+          "ants",
+          "docker",
+          "lp"
+        ],
+        "ant_shell": "/bin/bash",
+        "ant_sudo": "requires password",
+        "ant_user": "true"
+      },
+      "cgroups": {
+        "controllers": [
+          "cpu",
+          "cpuset",
+          "hugetlb",
+          "io",
+          "memory",
+          "pids"
+        ],
+        "filesystem": "cgroup2fs"
+      },
+      "dns": {
+        "nameservers": [
+          "127.0.0.53"
+        ],
+        "resolv_conf": "/run/systemd/resolve/stub-resolv.conf",
+        "systemd_resolved": "true"
+      },
+      "docker": {
+        "cgroup_driver": "systemd",
+        "cgroup_version": "2",
+        "client_version": "29.10.0",
+        "compose_bin": "/snap/bin/docker-compose",
+        "compose_version": "5.7.2",
+        "container_cgroup": "0::/system.slice/docker-<id>.scope",
+        "docker_bin": "/snap/bin/docker",
+        "docker_group_members": [
+          "ant"
+        ],
+        "dockerd_flags": [
+          "--group",
+          "docker",
+          "--exec-root=/run/snap.docker",
+          "--data-root=/var/snap/docker/common/var-lib-docker",
+          "--pidfile=/run/snap.docker/docker.pid",
+          "--config-file=/var/snap/docker/3678/config/daemon.json"
+        ],
+        "features": {
+          "bind_mount_credential": {
+            "result": "pass"
+          },
+          "bind_mount_run_dir": {
+            "result": "pass"
+          },
+          "compose_secret_baseline": {
+            "result": "pass"
+          },
+          "compose_secret_credential": {
+            "result": "pass"
+          }
+        },
+        "install": "snap",
+        "installed": "true",
+        "process_users": {
+          "containerd": [
+            "root"
+          ],
+          "docker-proxy": [
+            "root"
+          ],
+          "dockerd": [
+            "root"
+          ]
+        },
+        "root_dir": "/var/snap/docker/common/var-lib-docker",
+        "security_options": [
+          "name=seccomp,profile=builtin",
+          "name=cgroupns"
+        ],
+        "server_version": "29.10.0",
+        "snap": {
+          "channel": "latest/stable",
+          "publisher": "canonical",
+          "revision": "3678",
+          "version": "29.10.0"
+        },
+        "socket": {
+          "group": "docker"
+        },
+        "test_image": "ant-gateway:752-2026-12-22-14-22-b3f82290"
+      },
+      "ebpf": {
+        "features": {
+          "cgroup_skb_egress": {
+            "detail": "counted 34 bytes",
+            "result": "pass"
+          }
+        }
+      },
+      "firewall": {
+        "iptables": "iptables v1.8.7 (nf_tables)",
+        "nft_tables": [
+          "table ip filter",
+          "table ip mangle",
+          "table ip nat",
+          "table ip raw",
+          "table ip6 filter",
+          "table ip6 mangle",
+          "table ip6 nat"
+        ],
+        "ufw": "inactive"
+      },
+      "hardware": {
+        "block_devices": {
+          "mmcblk1": {
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "63831015424",
+            "type": "disk"
+          },
+          "mmcblk1p1": {
+            "fstype": "vfat",
+            "mountpoint": "/boot/efi",
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "268435456",
+            "type": "part"
+          },
+          "mmcblk1p2": {
+            "fstype": "btrfs",
+            "mountpoint": "/",
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "63561514496",
+            "type": "part"
+          }
+        },
+        "compatible": [
+          "libretech,aml-s905x-cc",
+          "amlogic,s905x",
+          "amlogic,meson-gxl"
+        ],
+        "cpu": {
+          "count": "4",
+          "implementers": [
+            "0x41"
+          ],
+          "max_mhz": [
+            "1416"
+          ],
+          "parts": [
+            "0xd03"
+          ]
+        },
+        "dmi": {
+          "board_name": "aml-s905x-cc",
+          "board_vendor": "libre-computer",
+          "product_name": "aml-s905x-cc",
+          "sys_vendor": "libre-computer"
+        },
+        "machine": "aarch64",
+        "memory_mib": "1947",
+        "model": "Libre Computer AML-S905X-CC",
+        "network_interfaces": {
+          "eth0": {
+            "driver": "meson8b-dwmac",
+            "speed_mbps": "100",
+            "wireless": "false"
+          }
+        },
+        "root_filesystem": {
+          "fstype": "btrfs",
+          "options": "rw,noatime,compress=zstd:3,ssd,space_cache,subvolid=5,subvol=/",
+          "source": "/dev/mmcblk1p2"
+        },
+        "swap_mib": "1023",
+        "tpm": {
+          "count": "0"
+        }
+      },
+      "host": "antworker001",
+      "journald": {
+        "ant_reads_system_journal": "false",
+        "persistent_dir": "true"
+      },
+      "kernel": {
+        "btf": "true",
+        "config": {
+          "CONFIG_BPF_EVENTS": "y",
+          "CONFIG_BPF_JIT": "y",
+          "CONFIG_BPF_JIT_ALWAYS_ON": "n",
+          "CONFIG_BPF_SYSCALL": "y",
+          "CONFIG_BTRFS_FS": "y",
+          "CONFIG_CGROUP_BPF": "y",
+          "CONFIG_DEBUG_INFO_BTF": "y",
+          "CONFIG_IKCONFIG_PROC": "y",
+          "CONFIG_MEMCG": "y",
+          "CONFIG_NETCONSOLE": "n",
+          "CONFIG_NF_TABLES": "m",
+          "CONFIG_PERF_EVENTS": "y",
+          "CONFIG_SECCOMP": "y",
+          "CONFIG_SECURITY_LOCKDOWN_LSM": "n",
+          "CONFIG_TRACEPOINTS": "y",
+          "CONFIG_TUN": "y",
+          "CONFIG_USER_NS": "y",
+          "CONFIG_WIREGUARD": "m"
+        },
+        "config_source": "/boot/config-6.1.54-10001-gd517e36a604d",
+        "lockdown": "no lockdown LSM",
+        "lsm": [
+          "capability"
+        ],
+        "sysctl": {
+          "kernel/perf_event_paranoid": "2",
+          "kernel/unprivileged_bpf_disabled": "2",
+          "net/core/bpf_jit_enable": "1"
+        }
+      },
+      "network": {
+        "default_interface": "eth0",
+        "gateway": "192.168.1.1",
+        "ipv4": [
+          "192.168.1.158/24"
+        ],
+        "ipv6_global": "true"
+      },
+      "observed_at": "2026-12-22",
+      "os": {
+        "bash": "5.1.16(1)-release",
+        "boot_cmdline": "BOOT_IMAGE=/boot/vmlinuz-6.1.54-10001-gd517e36a604d root=UUID=29d512f7-4728-44f2-9070-cc9e4c3592bd ro noquiet splash vt.handoff=7",
+        "codename": "jammy",
+        "dpkg_architecture": "arm64",
+        "glibc": "2.35",
+        "id": "ubuntu",
+        "init": "/usr/lib/systemd/systemd",
+        "kernel_build": "#1 SMP PREEMPT_DYNAMIC Fri Sep 22 22:11:56 EDT 2023",
+        "kernel_release": "6.1.54-10001-gd517e36a604d",
+        "pretty_name": "Ubuntu 22.04.5 LTS",
+        "version_id": "22.04"
+      },
+      "schema_version": "1",
+      "sshd": {
+        "authorized_keys": {
+          "0": {
+            "bits": "256",
+            "comment": "kasparpoland@kasparMac",
+            "fingerprint": "SHA256:UpIFBDUhqphxqR5w45UB0HmKCjED5/gCi8eswBBWM0w",
+            "type": "ED25519"
+          }
+        },
+        "dropin": "/etc/ssh/sshd_config.d/00-typesofants.conf",
+        "effective": {
+          "allowusers": [
+            "ant"
+          ],
+          "kbdinteractiveauthentication": "no",
+          "passwordauthentication": "no",
+          "permitemptypasswords": "no",
+          "permitrootlogin": "no",
+          "pubkeyauthentication": "yes"
+        },
+        "includes_sshd_config_d": "true",
+        "listen_ports": [
+          "22"
+        ]
+      },
+      "systemd": {
+        "features": {
+          "load_credential": {
+            "result": "pass"
+          },
+          "load_credential_dynamic_user": {
+            "result": "pass"
+          },
+          "load_credential_encrypted": {
+            "detail": "no systemd-creds binary",
+            "result": "skipped"
+          },
+          "load_credential_encrypted_dynamic_user": {
+            "detail": "no systemd-creds binary",
+            "result": "skipped"
+          },
+          "load_credential_encrypted_plaintext": {
+            "detail": "/run/systemd/system/probe-host-load-credential-encrypted-plaintext.service:7: Unknown key name 'LoadCredentialEncrypted' in section 'Service', ignoring.",
+            "result": "unsupported"
+          },
+          "specifier_d": {
+            "detail": "/run/systemd/system/probe-host-specifier-d.service:8: Failed to resolve specifiers in TYPESOFANTS_SECRET_DIR=%d, ignoring: Invalid slot",
+            "result": "unsupported"
+          }
+        },
+        "installed": "true",
+        "systemd_creds_binary": "false",
+        "version": "249 (249.11-0ubuntu3.23)"
+      },
+      "time": {
+        "sync_services": [
+          "systemd-timesyncd"
+        ],
+        "timezone": "Etc/UTC"
+      },
+      "tracefs": {
+        "events": {
+          "cgroup:cgroup_mkdir": "true"
+        },
+        "path": "/sys/kernel/tracing"
+      }
+    },
+    "antworker002": {
+      "access": {
+        "ant_groups": [
+          "ant",
+          "ants",
+          "docker",
+          "lp"
+        ],
+        "ant_shell": "/bin/bash",
+        "ant_sudo": "requires password",
+        "ant_user": "true"
+      },
+      "cgroups": {
+        "controllers": [
+          "cpu",
+          "cpuset",
+          "hugetlb",
+          "io",
+          "memory",
+          "pids"
+        ],
+        "filesystem": "cgroup2fs"
+      },
+      "dns": {
+        "nameservers": [
+          "127.0.0.53"
+        ],
+        "resolv_conf": "/run/systemd/resolve/stub-resolv.conf",
+        "systemd_resolved": "true"
+      },
+      "docker": {
+        "cgroup_driver": "systemd",
+        "cgroup_version": "2",
+        "client_version": "29.8.0",
+        "compose_bin": "/snap/bin/docker-compose",
+        "compose_version": "5.5.1",
+        "container_cgroup": "0::/system.slice/docker-<id>.scope",
+        "docker_bin": "/snap/bin/docker",
+        "docker_group_members": [
+          "ant"
+        ],
+        "dockerd_flags": [
+          "--group",
+          "docker",
+          "--exec-root=/run/snap.docker",
+          "--data-root=/var/snap/docker/common/var-lib-docker",
+          "--pidfile=/run/snap.docker/docker.pid",
+          "--config-file=/var/snap/docker/3619/config/daemon.json"
+        ],
+        "features": {
+          "bind_mount_credential": {
+            "result": "pass"
+          },
+          "bind_mount_run_dir": {
+            "result": "pass"
+          },
+          "compose_secret_baseline": {
+            "result": "pass"
+          },
+          "compose_secret_credential": {
+            "result": "pass"
+          }
+        },
+        "install": "snap",
+        "installed": "true",
+        "process_users": {
+          "containerd": [
+            "root"
+          ],
+          "docker-proxy": [
+            "root"
+          ],
+          "dockerd": [
+            "root"
+          ]
+        },
+        "root_dir": "/var/snap/docker/common/var-lib-docker",
+        "security_options": [
+          "name=seccomp,profile=builtin",
+          "name=cgroupns"
+        ],
+        "server_version": "29.8.0",
+        "snap": {
+          "channel": "latest/stable",
+          "publisher": "canonical",
+          "revision": "3619",
+          "version": "29.8.0"
+        },
+        "socket": {
+          "group": "docker"
+        },
+        "test_image": "ant-gateway:752-2026-12-22-14-22-b3f82290"
+      },
+      "ebpf": {
+        "features": {
+          "cgroup_skb_egress": {
+            "detail": "counted 34 bytes",
+            "result": "pass"
+          }
+        }
+      },
+      "firewall": {
+        "iptables": "iptables v1.8.7 (nf_tables)",
+        "nft_tables": [
+          "table ip filter",
+          "table ip mangle",
+          "table ip nat",
+          "table ip raw",
+          "table ip6 filter",
+          "table ip6 mangle",
+          "table ip6 nat"
+        ],
+        "ufw": "inactive"
+      },
+      "hardware": {
+        "block_devices": {
+          "mmcblk1": {
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "63831015424",
+            "type": "disk"
+          },
+          "mmcblk1p1": {
+            "fstype": "vfat",
+            "mountpoint": "/boot/efi",
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "268435456",
+            "type": "part"
+          },
+          "mmcblk1p2": {
+            "fstype": "btrfs",
+            "mountpoint": "/",
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "63561514496",
+            "type": "part"
+          }
+        },
+        "compatible": [
+          "libretech,aml-s905x-cc",
+          "amlogic,s905x",
+          "amlogic,meson-gxl"
+        ],
+        "cpu": {
+          "count": "4",
+          "implementers": [
+            "0x41"
+          ],
+          "max_mhz": [
+            "1416"
+          ],
+          "parts": [
+            "0xd03"
+          ]
+        },
+        "dmi": {
+          "board_name": "aml-s905x-cc",
+          "board_vendor": "libre-computer",
+          "product_name": "aml-s905x-cc",
+          "sys_vendor": "libre-computer"
+        },
+        "machine": "aarch64",
+        "memory_mib": "1947",
+        "model": "Libre Computer AML-S905X-CC",
+        "network_interfaces": {
+          "eth0": {
+            "driver": "meson8b-dwmac",
+            "speed_mbps": "100",
+            "wireless": "false"
+          }
+        },
+        "root_filesystem": {
+          "fstype": "btrfs",
+          "options": "rw,noatime,compress=zstd:3,ssd,space_cache,subvolid=5,subvol=/",
+          "source": "/dev/mmcblk1p2"
+        },
+        "swap_mib": "1023",
+        "tpm": {
+          "count": "0"
+        }
+      },
+      "host": "antworker002",
+      "journald": {
+        "ant_reads_system_journal": "false",
+        "persistent_dir": "true"
+      },
+      "kernel": {
+        "btf": "true",
+        "config": {
+          "CONFIG_BPF_EVENTS": "y",
+          "CONFIG_BPF_JIT": "y",
+          "CONFIG_BPF_JIT_ALWAYS_ON": "n",
+          "CONFIG_BPF_SYSCALL": "y",
+          "CONFIG_BTRFS_FS": "y",
+          "CONFIG_CGROUP_BPF": "y",
+          "CONFIG_DEBUG_INFO_BTF": "y",
+          "CONFIG_IKCONFIG_PROC": "y",
+          "CONFIG_MEMCG": "y",
+          "CONFIG_NETCONSOLE": "n",
+          "CONFIG_NF_TABLES": "m",
+          "CONFIG_PERF_EVENTS": "y",
+          "CONFIG_SECCOMP": "y",
+          "CONFIG_SECURITY_LOCKDOWN_LSM": "n",
+          "CONFIG_TRACEPOINTS": "y",
+          "CONFIG_TUN": "y",
+          "CONFIG_USER_NS": "y",
+          "CONFIG_WIREGUARD": "m"
+        },
+        "config_source": "/boot/config-6.1.54-10001-gd517e36a604d",
+        "lockdown": "no lockdown LSM",
+        "lsm": [
+          "capability"
+        ],
+        "sysctl": {
+          "kernel/perf_event_paranoid": "2",
+          "kernel/unprivileged_bpf_disabled": "2",
+          "net/core/bpf_jit_enable": "1"
+        }
+      },
+      "network": {
+        "default_interface": "eth0",
+        "gateway": "192.168.1.1",
+        "ipv4": [
+          "192.168.1.160/24"
+        ],
+        "ipv6_global": "true"
+      },
+      "observed_at": "2026-12-22",
+      "os": {
+        "bash": "5.1.16(1)-release",
+        "boot_cmdline": "BOOT_IMAGE=/boot/vmlinuz-6.1.54-10001-gd517e36a604d root=UUID=29d512f7-4728-44f2-9070-cc9e4c3592bd ro noquiet splash vt.handoff=7",
+        "codename": "jammy",
+        "dpkg_architecture": "arm64",
+        "glibc": "2.35",
+        "id": "ubuntu",
+        "init": "/usr/lib/systemd/systemd",
+        "kernel_build": "#1 SMP PREEMPT_DYNAMIC Fri Sep 22 22:11:56 EDT 2023",
+        "kernel_release": "6.1.54-10001-gd517e36a604d",
+        "pretty_name": "Ubuntu 22.04.5 LTS",
+        "version_id": "22.04"
+      },
+      "schema_version": "1",
+      "sshd": {
+        "authorized_keys": {
+          "0": {
+            "bits": "256",
+            "comment": "kasparpoland@kasparMac",
+            "fingerprint": "SHA256:UpIFBDUhqphxqR5w45UB0HmKCjED5/gCi8eswBBWM0w",
+            "type": "ED25519"
+          }
+        },
+        "dropin": "/etc/ssh/sshd_config.d/00-typesofants.conf",
+        "effective": {
+          "allowusers": [
+            "ant"
+          ],
+          "kbdinteractiveauthentication": "no",
+          "passwordauthentication": "no",
+          "permitemptypasswords": "no",
+          "permitrootlogin": "no",
+          "pubkeyauthentication": "yes"
+        },
+        "includes_sshd_config_d": "true",
+        "listen_ports": [
+          "22"
+        ]
+      },
+      "systemd": {
+        "features": {
+          "load_credential": {
+            "result": "pass"
+          },
+          "load_credential_dynamic_user": {
+            "result": "pass"
+          },
+          "load_credential_encrypted": {
+            "detail": "no systemd-creds binary",
+            "result": "skipped"
+          },
+          "load_credential_encrypted_dynamic_user": {
+            "detail": "no systemd-creds binary",
+            "result": "skipped"
+          },
+          "load_credential_encrypted_plaintext": {
+            "detail": "/run/systemd/system/probe-host-load-credential-encrypted-plaintext.service:7: Unknown key name 'LoadCredentialEncrypted' in section 'Service', ignoring.",
+            "result": "unsupported"
+          },
+          "specifier_d": {
+            "detail": "/run/systemd/system/probe-host-specifier-d.service:8: Failed to resolve specifiers in TYPESOFANTS_SECRET_DIR=%d, ignoring: Invalid slot",
+            "result": "unsupported"
+          }
+        },
+        "installed": "true",
+        "systemd_creds_binary": "false",
+        "version": "249 (249.11-0ubuntu3.23)"
+      },
+      "time": {
+        "sync_services": [
+          "systemd-timesyncd"
+        ],
+        "timezone": "Etc/UTC"
+      },
+      "tracefs": {
+        "events": {
+          "cgroup:cgroup_mkdir": "true"
+        },
+        "path": "/sys/kernel/tracing"
+      }
+    },
+    "antworker003": {
+      "access": {
+        "ant_groups": [
+          "ant",
+          "ants",
+          "docker",
+          "lp"
+        ],
+        "ant_shell": "/bin/bash",
+        "ant_sudo": "requires password",
+        "ant_user": "true"
+      },
+      "cgroups": {
+        "controllers": [
+          "cpu",
+          "cpuset",
+          "hugetlb",
+          "io",
+          "memory",
+          "pids"
+        ],
+        "filesystem": "cgroup2fs"
+      },
+      "dns": {
+        "nameservers": [
+          "127.0.0.53"
+        ],
+        "resolv_conf": "/run/systemd/resolve/stub-resolv.conf",
+        "systemd_resolved": "true"
+      },
+      "docker": {
+        "cgroup_driver": "systemd",
+        "cgroup_version": "2",
+        "client_version": "29.10.0",
+        "compose_bin": "/snap/bin/docker-compose",
+        "compose_version": "5.7.2",
+        "container_cgroup": "0::/system.slice/docker-<id>.scope",
+        "docker_bin": "/snap/bin/docker",
+        "docker_group_members": [
+          "ant"
+        ],
+        "dockerd_flags": [
+          "--group",
+          "docker",
+          "--exec-root=/run/snap.docker",
+          "--data-root=/var/snap/docker/common/var-lib-docker",
+          "--pidfile=/run/snap.docker/docker.pid",
+          "--config-file=/var/snap/docker/3678/config/daemon.json"
+        ],
+        "features": {
+          "bind_mount_credential": {
+            "result": "pass"
+          },
+          "bind_mount_run_dir": {
+            "result": "pass"
+          },
+          "compose_secret_baseline": {
+            "result": "pass"
+          },
+          "compose_secret_credential": {
+            "result": "pass"
+          }
+        },
+        "install": "snap",
+        "installed": "true",
+        "process_users": {
+          "containerd": [
+            "root"
+          ],
+          "docker-proxy": [
+            "root"
+          ],
+          "dockerd": [
+            "root"
+          ]
+        },
+        "root_dir": "/var/snap/docker/common/var-lib-docker",
+        "security_options": [
+          "name=seccomp,profile=builtin",
+          "name=cgroupns"
+        ],
+        "server_version": "29.10.0",
+        "snap": {
+          "channel": "latest/stable",
+          "publisher": "canonical",
+          "revision": "3678",
+          "version": "29.10.0"
+        },
+        "socket": {
+          "group": "docker"
+        },
+        "test_image": "ant-backing-it-up-db:664-2026-11-26-15-53-1e330501"
+      },
+      "ebpf": {
+        "features": {
+          "cgroup_skb_egress": {
+            "detail": "counted 34 bytes",
+            "result": "pass"
+          }
+        }
+      },
+      "firewall": {
+        "iptables": "iptables v1.8.7 (nf_tables)",
+        "nft_tables": [
+          "table ip filter",
+          "table ip mangle",
+          "table ip nat",
+          "table ip raw",
+          "table ip6 filter",
+          "table ip6 mangle",
+          "table ip6 nat"
+        ],
+        "ufw": "inactive"
+      },
+      "hardware": {
+        "block_devices": {
+          "mmcblk1": {
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "125671833600",
+            "type": "disk"
+          },
+          "mmcblk1p1": {
+            "fstype": "vfat",
+            "mountpoint": "/boot/efi",
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "268435456",
+            "type": "part"
+          },
+          "mmcblk1p2": {
+            "fstype": "btrfs",
+            "mountpoint": "/",
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "125402332672",
+            "type": "part"
+          }
+        },
+        "compatible": [
+          "libretech,aml-s905x-cc",
+          "amlogic,s905x",
+          "amlogic,meson-gxl"
+        ],
+        "cpu": {
+          "count": "4",
+          "implementers": [
+            "0x41"
+          ],
+          "max_mhz": [
+            "1416"
+          ],
+          "parts": [
+            "0xd03"
+          ]
+        },
+        "dmi": {
+          "board_name": "aml-s905x-cc",
+          "board_vendor": "libre-computer",
+          "product_name": "aml-s905x-cc",
+          "sys_vendor": "libre-computer"
+        },
+        "machine": "aarch64",
+        "memory_mib": "1947",
+        "model": "Libre Computer AML-S905X-CC",
+        "network_interfaces": {
+          "eth0": {
+            "driver": "meson8b-dwmac",
+            "speed_mbps": "100",
+            "wireless": "false"
+          }
+        },
+        "root_filesystem": {
+          "fstype": "btrfs",
+          "options": "rw,noatime,compress=zstd:3,ssd,space_cache,subvolid=5,subvol=/",
+          "source": "/dev/mmcblk1p2"
+        },
+        "swap_mib": "1023",
+        "tpm": {
+          "count": "0"
+        }
+      },
+      "host": "antworker003",
+      "journald": {
+        "ant_reads_system_journal": "false",
+        "persistent_dir": "true"
+      },
+      "kernel": {
+        "btf": "true",
+        "config": {
+          "CONFIG_BPF_EVENTS": "y",
+          "CONFIG_BPF_JIT": "y",
+          "CONFIG_BPF_JIT_ALWAYS_ON": "n",
+          "CONFIG_BPF_SYSCALL": "y",
+          "CONFIG_BTRFS_FS": "y",
+          "CONFIG_CGROUP_BPF": "y",
+          "CONFIG_DEBUG_INFO_BTF": "y",
+          "CONFIG_IKCONFIG_PROC": "y",
+          "CONFIG_MEMCG": "y",
+          "CONFIG_NETCONSOLE": "n",
+          "CONFIG_NF_TABLES": "m",
+          "CONFIG_PERF_EVENTS": "y",
+          "CONFIG_SECCOMP": "y",
+          "CONFIG_SECURITY_LOCKDOWN_LSM": "n",
+          "CONFIG_TRACEPOINTS": "y",
+          "CONFIG_TUN": "y",
+          "CONFIG_USER_NS": "y",
+          "CONFIG_WIREGUARD": "m"
+        },
+        "config_source": "/boot/config-6.1.54-10001-gd517e36a604d",
+        "lockdown": "no lockdown LSM",
+        "lsm": [
+          "capability"
+        ],
+        "sysctl": {
+          "kernel/perf_event_paranoid": "2",
+          "kernel/unprivileged_bpf_disabled": "2",
+          "net/core/bpf_jit_enable": "1"
+        }
+      },
+      "network": {
+        "default_interface": "eth0",
+        "gateway": "192.168.1.1",
+        "ipv4": [
+          "192.168.1.162/24"
+        ],
+        "ipv6_global": "true"
+      },
+      "observed_at": "2026-12-22",
+      "os": {
+        "bash": "5.1.16(1)-release",
+        "boot_cmdline": "BOOT_IMAGE=/boot/vmlinuz-6.1.54-10001-gd517e36a604d root=UUID=29d512f7-4728-44f2-9070-cc9e4c3592bd ro noquiet splash vt.handoff=7",
+        "codename": "jammy",
+        "dpkg_architecture": "arm64",
+        "glibc": "2.35",
+        "id": "ubuntu",
+        "init": "/usr/lib/systemd/systemd",
+        "kernel_build": "#1 SMP PREEMPT_DYNAMIC Fri Sep 22 22:11:56 EDT 2023",
+        "kernel_release": "6.1.54-10001-gd517e36a604d",
+        "pretty_name": "Ubuntu 22.04.5 LTS",
+        "version_id": "22.04"
+      },
+      "schema_version": "1",
+      "sshd": {
+        "authorized_keys": {
+          "0": {
+            "bits": "256",
+            "comment": "kasparpoland@kasparMac",
+            "fingerprint": "SHA256:UpIFBDUhqphxqR5w45UB0HmKCjED5/gCi8eswBBWM0w",
+            "type": "ED25519"
+          }
+        },
+        "dropin": "/etc/ssh/sshd_config.d/00-typesofants.conf",
+        "effective": {
+          "allowusers": [
+            "ant"
+          ],
+          "kbdinteractiveauthentication": "no",
+          "passwordauthentication": "no",
+          "permitemptypasswords": "no",
+          "permitrootlogin": "no",
+          "pubkeyauthentication": "yes"
+        },
+        "includes_sshd_config_d": "true",
+        "listen_ports": [
+          "22"
+        ]
+      },
+      "systemd": {
+        "features": {
+          "load_credential": {
+            "result": "pass"
+          },
+          "load_credential_dynamic_user": {
+            "result": "pass"
+          },
+          "load_credential_encrypted": {
+            "detail": "no systemd-creds binary",
+            "result": "skipped"
+          },
+          "load_credential_encrypted_dynamic_user": {
+            "detail": "no systemd-creds binary",
+            "result": "skipped"
+          },
+          "load_credential_encrypted_plaintext": {
+            "detail": "/run/systemd/system/probe-host-load-credential-encrypted-plaintext.service:7: Unknown key name 'LoadCredentialEncrypted' in section 'Service', ignoring.",
+            "result": "unsupported"
+          },
+          "specifier_d": {
+            "detail": "/run/systemd/system/probe-host-specifier-d.service:8: Failed to resolve specifiers in TYPESOFANTS_SECRET_DIR=%d, ignoring: Invalid slot",
+            "result": "unsupported"
+          }
+        },
+        "installed": "true",
+        "systemd_creds_binary": "false",
+        "version": "249 (249.11-0ubuntu3.23)"
+      },
+      "time": {
+        "sync_services": [
+          "systemd-timesyncd"
+        ],
+        "timezone": "Etc/UTC"
+      },
+      "tracefs": {
+        "events": {
+          "cgroup:cgroup_mkdir": "true"
+        },
+        "path": "/sys/kernel/tracing"
+      }
+    },
+    "antworker004": {
+      "access": {
+        "ant_groups": [
+          "ant",
+          "ants",
+          "docker",
+          "lp"
+        ],
+        "ant_shell": "/bin/bash",
+        "ant_sudo": "requires password",
+        "ant_user": "true"
+      },
+      "cgroups": {
+        "controllers": [
+          "cpu",
+          "cpuset",
+          "hugetlb",
+          "io",
+          "memory",
+          "pids"
+        ],
+        "filesystem": "cgroup2fs"
+      },
+      "dns": {
+        "nameservers": [
+          "127.0.0.53"
+        ],
+        "resolv_conf": "/run/systemd/resolve/stub-resolv.conf",
+        "systemd_resolved": "true"
+      },
+      "docker": {
+        "cgroup_driver": "systemd",
+        "cgroup_version": "2",
+        "client_version": "29.10.0",
+        "compose_bin": "/snap/bin/docker-compose",
+        "compose_version": "5.7.2",
+        "docker_bin": "/snap/bin/docker",
+        "docker_group_members": [
+          "ant"
+        ],
+        "dockerd_flags": [
+          "--group",
+          "docker",
+          "--exec-root=/run/snap.docker",
+          "--data-root=/var/snap/docker/common/var-lib-docker",
+          "--pidfile=/run/snap.docker/docker.pid",
+          "--config-file=/var/snap/docker/3678/config/daemon.json"
+        ],
+        "features": {
+          "bind_mount_credential": {
+            "detail": "no local image with cat among the first 10",
+            "result": "skipped"
+          },
+          "bind_mount_run_dir": {
+            "detail": "no local image with cat among the first 10",
+            "result": "skipped"
+          },
+          "compose_secret_baseline": {
+            "detail": "no local image with cat among the first 10",
+            "result": "skipped"
+          },
+          "compose_secret_credential": {
+            "detail": "no local image with cat among the first 10",
+            "result": "skipped"
+          }
+        },
+        "install": "snap",
+        "installed": "true",
+        "process_users": {
+          "containerd": [
+            "root"
+          ],
+          "dockerd": [
+            "root"
+          ]
+        },
+        "root_dir": "/var/snap/docker/common/var-lib-docker",
+        "security_options": [
+          "name=seccomp,profile=builtin",
+          "name=cgroupns"
+        ],
+        "server_version": "29.10.0",
+        "snap": {
+          "channel": "latest/stable",
+          "publisher": "canonical",
+          "revision": "3678",
+          "version": "29.10.0"
+        },
+        "socket": {
+          "group": "docker"
+        }
+      },
+      "ebpf": {
+        "features": {
+          "cgroup_skb_egress": {
+            "detail": "counted 34 bytes",
+            "result": "pass"
+          }
+        }
+      },
+      "firewall": {
+        "iptables": "iptables v1.8.7 (nf_tables)",
+        "nft_tables": [
+          "table ip filter",
+          "table ip mangle",
+          "table ip nat",
+          "table ip6 filter",
+          "table ip6 mangle",
+          "table ip6 nat"
+        ],
+        "ufw": "inactive"
+      },
+      "hardware": {
+        "block_devices": {
+          "mmcblk1": {
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "125671833600",
+            "type": "disk"
+          },
+          "mmcblk1p1": {
+            "fstype": "vfat",
+            "mountpoint": "/boot/efi",
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "268435456",
+            "type": "part"
+          },
+          "mmcblk1p2": {
+            "fstype": "btrfs",
+            "mountpoint": "/",
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "125402332672",
+            "type": "part"
+          }
+        },
+        "compatible": [
+          "libretech,aml-s905x-cc",
+          "amlogic,s905x",
+          "amlogic,meson-gxl"
+        ],
+        "cpu": {
+          "count": "4",
+          "implementers": [
+            "0x41"
+          ],
+          "max_mhz": [
+            "1416"
+          ],
+          "parts": [
+            "0xd03"
+          ]
+        },
+        "dmi": {
+          "board_name": "aml-s905x-cc",
+          "board_vendor": "libre-computer",
+          "product_name": "aml-s905x-cc",
+          "sys_vendor": "libre-computer"
+        },
+        "machine": "aarch64",
+        "memory_mib": "1947",
+        "model": "Libre Computer AML-S905X-CC",
+        "network_interfaces": {
+          "eth0": {
+            "driver": "meson8b-dwmac",
+            "speed_mbps": "100",
+            "wireless": "false"
+          }
+        },
+        "root_filesystem": {
+          "fstype": "btrfs",
+          "options": "rw,noatime,compress=zstd:3,ssd,space_cache,subvolid=5,subvol=/",
+          "source": "/dev/mmcblk1p2"
+        },
+        "swap_mib": "1023",
+        "tpm": {
+          "count": "0"
+        }
+      },
+      "host": "antworker004",
+      "journald": {
+        "ant_reads_system_journal": "false",
+        "persistent_dir": "true"
+      },
+      "kernel": {
+        "btf": "true",
+        "config": {
+          "CONFIG_BPF_EVENTS": "y",
+          "CONFIG_BPF_JIT": "y",
+          "CONFIG_BPF_JIT_ALWAYS_ON": "n",
+          "CONFIG_BPF_SYSCALL": "y",
+          "CONFIG_BTRFS_FS": "y",
+          "CONFIG_CGROUP_BPF": "y",
+          "CONFIG_DEBUG_INFO_BTF": "y",
+          "CONFIG_IKCONFIG_PROC": "y",
+          "CONFIG_MEMCG": "y",
+          "CONFIG_NETCONSOLE": "n",
+          "CONFIG_NF_TABLES": "m",
+          "CONFIG_PERF_EVENTS": "y",
+          "CONFIG_SECCOMP": "y",
+          "CONFIG_SECURITY_LOCKDOWN_LSM": "n",
+          "CONFIG_TRACEPOINTS": "y",
+          "CONFIG_TUN": "y",
+          "CONFIG_USER_NS": "y",
+          "CONFIG_WIREGUARD": "m"
+        },
+        "config_source": "/boot/config-6.1.54-10001-gd517e36a604d",
+        "lockdown": "no lockdown LSM",
+        "lsm": [
+          "capability"
+        ],
+        "sysctl": {
+          "kernel/perf_event_paranoid": "2",
+          "kernel/unprivileged_bpf_disabled": "2",
+          "net/core/bpf_jit_enable": "1"
+        }
+      },
+      "network": {
+        "default_interface": "eth0",
+        "gateway": "192.168.1.1",
+        "ipv4": [
+          "192.168.1.166/24"
+        ],
+        "ipv6_global": "true"
+      },
+      "observed_at": "2026-12-22",
+      "os": {
+        "bash": "5.1.16(1)-release",
+        "boot_cmdline": "BOOT_IMAGE=/boot/vmlinuz-6.1.54-10001-gd517e36a604d root=UUID=29d512f7-4728-44f2-9070-cc9e4c3592bd ro noquiet splash vt.handoff=7",
+        "codename": "jammy",
+        "dpkg_architecture": "arm64",
+        "glibc": "2.35",
+        "id": "ubuntu",
+        "init": "/usr/lib/systemd/systemd",
+        "kernel_build": "#1 SMP PREEMPT_DYNAMIC Fri Sep 22 22:11:56 EDT 2023",
+        "kernel_release": "6.1.54-10001-gd517e36a604d",
+        "pretty_name": "Ubuntu 22.04.5 LTS",
+        "version_id": "22.04"
+      },
+      "schema_version": "1",
+      "sshd": {
+        "authorized_keys": {
+          "0": {
+            "bits": "256",
+            "comment": "kasparpoland@kasparMac",
+            "fingerprint": "SHA256:UpIFBDUhqphxqR5w45UB0HmKCjED5/gCi8eswBBWM0w",
+            "type": "ED25519"
+          }
+        },
+        "dropin": "/etc/ssh/sshd_config.d/00-typesofants.conf",
+        "effective": {
+          "allowusers": [
+            "ant"
+          ],
+          "kbdinteractiveauthentication": "no",
+          "passwordauthentication": "no",
+          "permitemptypasswords": "no",
+          "permitrootlogin": "no",
+          "pubkeyauthentication": "yes"
+        },
+        "includes_sshd_config_d": "true",
+        "listen_ports": [
+          "22"
+        ]
+      },
+      "systemd": {
+        "features": {
+          "load_credential": {
+            "result": "pass"
+          },
+          "load_credential_dynamic_user": {
+            "result": "pass"
+          },
+          "load_credential_encrypted": {
+            "detail": "no systemd-creds binary",
+            "result": "skipped"
+          },
+          "load_credential_encrypted_dynamic_user": {
+            "detail": "no systemd-creds binary",
+            "result": "skipped"
+          },
+          "load_credential_encrypted_plaintext": {
+            "detail": "/run/systemd/system/probe-host-load-credential-encrypted-plaintext.service:7: Unknown key name 'LoadCredentialEncrypted' in section 'Service', ignoring.",
+            "result": "unsupported"
+          },
+          "specifier_d": {
+            "detail": "/run/systemd/system/probe-host-specifier-d.service:8: Failed to resolve specifiers in TYPESOFANTS_SECRET_DIR=%d, ignoring: Invalid slot",
+            "result": "unsupported"
+          }
+        },
+        "installed": "true",
+        "systemd_creds_binary": "false",
+        "version": "249 (249.11-0ubuntu3.23)"
+      },
+      "time": {
+        "sync_services": [
+          "systemd-timesyncd"
+        ],
+        "timezone": "Etc/UTC"
+      },
+      "tracefs": {
+        "events": {
+          "cgroup:cgroup_mkdir": "true"
+        },
+        "path": "/sys/kernel/tracing"
+      }
+    },
+    "antworker005": {
+      "access": {
+        "ant_groups": [
+          "ant",
+          "ants",
+          "docker",
+          "lp"
+        ],
+        "ant_shell": "/bin/bash",
+        "ant_sudo": "requires password",
+        "ant_user": "true"
+      },
+      "cgroups": {
+        "controllers": [
+          "cpu",
+          "cpuset",
+          "hugetlb",
+          "io",
+          "memory",
+          "pids"
+        ],
+        "filesystem": "cgroup2fs"
+      },
+      "dns": {
+        "nameservers": [
+          "127.0.0.53"
+        ],
+        "resolv_conf": "/run/systemd/resolve/stub-resolv.conf",
+        "systemd_resolved": "true"
+      },
+      "docker": {
+        "cgroup_driver": "systemd",
+        "cgroup_version": "2",
+        "client_version": "29.10.0",
+        "compose_bin": "/snap/bin/docker-compose",
+        "compose_version": "5.7.2",
+        "docker_bin": "/snap/bin/docker",
+        "docker_group_members": [
+          "ant"
+        ],
+        "dockerd_flags": [
+          "--group",
+          "docker",
+          "--exec-root=/run/snap.docker",
+          "--data-root=/var/snap/docker/common/var-lib-docker",
+          "--pidfile=/run/snap.docker/docker.pid",
+          "--config-file=/var/snap/docker/3678/config/daemon.json"
+        ],
+        "features": {
+          "bind_mount_credential": {
+            "detail": "no local image with cat among the first 10",
+            "result": "skipped"
+          },
+          "bind_mount_run_dir": {
+            "detail": "no local image with cat among the first 10",
+            "result": "skipped"
+          },
+          "compose_secret_baseline": {
+            "detail": "no local image with cat among the first 10",
+            "result": "skipped"
+          },
+          "compose_secret_credential": {
+            "detail": "no local image with cat among the first 10",
+            "result": "skipped"
+          }
+        },
+        "install": "snap",
+        "installed": "true",
+        "process_users": {
+          "containerd": [
+            "root"
+          ],
+          "dockerd": [
+            "root"
+          ]
+        },
+        "root_dir": "/var/snap/docker/common/var-lib-docker",
+        "security_options": [
+          "name=seccomp,profile=builtin",
+          "name=cgroupns"
+        ],
+        "server_version": "29.10.0",
+        "snap": {
+          "channel": "latest/stable",
+          "publisher": "canonical",
+          "revision": "3678",
+          "version": "29.10.0"
+        },
+        "socket": {
+          "group": "docker"
+        }
+      },
+      "ebpf": {
+        "features": {
+          "cgroup_skb_egress": {
+            "detail": "counted 34 bytes",
+            "result": "pass"
+          }
+        }
+      },
+      "firewall": {
+        "iptables": "iptables v1.8.7 (nf_tables)",
+        "nft_tables": [
+          "table ip filter",
+          "table ip mangle",
+          "table ip nat",
+          "table ip6 filter",
+          "table ip6 mangle",
+          "table ip6 nat"
+        ],
+        "ufw": "inactive"
+      },
+      "hardware": {
+        "block_devices": {
+          "mmcblk1": {
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "125671833600",
+            "type": "disk"
+          },
+          "mmcblk1p1": {
+            "fstype": "vfat",
+            "mountpoint": "/boot/efi",
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "268435456",
+            "type": "part"
+          },
+          "mmcblk1p2": {
+            "fstype": "btrfs",
+            "mountpoint": "/",
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "125402332672",
+            "type": "part"
+          }
+        },
+        "compatible": [
+          "libretech,aml-s905x-cc",
+          "amlogic,s905x",
+          "amlogic,meson-gxl"
+        ],
+        "cpu": {
+          "count": "4",
+          "implementers": [
+            "0x41"
+          ],
+          "max_mhz": [
+            "1416"
+          ],
+          "parts": [
+            "0xd03"
+          ]
+        },
+        "dmi": {
+          "board_name": "aml-s905x-cc",
+          "board_vendor": "libre-computer",
+          "product_name": "aml-s905x-cc",
+          "sys_vendor": "libre-computer"
+        },
+        "machine": "aarch64",
+        "memory_mib": "1947",
+        "model": "Libre Computer AML-S905X-CC",
+        "network_interfaces": {
+          "eth0": {
+            "driver": "meson8b-dwmac",
+            "speed_mbps": "100",
+            "wireless": "false"
+          }
+        },
+        "root_filesystem": {
+          "fstype": "btrfs",
+          "options": "rw,noatime,compress=zstd:3,ssd,space_cache,subvolid=5,subvol=/",
+          "source": "/dev/mmcblk1p2"
+        },
+        "swap_mib": "1023",
+        "tpm": {
+          "count": "0"
+        }
+      },
+      "host": "antworker005",
+      "journald": {
+        "ant_reads_system_journal": "false",
+        "persistent_dir": "true"
+      },
+      "kernel": {
+        "btf": "true",
+        "config": {
+          "CONFIG_BPF_EVENTS": "y",
+          "CONFIG_BPF_JIT": "y",
+          "CONFIG_BPF_JIT_ALWAYS_ON": "n",
+          "CONFIG_BPF_SYSCALL": "y",
+          "CONFIG_BTRFS_FS": "y",
+          "CONFIG_CGROUP_BPF": "y",
+          "CONFIG_DEBUG_INFO_BTF": "y",
+          "CONFIG_IKCONFIG_PROC": "y",
+          "CONFIG_MEMCG": "y",
+          "CONFIG_NETCONSOLE": "n",
+          "CONFIG_NF_TABLES": "m",
+          "CONFIG_PERF_EVENTS": "y",
+          "CONFIG_SECCOMP": "y",
+          "CONFIG_SECURITY_LOCKDOWN_LSM": "n",
+          "CONFIG_TRACEPOINTS": "y",
+          "CONFIG_TUN": "y",
+          "CONFIG_USER_NS": "y",
+          "CONFIG_WIREGUARD": "m"
+        },
+        "config_source": "/boot/config-6.1.54-10001-gd517e36a604d",
+        "lockdown": "no lockdown LSM",
+        "lsm": [
+          "capability"
+        ],
+        "sysctl": {
+          "kernel/perf_event_paranoid": "2",
+          "kernel/unprivileged_bpf_disabled": "2",
+          "net/core/bpf_jit_enable": "1"
+        }
+      },
+      "network": {
+        "default_interface": "eth0",
+        "gateway": "192.168.1.1",
+        "ipv4": [
+          "192.168.1.163/24"
+        ],
+        "ipv6_global": "true"
+      },
+      "observed_at": "2026-12-22",
+      "os": {
+        "bash": "5.1.16(1)-release",
+        "boot_cmdline": "BOOT_IMAGE=/boot/vmlinuz-6.1.54-10001-gd517e36a604d root=UUID=29d512f7-4728-44f2-9070-cc9e4c3592bd ro noquiet splash vt.handoff=7",
+        "codename": "jammy",
+        "dpkg_architecture": "arm64",
+        "glibc": "2.35",
+        "id": "ubuntu",
+        "init": "/usr/lib/systemd/systemd",
+        "kernel_build": "#1 SMP PREEMPT_DYNAMIC Fri Sep 22 22:11:56 EDT 2023",
+        "kernel_release": "6.1.54-10001-gd517e36a604d",
+        "pretty_name": "Ubuntu 22.04.5 LTS",
+        "version_id": "22.04"
+      },
+      "schema_version": "1",
+      "sshd": {
+        "authorized_keys": {
+          "0": {
+            "bits": "256",
+            "comment": "kasparpoland@kasparMac",
+            "fingerprint": "SHA256:UpIFBDUhqphxqR5w45UB0HmKCjED5/gCi8eswBBWM0w",
+            "type": "ED25519"
+          }
+        },
+        "dropin": "/etc/ssh/sshd_config.d/00-typesofants.conf",
+        "effective": {
+          "allowusers": [
+            "ant"
+          ],
+          "kbdinteractiveauthentication": "no",
+          "passwordauthentication": "no",
+          "permitemptypasswords": "no",
+          "permitrootlogin": "no",
+          "pubkeyauthentication": "yes"
+        },
+        "includes_sshd_config_d": "true",
+        "listen_ports": [
+          "22"
+        ]
+      },
+      "systemd": {
+        "features": {
+          "load_credential": {
+            "result": "pass"
+          },
+          "load_credential_dynamic_user": {
+            "result": "pass"
+          },
+          "load_credential_encrypted": {
+            "detail": "no systemd-creds binary",
+            "result": "skipped"
+          },
+          "load_credential_encrypted_dynamic_user": {
+            "detail": "no systemd-creds binary",
+            "result": "skipped"
+          },
+          "load_credential_encrypted_plaintext": {
+            "detail": "/run/systemd/system/probe-host-load-credential-encrypted-plaintext.service:7: Unknown key name 'LoadCredentialEncrypted' in section 'Service', ignoring.",
+            "result": "unsupported"
+          },
+          "specifier_d": {
+            "detail": "/run/systemd/system/probe-host-specifier-d.service:8: Failed to resolve specifiers in TYPESOFANTS_SECRET_DIR=%d, ignoring: Invalid slot",
+            "result": "unsupported"
+          }
+        },
+        "installed": "true",
+        "systemd_creds_binary": "false",
+        "version": "249 (249.11-0ubuntu3.23)"
+      },
+      "time": {
+        "sync_services": [
+          "systemd-timesyncd"
+        ],
+        "timezone": "Etc/UTC"
+      },
+      "tracefs": {
+        "events": {
+          "cgroup:cgroup_mkdir": "true"
+        },
+        "path": "/sys/kernel/tracing"
+      }
+    },
+    "antworker006": {
+      "access": {
+        "ant_groups": [
+          "ant",
+          "ants",
+          "docker",
+          "lp"
+        ],
+        "ant_shell": "/bin/bash",
+        "ant_sudo": "requires password",
+        "ant_user": "true"
+      },
+      "cgroups": {
+        "controllers": [
+          "cpu",
+          "cpuset",
+          "hugetlb",
+          "io",
+          "memory",
+          "pids"
+        ],
+        "filesystem": "cgroup2fs"
+      },
+      "dns": {
+        "nameservers": [
+          "127.0.0.53"
+        ],
+        "resolv_conf": "/run/systemd/resolve/stub-resolv.conf",
+        "systemd_resolved": "true"
+      },
+      "docker": {
+        "cgroup_driver": "systemd",
+        "cgroup_version": "2",
+        "client_version": "29.10.0",
+        "compose_bin": "/snap/bin/docker-compose",
+        "compose_version": "5.7.2",
+        "container_cgroup": "0::/system.slice/docker-<id>.scope",
+        "docker_bin": "/snap/bin/docker",
+        "docker_group_members": [
+          "ant"
+        ],
+        "dockerd_flags": [
+          "--group",
+          "docker",
+          "--exec-root=/run/snap.docker",
+          "--data-root=/var/snap/docker/common/var-lib-docker",
+          "--pidfile=/run/snap.docker/docker.pid",
+          "--config-file=/var/snap/docker/3678/config/daemon.json"
+        ],
+        "features": {
+          "bind_mount_credential": {
+            "result": "pass"
+          },
+          "bind_mount_run_dir": {
+            "result": "pass"
+          },
+          "compose_secret_baseline": {
+            "result": "pass"
+          },
+          "compose_secret_credential": {
+            "result": "pass"
+          }
+        },
+        "install": "snap",
+        "installed": "true",
+        "process_users": {
+          "containerd": [
+            "root"
+          ],
+          "docker-proxy": [
+            "root"
+          ],
+          "dockerd": [
+            "root"
+          ]
+        },
+        "root_dir": "/var/snap/docker/common/var-lib-docker",
+        "security_options": [
+          "name=seccomp,profile=builtin",
+          "name=cgroupns"
+        ],
+        "server_version": "29.10.0",
+        "snap": {
+          "channel": "latest/stable",
+          "publisher": "canonical",
+          "revision": "3678",
+          "version": "29.10.0"
+        },
+        "socket": {
+          "group": "docker"
+        },
+        "test_image": "ant-data-farm:745-2026-12-14-13-10-f22a1493"
+      },
+      "ebpf": {
+        "features": {
+          "cgroup_skb_egress": {
+            "detail": "counted 34 bytes",
+            "result": "pass"
+          }
+        }
+      },
+      "firewall": {
+        "iptables": "iptables v1.8.7 (nf_tables)",
+        "nft_tables": [
+          "table ip filter",
+          "table ip mangle",
+          "table ip nat",
+          "table ip raw",
+          "table ip6 filter",
+          "table ip6 mangle",
+          "table ip6 nat"
+        ],
+        "ufw": "inactive"
+      },
+      "hardware": {
+        "block_devices": {
+          "mmcblk1": {
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "125671833600",
+            "type": "disk"
+          },
+          "mmcblk1p1": {
+            "fstype": "vfat",
+            "mountpoint": "/boot/efi",
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "268435456",
+            "type": "part"
+          },
+          "mmcblk1p2": {
+            "fstype": "btrfs",
+            "mountpoint": "/",
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "125402332672",
+            "type": "part"
+          }
+        },
+        "compatible": [
+          "libretech,aml-s905x-cc",
+          "amlogic,s905x",
+          "amlogic,meson-gxl"
+        ],
+        "cpu": {
+          "count": "4",
+          "implementers": [
+            "0x41"
+          ],
+          "max_mhz": [
+            "1416"
+          ],
+          "parts": [
+            "0xd03"
+          ]
+        },
+        "dmi": {
+          "board_name": "aml-s905x-cc",
+          "board_vendor": "libre-computer",
+          "product_name": "aml-s905x-cc",
+          "sys_vendor": "libre-computer"
+        },
+        "machine": "aarch64",
+        "memory_mib": "1947",
+        "model": "Libre Computer AML-S905X-CC",
+        "network_interfaces": {
+          "eth0": {
+            "driver": "meson8b-dwmac",
+            "speed_mbps": "100",
+            "wireless": "false"
+          }
+        },
+        "root_filesystem": {
+          "fstype": "btrfs",
+          "options": "rw,noatime,compress=zstd:3,ssd,space_cache,subvolid=5,subvol=/",
+          "source": "/dev/mmcblk1p2"
+        },
+        "swap_mib": "1023",
+        "tpm": {
+          "count": "0"
+        }
+      },
+      "host": "antworker006",
+      "journald": {
+        "ant_reads_system_journal": "false",
+        "persistent_dir": "true"
+      },
+      "kernel": {
+        "btf": "true",
+        "config": {
+          "CONFIG_BPF_EVENTS": "y",
+          "CONFIG_BPF_JIT": "y",
+          "CONFIG_BPF_JIT_ALWAYS_ON": "n",
+          "CONFIG_BPF_SYSCALL": "y",
+          "CONFIG_BTRFS_FS": "y",
+          "CONFIG_CGROUP_BPF": "y",
+          "CONFIG_DEBUG_INFO_BTF": "y",
+          "CONFIG_IKCONFIG_PROC": "y",
+          "CONFIG_MEMCG": "y",
+          "CONFIG_NETCONSOLE": "n",
+          "CONFIG_NF_TABLES": "m",
+          "CONFIG_PERF_EVENTS": "y",
+          "CONFIG_SECCOMP": "y",
+          "CONFIG_SECURITY_LOCKDOWN_LSM": "n",
+          "CONFIG_TRACEPOINTS": "y",
+          "CONFIG_TUN": "y",
+          "CONFIG_USER_NS": "y",
+          "CONFIG_WIREGUARD": "m"
+        },
+        "config_source": "/boot/config-6.1.54-10001-gd517e36a604d",
+        "lockdown": "no lockdown LSM",
+        "lsm": [
+          "capability"
+        ],
+        "sysctl": {
+          "kernel/perf_event_paranoid": "2",
+          "kernel/unprivileged_bpf_disabled": "2",
+          "net/core/bpf_jit_enable": "1"
+        }
+      },
+      "network": {
+        "default_interface": "eth0",
+        "gateway": "192.168.1.1",
+        "ipv4": [
+          "192.168.1.164/24"
+        ],
+        "ipv6_global": "true"
+      },
+      "observed_at": "2026-12-22",
+      "os": {
+        "bash": "5.1.16(1)-release",
+        "boot_cmdline": "BOOT_IMAGE=/boot/vmlinuz-6.1.54-10001-gd517e36a604d root=UUID=29d512f7-4728-44f2-9070-cc9e4c3592bd ro noquiet splash vt.handoff=7",
+        "codename": "jammy",
+        "dpkg_architecture": "arm64",
+        "glibc": "2.35",
+        "id": "ubuntu",
+        "init": "/usr/lib/systemd/systemd",
+        "kernel_build": "#1 SMP PREEMPT_DYNAMIC Fri Sep 22 22:11:56 EDT 2023",
+        "kernel_release": "6.1.54-10001-gd517e36a604d",
+        "pretty_name": "Ubuntu 22.04.5 LTS",
+        "version_id": "22.04"
+      },
+      "schema_version": "1",
+      "sshd": {
+        "authorized_keys": {
+          "0": {
+            "bits": "256",
+            "comment": "kasparpoland@kasparMac",
+            "fingerprint": "SHA256:UpIFBDUhqphxqR5w45UB0HmKCjED5/gCi8eswBBWM0w",
+            "type": "ED25519"
+          }
+        },
+        "dropin": "/etc/ssh/sshd_config.d/00-typesofants.conf",
+        "effective": {
+          "allowusers": [
+            "ant"
+          ],
+          "kbdinteractiveauthentication": "no",
+          "passwordauthentication": "no",
+          "permitemptypasswords": "no",
+          "permitrootlogin": "no",
+          "pubkeyauthentication": "yes"
+        },
+        "includes_sshd_config_d": "true",
+        "listen_ports": [
+          "22"
+        ]
+      },
+      "systemd": {
+        "features": {
+          "load_credential": {
+            "result": "pass"
+          },
+          "load_credential_dynamic_user": {
+            "result": "pass"
+          },
+          "load_credential_encrypted": {
+            "detail": "no systemd-creds binary",
+            "result": "skipped"
+          },
+          "load_credential_encrypted_dynamic_user": {
+            "detail": "no systemd-creds binary",
+            "result": "skipped"
+          },
+          "load_credential_encrypted_plaintext": {
+            "detail": "/run/systemd/system/probe-host-load-credential-encrypted-plaintext.service:7: Unknown key name 'LoadCredentialEncrypted' in section 'Service', ignoring.",
+            "result": "unsupported"
+          },
+          "specifier_d": {
+            "detail": "/run/systemd/system/probe-host-specifier-d.service:8: Failed to resolve specifiers in TYPESOFANTS_SECRET_DIR=%d, ignoring: Invalid slot",
+            "result": "unsupported"
+          }
+        },
+        "installed": "true",
+        "systemd_creds_binary": "false",
+        "version": "249 (249.11-0ubuntu3.23)"
+      },
+      "time": {
+        "sync_services": [
+          "systemd-timesyncd"
+        ],
+        "timezone": "Etc/UTC"
+      },
+      "tracefs": {
+        "events": {
+          "cgroup:cgroup_mkdir": "true"
+        },
+        "path": "/sys/kernel/tracing"
+      }
+    },
+    "antworker007": {
+      "access": {
+        "ant_groups": [
+          "ant",
+          "docker",
+          "lp"
+        ],
+        "ant_shell": "/bin/bash",
+        "ant_sudo": "requires password",
+        "ant_user": "true"
+      },
+      "cgroups": {
+        "controllers": [
+          "cpu",
+          "cpuset",
+          "hugetlb",
+          "io",
+          "memory",
+          "pids"
+        ],
+        "filesystem": "cgroup2fs"
+      },
+      "dns": {
+        "nameservers": [
+          "127.0.0.53"
+        ],
+        "resolv_conf": "/run/systemd/resolve/stub-resolv.conf",
+        "systemd_resolved": "true"
+      },
+      "docker": {
+        "cgroup_driver": "systemd",
+        "cgroup_version": "2",
+        "client_version": "29.10.0",
+        "compose_bin": "/snap/bin/docker-compose",
+        "compose_version": "5.7.2",
+        "docker_bin": "/snap/bin/docker",
+        "docker_group_members": [
+          "ant"
+        ],
+        "dockerd_flags": [
+          "--group",
+          "docker",
+          "--exec-root=/run/snap.docker",
+          "--data-root=/var/snap/docker/common/var-lib-docker",
+          "--pidfile=/run/snap.docker/docker.pid",
+          "--config-file=/var/snap/docker/3678/config/daemon.json"
+        ],
+        "features": {
+          "bind_mount_credential": {
+            "result": "pass"
+          },
+          "bind_mount_run_dir": {
+            "result": "pass"
+          },
+          "compose_secret_baseline": {
+            "result": "pass"
+          },
+          "compose_secret_credential": {
+            "result": "pass"
+          }
+        },
+        "install": "snap",
+        "installed": "true",
+        "process_users": {
+          "containerd": [
+            "root"
+          ],
+          "dockerd": [
+            "root"
+          ]
+        },
+        "root_dir": "/var/snap/docker/common/var-lib-docker",
+        "security_options": [
+          "name=seccomp,profile=builtin",
+          "name=cgroupns"
+        ],
+        "server_version": "29.10.0",
+        "snap": {
+          "channel": "latest/stable",
+          "publisher": "canonical",
+          "revision": "3678",
+          "version": "29.10.0"
+        },
+        "socket": {
+          "group": "docker"
+        },
+        "test_image": "ant-zoo-storage:491-2026-01-24-19-56-81210e1"
+      },
+      "ebpf": {
+        "features": {
+          "cgroup_skb_egress": {
+            "detail": "counted 34 bytes",
+            "result": "pass"
+          }
+        }
+      },
+      "firewall": {
+        "iptables": "iptables v1.8.7 (nf_tables)",
+        "nft_tables": [
+          "table ip filter",
+          "table ip mangle",
+          "table ip nat",
+          "table ip6 filter",
+          "table ip6 mangle",
+          "table ip6 nat"
+        ],
+        "ufw": "inactive"
+      },
+      "hardware": {
+        "block_devices": {
+          "mmcblk1": {
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "125671833600",
+            "type": "disk"
+          },
+          "mmcblk1p1": {
+            "fstype": "vfat",
+            "mountpoint": "/boot/efi",
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "268435456",
+            "type": "part"
+          },
+          "mmcblk1p2": {
+            "fstype": "btrfs",
+            "mountpoint": "/",
+            "removable": "false",
+            "rotational": "false",
+            "size_bytes": "125402332672",
+            "type": "part"
+          }
+        },
+        "compatible": [
+          "libretech,aml-s905x-cc",
+          "amlogic,s905x",
+          "amlogic,meson-gxl"
+        ],
+        "cpu": {
+          "count": "4",
+          "implementers": [
+            "0x41"
+          ],
+          "max_mhz": [
+            "1416"
+          ],
+          "parts": [
+            "0xd03"
+          ]
+        },
+        "dmi": {
+          "board_name": "aml-s905x-cc",
+          "board_vendor": "libre-computer",
+          "product_name": "aml-s905x-cc",
+          "sys_vendor": "libre-computer"
+        },
+        "machine": "aarch64",
+        "memory_mib": "1947",
+        "model": "Libre Computer AML-S905X-CC",
+        "network_interfaces": {
+          "eth0": {
+            "driver": "meson8b-dwmac",
+            "speed_mbps": "100",
+            "wireless": "false"
+          }
+        },
+        "root_filesystem": {
+          "fstype": "btrfs",
+          "options": "rw,noatime,compress=zstd:3,ssd,space_cache,subvolid=5,subvol=/",
+          "source": "/dev/mmcblk1p2"
+        },
+        "swap_mib": "1023",
+        "tpm": {
+          "count": "0"
+        }
+      },
+      "host": "antworker007",
+      "journald": {
+        "ant_reads_system_journal": "false",
+        "persistent_dir": "true"
+      },
+      "kernel": {
+        "btf": "true",
+        "config": {
+          "CONFIG_BPF_EVENTS": "y",
+          "CONFIG_BPF_JIT": "y",
+          "CONFIG_BPF_JIT_ALWAYS_ON": "n",
+          "CONFIG_BPF_SYSCALL": "y",
+          "CONFIG_BTRFS_FS": "y",
+          "CONFIG_CGROUP_BPF": "y",
+          "CONFIG_DEBUG_INFO_BTF": "y",
+          "CONFIG_IKCONFIG_PROC": "y",
+          "CONFIG_MEMCG": "y",
+          "CONFIG_NETCONSOLE": "n",
+          "CONFIG_NF_TABLES": "m",
+          "CONFIG_PERF_EVENTS": "y",
+          "CONFIG_SECCOMP": "y",
+          "CONFIG_SECURITY_LOCKDOWN_LSM": "n",
+          "CONFIG_TRACEPOINTS": "y",
+          "CONFIG_TUN": "y",
+          "CONFIG_USER_NS": "y",
+          "CONFIG_WIREGUARD": "m"
+        },
+        "config_source": "/boot/config-6.1.54-10001-gd517e36a604d",
+        "lockdown": "no lockdown LSM",
+        "lsm": [
+          "capability"
+        ],
+        "sysctl": {
+          "kernel/perf_event_paranoid": "2",
+          "kernel/unprivileged_bpf_disabled": "2",
+          "net/core/bpf_jit_enable": "1"
+        }
+      },
+      "network": {
+        "default_interface": "eth0",
+        "gateway": "192.168.1.1",
+        "ipv4": [
+          "192.168.1.165/24"
+        ],
+        "ipv6_global": "true"
+      },
+      "observed_at": "2026-12-22",
+      "os": {
+        "bash": "5.1.16(1)-release",
+        "boot_cmdline": "BOOT_IMAGE=/boot/vmlinuz-6.1.54-10001-gd517e36a604d root=UUID=29d512f7-4728-44f2-9070-cc9e4c3592bd ro noquiet splash vt.handoff=7",
+        "codename": "jammy",
+        "dpkg_architecture": "arm64",
+        "glibc": "2.35",
+        "id": "ubuntu",
+        "init": "/usr/lib/systemd/systemd",
+        "kernel_build": "#1 SMP PREEMPT_DYNAMIC Fri Sep 22 22:11:56 EDT 2023",
+        "kernel_release": "6.1.54-10001-gd517e36a604d",
+        "pretty_name": "Ubuntu 22.04.5 LTS",
+        "version_id": "22.04"
+      },
+      "schema_version": "1",
+      "sshd": {
+        "authorized_keys": {
+          "0": {
+            "bits": "256",
+            "comment": "kasparpoland@kasparMac",
+            "fingerprint": "SHA256:UpIFBDUhqphxqR5w45UB0HmKCjED5/gCi8eswBBWM0w",
+            "type": "ED25519"
+          }
+        },
+        "dropin": "/etc/ssh/sshd_config.d/00-typesofants.conf",
+        "effective": {
+          "allowusers": [
+            "ant"
+          ],
+          "kbdinteractiveauthentication": "no",
+          "passwordauthentication": "no",
+          "permitemptypasswords": "no",
+          "permitrootlogin": "no",
+          "pubkeyauthentication": "yes"
+        },
+        "includes_sshd_config_d": "true",
+        "listen_ports": [
+          "22"
+        ]
+      },
+      "systemd": {
+        "features": {
+          "load_credential": {
+            "result": "pass"
+          },
+          "load_credential_dynamic_user": {
+            "result": "pass"
+          },
+          "load_credential_encrypted": {
+            "detail": "no systemd-creds binary",
+            "result": "skipped"
+          },
+          "load_credential_encrypted_dynamic_user": {
+            "detail": "no systemd-creds binary",
+            "result": "skipped"
+          },
+          "load_credential_encrypted_plaintext": {
+            "detail": "/run/systemd/system/probe-host-load-credential-encrypted-plaintext.service:7: Unknown key name 'LoadCredentialEncrypted' in section 'Service', ignoring.",
+            "result": "unsupported"
+          },
+          "specifier_d": {
+            "detail": "/run/systemd/system/probe-host-specifier-d.service:8: Failed to resolve specifiers in TYPESOFANTS_SECRET_DIR=%d, ignoring: Invalid slot",
+            "result": "unsupported"
+          }
+        },
+        "installed": "true",
+        "systemd_creds_binary": "false",
+        "version": "249 (249.11-0ubuntu3.23)"
+      },
+      "time": {
+        "sync_services": [
+          "systemd-timesyncd"
+        ],
+        "timezone": "Etc/UTC"
+      },
+      "tracefs": {
+        "events": {
+          "cgroup:cgroup_mkdir": "true"
+        },
+        "path": "/sys/kernel/tracing"
+      }
+    }
+  }
+}
