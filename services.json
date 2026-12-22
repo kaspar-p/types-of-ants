@@ -64,6 +64,10 @@
         },
         {
           "env": "prod",
+          "project": "ant-tunneler"
+        },
+        {
+          "env": "prod",
           "project": "ant-worker-node-metrics-exporter"
         },
         {
@@ -110,6 +114,10 @@
         {
           "env": "prod",
           "project": "ant-lumberjack"
+        },
+        {
+          "env": "prod",
+          "project": "ant-tunneler"
         },
         {
           "env": "beta",
@@ -178,6 +186,10 @@
         },
         {
           "env": "prod",
+          "project": "ant-tunneler"
+        },
+        {
+          "env": "prod",
           "project": "ant-worker-node-metrics-exporter"
         },
         {
@@ -216,6 +228,10 @@
         {
           "env": "prod",
           "project": "ant-lumberjack"
+        },
+        {
+          "env": "prod",
+          "project": "ant-tunneler"
         },
         {
           "env": "prod",
@@ -261,6 +277,10 @@
         {
           "env": "prod",
           "project": "ant-lumberjack"
+        },
+        {
+          "env": "prod",
+          "project": "ant-tunneler"
         },
         {
           "env": "prod",
@@ -313,6 +333,10 @@
         },
         {
           "env": "prod",
+          "project": "ant-tunneler"
+        },
+        {
+          "env": "prod",
           "project": "ant-worker-node-metrics-exporter"
         },
         {
@@ -354,6 +378,17 @@
         },
         {
           "env": "prod",
+          "project": "ant-tunneler",
+          "additional_vars": {
+            "ANT_TUNNELER_ADVERTISE_ROUTES": "192.168.1.0/24"
+          }
+        },
+        {
+          "env": "prod",
+          "project": "ant-switchboard"
+        },
+        {
+          "env": "prod",
           "project": "ant-matchmaker",
           "additional_vars": {
             "ANT_MATCHMAKER_SERVER_FLAGS": ""
@@ -383,6 +418,10 @@
         },
         {
           "env": "prod",
+          "project": "ant-tunneler"
+        },
+        {
+          "env": "prod",
           "project": "ant-worker-node-metrics-exporter"
         },
         {
@@ -409,6 +448,10 @@
         {
           "env": "prod",
           "project": "ant-lumberjack"
+        },
+        {
+          "env": "prod",
+          "project": "ant-tunneler"
         },
         {
           "env": "prod",

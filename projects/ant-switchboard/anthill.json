@@ -1,0 +1,10 @@
+{
+  "project": "ant-switchboard",
+  "description": "the typesofants tailnet's coordination server, headscale",
+  "build": "makefile",
+  "ports": {
+    "primary": 3267,
+    "metrics": 3276
+  },
+  "secrets": ["tls_cert", "tls_key"]
+}

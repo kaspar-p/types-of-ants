@@ -12,6 +12,8 @@ values
   ('armv7', 'armv7-unknown-linux-gnueabihf', 'linux/arm64', 'linux', 'armv7'),
   ('aarch64', 'aarch64-unknown-linux-gnu', 'linux/arm64', 'linux', 'arm64'),
   ('x86_64', 'x86_64-unknown-linux-gnu', 'linux/amd64', 'linux', 'amd64')
+-- A migration that runs first, like 010's hosts, may have inserted its own.
+on conflict (architecture_id) do nothing
 ;
 
 insert into host

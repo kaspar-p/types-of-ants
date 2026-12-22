@@ -1,5 +1,5 @@
 //! Tools for operating the typesofants fleet: its logs, its metrics, its dashboards and its
-//! deployments.
+//! deployments and its tailnet.
 
 pub mod ant_monitor;
 pub mod cluster;
@@ -7,7 +7,10 @@ pub mod deployments;
 pub mod logs;
 pub mod metrics;
 mod series;
+pub mod tailnet;
 mod window;
+
+use std::path::PathBuf;
 
 use anthill_manifest::AnthillManifest;
 use anyhow::Context;
@@ -27,6 +30,7 @@ enum Tool {
     AntMonitor(ant_monitor::AntMonitorCmd),
     Deployments(deployments::DeploymentsCmd),
     Cluster(cluster::ClusterCmd),
+    Tailnet(tailnet::TailnetCmd),
 }
 
 pub async fn tool(cmd: ToolCmd) -> Result<(), anyhow::Error> {
@@ -36,7 +40,14 @@ pub async fn tool(cmd: ToolCmd) -> Result<(), anyhow::Error> {
         Tool::AntMonitor(cmd) => ant_monitor::ant_monitor(cmd).await,
         Tool::Deployments(cmd) => deployments::deployments(cmd).await,
         Tool::Cluster(cmd) => cluster::cluster(cmd).await,
+        Tool::Tailnet(cmd) => tailnet::tailnet(cmd).await,
     }
+}
+
+/// ant-zookeeper's state on this machine: its environments' build.cfg files and secrets.
+fn zookeeper_root() -> Result<PathBuf, anyhow::Error> {
+    let root = GitState::new().context("failed to find git root")?.root;
+    Ok(root.join("projects/ant-zookeeper/dev-fs/dev-fs"))
 }
 
 /// `project`'s prod address, at its anthill.json domain.

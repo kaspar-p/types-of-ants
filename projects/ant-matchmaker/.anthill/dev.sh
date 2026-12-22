@@ -25,9 +25,15 @@ elif [[ "$NODE_VARIANT" == "client" ]]; then
     "$repository_root/projects/ant-zookeeper/dev-fs/dev-fs/envs/prod.build.cfg")"
   export ANT_MATCHMAKER_RETRY_JOIN_FLAGS
   export ANT_MATCHMAKER_HTTP_PORT="$ANT_MATCHMAKER_CLIENT_HTTP_PORT"
-  export ANT_MATCHMAKER_GOSSIP_PORT="9991"
-  export ANT_MATCHMAKER_SERVER_PORT="9992"
+  export ANT_MATCHMAKER_GOSSIP_PORT="$ANT_MATCHMAKER_CLIENT_GOSSIP_PORT"
+  export ANT_MATCHMAKER_SERVER_PORT="$ANT_MATCHMAKER_CLIENT_SERVER_PORT"
   ANT_MATCHMAKER_SERVER_FLAGS="-node=$(hostname)"
+  # With Tailscale up, the servers gossip back to the laptop's tailnet address, which they reach from
+  # anywhere. Without it, Consul picks the laptop's private address, reached only on the LAN.
+  if command -v tailscale >/dev/null && tailnet_address="$(tailscale ip -4 2>/dev/null)" &&
+    [[ -n "$tailnet_address" ]]; then
+    ANT_MATCHMAKER_SERVER_FLAGS="$ANT_MATCHMAKER_SERVER_FLAGS -advertise=$tailnet_address"
+  fi
   export ANT_MATCHMAKER_SERVER_FLAGS
 
   PERSIST_DIR="$(dirname "$PERSIST_DIR")/consul-data-client"

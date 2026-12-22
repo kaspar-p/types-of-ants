@@ -170,6 +170,13 @@
           "comment": "kasparpoland@kasparMac"
         }
       ]
+    },
+    "ufw": {
+      "source": "sudo ufw status verbose, by the owner",
+      "observed_at": "2026-12-22",
+      "observed_on": ["antworker001", "antworker007"],
+      "status": "inactive",
+      "note": "systemctl is-active ufw says active on antworker001 all the same: it reports that ufw.service ran at boot, not that the firewall is enabled"
     }
   }
 }

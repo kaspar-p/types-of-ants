@@ -19,7 +19,7 @@ pub(crate) fn artifact_file_name(
     )
 }
 
-pub(crate) fn envs_persist_dir(root_dir: &PathBuf) -> PathBuf {
+pub fn envs_persist_dir(root_dir: &PathBuf) -> PathBuf {
     root_dir.join("envs")
 }
 
@@ -27,11 +27,11 @@ pub(crate) fn project_envs_file_name(project: &str, environment: &str) -> String
     format!("{project}.{environment}.build.cfg")
 }
 
-pub(crate) fn global_envs_file_name(environment: &str) -> String {
+pub fn global_envs_file_name(environment: &str) -> String {
     format!("{environment}.build.cfg")
 }
 
-pub(crate) fn host_specific_secret_file_path(
+pub fn host_specific_secret_file_path(
     root_dir: &PathBuf,
     environment: &str,
     secret_name: &str,
@@ -45,7 +45,7 @@ pub(crate) fn host_specific_secret_file_path(
         .join(secret_file_name(secret_name))
 }
 
-pub(crate) fn secret_file_path(
+pub fn secret_file_path(
     root_dir: &PathBuf,
     environment: &str,
     secret_name: &str,
@@ -56,7 +56,7 @@ pub(crate) fn secret_file_path(
         .join(secret_file_name(secret_name))
 }
 
-pub(crate) fn secret_file_name(secret_name: &str) -> String {
+pub fn secret_file_name(secret_name: &str) -> String {
     format!("{secret_name}.secret")
 }
 

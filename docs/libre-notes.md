@@ -43,7 +43,7 @@ so.
 ### Reserve the local dynamic IP
 
 To keep this local IP reserved on the network so it doesn't change anymore, go
-to <http://192.168.2.1> > My Devices > Ethernet, and select the current
+to <http://192.168.1.1> > My Devices > Ethernet, and select the current
 antworker.
 
 Make sure to select the IP it is on as _Reserved_.

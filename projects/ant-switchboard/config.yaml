@@ -1,0 +1,52 @@
+# headscale's config. run.sh sets what depends on the deploy through HEADSCALE_ variables, which
+# headscale reads over this file: server_url, the listen addresses, the certificate and every path
+# under PERSIST_DIR.
+
+# Local only: the CLI reaches headscale through its unix socket.
+grpc_listen_addr: 127.0.0.1:50443
+disable_check_updates: true
+
+prefixes:
+  v4: 100.64.0.0/10
+  v6: fd7a:115c:a1e0::/48
+  allocation: sequential
+
+# Nothing at runtime depends on Tailscale the company: the DERP map is our embedded relay alone, no
+# public relays, and headscale tells every client not to upload its logs to Tailscale.
+derp:
+  # The embedded DERP serves on server_url's port, and STUN on 3478, which the router forwards here.
+  server:
+    enabled: true
+    region_id: 999
+    region_code: typesofants
+    region_name: typesofants
+    verify_clients: true
+    stun_listen_addr: 0.0.0.0:3478
+    automatically_add_embedded_derp_region: true
+  urls: []
+  paths: []
+  auto_update_enabled: false
+
+logtail:
+  enabled: false
+
+node:
+  # Hosts never expire: an expired host falls off the tailnet until someone logs it in again.
+  expiry: 0
+
+database:
+  type: sqlite
+  sqlite:
+    write_ahead_log: true
+
+policy:
+  mode: file
+
+# Hosts keep their resolvers and names, and the laptop resolves *.hosts.typesofants.org publicly, to
+# LAN addresses the subnet route reaches.
+dns:
+  magic_dns: false
+  override_local_dns: false
+
+log:
+  level: info

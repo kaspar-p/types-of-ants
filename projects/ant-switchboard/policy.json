@@ -1,0 +1,41 @@
+{
+  "tagOwners": {
+    "tag:host": [],
+    "tag:router": []
+  },
+  "acls": [
+    {
+      "action": "accept",
+      "src": ["kasparlaptop@"],
+      "dst": ["tag:host:*", "192.168.1.0/24:*"]
+    },
+    {
+      "action": "accept",
+      "src": ["tag:host"],
+      "proto": "tcp",
+      "dst": ["kasparlaptop@:13991"]
+    },
+    {
+      "action": "accept",
+      "src": ["tag:host"],
+      "proto": "udp",
+      "dst": ["kasparlaptop@:13991"]
+    }
+  ],
+  "autoApprovers": {
+    "routes": {
+      "192.168.1.0/24": ["tag:router"]
+    }
+  },
+  "tests": [
+    {
+      "src": "kasparlaptop@",
+      "accept": ["tag:host:22", "tag:host:3232", "tag:router:22", "192.168.1.158:3245"]
+    },
+    {
+      "src": "tag:host",
+      "accept": ["kasparlaptop@:13991"],
+      "deny": ["kasparlaptop@:22", "tag:host:22", "tag:host:3232", "tag:router:22", "192.168.1.158:3245"]
+    }
+  ]
+}

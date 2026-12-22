@@ -38,7 +38,7 @@ And the rest is done for you. See the working directory for logs.
 ## Production guide for `ant-gateway`
 
 First, make sure that this host is the one being port-forwarded to on the local
-network. By going to <http://192.168.2.1> > Advanced > Port Forwarding, make
+network. By going to <http://192.168.1.1> > Advanced > Port Forwarding, make
 sure that the right host is pointed to.
 
 The hosts should be named according to their `/etc/hostname` file. Last checked
