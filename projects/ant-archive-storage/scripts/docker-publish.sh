@@ -29,7 +29,8 @@ arch="$2"
 repository_root="$(git rev-parse --show-toplevel)"
 project_root="$repository_root/projects/ant-archive-storage"
 
-version_tag="typesofants/ant-archive-storage:$arch-$(project_version)"
+version="$(project_version)"
+version_tag="typesofants/ant-archive-storage:$arch-$version"
 latest_tag="typesofants/ant-archive-storage:$arch-latest"
 
 # Build the project binary
@@ -40,6 +41,7 @@ docker build \
   --build-context "root=$repository_root" \
   --build-arg "TARGET=$docker_platform" \
   --build-arg "ARCH=$arch" \
+  --build-arg "VERSION=$version" \
   --tag "$version_tag" \
   --tag "$latest_tag" \
   "$project_root"

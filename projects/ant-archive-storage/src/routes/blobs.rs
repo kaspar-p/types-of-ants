@@ -124,6 +124,25 @@ async fn sorted_names(
     Ok(names)
 }
 
+/// Bytes of every blob under `root`, from their metadata: what the node stores, however long it has
+/// run. Temporary files of PUTs in flight aren't blobs.
+pub(crate) async fn bytes_on_disk(root: &FsPath) -> Result<u64, AntArchiveStorageError> {
+    let blobs_dir = root.join("blobs");
+    let is_shard_dir = |name: &str| name.len() == 2 && is_hex(name);
+
+    let mut bytes = 0;
+    for h2 in sorted_names(&blobs_dir, is_shard_dir).await? {
+        for h4 in sorted_names(&blobs_dir.join(&h2), is_shard_dir).await? {
+            let dir = blobs_dir.join(&h2).join(&h4);
+            for hash in sorted_names(&dir, is_blob_hash).await? {
+                // None when deleted since the directory was read.
+                bytes += on_disk_size(&dir.join(&hash)).await?.unwrap_or(0);
+            }
+        }
+    }
+    Ok(bytes)
+}
+
 struct BasicAuth(Authorization<Basic>);
 
 impl<S: Send + Sync> FromRequestParts<S> for BasicAuth {
@@ -198,7 +217,7 @@ fn parse_range(range_header: &str, size: u64) -> Option<(u64, u64)> {
 async fn tmp_dir(state: &AntArchiveStorageState) -> Result<PathBuf, tokio::io::Error> {
     let dir = state.root.join("_tmpdir");
     tokio::fs::create_dir_all(&dir).await?;
-    return Ok(dir);
+    Ok(dir)
 }
 
 async fn put_blob(

@@ -678,6 +678,50 @@ async fn metrics_bytes_stored_decreases_on_delete() {
 
 #[tokio::test]
 #[traced_test]
+async fn metrics_bytes_stored_counts_blobs_on_disk_at_start() {
+    let (mut fixture, auth) = test_router_auth(function_name!()).await;
+
+    let (outer, tek) = fixture.make_outer_blob(b"hello");
+    let expected_bytes = on_disk_size(&outer);
+    {
+        let res = fixture
+            .client
+            .put("/restart-test")
+            .header("Authorization", &auth)
+            .header("X-Ant-Tek", &tek)
+            .body(outer)
+            .send()
+            .await;
+        assert_eq!(res.status(), StatusCode::CREATED);
+    }
+
+    fixture.restart().await;
+    let body = fixture.metrics.get("/metrics").send().await.text().await;
+    assert!(
+        body.contains(&format!(
+            "ant_archive_storage_bytes_stored {expected_bytes}"
+        )),
+        "bytes gauge should be {expected_bytes}, the blob stored before the start: {body}"
+    );
+
+    {
+        let res = fixture
+            .client
+            .delete("/restart-test")
+            .header("Authorization", &auth)
+            .send()
+            .await;
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+    let body = fixture.metrics.get("/metrics").send().await.text().await;
+    assert!(
+        body.contains("ant_archive_storage_bytes_stored 0"),
+        "bytes gauge should be 0 after deleting the blob stored before the start: {body}"
+    );
+}
+
+#[tokio::test]
+#[traced_test]
 async fn metrics_bytes_stored_adjusts_on_overwrite() {
     let (fixture, auth) = test_router_auth(function_name!()).await;
     let metrics = &fixture.metrics;

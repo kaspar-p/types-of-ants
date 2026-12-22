@@ -14,7 +14,8 @@ fn phase_buckets() -> Histogram {
 
 ant_library::metrics! {
     pub struct Metrics {
-        /// Bytes on disk stored on this node since it started, from the blobs' metadata.
+        /// Bytes of blobs on this node's disk, from their metadata: summed at the start, then kept
+        /// by each PUT and DELETE.
         bytes_stored: Gauge,
         /// Seconds a blob PUT spent in each phase: receiving the body, checking it decrypts,
         /// copying it to disk, fsyncing it, and renaming it into place.

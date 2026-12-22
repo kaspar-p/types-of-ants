@@ -87,7 +87,9 @@ impl StorageNode {
 
         let mut telemetry = ant_library::metrics::Telemetry::new("ant-archive-storage");
         let metrics = telemetry.register(Metrics::register);
-        let state = AntArchiveStorageState::new(root.clone(), metrics);
+        let state = AntArchiveStorageState::load(root.clone(), metrics)
+            .await
+            .unwrap();
         let put_latency_ms = Arc::new(AtomicU64::new(0));
         let latency = put_latency_ms.clone();
         let app = make_storage_routes(state, &telemetry)

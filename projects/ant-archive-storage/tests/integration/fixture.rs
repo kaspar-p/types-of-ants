@@ -1,7 +1,7 @@
 use std::{
     env::set_var,
     fs::{create_dir_all, remove_dir_all},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use aes_gcm::{
@@ -29,6 +29,11 @@ impl Drop for TestFixture {
 }
 
 impl TestFixture {
+    /// Stops the server and starts another on the same blobs, like a node's restart.
+    pub async fn restart(&mut self) {
+        (self.client, self.metrics, self.state) = serve(&self.root).await;
+    }
+
     /// Wraps `content` as the outer blob that the ant-archive router sends to storage.
     ///
     /// Mirrors the router's upload path: produces a fake inner (nonce || content || tag,
@@ -61,10 +66,7 @@ pub async fn test_router_no_auth(name: &str) -> TestFixture {
             PathBuf::from(dotenv::var("CARGO_MANIFEST_DIR").unwrap())
                 .join("tests")
                 .join("integration")
-                .join("test-secrets")
-                .to_str()
-                .unwrap()
-                .to_string(),
+                .join("test-secrets"),
         );
     }
 
@@ -75,17 +77,28 @@ pub async fn test_router_no_auth(name: &str) -> TestFixture {
         .join(name);
     create_dir_all(&root).unwrap();
 
-    let mut telemetry = Telemetry::new("ant-archive-storage");
-    let metrics = telemetry.register(Metrics::register);
-    let state = AntArchiveStorageState::new(root.clone(), metrics);
-    let api = make_routes(state.clone(), &telemetry).unwrap();
-
+    let (client, metrics, state) = serve(&root).await;
     TestFixture {
-        client: TestClient::new(api).await,
-        metrics: TestClient::new(telemetry.metrics_router()).await,
+        client,
+        metrics,
         state,
         root,
     }
+}
+
+/// A server for the blobs under `root`, as main starts one: its API, its metrics and its state.
+async fn serve(root: &Path) -> (TestClient, TestClient, AntArchiveStorageState) {
+    let mut telemetry = Telemetry::new("ant-archive-storage");
+    let metrics = telemetry.register(Metrics::register);
+    let state = AntArchiveStorageState::load(root.to_path_buf(), metrics)
+        .await
+        .unwrap();
+    let api = make_routes(state.clone(), &telemetry).unwrap();
+    (
+        TestClient::new(api).await,
+        TestClient::new(telemetry.metrics_router()).await,
+        state,
+    )
 }
 
 pub async fn test_router_auth(name: &str) -> (TestFixture, String) {

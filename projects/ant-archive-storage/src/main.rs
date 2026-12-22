@@ -22,7 +22,9 @@ async fn main() {
 
     let mut telemetry = ant_library::metrics::Telemetry::new("ant-archive-storage");
     let metrics = telemetry.register(ant_archive_storage::metrics::Metrics::register);
-    let state = ant_archive_storage::AntArchiveStorageState::new(root_dir, metrics);
+    let state = ant_archive_storage::AntArchiveStorageState::load(root_dir, metrics)
+        .await
+        .expect("failed to count the blobs on disk");
 
     let app = ant_archive_storage::make_routes(state, &telemetry).expect("failed to init api");
     telemetry.serve().await.expect("failed to serve metrics");
