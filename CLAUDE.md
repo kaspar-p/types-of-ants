@@ -12,6 +12,16 @@ nearby code is structured and match it.
 
 Avoid hardcoding anything that's data.
 
+## User interface and interaction
+
+CLIs (interaction) and UIs (interface) final shape belongs to the prompter, and
+decisions in user-affecting surfaces should be raised.
+
+### Never add a setting where a product decision will do
+
+This relates to the above, user-interface settings are decisions for the product
+owner.
+
 ## Test naming (integration tests)
 
 Name integration tests as `{api}_returns_{status_code}_{case}`, e.g.:

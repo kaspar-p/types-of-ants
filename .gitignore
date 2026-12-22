@@ -13,6 +13,7 @@ projects/ant-host-agent-server-sdk
 .smithy.lsp.log
 logs/*
 *.log
+*.out
 *.log.*
 
 # Gradle
