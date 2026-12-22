@@ -162,7 +162,14 @@ async fn register_local_service_sets_archetype_meta() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-data-farm", 20015, Role::Prod, Some("postgres"), None, None)
+        .register_local_service(
+            "ant-data-farm",
+            20015,
+            Role::Prod,
+            Some("postgres"),
+            None,
+            None,
+        )
         .await
         .unwrap();
 
@@ -408,7 +415,14 @@ async fn service_discovery_finds_no_hand_for_a_database_without_one() {
     let consul = ConsulFixture::new().await;
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
     sd_writer
-        .register_local_service("ant-data-farm", 20025, Role::Prod, Some("postgres"), None, None)
+        .register_local_service(
+            "ant-data-farm",
+            20025,
+            Role::Prod,
+            Some("postgres"),
+            None,
+            None,
+        )
         .await
         .unwrap();
 

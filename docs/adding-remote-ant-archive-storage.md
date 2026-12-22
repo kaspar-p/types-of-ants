@@ -13,20 +13,31 @@ that into a JSON file like:
 
 ```json
 {
-  "Datacenter": "dc1",
+  "Datacenter": "typesofants",
   "Node": "node-display-name-here",
   "Address": "hostname.ant-archive-node-here.com",
   "Service": {
     "ID": "ant-archive-storage-on-xyz",
     "Service": "ant-archive-storage",
     "Port": 443,
-    "Meta": { "role": "prod" }
+    "Meta": {
+      "role": "prod",
+      "metrics_scheme": "https",
+      "metrics_address": "metrics.ant-archive-node-here.com",
+      "metrics_port": "443"
+    }
   }
 }
 ```
 
 `Meta.role` is the part of the fleet the service belongs to (`prod`, `beta` or
 `infra`), lookups only find services in their own role.
+
+The `metrics_*` keys are where ant-monitor scrapes the node's `METRICS_PORT`,
+as its owner serves it: `metrics_address` only when it isn't `Address`, like a
+domain of its own, `metrics_port` and `metrics_scheme`. Without `metrics_port`
+the node isn't scraped. `projects/ant-archive-storage/external-services/` holds
+each node's file.
 
 > NOTE: it's important that that `Node` here matches the secret-prefix in the
 > client secrets, which is structured as

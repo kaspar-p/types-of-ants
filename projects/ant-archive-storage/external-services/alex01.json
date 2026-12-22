@@ -5,6 +5,11 @@
   "Service": {
     "ID": "ant-archive-storage-on-alex01",
     "Service": "ant-archive-storage",
-    "Port": 3253
+    "Port": 3253,
+    "Meta": {
+      "role": "prod",
+      "metrics_scheme": "https",
+      "metrics_port": "3254"
+    }
   }
 }

@@ -188,10 +188,13 @@ The policy's `tests` block asserts these, and headscale runs it on every
 
 ### The laptop's Consul agent
 
-`dev.sh`'s `client` variant passes `-advertise=$(tailscale ip -4)` when the
-`tailscale` CLI is on the PATH and logged in, so the servers gossip back to the
-laptop's tailnet address. The servers reach it over their own tailscaled. The
-laptop reaches the servers' LAN addresses through the subnet route.
+`dev.sh`'s `client` variant passes `-bind=$(tailscale ip -4)` when the
+`tailscale` CLI is on the PATH and logged in, overriding `consul.hcl`'s
+`bind_addr`, so the servers gossip back to the laptop's tailnet address. The
+servers reach it over their own tailscaled. The laptop reaches the servers' LAN
+addresses through the subnet route. Consul sends its RPCs to the servers from
+its bind address, and the tailnet carries only packets from tailnet addresses:
+`-advertise` alone leaves it bound to the laptop's private address.
 
 ### Consul stays on the LAN
 
@@ -394,6 +397,6 @@ ant-tunneler can't deploy, having no key.
   to `ANT_SWITCHBOARD_URL` with the laptop's key and turns update checks off; a
   second run loads and logs in nothing again; a changed plist is reinstalled and
   reloaded; logged out with no key, it says to run `ah tool tailnet join`.
-- `ant-matchmaker/tests/dev-client.sh`: `dev.sh`'s `client` variant advertises
-  the tailnet address when Tailscale is up, and leaves Consul to pick when it
+- `ant-matchmaker/tests/dev-client.sh`: `dev.sh`'s `client` variant binds the
+  tailnet address when Tailscale is up, and leaves Consul to pick when it
   isn't.

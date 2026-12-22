@@ -11,19 +11,20 @@ rule_files:
 alerting:
   alertmanagers:
     - consul_sd_configs:
-        - server: "localhost:3245"
+        - server: "localhost:{{ env "ANT_MATCHMAKER_HTTP_PORT" }}"
           services: ["ant-siren"]
           tags: ["typesofants:service"]
 
 # Targets come from the host's Consul agent (ant-matchmaker's http port). ant-host-agent registers
-# every deployed service with its anthill.json's ports, tagged typesofants:service: registrations
-# without the tag, like ant-archive's storage nodes outside the network, aren't scraped.
+# every deployed service with its anthill.json's ports, tagged typesofants:service. Registrations
+# without the tag, like ant-archive's storage nodes outside the network, are the external services
+# job's.
 scrape_configs:
   # Every service that declares ports.metrics, registered as Meta.metrics_port, and metrics_path
   # when it isn't /metrics. Its job is its project, its instance the host it runs on.
   - job_name: "services"
     consul_sd_configs:
-      - server: "localhost:3245"
+      - server: "localhost:{{ env "ANT_MATCHMAKER_HTTP_PORT" }}"
         tags: ["typesofants:service"]
     relabel_configs:
       - source_labels: [__meta_consul_service_metadata_metrics_port]
@@ -59,13 +60,46 @@ scrape_configs:
       - regex: exported_role
         action: labeldrop
 
+  # Services outside the network, registered by hand without the tag (see
+  # docs/adding-remote-ant-archive-storage.md). Their metrics are wherever their owner serves them,
+  # often behind a proxy of their own: Meta.metrics_address when it isn't the service's address,
+  # Meta.metrics_port, and Meta.metrics_scheme.
+  - job_name: "external services"
+    consul_sd_configs:
+      - server: "localhost:{{ env "ANT_MATCHMAKER_HTTP_PORT" }}"
+    relabel_configs:
+      - source_labels: [__meta_consul_tags]
+        regex: ".*,typesofants:service,.*"
+        action: drop
+      - source_labels: [__meta_consul_service_metadata_metrics_port]
+        regex: ".+"
+        action: keep
+      - source_labels:
+          [__meta_consul_address, __meta_consul_service_metadata_metrics_port]
+        separator: ":"
+        target_label: __address__
+      - source_labels:
+          [
+            __meta_consul_service_metadata_metrics_address,
+            __meta_consul_service_metadata_metrics_port,
+          ]
+        separator: ":"
+        regex: "(.+:.+)"
+        target_label: __address__
+      - source_labels: [__meta_consul_service_metadata_metrics_scheme]
+        regex: "(.+)"
+        target_label: __scheme__
+      - *job
+      - *instance
+      - *role
+
   # The Consul agent on every host.
   - job_name: "ant-matchmaker"
     metrics_path: /v1/agent/metrics
     params:
       format: [prometheus]
     consul_sd_configs:
-      - server: "localhost:3245"
+      - server: "localhost:{{ env "ANT_MATCHMAKER_HTTP_PORT" }}"
         services: ["ant-matchmaker"]
         tags: ["typesofants:service"]
     relabel_configs:
@@ -82,7 +116,7 @@ scrape_configs:
     params:
       auth_module: [typesofants-monitoring]
     consul_sd_configs:
-      - server: "localhost:3245"
+      - server: "localhost:{{ env "ANT_MATCHMAKER_HTTP_PORT" }}"
         tags: ["typesofants:service"]
     relabel_configs:
       - source_labels: [__meta_consul_service_metadata_archetype]
@@ -112,7 +146,7 @@ scrape_configs:
       module: [http_2xx]
       target: ["https://typesofants.org"]
     consul_sd_configs: &blackbox_exporter
-      - server: "localhost:3245"
+      - server: "localhost:{{ env "ANT_MATCHMAKER_HTTP_PORT" }}"
         services: ["ant-just-checking-in"]
         tags: ["typesofants:service"]
     relabel_configs: &blackbox_relabel

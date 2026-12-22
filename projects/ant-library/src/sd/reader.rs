@@ -124,7 +124,10 @@ impl ServiceDiscovery {
                 continue;
             };
             let port = port.parse::<u16>().map_err(|e| {
-                anyhow::anyhow!("{database}'s {}: {port}: {e}", super::writer::HAND_PORT_META)
+                anyhow::anyhow!(
+                    "{database}'s {}: {port}: {e}",
+                    super::writer::HAND_PORT_META
+                )
             })?;
             let address = Some(entry.service.address)
                 .filter(|s| !s.is_empty())

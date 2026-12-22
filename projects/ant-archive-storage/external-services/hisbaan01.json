@@ -5,6 +5,12 @@
   "Service": {
     "ID": "ant-archive-storage-on-hisbaan01",
     "Service": "ant-archive-storage",
-    "Port": 443
+    "Port": 443,
+    "Meta": {
+      "role": "prod",
+      "metrics_scheme": "https",
+      "metrics_address": "prometheus.ant-archive-storage.hisbaan.com",
+      "metrics_port": "443"
+    }
   }
 }

@@ -1,11 +1,13 @@
 #!/bin/bash
 
 # Runs every project's alert rule tests (anthill.json observability.alerts, its tests next to it as
-# <name>.test.yaml) with promtool.
+# <name>.test.yaml) with promtool, then checks the targets prometheus.yml.ctmpl scrapes.
 
 set -euo pipefail
 
-projects_dir="$(cd "$(dirname "$0")/../.." && pwd)"
+tests_dir="$(cd "$(dirname "$0")" && pwd)"
+monitor_dir="$(cd "$tests_dir/.." && pwd)"
+projects_dir="$(cd "$monitor_dir/.." && pwd)"
 
 failed=()
 for manifest in "$projects_dir"/*/anthill.json; do
@@ -17,6 +19,58 @@ for manifest in "$projects_dir"/*/anthill.json; do
   echo "$(basename "$(dirname "$manifest")"): $alerts" >>/dev/stderr
   promtool test rules "$tests" || failed+=("$(basename "$(dirname "$manifest")")")
 done
+
+# The scrape targets, from a throwaway Consul agent holding what prod's does: a service ant-host-agent
+# registered, and the storage nodes outside the network as their files in
+# ant-archive-storage/external-services register them.
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("", 0)); print(s.getsockname()[1])'; }
+consul_port="$(free_port)"
+consul agent -dev -datacenter typesofants -node monitor-test -http-port "$consul_port" \
+  -dns-port -1 -grpc-port -1 -serf-lan-port "$(free_port)" -serf-wan-port "$(free_port)" \
+  -server-port "$(free_port)" >"$work/consul.log" 2>&1 &
+consul_pid=$!
+trap 'kill "$consul_pid" 2>/dev/null; rm -rf "$work"' EXIT
+export CONSUL_HTTP_ADDR="127.0.0.1:$consul_port"
+until consul members >/dev/null 2>&1; do sleep 0.2; done
+until consul catalog nodes >/dev/null 2>&1; do sleep 0.2; done
+
+consul services register -name ant-archive-storage -tag typesofants:service -port 3253 \
+  -meta role=prod -meta metrics_port=3254 >/dev/null
+for registration in "$projects_dir"/ant-archive-storage/external-services/*.json; do
+  curl -sf -X PUT --data @"$registration" "http://$CONSUL_HTTP_ADDR/v1/catalog/register" >/dev/null
+done
+
+ANT_MATCHMAKER_HTTP_PORT="$consul_port" PERSIST_DIR="$work" consul-template -once \
+  -consul-addr "$CONSUL_HTTP_ADDR" \
+  -template "$monitor_dir/prometheus.yml.ctmpl:$work/prometheus.yml" >>/dev/stderr
+
+# Each target as Prometheus would scrape it, sorted: its URL and the labels it adds. Relabeling
+# drops a target by leaving it no labels.
+targets() {
+  promtool check service-discovery --timeout 5s "$work/prometheus.yml" "$1" |
+    jq -S '[.[] | .labels | select(length > 0) | {
+      url: "\(.__scheme__)://\(.__address__)\(.__metrics_path__)",
+      job, instance, role
+    }] | sort_by(.instance)'
+}
+
+# Expects job $1's targets to be $2.
+expect_targets() {
+  echo "ant-monitor: prometheus.yml.ctmpl $1" >>/dev/stderr
+  if ! diff <(targets "$1") <(jq -S . <<<"$2") >>/dev/stderr; then
+    failed+=("ant-monitor ($1)")
+  fi
+}
+
+expect_targets "services" '[
+  {"url": "http://127.0.0.1:3254/metrics", "job": "ant-archive-storage", "instance": "monitor-test", "role": "prod"}
+]'
+expect_targets "external services" '[
+  {"url": "https://ext-ant-archive-storage.alexycn.ca:3254/metrics", "job": "ant-archive-storage", "instance": "alex01", "role": "prod"},
+  {"url": "https://prometheus.ant-archive-storage.hisbaan.com:443/metrics", "job": "ant-archive-storage", "instance": "hisbaan01", "role": "prod"}
+]'
 
 if ((${#failed[@]})); then
   echo "failed: ${failed[*]}" >>/dev/stderr

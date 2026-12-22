@@ -28,11 +28,14 @@ elif [[ "$NODE_VARIANT" == "client" ]]; then
   export ANT_MATCHMAKER_GOSSIP_PORT="$ANT_MATCHMAKER_CLIENT_GOSSIP_PORT"
   export ANT_MATCHMAKER_SERVER_PORT="$ANT_MATCHMAKER_CLIENT_SERVER_PORT"
   ANT_MATCHMAKER_SERVER_FLAGS="-node=$(hostname)"
-  # With Tailscale up, the servers gossip back to the laptop's tailnet address, which they reach from
-  # anywhere. Without it, Consul picks the laptop's private address, reached only on the LAN.
+  # With Tailscale up, the client binds the laptop's tailnet address: the servers gossip back to it,
+  # which they reach from anywhere, and its RPCs to them leave from it. Advertising it alone left
+  # Consul bound to a private address, which it sends RPCs from too, and the tailnet doesn't carry
+  # packets from an address that isn't on it. Without Tailscale, Consul picks the laptop's private
+  # address, reached only on the LAN.
   if command -v tailscale >/dev/null && tailnet_address="$(tailscale ip -4 2>/dev/null)" &&
     [[ -n "$tailnet_address" ]]; then
-    ANT_MATCHMAKER_SERVER_FLAGS="$ANT_MATCHMAKER_SERVER_FLAGS -advertise=$tailnet_address"
+    ANT_MATCHMAKER_SERVER_FLAGS="$ANT_MATCHMAKER_SERVER_FLAGS -bind=$tailnet_address"
   fi
   export ANT_MATCHMAKER_SERVER_FLAGS
 
