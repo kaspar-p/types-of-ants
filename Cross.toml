@@ -1,12 +1,10 @@
+# Both targets build on cross's 0.2.5 release images, Ubuntu 16.04 with glibc 2.23, whose binaries
+# run on any newer glibc: the hosts run Ubuntu 22.04 (glibc 2.35), and anthill build refuses a binary
+# needing more. cross's defaults are moving tags that moved to Ubuntu 24.04 (glibc 2.39). Both
+# targets share target/release's build scripts, so both images keep the same glibc, or one's
+# build scripts won't run in the other.
 [target.x86_64-unknown-linux-gnu]
-# Pinned: edge moved from Ubuntu 20.04 to 24.04 underneath us, and binaries built on it need
-# glibc 2.38, more than ant-archive-storage's image had. This is edge as of 2026-12-05, Ubuntu 24.04
-# with glibc 2.39: anything running its binaries needs glibc 2.39 or newer.
-image = "ghcr.io/cross-rs/x86_64-unknown-linux-gnu@sha256:b3dfd6460da344ee3a4ad485381a6d67c4e48f44e50ee70fb02ac2c54aa69e2e"
-pre-build = [
-  'apt-get update && apt-get -y upgrade',
-  # Need to upgrade gcc to a version that does have a bug (because aws-lc-sys's custom build script errors with this:
-  #  ### COMPILER BUG DETECTED ###
-  #  Your compiler (cc) is not supported due to a memcmp related bug reported in https://gcc.gnu.org/bugzilla/show_bug.cgi?id=95189. We strongly recommend against using this compiler.
-  'apt-get -y install gcc-10 && update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-10 60',
-]
+image = "ghcr.io/cross-rs/x86_64-unknown-linux-gnu@sha256:9e5b39c09874bc1816c675ed11afca2c2ed6cee0c4ed2b3c1d5763c346c9ae3f"
+
+[target.aarch64-unknown-linux-gnu]
+image = "ghcr.io/cross-rs/aarch64-unknown-linux-gnu@sha256:7f8308a8734d9fcd2ebbe9a3e4bdea74af293f0799d80c3cc341e340cda49a4c"

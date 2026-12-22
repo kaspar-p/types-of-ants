@@ -133,6 +133,56 @@ async fn dispatch_artifact_replication_registers_and_installs_service() {
     );
 }
 
+/// A compose file naming a variable no build.cfg defines would render it empty, like ports `":"`,
+/// which docker-compose refuses: the host must never get it.
+#[test]
+#[traced_test]
+async fn dispatch_artifact_replication_refuses_a_compose_file_with_an_undefined_variable() {
+    let fixture = Fixture::new(function_name!()).await;
+    tokio::fs::create_dir_all(fixture.state.root_dir.join("tmp"))
+        .await
+        .unwrap();
+    for env in ["beta", "prod"] {
+        let secret_path = fixture
+            .state
+            .root_dir
+            .join("secrets-db")
+            .join(env)
+            .join("jwt.secret");
+        fs::create_dir_all(secret_path.parent().unwrap()).unwrap();
+        File::create(&secret_path)
+            .unwrap()
+            .write_all(b"secret")
+            .unwrap();
+    }
+    let revision_id = upsert_revision(&fixture).await;
+    upload_archive(
+        &fixture,
+        "ant-host-agent-undefined-variable-v1",
+        &revision_id,
+        "aarch64",
+        "v1",
+    )
+    .await;
+
+    let err = dispatch(
+        fixture.state.clone(),
+        artifact_replication_dispatch(&revision_id, "antworker001", "v1"),
+    )
+    .await
+    .unwrap_err();
+
+    assert_contains!(format!("{err:#}"), "ANT_NEVER_DEFINED_PORT");
+    assert!(
+        !fixture
+            .ant_host_agent_state
+            .install_root_dir
+            .join("ant-host-agent")
+            .exists(),
+        "the host got the installation"
+    );
+}
+
 /// The host's ant-host-agent installation `current`, its VERSION `version`.
 fn host_runs(fixture: &Fixture, version: &str) {
     let installation = fixture

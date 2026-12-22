@@ -1,0 +1,5 @@
+services:
+  ant-host-agent:
+    image: ant-host-agent:{{VERSION}}
+    ports:
+      - "{{ANT_NEVER_DEFINED_PORT}}:{{ANT_NEVER_DEFINED_PORT}}"

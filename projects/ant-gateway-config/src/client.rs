@@ -60,7 +60,9 @@ impl AntGatewayConfigClient {
 
 /// Makes a client for the ant-gateway-config on a host. Tests swap it for a local one.
 pub trait AntGatewayConfigClientFactory: Send + Sync {
-    fn new_client(&self, host: &str) -> AntGatewayConfigClient;
+    /// `address` is the host's full name, like antworker002.hosts.typesofants.org: a bare host ID
+    /// resolves only on the LAN.
+    fn new_client(&self, address: &str) -> AntGatewayConfigClient;
 }
 
 /// Its port, from its anthill.json.
@@ -69,7 +71,7 @@ pub const PORT: u16 = 3261;
 pub struct RemoteAntGatewayConfigClientFactory;
 
 impl AntGatewayConfigClientFactory for RemoteAntGatewayConfigClientFactory {
-    fn new_client(&self, host: &str) -> AntGatewayConfigClient {
-        AntGatewayConfigClient::new(format!("http://{host}:{PORT}"))
+    fn new_client(&self, address: &str) -> AntGatewayConfigClient {
+        AntGatewayConfigClient::new(format!("http://{address}:{PORT}"))
     }
 }

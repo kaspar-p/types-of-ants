@@ -182,30 +182,49 @@ impl Nginx for AcceptingNginx {
     }
 }
 
-/// Every host's ant-gateway-config is the one local server.
+/// Every host's ant-gateway-config is the one local server, answering only at the hosts' full
+/// names, as DNS does off the LAN. A bare host ID resolves only on the LAN, so a client asked for
+/// one gets a port nothing listens on.
 struct TestAntGatewayConfigService {
     endpoint: String,
+    addresses: HashSet<String>,
+    unreachable: String,
     _handle: JoinHandle<()>,
 }
 
 impl TestAntGatewayConfigService {
-    async fn new(state: AntGatewayConfigState) -> Self {
+    async fn new(state: AntGatewayConfigState, services: &Services) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let app = ant_gateway_config::make_routes(state);
         let handle = tokio::spawn(async move {
             axum::serve(listener, app).await.expect("server error");
         });
+
+        let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let unreachable = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+
         Self {
             endpoint,
+            addresses: services
+                .hosts
+                .keys()
+                .map(|host| host_address(host))
+                .collect(),
+            unreachable,
             _handle: handle,
         }
     }
 }
 
 impl AntGatewayConfigClientFactory for TestAntGatewayConfigService {
-    fn new_client(&self, _host: &str) -> AntGatewayConfigClient {
-        AntGatewayConfigClient::new(self.endpoint.clone())
+    fn new_client(&self, address: &str) -> AntGatewayConfigClient {
+        if self.addresses.contains(address) {
+            AntGatewayConfigClient::new(self.endpoint.clone())
+        } else {
+            AntGatewayConfigClient::new(self.unreachable.clone())
+        }
     }
 }
 
@@ -405,7 +424,16 @@ impl Fixture {
                 .await
                 .unwrap();
                 global_env
-                    .write_all(format!("TYPESOFANTS_ENV={environment}\n").as_bytes())
+                    .write_all(
+                        format!(
+                            "TYPESOFANTS_ENV={environment}\n\
+                             ANT_NAMING_DOMAINS_FQDN=\"{environment}.typesofants.org\"\n\
+                             ANT_DATA_FARM_PORT=\"7000\"\n\
+                             ANT_ZOOKEEPER_DB_PORT=\"3234\"\n\
+                             ANT_BACKING_IT_UP_DB_PORT=\"3239\"\n"
+                        )
+                        .as_bytes(),
+                    )
                     .await
                     .unwrap();
 
@@ -448,6 +476,9 @@ impl Fixture {
         )
         .unwrap();
 
+        let ant_gateway_config_factory =
+            TestAntGatewayConfigService::new(ant_gateway_config_state.clone(), &services).await;
+
         let state = AntZookeeperState {
             dns: Arc::new(Mutex::new(TestDns::new())),
             rng: OsRng,
@@ -458,9 +489,7 @@ impl Fixture {
             db,
             engine,
             ant_host_agent_factory: Arc::new(Mutex::new(ant_host_agent_factory)),
-            ant_gateway_config_factory: Arc::new(
-                TestAntGatewayConfigService::new(ant_gateway_config_state.clone()).await,
-            ),
+            ant_gateway_config_factory: Arc::new(ant_gateway_config_factory),
             consul: Arc::new(ConsulKv::new(vec![format!(
                 "http://127.0.0.1:{}",
                 consul.port()

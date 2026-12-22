@@ -244,6 +244,8 @@ async fn build_artifact<'a>(
         }
     }
 
+    refuse_newer_glibc(&build_output_dir)?;
+
     // Copy all build results in
     let tmp_packaging_dir = {
         let tmp_build_dir = build_dir.join(format!("tmp.project.build"));
@@ -588,13 +590,77 @@ async fn package_observability(
     Ok(())
 }
 
+/// The glibc of Ubuntu 22.04, which every host runs. A binary linked against a newer one fails to
+/// start there, and the deploy only finds out when the service doesn't come up.
+const HOSTS_GLIBC: (u32, u32) = (2, 35);
+
+/// Refuses a build whose binaries need a glibc newer than the hosts'. A binary names each glibc
+/// version it needs, like GLIBC_2.38, in its dynamic string table.
+fn refuse_newer_glibc(build_output_dir: &Path) -> Result<(), anyhow::Error> {
+    const ELF_MAGIC: &[u8] = b"\x7fELF";
+    const PREFIX: &[u8] = b"GLIBC_";
+
+    let mut newer = Vec::new();
+    let mut dirs = vec![build_output_dir.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).with_context(|| format!("read {}", dir.display()))? {
+            let path = entry?.path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let bytes = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+            if !bytes.starts_with(ELF_MAGIC) {
+                continue;
+            }
+            let needed = bytes
+                .windows(PREFIX.len())
+                .enumerate()
+                .filter(|(_, window)| *window == PREFIX)
+                .filter_map(|(start, _)| {
+                    let version: String = bytes[start + PREFIX.len()..]
+                        .iter()
+                        .take_while(|b| b.is_ascii_digit() || **b == b'.')
+                        .map(|b| *b as char)
+                        .collect();
+                    let mut parts = version.split('.').map(str::parse::<u32>);
+                    match (parts.next(), parts.next()) {
+                        (Some(Ok(major)), Some(Ok(minor))) => Some((major, minor)),
+                        _ => None,
+                    }
+                })
+                .max();
+            if let Some(needed) = needed.filter(|needed| *needed > HOSTS_GLIBC) {
+                newer.push(format!(
+                    "{} needs GLIBC_{}.{}",
+                    path.strip_prefix(build_output_dir)
+                        .unwrap_or(&path)
+                        .display(),
+                    needed.0,
+                    needed.1
+                ));
+            }
+        }
+    }
+
+    if !newer.is_empty() {
+        anyhow::bail!(
+            "the hosts have glibc {}.{}: {}",
+            HOSTS_GLIBC.0,
+            HOSTS_GLIBC.1,
+            newer.join(", ")
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod test {
     use std::path::{Path, PathBuf};
 
     use anthill_manifest::AnthillObservability;
 
-    use super::package_observability;
+    use super::{package_observability, refuse_newer_glibc};
 
     fn repository_root() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -679,5 +745,47 @@ mod test {
 
         assert!(format!("{err:#}").contains("alerts.yaml"), "{err:#}");
         assert!(!dest.path().join("alerts.yaml").exists());
+    }
+
+    /// A binary's needed glibc versions are named in its dynamic string table, like a linker
+    /// writes them.
+    fn elf_needing(versions: &[&str]) -> Vec<u8> {
+        let mut elf = b"\x7fELF\x02\x01\x01\0".to_vec();
+        for version in versions {
+            elf.extend_from_slice(version.as_bytes());
+            elf.push(0);
+        }
+        elf
+    }
+
+    /// The hosts run Ubuntu 22.04, a binary needing a newer glibc doesn't start there.
+    #[test]
+    fn refuse_newer_glibc_refuses_a_binary_needing_glibc_past_2_35() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("bin")).unwrap();
+        std::fs::write(
+            dir.path().join("bin/ant-backing-it-up"),
+            elf_needing(&["GLIBC_2.17", "GLIBC_2.38", "GLIBC_PRIVATE"]),
+        )
+        .unwrap();
+
+        let err = refuse_newer_glibc(dir.path()).unwrap_err();
+
+        assert!(format!("{err:#}").contains("ant-backing-it-up"), "{err:#}");
+        assert!(format!("{err:#}").contains("GLIBC_2.38"), "{err:#}");
+    }
+
+    #[test]
+    fn refuse_newer_glibc_accepts_binaries_needing_glibc_2_35_or_older() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("ant-on-the-web"),
+            elf_needing(&["GLIBC_2.4", "GLIBC_2.35"]),
+        )
+        .unwrap();
+        // Only binaries load glibc, a file that names a version is not one.
+        std::fs::write(dir.path().join("Dockerfile"), "# needs GLIBC_2.39\n").unwrap();
+
+        refuse_newer_glibc(dir.path()).unwrap();
     }
 }

@@ -1,7 +1,6 @@
 ARG TARGET
 ARG ARCH
 
-# The x86_64 binary needs glibc 2.39, from Cross.toml's pinned build image: Ubuntu 24.04 has it.
 FROM --platform=${TARGET} ubuntu:24.04
 WORKDIR /app
 

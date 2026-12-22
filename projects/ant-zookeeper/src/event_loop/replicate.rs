@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fs::{exists, File},
     path::PathBuf,
 };
@@ -138,6 +138,28 @@ fn source_env_variables(
     Ok(variables)
 }
 
+/// The variables a mustache template interpolates that `variables` has no value for. Sections,
+/// comments, partials and delimiter changes aren't interpolations.
+fn undefined_variables(template: &str, variables: &HashMap<String, String>) -> BTreeSet<String> {
+    let mut undefined = BTreeSet::new();
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            break;
+        };
+        let tag = after[..end].trim();
+        if !tag.starts_with(['#', '^', '/', '!', '>', '=']) {
+            let name = tag.trim_start_matches(['{', '&']).trim();
+            if !name.is_empty() && !variables.contains_key(name) {
+                undefined.insert(name.to_string());
+            }
+        }
+        rest = &after[end + 2..];
+    }
+    undefined
+}
+
 /// One of the contracts is that docker-compose files that look like:
 ///     volume: "{{PERSIST_DIR}}/my-dir:/app/dir"
 /// will eventually be replaced by the right PERSIST_DIR variable according to the environment:
@@ -162,29 +184,40 @@ async fn render_docker_compose(
     }
 
     let template = mustache::compile_path(&docker_compose_path)?;
+    let variables = source_env_variables(
+        state,
+        service_instance,
+        manifest,
+        project,
+        version,
+        environment,
+    )?;
+    // mustache renders a variable it has no value for as nothing, so a missing one would only
+    // show on the host, when docker-compose refuses the file.
+    let undefined =
+        undefined_variables(&std::fs::read_to_string(&docker_compose_path)?, &variables);
+    if !undefined.is_empty() {
+        anyhow::bail!(
+            "{project}'s docker-compose.yml names variables nothing defines in {environment}: {}",
+            undefined.into_iter().collect::<Vec<_>>().join(", ")
+        );
+    }
     let variables = mustache::Data::Map(
-        source_env_variables(
-            state,
-            service_instance,
-            manifest,
-            project,
-            version,
-            environment,
-        )?
-        .into_iter()
-        .map(|(k, v)| {
-            // The mustache engine takes a line like:
-            //  VARIABLE="my-value"
-            // and interpolated the quotes into &quot; into the docker-compose file, so remove the leading ones first.
-            (
-                k,
-                v.trim_end_matches("\"")
-                    .trim_start_matches("\"")
-                    .to_string(),
-            )
-        })
-        .map(|(k, v)| (k, mustache::Data::String(v)))
-        .collect(),
+        variables
+            .into_iter()
+            .map(|(k, v)| {
+                // The mustache engine takes a line like:
+                //  VARIABLE="my-value"
+                // and interpolated the quotes into &quot; into the docker-compose file, so remove the leading ones first.
+                (
+                    k,
+                    v.trim_end_matches("\"")
+                        .trim_start_matches("\"")
+                        .to_string(),
+                )
+            })
+            .map(|(k, v)| (k, mustache::Data::String(v)))
+            .collect(),
     );
 
     // Create in a temp place in case something fails

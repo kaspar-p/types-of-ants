@@ -168,7 +168,7 @@ services:
       ANT_SAWMILL_URL: "{{ANT_SAWMILL_URL}}"
       ANT_MONITOR_URL: "{{ANT_MONITOR_URL}}"
     ports:
-      - "{{PORT}}:3000"
+      - "{{ANT_MONITOR_FE_PORT}}:3000"
     user: "0:0"
     volumes:
       - "{{PERSIST_DIR}}/grafana_storage:/var/lib/grafana"
