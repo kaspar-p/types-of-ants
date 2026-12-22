@@ -5,6 +5,11 @@
 Never work on a branch, all work should be committed on, and pushed to, only
 `main`. This repository adheres strictly to trunk-based development.
 
+This is a long-lived repository that must be maintained with care. Be complete
+in bug fixes, avoid old, legacy, or abandoned software. Bugs with occurrences in
+one place should be fixed in all places, or factored into common utilities that
+can be fixed in one place.
+
 ## Style: always follow pre-existing patterns
 
 Pre-existing style always takes precedent. Before adding new code, look at how
@@ -17,10 +22,8 @@ Avoid hardcoding anything that's data.
 CLIs (interaction) and UIs (interface) final shape belongs to the prompter, and
 decisions in user-affecting surfaces should be raised.
 
-### Never add a setting where a product decision will do
-
-This relates to the above, user-interface settings are decisions for the product
-owner.
+- Never add a setting where a product decision is better. This relates to the
+  above, user-interface settings are decisions for the product owner.
 
 ## Test naming (integration tests)
 
