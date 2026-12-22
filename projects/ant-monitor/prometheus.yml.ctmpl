@@ -173,6 +173,17 @@ scrape_configs:
       target: ["https://6krill.com"]
     consul_sd_configs: *blackbox_exporter
     relabel_configs: *blackbox_relabel
+  # headscale, ant-switchboard: the tailnet's coordination server, which the router forwards to its
+  # host on its own port, not through ant-gateway. Its name isn't proxied, so it has no IPv6, like
+  # beta.typesofants.org.
+  - job_name: "blackbox headscale.typesofants.org"
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+      target: ["https://headscale.typesofants.org:3267/health"]
+    consul_sd_configs: *blackbox_exporter
+    relabel_configs: *blackbox_relabel
 
   # The same URLs again for a visitor with only IPv6. Cloudflare answers them over IPv6 and reaches
   # the gateway over IPv4, so these fail if a name stops being proxied or Cloudflare stops serving

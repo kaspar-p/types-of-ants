@@ -144,10 +144,11 @@ the same certificate. `ant-switchboard` lists `tls_cert` and `tls_key` in its
 anthill.json, and `run.sh` points headscale's `tls_cert_path` and `tls_key_path`
 at them. It installs a renewed certificate the way ant-gateway does: on its next
 deploy. ant-zookeeper renews with 60 days left, so both have 60 days to be
-deployed. `cert.expiring` covers headscale too, once ant-monitor's Prometheus
-config gets one more probe job, a copy of the `typesofants.org` one with
-`https://headscale.typesofants.org:3267/health` as its target. The probe runs
-from inside the LAN and reaches the public IP through NAT loopback.
+deployed. ant-monitor's Prometheus config has a probe job for
+`https://headscale.typesofants.org:3267/health`, a copy of the `typesofants.org`
+one, IPv4 only since the name isn't proxied. So `site.down` and `cert.expiring`
+cover headscale too. The probe runs from inside the LAN and reaches the public
+IP through NAT loopback.
 
 ### Joining
 
@@ -343,7 +344,7 @@ ant-tunneler can't deploy, having no key.
 4. On the router, forward TCP 3267 and UDP 3478 to antworker007.
    `curl https://headscale.typesofants.org:3267/health` answers from outside the
    LAN and from a host, and `ah tool tailnet list` answers with no nodes. Then
-   add headscale's probe to ant-monitor's Prometheus config.
+   deploy ant-monitor, which probes it.
 5. `ah tool tailnet join <host>` for each host, then deploy `ant-tunneler`:
    antworker007 first, with the route, then every other host. After each,
    `ah tool cluster members` shows every member alive with its LAN address, and
