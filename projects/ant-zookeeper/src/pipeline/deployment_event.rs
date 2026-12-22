@@ -24,7 +24,7 @@ pub enum DeploymentEvent {
         service_id: String,
         environment: String,
     },
-    /// Send the project's anthill.json routes to the environment's ant-gateway-config.
+    /// Send the project's anthill.json routes in the environment to the gateway's ant-gateway-config.
     RouteProxyUpdate {
         service_id: String,
         environment: String,

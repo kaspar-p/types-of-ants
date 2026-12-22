@@ -80,6 +80,7 @@ async fn main() -> Result<(), anyhow::Error> {
         consul: Arc::new(consul),
     };
 
+    let renewal_services = state.services.clone();
     let app = ant_zookeeper::make_routes(state)?;
 
     // Setup the iteration thread, to slowly progress the pipeline
@@ -92,9 +93,12 @@ async fn main() -> Result<(), anyhow::Error> {
         .add(
             Job::new_async("every 1 hour", move |_, _| {
                 let root_dir = renewal_root_dir.clone();
+                let services = renewal_services.clone();
                 Box::pin(async move {
-                    ant_zookeeper::routes::cert::renew_gateway_certificate_if_due(&root_dir, port)
-                        .await;
+                    ant_zookeeper::routes::cert::renew_gateway_certificate_if_due(
+                        &root_dir, &services, port,
+                    )
+                    .await;
                 })
             })
             .unwrap(),

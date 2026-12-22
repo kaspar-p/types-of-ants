@@ -19,7 +19,7 @@ async function generateBaseUrl(): Promise<string> {
     default: {
       if (isClientSide) {
         // If this code is running client-side, keep talking to the same endpoint that the user
-        // navigated to originally, e.g. "https://beta.typesofants.org:2053"
+        // navigated to originally, e.g. "https://beta.typesofants.org"
         return document.baseURI;
       } else if (isBuildTime) {
         // If this code is running at build-time, return a fake URL to prevent needing to lookup env-vars.

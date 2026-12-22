@@ -152,14 +152,6 @@
         },
         {
           "env": "beta",
-          "project": "ant-gateway"
-        },
-        {
-          "env": "beta",
-          "project": "ant-gateway-config"
-        },
-        {
-          "env": "beta",
           "project": "ant-naming-domains"
         },
         {

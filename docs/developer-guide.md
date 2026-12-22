@@ -31,8 +31,9 @@ There are the following components:
   answering requests directed towards a domain, and then fan-out to the
   individual webservers from there. It's possible that this is the same machine
   as the webserver itself. It is an NGINX webserver running in a docker
-  container. Certificates are always a pain, I've downloaded the secret ones for
-  `beta.typesofants.org` and those are being used.
+  container. There's one, prod's, where the router sends ports 80 and 443, for
+  every environment: ant-zookeeper sends it each environment's routes, so
+  `beta.typesofants.org` reaches beta's hosts without a port of its own.
 - `ant-host-agent`: is another webserver, a binary that runs on each host. Has a
   single usable route today `/ping` that returns the string `healthy ant`. It's
   used for an extremely basic monitoring system.

@@ -1,11 +1,11 @@
-//! The route_update step: tells an environment's ant-gateway-config where a project is reachable,
-//! from the routes in its anthill.json.
+//! The route_update step: tells the gateway's ant-gateway-config where a project's environment is
+//! reachable, from the routes in its anthill.json.
 
 use ant_gateway_config::{
     api::DeleteRouteRequest,
     route::{Route, RouteCache, Upstream, Visibility},
 };
-use ant_library::services::host_address;
+use ant_library::services::{host_address, Services};
 use anthill_manifest::{RouteDns, RouteVisibility};
 use anyhow::Context;
 use tracing::info;
@@ -26,6 +26,17 @@ pub(crate) fn hosts_running<'a>(
         .into_iter()
         .filter(|(_, instance)| instance.env.to_string() == environment)
         .map(|(host, _)| host)
+        .collect()
+}
+
+/// The hosts running `project`, part of the gateway, with the environment each runs it in. There's
+/// one gateway for every environment, where the router sends ports 80 and 443: a beta name reaching
+/// another environment's gateway would be answered by it, or need a port of its own.
+pub(crate) fn gateway_hosts<'a>(services: &'a Services, project: &str) -> Vec<(&'a str, String)> {
+    services
+        .list_hosts_with_service(project)
+        .into_iter()
+        .map(|(host, instance)| (host, instance.env.to_string()))
         .collect()
 }
 
@@ -97,8 +108,9 @@ pub(crate) async fn declared_routes(
         .collect()
 }
 
-/// Make every ant-gateway-config in `environment` serve exactly the routes `revision` declares for
-/// `project`: no revision means none. Routes of other projects aren't touched.
+/// Make the gateway's ant-gateway-config serve exactly the routes `revision` declares for `project`
+/// in `environment`: no revision means none. Routes of other projects and environments aren't
+/// touched.
 pub async fn push_routes_step(
     state: &AntZookeeperState,
     revision: Option<&str>,
@@ -114,12 +126,12 @@ pub async fn push_routes_step(
         None => vec![],
     };
 
-    let gateways = hosts_running(state, "ant-gateway-config", environment);
+    let gateways = gateway_hosts(&state.services, "ant-gateway-config");
     if gateways.is_empty() && !declared.is_empty() {
-        anyhow::bail!("no ant-gateway-config in {environment} to send {project}'s routes to");
+        anyhow::bail!("no ant-gateway-config to send {project}'s routes in {environment} to");
     }
 
-    for gateway in gateways {
+    for (gateway, _) in gateways {
         let client = state
             .ant_gateway_config_factory
             .new_client(&host_address(gateway));

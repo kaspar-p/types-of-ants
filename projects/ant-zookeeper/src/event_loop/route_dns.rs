@@ -6,12 +6,11 @@
 use ant_gateway_config::route::{Route, Visibility};
 use ant_library::services::host_address;
 use anthill_manifest::RouteDns;
-use anyhow::Context;
 use tracing::info;
 
 use crate::{
     dns::{Dns, DnsRecord, RecordContent},
-    event_loop::routes::{declared_routes, hosts_running},
+    event_loop::routes::{declared_routes, gateway_hosts},
     state::AntZookeeperState,
 };
 
@@ -19,8 +18,8 @@ use crate::{
 const PUBLIC_TARGET: &str = "ip.typesofants.org";
 const MARKER_PREFIX: &str = "_ant-route.";
 
-/// The LAN name of an environment's gateway, named like routes are: prod's is
-/// `_gateway.typesofants.org`, beta's `_gateway.beta.typesofants.org`.
+/// The LAN name of the gateway, named like routes are for the environment it runs in: prod's is
+/// `_gateway.typesofants.org`, it would be `_gateway.beta.typesofants.org` in beta.
 pub(crate) fn gateway_name(env: &str) -> String {
     if env == "prod" {
         "_gateway.typesofants.org".to_string()
@@ -29,13 +28,13 @@ pub(crate) fn gateway_name(env: &str) -> String {
     }
 }
 
-/// Where a route's name points, and whether Cloudflare proxies it. Public prod names go through
-/// Cloudflare, whose free certificate doesn't cover *.beta.typesofants.org. Internal names only
-/// resolve to the LAN: the router rewrites the source of LAN requests sent to the public IP, so the
-/// gateway couldn't tell them apart from the internet.
-pub(crate) fn record_for(visibility: Visibility, env: &str) -> (String, bool) {
+/// Where a route's name in `env` points, and whether Cloudflare proxies it. Public prod names go
+/// through Cloudflare, whose free certificate doesn't cover *.beta.typesofants.org. Internal names
+/// only resolve to the LAN, at `gateway`'s name: the router rewrites the source of LAN requests sent
+/// to the public IP, so the gateway couldn't tell them apart from the internet.
+pub(crate) fn record_for(visibility: Visibility, env: &str, gateway: &str) -> (String, bool) {
     match visibility {
-        Visibility::Internal => (gateway_name(env), false),
+        Visibility::Internal => (gateway.to_string(), false),
         Visibility::Public => (PUBLIC_TARGET.to_string(), env == "prod"),
     }
 }
@@ -101,10 +100,21 @@ pub async fn push_route_dns_step(
         None => vec![],
     };
     let ours = RecordContent::Txt(format!("project={project} env={environment}"));
-    let gateway_marker = RecordContent::Txt(format!("gateway env={environment}"));
     let needs_gateway = declared
         .iter()
         .any(|r| r.visibility == Visibility::Internal);
+    // Every environment's internal names point at the one gateway, named for the environment it
+    // runs in.
+    let (gateway_host, gateway_env) = match gateway_hosts(&state.services, "ant-gateway")
+        .into_iter()
+        .next()
+    {
+        Some(gateway) => gateway,
+        None if needs_gateway => anyhow::bail!("no ant-gateway for {project}'s internal routes"),
+        None => ("", environment.to_string()),
+    };
+    let gateway = gateway_name(&gateway_env);
+    let gateway_marker = RecordContent::Txt(format!("gateway env={gateway_env}"));
 
     let mut dns = state.dns.lock().await;
     let records = dns.list_records().await?;
@@ -119,7 +129,6 @@ pub async fn push_route_dns_step(
             );
         }
     }
-    let gateway = gateway_name(environment);
     if needs_gateway && !may_write(&records, &gateway, &gateway_marker) {
         anyhow::bail!(
             "{gateway} has DNS records the route steps didn't make, refusing to change them"
@@ -145,16 +154,11 @@ pub async fn push_route_dns_step(
     }
 
     if needs_gateway {
-        let host = hosts_running(state, "ant-gateway", environment)
-            .into_iter()
-            .next()
-            .with_context(|| format!("no ant-gateway in {environment}"))?;
-        let target = host_address(host);
         write_cname(
             &mut *dns,
             &records,
             &gateway,
-            target,
+            host_address(gateway_host),
             false,
             &gateway_marker,
         )
@@ -162,7 +166,7 @@ pub async fn push_route_dns_step(
     }
 
     for route in &declared {
-        let (target, proxied) = record_for(route.visibility, environment);
+        let (target, proxied) = record_for(route.visibility, environment, &gateway);
         write_cname(&mut *dns, &records, &route.domain, target, proxied, &ours).await?;
         info!("DNS for {} is current", route.domain);
     }
@@ -179,7 +183,7 @@ mod test {
     #[test]
     fn record_for_public_prod_routes_goes_through_cloudflare() {
         assert_eq!(
-            record_for(Visibility::Public, "prod"),
+            record_for(Visibility::Public, "prod", "_gateway.typesofants.org"),
             ("ip.typesofants.org".to_string(), true)
         );
     }
@@ -188,22 +192,20 @@ mod test {
     #[test]
     fn record_for_public_beta_routes_skips_cloudflare() {
         assert_eq!(
-            record_for(Visibility::Public, "beta"),
+            record_for(Visibility::Public, "beta", "_gateway.typesofants.org"),
             ("ip.typesofants.org".to_string(), false)
         );
     }
 
-    /// Internal names point at "the gateway", never at a host.
+    /// Internal names of every environment point at "the gateway", never at a host.
     #[test]
     fn record_for_internal_routes_points_at_the_gateway() {
-        assert_eq!(
-            record_for(Visibility::Internal, "prod"),
-            ("_gateway.typesofants.org".to_string(), false)
-        );
-        assert_eq!(
-            record_for(Visibility::Internal, "beta"),
-            ("_gateway.beta.typesofants.org".to_string(), false)
-        );
+        for env in ["prod", "beta"] {
+            assert_eq!(
+                record_for(Visibility::Internal, env, "_gateway.typesofants.org"),
+                ("_gateway.typesofants.org".to_string(), false)
+            );
+        }
     }
 
     #[test]

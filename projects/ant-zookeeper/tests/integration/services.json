@@ -31,6 +31,16 @@
           "project": "ant-gateway-config"
         }
       ]
+    },
+    "antworker003": {
+      "architecture": "arm",
+      "auto_deployable": true,
+      "services": [
+        {
+          "env": "beta",
+          "project": "ant-host-agent"
+        }
+      ]
     }
   }
 }

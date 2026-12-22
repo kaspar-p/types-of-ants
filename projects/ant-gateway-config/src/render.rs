@@ -135,6 +135,8 @@ pub fn render(routes: &[Route], config: &RenderConfig) -> String {
         writeln!(conf, "    server_name {domain};").unwrap();
         writeln!(conf, "    ssl_certificate {};", config.certificate).unwrap();
         writeln!(conf, "    ssl_certificate_key {};", config.certificate_key).unwrap();
+        // Plain HTTP sent to this port goes on to HTTPS, not to nginx's 400.
+        writeln!(conf, "    error_page 497 =308 https://$host$request_uri;").unwrap();
         for (path, route) in locations {
             writeln!(conf, "\n    location {path} {{").unwrap();
             proxy(&mut conf, route, config);
@@ -378,6 +380,23 @@ mod test {
         );
 
         assert!(block(&conf, "server {").contains("http2 on;"));
+    }
+
+    /// Plain HTTP sent to the TLS port, like http://www.typesofants.org:443, is chosen a server by
+    /// its Host, so a route's server sends it on to HTTPS like ant-gateway's own default server does.
+    #[test]
+    fn render_sends_plain_http_on_the_tls_port_to_https() {
+        let conf = render(
+            &[route(
+                "ant-on-the-web",
+                "prod",
+                "typesofants.org",
+                &["/api"],
+            )],
+            &config(),
+        );
+
+        assert!(block(&conf, "server {").contains("error_page 497 =308 https://$host$request_uri;"));
     }
 
     /// The map is defined once, a second definition of a variable stops nginx from loading.

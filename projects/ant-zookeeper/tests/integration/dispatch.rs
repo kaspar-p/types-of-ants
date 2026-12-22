@@ -370,6 +370,15 @@ async fn dispatch_secret_push_writes_binary_secrets() {
 }
 
 fn route_dispatch(step: &str, revision_id: &str, direction: DispatchDirection) -> Dispatch {
+    route_dispatch_in(step, revision_id, direction, "prod")
+}
+
+fn route_dispatch_in(
+    step: &str,
+    revision_id: &str,
+    direction: DispatchDirection,
+    environment: &str,
+) -> Dispatch {
     Dispatch {
         direction,
         revision_id: revision_id.to_string(),
@@ -379,7 +388,7 @@ fn route_dispatch(step: &str, revision_id: &str, direction: DispatchDirection) -
             event: serde_json::json!({
                 "type": step,
                 "service_id": "ant-host-agent",
-                "environment": "prod",
+                "environment": environment,
             })
             .to_string(),
             state: "executable".to_string(),
@@ -551,6 +560,71 @@ async fn dispatch_route_proxy_update_removes_routes_the_manifest_dropped() {
     );
 }
 
+/// There's one gateway, prod's. Beta's routes reach it under beta's names, to beta's hosts, so
+/// beta.typesofants.org needs no port of its own.
+#[test]
+#[traced_test]
+async fn dispatch_route_proxy_update_pushes_beta_routes_to_the_one_gateway() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = site_revision(&fixture).await;
+
+    dispatch(
+        fixture.state.clone(),
+        route_dispatch_in(
+            "route_proxy_update",
+            &revision_id,
+            DispatchDirection::Deploy,
+            "beta",
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        fixture.ant_gateway_config_state.routes().await,
+        vec![ant_gateway_config::route::Route {
+            env: "beta".to_string(),
+            paths: vec!["/api".to_string()],
+            upstreams: vec![ant_gateway_config::route::Upstream {
+                host: "antworker003.hosts.typesofants.org".to_string(),
+                port: 3232,
+            }],
+            ..gateway_route("ant-host-agent", "beta.typesofants.org")
+        }]
+    );
+}
+
+/// The environments share the gateway: deploying beta leaves prod's routes of the same project.
+#[test]
+#[traced_test]
+async fn dispatch_route_proxy_update_in_beta_keeps_prods_routes() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = site_revision(&fixture).await;
+    for environment in ["prod", "beta"] {
+        dispatch(
+            fixture.state.clone(),
+            route_dispatch_in(
+                "route_proxy_update",
+                &revision_id,
+                DispatchDirection::Deploy,
+                environment,
+            ),
+        )
+        .await
+        .unwrap();
+    }
+
+    let mut domains: Vec<String> = fixture
+        .ant_gateway_config_state
+        .routes()
+        .await
+        .into_iter()
+        .map(|r| r.domain)
+        .collect();
+    domains.sort();
+    assert_eq!(domains, vec!["beta.typesofants.org", "typesofants.org"]);
+}
+
 /// Rolling back past a project's first revision leaves it without routes.
 #[test]
 #[traced_test]
@@ -614,7 +688,7 @@ async fn service_artifact_returns_200_routed_project_gets_route_steps() {
 }
 
 /// A postgres project (archetype postgres in its anthill.json) gets a migration step in each
-/// environment a host runs it in, prod in the test services.json.
+/// environment a host runs it in, beta and prod in the test services.json.
 #[test]
 #[traced_test]
 async fn service_artifact_returns_200_database_project_gets_migration_steps() {
@@ -641,7 +715,7 @@ async fn service_artifact_returns_200_database_project_gets_migration_steps() {
         .count();
     assert_eq!(
         migrations,
-        1,
+        2,
         "{:?}",
         nodes.iter().map(|n| &n.event).collect::<Vec<_>>()
     );
@@ -757,8 +831,8 @@ async fn dispatch_observability_log_metrics_unwind_without_previous_revision_rem
     );
 }
 
-/// A project whose anthill.json has observability gets its steps in prod, where the test
-/// services.json runs it: log metrics in each environment, alerts in prod only.
+/// A project whose anthill.json has observability gets its steps where the test services.json runs
+/// it, beta and prod: log metrics in each environment, alerts in prod only.
 #[test]
 #[traced_test]
 async fn service_artifact_returns_200_observability_project_gets_observability_steps() {
@@ -778,11 +852,14 @@ async fn service_artifact_returns_200_observability_project_gets_observability_s
         .nodes(&pipelines[0].pipeline_id)
         .await
         .unwrap();
-    for step in ["observability_log_metrics", "observability_alerts"] {
+    for (step, count) in [
+        ("observability_log_metrics", 2),
+        ("observability_alerts", 1),
+    ] {
         let steps = nodes.iter().filter(|n| n.event.contains(step)).count();
         assert_eq!(
             steps,
-            1,
+            count,
             "{step}: {:?}",
             nodes.iter().map(|n| &n.event).collect::<Vec<_>>()
         );
@@ -949,6 +1026,52 @@ async fn dispatch_route_dns_update_points_internal_routes_at_the_gateway() {
             ),
             (
                 "ant-host-agent.typesofants.org".to_string(),
+                RecordContent::Cname("_gateway.typesofants.org".to_string()),
+                false
+            ),
+        ]
+    );
+}
+
+/// Beta's internal names point at the one gateway too, through the gateway's own name.
+#[test]
+#[traced_test]
+async fn dispatch_route_dns_update_points_beta_internal_routes_at_the_one_gateway() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = routed_revision(&fixture).await;
+
+    dispatch(
+        fixture.state.clone(),
+        route_dispatch_in(
+            "route_dns_update",
+            &revision_id,
+            DispatchDirection::Deploy,
+            "beta",
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        dns_records(&fixture).await,
+        vec![
+            (
+                "_ant-route._gateway.typesofants.org".to_string(),
+                RecordContent::Txt("gateway env=prod".to_string()),
+                false
+            ),
+            (
+                "_ant-route.ant-host-agent.beta.typesofants.org".to_string(),
+                RecordContent::Txt("project=ant-host-agent env=beta".to_string()),
+                false
+            ),
+            (
+                "_gateway.typesofants.org".to_string(),
+                RecordContent::Cname("antworker002.hosts.typesofants.org".to_string()),
+                false
+            ),
+            (
+                "ant-host-agent.beta.typesofants.org".to_string(),
                 RecordContent::Cname("_gateway.typesofants.org".to_string()),
                 false
             ),

@@ -16,7 +16,12 @@ use serde::{Deserialize, Serialize};
 use tokio::{fs::create_dir_all, time::sleep};
 use tracing::{debug, info, warn};
 
-use crate::{err::AntZookeeperError, fs::secret_file_path, state::AntZookeeperState};
+use ant_library::services::Services;
+
+use crate::{
+    err::AntZookeeperError, event_loop::routes::gateway_hosts, fs::secret_file_path,
+    state::AntZookeeperState,
+};
 
 /// The gateway's certificate, one for every name it serves, renewed automatically.
 pub const GATEWAY_CERTIFICATE_DOMAINS: [&str; 3] = [
@@ -24,7 +29,18 @@ pub const GATEWAY_CERTIFICATE_DOMAINS: [&str; 3] = [
     "*.typesofants.org",
     "*.beta.typesofants.org",
 ];
-pub const GATEWAY_CERTIFICATE_ENVIRONMENTS: [&str; 2] = ["prod", "beta"];
+
+/// The environments whose gateway serves the certificate, by where services.json runs ant-gateway:
+/// prod's, the one gateway every environment's names reach.
+pub(crate) fn gateway_certificate_environments(services: &Services) -> Vec<String> {
+    let mut environments: Vec<String> = gateway_hosts(services, "ant-gateway")
+        .into_iter()
+        .map(|(_, env)| env)
+        .collect();
+    environments.sort();
+    environments.dedup();
+    environments
+}
 
 /// Renew this many days before the certificate expires.
 const RENEW_WITHIN_DAYS: i64 = 60;
@@ -94,8 +110,17 @@ pub(crate) fn certificate_days_left(path: &Path) -> Result<Option<i64>, anyhow::
 
 /// Renew the gateway's certificate when it's within 60 days of expiring, through POST /cert/cert,
 /// which allows one attempt a day. Run hourly from main.
-pub async fn renew_gateway_certificate_if_due(root_dir: &Path, zookeeper_port: u16) {
-    let cert = secret_file_path(&root_dir.to_path_buf(), "prod", "tls_cert");
+pub async fn renew_gateway_certificate_if_due(
+    root_dir: &Path,
+    services: &Services,
+    zookeeper_port: u16,
+) {
+    let environments = gateway_certificate_environments(services);
+    let Some(environment) = environments.first() else {
+        warn!("ANT-ERR-198: No ant-gateway in services.json to renew the certificate of");
+        return;
+    };
+    let cert = secret_file_path(&root_dir.to_path_buf(), environment, "tls_cert");
     let days_left = match certificate_days_left(&cert) {
         Ok(days_left) => days_left,
         Err(e) => {
@@ -113,10 +138,7 @@ pub async fn renew_gateway_certificate_if_due(root_dir: &Path, zookeeper_port: u
             .iter()
             .map(|d| d.to_string())
             .collect(),
-        environments: GATEWAY_CERTIFICATE_ENVIRONMENTS
-            .iter()
-            .map(|e| e.to_string())
-            .collect(),
+        environments,
     };
     match reqwest::Client::new()
         .post(format!("http://localhost:{zookeeper_port}/cert/cert"))
@@ -352,8 +374,8 @@ mod test {
     use chrono::{Duration, TimeZone, Utc};
 
     use super::{
-        acme_domain, attempt_allowed, certificate_days_left, read_last_attempt, record_attempt,
-        renewal_due, store_certificate,
+        acme_domain, attempt_allowed, certificate_days_left, gateway_certificate_environments,
+        read_last_attempt, record_attempt, renewal_due, store_certificate,
     };
 
     /// A wildcard's challenge lives at its base domain's name.
@@ -390,6 +412,32 @@ mod test {
         record_attempt(root.path(), at).unwrap();
 
         assert_eq!(read_last_attempt(root.path()).unwrap(), Some(at));
+    }
+
+    /// Only the gateway serves the certificate, and there's one for every environment: beta's
+    /// names are served by prod's gateway, so beta gets no copy.
+    #[test]
+    fn gateway_certificate_environments_are_where_ant_gateway_runs() {
+        let services: ant_library::services::Services = serde_json::from_value(serde_json::json!({
+            "hosts": {
+                "antworker001": {
+                    "architecture": "arm",
+                    "auto_deployable": true,
+                    "services": [
+                        { "env": "prod", "project": "ant-gateway" },
+                        { "env": "prod", "project": "ant-on-the-web" }
+                    ]
+                },
+                "antworker002": {
+                    "architecture": "arm",
+                    "auto_deployable": true,
+                    "services": [{ "env": "beta", "project": "ant-on-the-web" }]
+                }
+            }
+        }))
+        .unwrap();
+
+        assert_eq!(gateway_certificate_environments(&services), vec!["prod"]);
     }
 
     /// Renew 60 days ahead, or when there's no certificate at all.
