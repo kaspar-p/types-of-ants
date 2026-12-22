@@ -60,13 +60,13 @@ coordinated by our own headscale on antworker007. `ah tool`, `ah curl`,
 
 ### Pieces
 
-| Piece                         | Where           | What it does                                                                           |
-| ----------------------------- | --------------- | -------------------------------------------------------------------------------------- |
-| headscale                     | antworker007    | Coordination server: registers nodes, hands out keys, addresses, routes and the policy |
-| headscale's embedded DERP     | antworker007    | Relays traffic when a direct connection fails, and helps set up direct connections     |
-| tailscaled                    | every antworker | Puts the host on the tailnet, so it can dial the laptop back                           |
-| subnet route `192.168.1.0/24` | antworker007    | Makes the LAN, and so every existing name, reachable from the tailnet                  |
-| Homebrew's tailscaled         | the laptop      | Joins with `--login-server` pointing at headscale, accepts routes                      |
+| Piece                         | Where           | What it does                                                                             |
+| ----------------------------- | --------------- | ---------------------------------------------------------------------------------------- |
+| headscale                     | antworker007    | Coordination server: registers nodes, hands out keys, addresses, routes and the policy   |
+| headscale's embedded DERP     | antworker007    | Relays traffic when a direct connection fails, and helps set up direct connections       |
+| tailscaled                    | every antworker | Puts the host on the tailnet, so it can dial the laptop back                             |
+| subnet route `192.168.1.0/24` | antworker007    | Makes the LAN, and so every existing name, reachable from the tailnet                    |
+| Homebrew's tailscaled         | the laptop      | Under the launchd daemon `ah dev ant-tunneler` installs; joins headscale, accepts routes |
 
 Two projects, following ant-lumberjack's pattern for a third-party binary: the
 Makefile downloads a pinned release for each host's architecture, checks it was
@@ -115,9 +115,13 @@ Nothing at runtime depends on Tailscale the company or its servers.
   ant-tunneler deploys; a new one is a bump of `TAILSCALE_VERSION` in its
   Makefile, and headscale's of `HEADSCALE_VERSION`. headscale refuses clients
   older than 1.80.
-- The laptop runs Homebrew's `tailscale`, the open-source tailscaled, started
-  with `--no-logs-no-support`, with updates off the same way. Tailscale's own
-  Mac app is closed source; the Homebrew one has no menu bar.
+- The laptop runs Homebrew's `tailscale`, the open-source tailscaled, under a
+  launchd daemon `ah dev ant-tunneler` installs from
+  `ant-tunneler/.anthill/tailscaled.plist`: `--no-logs-no-support` and
+  `TS_NO_LOGS_NO_SUPPORT`, each enough alone, with updates off the same way.
+  Homebrew's own `brew services` starts tailscaled with neither, so it isn't
+  used. Tailscale's own Mac app is closed source; the Homebrew one has no menu
+  bar.
 - `pkgs.tailscale.com` and GitHub's releases are reached only by the builds,
   never at runtime.
 
@@ -158,10 +162,14 @@ from inside the LAN and reaches the public IP through NAT loopback.
   `services.json`. The policy auto-approves its `192.168.1.0/24` route for
   `tag:router`, so it needs no manual approval. Every host runs
   `--accept-routes=false`, so its LAN traffic stays on the LAN.
-- **The laptop** joins as the headscale user `kasparlaptop`, with a single-use
-  key `ah tool tailnet join kasparlaptop` makes, and prints with the
-  `tailscale up --login-server=https://headscale.typesofants.org:3267 --accept-routes`
-  that uses it. It refuses a user the policy doesn't name.
+- **The laptop** joins like a host, as the headscale user `kasparlaptop`.
+  `ah tool tailnet join kasparlaptop` writes its single-use key as the dev
+  secret `secrets/dev/headscale_preauth_key.secret`, and `ah dev ant-tunneler`
+  installs and loads tailscaled's launchd daemon, reinstalling it when the
+  repository's plist changes, and, when tailscaled is logged out, runs
+  `tailscale up --login-server=$ANT_SWITCHBOARD_URL --auth-key=file:<secret> --accept-routes`,
+  `ANT_SWITCHBOARD_URL` from `prod.build.cfg`. `join` refuses a user the policy
+  doesn't name.
 
 ### Policy
 
@@ -224,12 +232,12 @@ which ours don't. So with tailscaled up, Consul still binds the LAN address, and
 It calls headscale's REST API at `ANT_SWITCHBOARD_URL`, the public address, so
 it works from anywhere, the laptop on the tailnet or not.
 
-| Command                          | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ah tool tailnet list`           | Every node: its name, tailnet address, tags or user, when it was last online, and its approved routes                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `ah tool tailnet join <name>`    | Makes a single-use key, valid a day, for what joins as `<name>`. A host in `services.json` gets it as `secrets-db/prod/hosts/<host>/headscale_preauth_key.secret`, tagged `tag:host`, and `tag:router` when its ant-tunneler sets `ANT_TUNNELER_ADVERTISE_ROUTES`; ant-tunneler's next deploy there joins with it. A user the policy names, made if missing, gets the `tailscale up` and `tailscale set` that join a laptop, printed once and never stored. Refuses a host that runs no ant-tunneler, and a name that's neither or both |
-| `ah tool tailnet remove <node>`  | Removes a node by name. It joins again only with a new key                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `ah tool tailnet rotate-api-key` | Makes a new API key, writes it as the secret, and only then expires every other key                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Command                          | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ah tool tailnet list`           | Every node: its name, tailnet address, tags or user, when it was last online, and its approved routes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `ah tool tailnet join <name>`    | Makes a single-use key, valid a day, for what joins as `<name>`, written as the secret ant-tunneler logs in with. A host in `services.json` gets it as `secrets-db/prod/hosts/<host>/headscale_preauth_key.secret`, tagged `tag:host`, and `tag:router` when its ant-tunneler sets `ANT_TUNNELER_ADVERTISE_ROUTES`; ant-tunneler's next deploy there joins with it. A user the policy names, made if missing, gets it as `secrets/dev/headscale_preauth_key.secret`, and `ah dev ant-tunneler` joins this laptop with it. Refuses a host that runs no ant-tunneler, and a name that's neither or both |
+| `ah tool tailnet remove <node>`  | Removes a node by name. It joins again only with a new key                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `ah tool tailnet rotate-api-key` | Makes a new API key, writes it as the secret, and only then expires every other key                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 ### The API key
 
@@ -266,12 +274,14 @@ own install. `api-key.sh --help` prints its documentation.
 
 **A new laptop**:
 
-1. On it, `brew install tailscale`, and start
-   `sudo tailscaled --no-logs-no-support`.
-2. From a machine with the repository and its secrets-db,
-   `ah tool tailnet join kasparlaptop`, and run the two lines it prints on the
-   new laptop.
+1. On it, with the repository and its secrets-db, `brew install tailscale`.
+2. `ah tool tailnet join kasparlaptop`, then `ah dev ant-tunneler`, within the
+   day the key is valid.
 3. `ah tool tailnet remove <the old laptop's name>`.
+
+`ah dev` refuses to start without every secret ant-tunneler's anthill.json
+lists. A laptop that's logged in needs no key, but the file has to exist; an
+empty one does.
 
 **A new host**:
 
@@ -306,14 +316,14 @@ an open question (`.agents/UNCLEAR.md`).
 
 ### Keys and rotation
 
-| Key                             | Where it lives                                           | Expires                  | Rotation                                                                             | If it leaks                                                                                       |
-| ------------------------------- | -------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| REST API key                    | prod's `ant_switchboard_api_key.secret`, on the laptop   | 100 years                | `ah tool tailnet rotate-api-key`; without a working key, `api-key.sh`                | Full management of the tailnet: rotate it                                                         |
-| A host's pre-auth key           | `secrets-db/prod/hosts/<host>/`, shipped by every deploy | a day, single-use        | None: it's dead once used                                                            | Unused and within its day, it joins a node as `tag:host`, which reaches only `kasparlaptop:13991` |
-| A laptop's pre-auth key         | printed once, never stored                               | a day, single-use        | None                                                                                 | Unused and within its day, it joins a node as `kasparlaptop`, which reaches everything            |
-| Node and machine keys           | tailscaled's state: `PERSIST_DIR` on hosts               | never (`node.expiry: 0`) | `remove`, then `join` and a deploy                                                   | The node can be impersonated: `remove` it                                                         |
-| headscale's TLS certificate     | the gateway's wildcard, `tls_cert` and `tls_key`         | 90 days                  | ant-zookeeper renews it with 60 days left; ant-switchboard's next deploy installs it | As the gateway's                                                                                  |
-| headscale's Noise and DERP keys | `/home/ant/persist/ant-switchboard`                      | never                    | Not rotated: every node would join again                                             | The coordination server can be impersonated: as root on antworker007                              |
+| Key                             | Where it lives                                                        | Expires                  | Rotation                                                                             | If it leaks                                                                                       |
+| ------------------------------- | --------------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| REST API key                    | prod's `ant_switchboard_api_key.secret`, on the laptop                | 100 years                | `ah tool tailnet rotate-api-key`; without a working key, `api-key.sh`                | Full management of the tailnet: rotate it                                                         |
+| A host's pre-auth key           | `secrets-db/prod/hosts/<host>/`, shipped by every deploy              | a day, single-use        | None: it's dead once used                                                            | Unused and within its day, it joins a node as `tag:host`, which reaches only `kasparlaptop:13991` |
+| A laptop's pre-auth key         | `secrets/dev/headscale_preauth_key.secret`, on the laptop, gitignored | a day, single-use        | None: it's dead once used                                                            | Unused and within its day, it joins a node as `kasparlaptop`, which reaches everything            |
+| Node and machine keys           | tailscaled's state: `PERSIST_DIR` on hosts                            | never (`node.expiry: 0`) | `remove`, then `join` and a deploy                                                   | The node can be impersonated: `remove` it                                                         |
+| headscale's TLS certificate     | the gateway's wildcard, `tls_cert` and `tls_key`                      | 90 days                  | ant-zookeeper renews it with 60 days left; ant-switchboard's next deploy installs it | As the gateway's                                                                                  |
+| headscale's Noise and DERP keys | `/home/ant/persist/ant-switchboard`                                   | never                    | Not rotated: every node would join again                                             | The coordination server can be impersonated: as root on antworker007                              |
 
 ## Rollout
 
@@ -338,8 +348,9 @@ ant-tunneler can't deploy, having no key.
    antworker007 first, with the route, then every other host. After each,
    `ah tool cluster members` shows every member alive with its LAN address, and
    `ah tool tailnet list` shows the host online.
-6. The laptop joins, with `ah tool tailnet join kasparlaptop`.
-   `tailscale netcheck` shows the embedded DERP region and no other.
+6. The laptop joins: `ah tool tailnet join kasparlaptop`, then
+   `ah dev ant-tunneler`. `tailscale netcheck` shows the embedded DERP region
+   and no other.
 7. From outside the LAN: `ah tool logs`, `ah tool metrics`,
    `ah tool cluster members`, `ssh antworker003.hosts.typesofants.org`, and
    `ah curl` after `ah dev ant-matchmaker client`. `tailscale ping <host>` says
@@ -376,6 +387,12 @@ ant-tunneler can't deploy, having no key.
   started by its `run.sh`. The key it prints works on the REST API; a second run
   expires the first key; a run that can't print its key expires nothing; with no
   headscale running it fails with ANT-ERR-196.
+- `ant-tunneler/tests/dev.sh` runs `ah dev ant-tunneler`'s `dev.sh` with fakes
+  of brew, sudo, launchctl and tailscale: a first run installs a valid daemon
+  running Homebrew's tailscaled with `--no-logs-no-support`, loads it, logs in
+  to `ANT_SWITCHBOARD_URL` with the laptop's key and turns update checks off; a
+  second run loads and logs in nothing again; a changed plist is reinstalled and
+  reloaded; logged out with no key, it says to run `ah tool tailnet join`.
 - `ant-matchmaker/tests/dev-client.sh`: `dev.sh`'s `client` variant advertises
   the tailnet address when Tailscale is up, and leaves Consul to pick when it
   isn't.

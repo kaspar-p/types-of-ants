@@ -23,10 +23,11 @@ enum Action {
     /// Every node: its name, tailnet address, user or tags, when it was last online, and its
     /// approved routes.
     List,
-    /// Makes a single-use pre-auth key, valid a day, for what joins as `name`. A host in
-    /// services.json gets it as its secret, tagged for how ant-tunneler runs there, and joins on
-    /// ant-tunneler's next deploy. A user the policy names, made if missing, gets the commands
-    /// that join a laptop with it, printed.
+    /// Makes a single-use pre-auth key, valid a day, for what joins as `name`, written as the
+    /// secret ant-tunneler logs in with. A host in services.json gets it in prod's secrets,
+    /// tagged for how ant-tunneler runs there, and joins on ant-tunneler's next deploy. A user the
+    /// policy names, made if missing, gets it in secrets/dev, and `ah dev ant-tunneler` joins this
+    /// laptop with it.
     Join { name: String },
     /// Removes a node by name, like a host that's gone. It joins again only with a new key.
     Remove { node: String },
@@ -70,7 +71,7 @@ pub async fn tailnet(cmd: TailnetCmd) -> Result<(), anyhow::Error> {
             let users = policy_users(&read_json(&projects.join("ant-switchboard/policy.json"))?);
             match joining(&services, &users, &name)? {
                 Joining::Host { tags } => join_host(&headscale, &projects, &name, &tags).await?,
-                Joining::Laptop => join_laptop(&headscale, &name).await?,
+                Joining::Laptop => join_laptop(&headscale, &projects, &name).await?,
             }
         }
         Action::Remove { node } => {
@@ -101,18 +102,11 @@ async fn join_host(
     host: &str,
     tags: &[String],
 ) -> Result<(), anyhow::Error> {
-    let secret = AnthillManifest::from_file(&projects.join("ant-tunneler/anthill.json"))
-        .context("reading ant-tunneler's anthill.json")?
-        .secrets
-        .into_iter()
-        .find(|s| s.is_host_specific())
-        .context("ant-tunneler's anthill.json names no host-specific secret")?;
-
     let key = headscale.preauth_key(None, tags).await?;
     let path = ant_zookeeper::fs::host_specific_secret_file_path(
         &zookeeper_root()?,
         "prod",
-        secret.name(),
+        &tunneler_secret(projects)?,
         host,
     );
     std::fs::create_dir_all(path.parent().context("a secret's directory")?)?;
@@ -128,21 +122,42 @@ async fn join_host(
     Ok(())
 }
 
-/// Prints the commands that join a laptop of `user`, made if missing, with a key printed once.
-async fn join_laptop(headscale: &Headscale, user: &str) -> Result<(), anyhow::Error> {
+/// Writes a key for a laptop of `user`, made if missing, as the dev secret ant-tunneler's dev.sh
+/// logs the laptop in with, the way run.sh logs a host in with its own.
+async fn join_laptop(
+    headscale: &Headscale,
+    projects: &Path,
+    user: &str,
+) -> Result<(), anyhow::Error> {
     let user_id = headscale.user_id(user).await?;
     let key = headscale.preauth_key(Some(&user_id), &[]).await?;
-    eprintln!(
-        "Joins once, by {}. On the laptop, with tailscaled running:",
+    let path = projects
+        .join("../secrets/dev")
+        .join(ant_zookeeper::fs::secret_file_name(&tunneler_secret(
+            projects,
+        )?));
+    std::fs::write(&path, key_string(&key)?)
+        .with_context(|| format!("writing {}", path.display()))?;
+    println!(
+        "Wrote {user}'s key to {}. It expires {}: `ah dev ant-tunneler` joins this laptop with it.",
+        path.display(),
         key["expiration"].as_str().unwrap_or_default()
     );
-    println!(
-        "sudo tailscale up --login-server={} --auth-key={} --accept-routes",
-        headscale.base,
-        key_string(&key)?
-    );
-    println!("sudo tailscale set --update-check=false --auto-update=false");
     Ok(())
+}
+
+/// The secret ant-tunneler logs in with, as its anthill.json names it.
+fn tunneler_secret(projects: &Path) -> Result<String, anyhow::Error> {
+    Ok(
+        AnthillManifest::from_file(&projects.join("ant-tunneler/anthill.json"))
+            .context("reading ant-tunneler's anthill.json")?
+            .secrets
+            .into_iter()
+            .find(|s| s.is_host_specific())
+            .context("ant-tunneler's anthill.json names no host-specific secret")?
+            .name()
+            .to_string(),
+    )
 }
 
 /// Where this tool keeps ant-switchboard's API key, with prod's secrets.

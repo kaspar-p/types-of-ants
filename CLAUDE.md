@@ -110,12 +110,12 @@ so its stdout can be piped.
 - `ah tool tailnet` reads and changes the tailnet through ant-switchboard's
   (headscale's) API, from anywhere. `list` lists every node, its address, tags
   and when it was last online; `join <name>` makes a single-use key, written as
-  a host's `headscale_preauth_key` secret for ant-tunneler's next deploy, or
-  printed with the commands that join a laptop, for a user the policy names;
-  `remove <node>` removes a node, like a host that's gone; `rotate-api-key`
-  replaces its own API key. Without a working key, ant-switchboard's
-  `api-key.sh` makes one on its host (`docs/design/2026-12-21-headscale.md`,
-  Operations).
+  a host's `headscale_preauth_key` secret for ant-tunneler's next deploy, or,
+  for a user the policy names, as `secrets/dev`'s, which `ah dev ant-tunneler`
+  joins this laptop with; `remove <node>` removes a node, like a host that's
+  gone; `rotate-api-key` replaces its own API key. Without a working key,
+  ant-switchboard's `api-key.sh` makes one on its host
+  (`docs/design/2026-12-21-headscale.md`, Operations).
 - Log dashboards are `log/<service>` for prod and `log/beta/<service>` for beta,
   in the `beta` folder, each filtered by `role` and a `host` selector, and
   `log/host` for hosts' own lines. ant-gateway-config's logs are a panel in
