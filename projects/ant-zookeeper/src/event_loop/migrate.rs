@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use ant_library::services::host_address;
 use anthill_manifest::{AnthillArchetype, AnthillManifest};
 use anyhow::Context;
 use flate2::read::GzDecoder;
@@ -259,7 +260,7 @@ pub(crate) fn migration_target(
     let user_file = path(username_secret_name);
     let database_file = path(database_secret_name);
     Ok(MigrationTarget {
-        host: format!("{host}.hosts.typesofants.org"),
+        host: host_address(host),
         port,
         user: read(&user_file)?,
         database: read(&database_file)?,

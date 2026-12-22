@@ -4,7 +4,7 @@ use ant_host_agent::client::RemoteAntHostAgentClientFactory;
 use ant_library::{
     db::{DatabaseConfig, TypesOfAntsDatabase},
     find_up::find_up,
-    services::Services,
+    services::{host_address, Services},
 };
 use ant_zookeeper::{consul::ConsulKv, dns::CloudFlareDns, state::AntZookeeperState};
 use ant_zookeeper_db::AntZooStorageClient;
@@ -50,7 +50,7 @@ async fn main() -> Result<(), anyhow::Error> {
         services
             .list_hosts_with_service("ant-matchmaker")
             .into_iter()
-            .map(|(host, _)| format!("http://{host}.hosts.typesofants.org:3245"))
+            .map(|(host, _)| format!("http://{}:3245", host_address(host)))
             .collect(),
     );
 

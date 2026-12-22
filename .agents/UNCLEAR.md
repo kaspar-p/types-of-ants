@@ -16,6 +16,10 @@ questions about the system. Facts go in `DESIGN.md` instead.
 - [ ] Lines per day at `err` or worse outside `typesofants.slice`: `journalctl -p 3 --since -1d | wc -l`.
 - [ ] What corrupted antworker006's btrfs, and is it still growing? `sudo btrfs device stats /` and a scrub (`sudo btrfs scrub start -B /`) would say which files.
 - [ ] Why did `logrotate.service` fail on antworker005 (`journalctl -u logrotate -n 30`)?
+- [ ] Does the home router do NAT loopback, so a host or the laptop on the LAN reaches the public IP's forwarded ports? Without it, joining headscale fails from home (docs/design/2026-12-21-headscale.md).
+- [ ] Does the router support UPnP or NAT-PMP, and is it on? It decides how often tailnet connections from outside go direct instead of through the DERP.
+- [ ] What is the LAN's netmask? The hosts resolve to `192.168.1.x`; headscale's subnet route assumes `/24`.
+- [ ] Is the router still at `192.168.2.1`, as `docs/production-guide.md` and `docs/libre-notes.md` say, when every host resolves to `192.168.1.x`?
 
 ## Stored data
 

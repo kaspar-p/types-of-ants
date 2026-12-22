@@ -1,4 +1,8 @@
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use ant_gateway_config::{
     client::{AntGatewayConfigClient, AntGatewayConfigClientFactory},
@@ -12,7 +16,9 @@ use ant_host_agent::{
     systemd::memory::MemorySystemd,
 };
 use ant_library::{
-    db::TypesOfAntsDatabase, sd::writer::ServiceDiscoveryWriter, services::Services,
+    db::TypesOfAntsDatabase,
+    sd::writer::ServiceDiscoveryWriter,
+    services::{host_address, Services},
 };
 use ant_library_test::{
     axum_test_client::TestClient, consul_fixture::ConsulFixture, db::TestDatabase,
@@ -209,15 +215,23 @@ impl Drop for Fixture {
     }
 }
 
+/// Every host's ant-host-agent, answering only at the hosts' full names, as DNS does off the LAN.
+/// A bare host ID resolves only on the LAN, so a client asked for one gets a port nothing listens
+/// on.
 #[derive(Clone)]
 struct TestAntHostAgentService {
     _ant_host_agent_handle: Arc<JoinHandle<()>>,
 
     cfg: AntHostAgentClientConfig,
+    addresses: HashSet<String>,
+    unreachable: AntHostAgentClientConfig,
 }
 
 impl TestAntHostAgentService {
-    pub async fn new(ant_host_agent_service: axum::Router) -> Result<Self, anyhow::Error> {
+    pub async fn new(
+        ant_host_agent_service: axum::Router,
+        services: &Services,
+    ) -> Result<Self, anyhow::Error> {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("Could not bind ephemeral socket");
@@ -233,16 +247,35 @@ impl TestAntHostAgentService {
             port: addr.port(),
         };
 
+        let closed = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("Could not bind ephemeral socket");
+        let unreachable = AntHostAgentClientConfig {
+            endpoint: "127.0.0.1".to_string(),
+            port: closed.local_addr().unwrap().port(),
+        };
+        drop(closed);
+
         Ok(Self {
             _ant_host_agent_handle: Arc::new(handle),
             cfg,
+            addresses: services
+                .hosts
+                .keys()
+                .map(|host| host_address(host))
+                .collect(),
+            unreachable,
         })
     }
 }
 
 impl AntHostAgentClientFactory for TestAntHostAgentService {
-    fn new_client(&self, _cfg: AntHostAgentClientConfig) -> AntHostAgentClient {
-        AntHostAgentClient::new(self.cfg.clone())
+    fn new_client(&self, cfg: AntHostAgentClientConfig) -> AntHostAgentClient {
+        if self.addresses.contains(&cfg.endpoint) {
+            AntHostAgentClient::new(self.cfg.clone())
+        } else {
+            AntHostAgentClient::new(self.unreachable.clone())
+        }
     }
 }
 
@@ -387,6 +420,10 @@ impl Fixture {
                 .join("services.json"),
         )
         .expect("bad test services.json");
+        let ant_host_agent_factory =
+            TestAntHostAgentService::new(ant_host_agent_service, &services)
+                .await
+                .unwrap();
 
         let db = AntZooStorageClient::connect(&_guard.config).await.unwrap();
         let engine = Arc::new(
@@ -420,11 +457,7 @@ impl Fixture {
             root_dir,
             db,
             engine,
-            ant_host_agent_factory: Arc::new(Mutex::new(
-                TestAntHostAgentService::new(ant_host_agent_service)
-                    .await
-                    .unwrap(),
-            )),
+            ant_host_agent_factory: Arc::new(Mutex::new(ant_host_agent_factory)),
             ant_gateway_config_factory: Arc::new(
                 TestAntGatewayConfigService::new(ant_gateway_config_state.clone()).await,
             ),

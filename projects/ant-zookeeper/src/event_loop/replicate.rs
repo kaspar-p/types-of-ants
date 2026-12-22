@@ -4,7 +4,7 @@ use std::{
     path::PathBuf,
 };
 
-use ant_host_agent::{client::AntHostAgentClientConfig, routes::secret::PutSecretRequest};
+use ant_host_agent::routes::secret::PutSecretRequest;
 use ant_library::services::ServiceInstance;
 use anthill_manifest::AnthillManifest;
 use anyhow::Context;
@@ -18,6 +18,7 @@ use tokio::{
 use tracing::info;
 
 use crate::{
+    event_loop::deploy::ant_host_agent,
     fs::{
         artifact_persist_dir, envs_persist_dir, global_envs_file_name,
         host_specific_secret_file_path, project_envs_file_name, secret_file_path,
@@ -66,15 +67,7 @@ pub async fn push_secrets_step(
         tokio::task::spawn_blocking(move || artifact_manifest(&artifact_path)).await??
     };
 
-    let ant_host_agent =
-        state
-            .ant_host_agent_factory
-            .lock()
-            .await
-            .new_client(AntHostAgentClientConfig {
-                endpoint: host.to_string(),
-                port: 3232,
-            });
+    let ant_host_agent = ant_host_agent(state, host).await;
 
     for secret in manifest.secrets {
         let src_file = if secret.is_host_specific() {
@@ -368,15 +361,7 @@ pub async fn replicate_artifact_step(
     let service_file = File::open(service_file_path)?;
 
     // Send the service file to ant-host-agent
-    let ant_host_agent =
-        state
-            .ant_host_agent_factory
-            .lock()
-            .await
-            .new_client(AntHostAgentClientConfig {
-                endpoint: host.to_string(),
-                port: 3232,
-            });
+    let ant_host_agent = ant_host_agent(state, host).await;
 
     info!("Replicating service file to: {host}");
     ant_host_agent

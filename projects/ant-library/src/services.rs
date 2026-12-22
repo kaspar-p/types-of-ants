@@ -14,6 +14,14 @@ pub struct Services {
     pub hosts: HashMap<String, HostConfig>,
 }
 
+/// The domain every host's name is under. A bare host ID only resolves on the LAN.
+const HOSTS_DOMAIN: &str = "hosts.typesofants.org";
+
+/// The name `host_id` is reached at from anywhere, e.g. antworker001.hosts.typesofants.org.
+pub fn host_address(host_id: &str) -> String {
+    format!("{host_id}.{HOSTS_DOMAIN}")
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct HostConfig {
     /// Sometimes I step on a host...

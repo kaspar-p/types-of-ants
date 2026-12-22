@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use ant_library::services::host_address;
 use anyhow::Context;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
@@ -122,7 +123,7 @@ impl Consul {
             .get("ANT_MATCHMAKER_HTTP_PORT")
             .context("no ANT_MATCHMAKER_HTTP_PORT in prod's build.cfg")?;
         let hosts: Vec<String> = match host {
-            Some(host) => vec![format!("{host}.hosts.typesofants.org")],
+            Some(host) => vec![host_address(host)],
             None => vars
                 .get("ANT_MATCHMAKER_RETRY_JOIN_FLAGS")
                 .context("no ANT_MATCHMAKER_RETRY_JOIN_FLAGS in prod's build.cfg")?

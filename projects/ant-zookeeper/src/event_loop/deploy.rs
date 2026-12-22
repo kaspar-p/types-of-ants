@@ -4,6 +4,7 @@ use ant_host_agent::{
     client::{AntHostAgentClient, AntHostAgentClientConfig},
     routes::service::{EnableServiceRequest, GetServiceRequest},
 };
+use ant_library::services::host_address;
 use tokio::time::Instant;
 use tracing::info;
 
@@ -13,13 +14,14 @@ use crate::state::AntZookeeperState;
 /// onto its own new version.
 const UNREACHABLE_FOR: Duration = Duration::from_secs(60);
 
-async fn ant_host_agent(state: &AntZookeeperState, host: &str) -> AntHostAgentClient {
+/// The ant-host-agent on `host`, by its full name, which resolves off the LAN too.
+pub(crate) async fn ant_host_agent(state: &AntZookeeperState, host: &str) -> AntHostAgentClient {
     state
         .ant_host_agent_factory
         .lock()
         .await
         .new_client(AntHostAgentClientConfig {
-            endpoint: host.to_string(),
+            endpoint: host_address(host),
             port: 3232,
         })
 }

@@ -5,6 +5,7 @@ use ant_gateway_config::{
     api::DeleteRouteRequest,
     route::{Route, RouteCache, Upstream, Visibility},
 };
+use ant_library::services::host_address;
 use anthill_manifest::{RouteDns, RouteVisibility};
 use anyhow::Context;
 use tracing::info;
@@ -65,7 +66,7 @@ pub(crate) async fn declared_routes(
     let upstreams: Vec<Upstream> = hosts_running(state, project, environment)
         .into_iter()
         .map(|host| Upstream {
-            host: format!("{host}.hosts.typesofants.org"),
+            host: host_address(host),
             port,
         })
         .collect();

@@ -4,6 +4,7 @@
 //! the records say the route steps own them, nothing else is ever changed.
 
 use ant_gateway_config::route::{Route, Visibility};
+use ant_library::services::host_address;
 use anthill_manifest::RouteDns;
 use anyhow::Context;
 use tracing::info;
@@ -148,7 +149,7 @@ pub async fn push_route_dns_step(
             .into_iter()
             .next()
             .with_context(|| format!("no ant-gateway in {environment}"))?;
-        let target = format!("{host}.hosts.typesofants.org");
+        let target = host_address(host);
         write_cname(
             &mut *dns,
             &records,
