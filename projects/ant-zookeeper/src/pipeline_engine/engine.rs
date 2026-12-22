@@ -53,7 +53,42 @@ pub struct Pipeline {
     pub revision_id: String,
     pub state: String,
     pub created_at: chrono::DateTime<chrono::Utc>,
+    /// When its latest attempt started: sealed, or retried since. Until it's sealed, when it was
+    /// made.
+    pub started_at: chrono::DateTime<chrono::Utc>,
     pub finished_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// A pipeline's columns, from `pipeline_engine_pipeline p`, as `Pipeline::from_row` reads them.
+const PIPELINE_COLUMNS: &str = "
+    p.pipeline_id,
+    p.project_id,
+    p.revision_id,
+    p.state,
+    p.created_at,
+    coalesce(
+        (
+            select max(e.created_at)
+            from pipeline_engine_pipeline_event e
+            where e.pipeline_id = p.pipeline_id and e.to_state = 'active'
+        ),
+        p.created_at
+    ) as started_at,
+    p.finished_at
+";
+
+impl Pipeline {
+    fn from_row(row: &tokio_postgres::Row) -> Self {
+        Pipeline {
+            pipeline_id: row.get("pipeline_id"),
+            project_id: row.get("project_id"),
+            revision_id: row.get("revision_id"),
+            state: row.get("state"),
+            created_at: row.get("created_at"),
+            started_at: row.get("started_at"),
+            finished_at: row.get("finished_at"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1837,38 +1872,22 @@ impl PipelineEngine {
 
         let rows = con
             .query(
-                "
-                select
-                    pipeline_id,
-                    project_id,
-                    revision_id,
-                    state,
-                    created_at,
-                    finished_at
-                from pipeline_engine_pipeline
-                where
-                    project_id = $1
-                    and state in ('active', 'failed', 'unwinding')
-                order by created_at
-                ",
+                &format!(
+                    "
+                    select {PIPELINE_COLUMNS}
+                    from pipeline_engine_pipeline p
+                    where
+                        p.project_id = $1
+                        and p.state in ('active', 'failed', 'unwinding')
+                    order by p.created_at
+                    "
+                ),
                 &[&project_id],
             )
             .await
             .with_context(|| format!("{}: {project_id}", function_name!()))?;
 
-        let pipelines = rows
-            .iter()
-            .map(|row| Pipeline {
-                pipeline_id: row.get("pipeline_id"),
-                project_id: row.get("project_id"),
-                revision_id: row.get("revision_id"),
-                state: row.get("state"),
-                created_at: row.get("created_at"),
-                finished_at: row.get("finished_at"),
-            })
-            .collect();
-
-        Ok(pipelines)
+        Ok(rows.iter().map(Pipeline::from_row).collect())
     }
 
     /// Return the most recently finished pipeline for a project (by revision sequence).
@@ -1880,14 +1899,9 @@ impl PipelineEngine {
 
         let row = con
             .query_opt(
-                "
-                select
-                    p.pipeline_id,
-                    p.project_id,
-                    p.revision_id,
-                    p.state,
-                    p.created_at,
-                    p.finished_at
+                &format!(
+                    "
+                select {PIPELINE_COLUMNS}
                 from pipeline_engine_pipeline p
                     join revision r
                         on p.revision_id = r.revision_id
@@ -1896,20 +1910,14 @@ impl PipelineEngine {
                     and p.state = 'finished'
                 order by r.revision_seq desc
                 limit 1
-                ",
+                "
+                ),
                 &[&project_id],
             )
             .await
             .with_context(|| format!("{}: {project_id}", function_name!()))?;
 
-        Ok(row.map(|r| Pipeline {
-            pipeline_id: r.get("pipeline_id"),
-            project_id: r.get("project_id"),
-            revision_id: r.get("revision_id"),
-            state: r.get("state"),
-            created_at: r.get("created_at"),
-            finished_at: r.get("finished_at"),
-        }))
+        Ok(row.as_ref().map(Pipeline::from_row))
     }
 
     /// The most recent pipeline for a project that ended without finishing (superseded, unwound
@@ -1923,14 +1931,9 @@ impl PipelineEngine {
 
         let row = con
             .query_opt(
-                "
-                select
-                    p.pipeline_id,
-                    p.project_id,
-                    p.revision_id,
-                    p.state,
-                    p.created_at,
-                    p.finished_at
+                &format!(
+                    "
+                select {PIPELINE_COLUMNS}
                 from pipeline_engine_pipeline p
                     join revision r
                         on p.revision_id = r.revision_id
@@ -1949,20 +1952,14 @@ impl PipelineEngine {
                     )
                 order by r.revision_seq desc
                 limit 1
-                ",
+                "
+                ),
                 &[&project_id],
             )
             .await
             .with_context(|| format!("{}: {project_id}", function_name!()))?;
 
-        Ok(row.map(|r| Pipeline {
-            pipeline_id: r.get("pipeline_id"),
-            project_id: r.get("project_id"),
-            revision_id: r.get("revision_id"),
-            state: r.get("state"),
-            created_at: r.get("created_at"),
-            finished_at: r.get("finished_at"),
-        }))
+        Ok(row.as_ref().map(Pipeline::from_row))
     }
 
     pub async fn pipeline(&self, pipeline_id: &str) -> Result<Option<Pipeline>, anyhow::Error> {
@@ -1970,31 +1967,20 @@ impl PipelineEngine {
 
         let row = con
             .query_opt(
-                "
-                select
-                    pipeline_id,
-                    project_id,
-                    revision_id,
-                    state,
-                    created_at,
-                    finished_at
-                from pipeline_engine_pipeline
-                where
-                    pipeline_id = $1
-                ",
+                &format!(
+                    "
+                    select {PIPELINE_COLUMNS}
+                    from pipeline_engine_pipeline p
+                    where
+                        p.pipeline_id = $1
+                    "
+                ),
                 &[&pipeline_id],
             )
             .await
             .with_context(|| format!("{}: {pipeline_id}", function_name!()))?;
 
-        Ok(row.map(|r| Pipeline {
-            pipeline_id: r.get("pipeline_id"),
-            project_id: r.get("project_id"),
-            revision_id: r.get("revision_id"),
-            state: r.get("state"),
-            created_at: r.get("created_at"),
-            finished_at: r.get("finished_at"),
-        }))
+        Ok(row.as_ref().map(Pipeline::from_row))
     }
 
     /// Return the event log for all nodes in a pipeline, ordered by sequence.

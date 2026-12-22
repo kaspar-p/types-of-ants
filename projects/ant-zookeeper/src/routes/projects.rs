@@ -185,7 +185,7 @@ pub(crate) async fn pipeline_to_view(
         pipeline_id: p.pipeline_id,
         revision_id: p.revision_id,
         state: p.state,
-        started_at: p.created_at,
+        started_at: p.started_at,
         finished_at: p.finished_at,
         timeline,
         layers: layers

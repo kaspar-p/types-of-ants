@@ -45,11 +45,7 @@ pub fn host_specific_secret_file_path(
         .join(secret_file_name(secret_name))
 }
 
-pub fn secret_file_path(
-    root_dir: &PathBuf,
-    environment: &str,
-    secret_name: &str,
-) -> PathBuf {
+pub fn secret_file_path(root_dir: &PathBuf, environment: &str, secret_name: &str) -> PathBuf {
     root_dir
         .join("secrets-db")
         .join(environment)

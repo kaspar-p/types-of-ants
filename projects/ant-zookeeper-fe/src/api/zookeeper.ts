@@ -13,6 +13,7 @@ export type Deployment = {
   /** e.g. "465-2025-11-08-19-12-d19a982", the last segment is the commit. */
   version: string | null;
   state: string;
+  /** When its latest attempt started: sealed, or retried since. */
   startedAt: string;
   finishedAt: string | null;
 };
@@ -59,6 +60,7 @@ export type Pipeline = {
   pipelineId: string;
   revisionId: string;
   state: string;
+  /** When its latest attempt started: sealed, or retried since. */
   startedAt: string;
   finishedAt: string | null;
   layers: Node[][];

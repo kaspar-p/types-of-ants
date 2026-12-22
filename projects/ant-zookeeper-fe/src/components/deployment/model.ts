@@ -105,8 +105,9 @@ export function errorOf(node: Node): string | null {
   return "error" in node.state ? node.state.error : null;
 }
 
+/** When its latest attempt started: a retried node runs again, from its newest claim. */
 export function startedAt(node: Node): number | undefined {
-  const e = node.events.find((e) => e.toState === "in_progress");
+  const e = node.events.findLast((e) => e.toState === "in_progress");
   return e ? new Date(e.createdAt).getTime() : undefined;
 }
 

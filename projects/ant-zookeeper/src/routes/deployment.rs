@@ -104,7 +104,7 @@ async fn to_deployment(
         revision_id: pipeline.revision_id,
         version,
         state: pipeline.state,
-        started_at: pipeline.created_at,
+        started_at: pipeline.started_at,
         finished_at: pipeline.finished_at,
     })
 }

@@ -34,6 +34,20 @@ system. Facts go in `DESIGN.md` instead.
       would say which files.
 - [ ] Why did `logrotate.service` fail on antworker005
       (`journalctl -u logrotate -n 30`)?
+- [ ] Do the hosts' kernels allow cgroup eBPF
+      (docs/design/2026-12-22-egress.md)?
+      `grep -E 'CONFIG_CGROUP_BPF|CONFIG_BPF_SYSCALL' /boot/config-$(uname -r)`
+      on an arm host (vendor 6.1 kernel) and an x86 one, and
+      `stat -fc %T /sys/fs/cgroup` says `cgroup2fs`.
+- [ ] Is the BPF JIT on (`sysctl net.core.bpf_jit_enable`, 1 or JIT always on)?
+      Interpreted, the egress program costs several times more per packet.
+- [ ] Where does snap's dockerd put a container's cgroup:
+      `system.slice/docker-<id>.scope` or `docker/<id>`?
+      `cat /proc/$(docker inspect -f '{{.State.Pid}}' ant-gateway)/cgroup`.
+- [ ] What does tailscaled on a host connect to outside the LAN and the tailnet,
+      today? In particular, does it ever reach Tailscale's own DERP servers
+      through its built-in bootstrap DNS fallback (Go package
+      `tailscale.com/net/dnsfallback`), and is there a way to turn that off?
 - [ ] Does the router support UPnP or NAT-PMP, and is it on? It decides how
       often tailnet connections from outside go direct instead of through the
       DERP.

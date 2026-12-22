@@ -790,6 +790,64 @@ async fn pipeline_engine_retry_reactivates_failed_pipeline() {
     .await;
 }
 
+/// A pipeline starts when it's sealed, not when it's made: until then it's still being built.
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_pipeline_starts_when_sealed() {
+    let f = Fixture::new().await;
+    let rev = f.db.create_revision("web").await.unwrap();
+    let p = f.engine.create_pipeline("web", &rev).await.unwrap();
+    f.engine
+        .add_node(&p, nodes::host_replicated("w1", "web"))
+        .await
+        .unwrap();
+
+    let building = f.engine.pipeline(&p).await.unwrap().unwrap();
+    assert_eq!(building.started_at, building.created_at);
+
+    f.engine.seal(&p).await.unwrap();
+
+    let sealed = f.engine.pipeline(&p).await.unwrap().unwrap();
+    assert!(sealed.started_at > sealed.created_at, "{sealed:?}");
+}
+
+/// A retry starts the pipeline again: "started" is the latest attempt, in every way a pipeline is
+/// read.
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_retry_restarts_the_pipeline() {
+    let f = Fixture::new().await;
+    let rev = f.db.create_revision("web").await.unwrap();
+    let p = f.engine.create_pipeline("web", &rev).await.unwrap();
+    let a = f
+        .engine
+        .add_node(&p, nodes::no_unwind(nodes::host_replicated("w1", "web")))
+        .await
+        .unwrap();
+    f.engine.seal(&p).await.unwrap();
+    f.tick_all_fail().await;
+    let failed = f.engine.pipeline(&p).await.unwrap().unwrap();
+
+    f.engine.retry(&a).await.unwrap();
+
+    let retried = f.engine.pipeline(&p).await.unwrap().unwrap();
+    assert!(
+        retried.started_at > failed.started_at,
+        "{failed:?} then {retried:?}"
+    );
+    let active = f.engine.active_pipelines("web").await.unwrap();
+    assert_eq!(active[0].started_at, retried.started_at);
+
+    f.tick_all_done().await;
+    let finished = f
+        .engine
+        .latest_finished_pipeline("web")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(finished.started_at, retried.started_at);
+}
+
 #[tokio::test]
 #[traced_test]
 async fn pipeline_engine_failed_pipeline_runs_independent_nodes() {
