@@ -267,6 +267,26 @@ ssh -t antworker006.hosts.typesofants.org \
   'sudo systemctl disable --now typesofants-cpu-performance.service'
 ```
 
+## zswap's pool
+
+Every host keeps zswap's compressed pages in zsmalloc, not z3fold, whose leaked
+handles fill the kernel's unreclaimable slab, see
+`images/typesofants-zswap-zsmalloc.service`. From the repository's root, for a
+host like antworker006:
+
+```bash
+scp images/typesofants-zswap-zsmalloc.service \
+  antworker006.hosts.typesofants.org:/tmp/
+ssh -t antworker006.hosts.typesofants.org \
+  'sudo install -m 0644 /tmp/typesofants-zswap-zsmalloc.service /etc/systemd/system/ &&
+   sudo systemctl daemon-reload &&
+   sudo systemctl enable --now typesofants-zswap-zsmalloc.service &&
+   cat /sys/module/zswap/parameters/zpool'
+```
+
+It then says `zsmalloc`, after a reboot too. The handles z3fold already left
+behind are only freed by a reboot.
+
 ## Record in `services.jsonc`
 
 Record the host in `services.jsonc` to receive deployments. Mark at least

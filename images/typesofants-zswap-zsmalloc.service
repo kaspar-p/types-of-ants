@@ -1,0 +1,29 @@
+# Keeps zswap's compressed pages in zsmalloc, instead of the vendor kernel's default z3fold
+# (CONFIG_ZSWAP_ZPOOL_DEFAULT, which `ah system probe --test kernel` records). Under z3fold, Linux
+# 6.1 leaves behind most of the 64-byte handles z3fold allocates one of for each page: in 15 minutes
+# ant-worker-ebpf-exporter counted antworker006 allocating 7964 from z3fold_zpool_malloc and freeing
+# 349, while zswap's pool shrank by 1988 pages, so ~9600 pages went without theirs. They leak as fast
+# as zswap churns, and they're the objects /proc/slabinfo counts as vmap_area, merged into it:
+# antworker003's unreclaimable slab grew to 657 MB through a week of swapping. z3fold is deprecated
+# upstream and gone from later kernels; zsmalloc is what they give zswap.
+#
+# zsmalloc is a module on the hosts' kernel, which zswap can't load when it starts, before the root
+# filesystem: a zswap.zpool=zsmalloc on the kernel's command line falls back to z3fold. Pages already
+# in z3fold stay there until they're read back or freed, and handles already left behind stay until
+# a reboot.
+#
+# Installed on every host, see docs/libre-notes.md, "zswap's pool".
+
+[Unit]
+Description=types-of-ants: zswap's compressed pages in zsmalloc, not z3fold
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/sbin/modprobe zsmalloc
+# Fails, and shows in `systemctl --failed`, on a host without zswap.
+ExecStart=/bin/sh -c 'echo zsmalloc > /sys/module/zswap/parameters/zpool'
+
+[Install]
+WantedBy=multi-user.target
