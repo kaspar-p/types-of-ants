@@ -10,7 +10,7 @@ export default function SmsTermsOfServicePage() {
           <Strong>sms terms of service</Strong>
         </Text>
         <p>
-          <Text>last Updated: 2025-08-03</Text>
+          <Text>last Updated: 2026-12-23</Text>
         </p>
         <p>
           <Text>
@@ -29,28 +29,17 @@ export default function SmsTermsOfServicePage() {
         <p>
           <Text>
             When you opt in to SMS communications from typesofants.org, you
-            consent to receive recurring messages sent via automated technology
-            to the mobile number you provided. These messages may include:
+            consent to receive messages sent via automated technology to the
+            mobile number you provided, only when you ask for them. These
+            messages are:
           </Text>
         </p>
         <ul>
           <li>
-            <Text>Authentication messages for secure sign-in</Text>
+            <Text>One-time codes to sign in (two-factor authentication)</Text>
           </li>
           <li>
-            <Text>Product availability updates</Text>
-          </li>
-          <li>
-            <Text>Order confirmations or delivery notices</Text>
-          </li>
-          <li>
-            <Text>
-              Marketing messages about promotions, giveaways, or special
-              releases
-            </Text>
-          </li>
-          <li>
-            <Text>Operational alerts or customer service follow-ups</Text>
+            <Text>One-time codes to reset your password</Text>
           </li>
         </ul>
         <p>
@@ -79,16 +68,27 @@ export default function SmsTermsOfServicePage() {
         </Text>
         <p>
           <Text>
-            You may opt out by using any other form of two-factor authentication
-            to securely sign in to typesofants.org&apos;s services. For example,
-            email-based two-factor authentication is available to all users and
-            no further SMS messages would be sent to the mobile number provided.
+            Reply STOP to any message to opt out. You will receive one message
+            confirming you have been unsubscribed, and no further messages after
+            it. Reply START to opt back in.
           </Text>
         </p>
         <p>
           <Text>
-            Note that at least one two-factor authentication method must be
-            available at all times to use.
+            You may also opt out by using another form of two-factor
+            authentication, like email, which is available to all users. Note
+            that at least one two-factor authentication method must be available
+            at all times to use.
+          </Text>
+        </p>
+      </TermSection>
+      <TermSection>
+        <Text>
+          <Strong>help</Strong>
+        </Text>
+        <p>
+          <Text>
+            Reply HELP to any message for help, or email kaspar@typesofants.org.
           </Text>
         </p>
       </TermSection>
@@ -134,15 +134,15 @@ export default function SmsTermsOfServicePage() {
       </TermSection>
       <TermSection>
         <Text>
-          <Strong>changes to this privacy policy</Strong>
+          <Strong>changes to these terms</Strong>
         </Text>
         <p>
           <Text>
-            We may update this Privacy Policy from time to time, including to
-            reflect changes to our practices or for other operational, legal, or
-            regulatory reasons. We will post the revised Privacy Policy on this
-            website, update the &quot;Last updated&quot; date and provide notice
-            as required by applicable law.
+            We may update these SMS Terms of Service from time to time,
+            including to reflect changes to our practices or for other
+            operational, legal, or regulatory reasons. We will post the revised
+            terms on this website, update the &quot;Last updated&quot; date and
+            provide notice as required by applicable law.
           </Text>
         </p>
       </TermSection>
@@ -152,10 +152,8 @@ export default function SmsTermsOfServicePage() {
         </Text>
         <p>
           <Text>
-            Should you have any questions about our privacy practices or this
-            Privacy Policy, or if you would like to exercise any of the rights
-            available to you, please email us at ants@typesofants.org or
-            kaspar@typesofants.org.
+            Should you have any questions about these SMS Terms of Service,
+            please email us at ants@typesofants.org or kaspar@typesofants.org.
           </Text>
         </p>
       </TermSection>
