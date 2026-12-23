@@ -1,7 +1,8 @@
 /**
  * The site as the browser tests see it, like prod: the standalone build finding ant-on-the-web
  * through a real Consul agent, behind a gateway sending /api to ant-on-the-web. Here that's a
- * fixture, its ants made up but shaped like the real ones. `npm run test:e2e` builds and runs it.
+ * fixture, its ants made up but shaped like the real ones. `npm run test:e2e` builds and runs it,
+ * once as an environment that isn't beta and once as beta: `node tests/e2e/site.ts [env] [port]`.
  */
 import { ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdtempSync } from "node:fs";
@@ -17,6 +18,8 @@ import { join } from "node:path";
 
 /** Where the browser tests open the site, see playwright.config.ts. */
 export const PORT = 3299;
+const ENVIRONMENT = process.argv[2] ?? "e2e";
+const SITE_PORT = Number(process.argv[3] ?? PORT);
 const STANDALONE = join(import.meta.dirname, "../../.next/standalone");
 
 /** Who a visitor with the auth cookie is. */
@@ -268,6 +271,9 @@ async function main() {
       "-1",
       "-grpc-port",
       "-1",
+      // Dev mode opens gRPC over TLS on 8503 otherwise, which a second agent can't.
+      "-grpc-tls-port",
+      "-1",
       "-data-dir",
       mkdtempSync(join(tmpdir(), "consul-")),
     ],
@@ -286,7 +292,7 @@ async function main() {
       Name: "ant-on-the-web",
       Address: "127.0.0.1",
       Port: backend,
-      Meta: { role: "e2e" },
+      Meta: { role: ENVIRONMENT },
     }),
   });
 
@@ -299,7 +305,7 @@ async function main() {
       PATH: process.env.PATH,
       HOSTNAME: "127.0.0.1",
       PORT: String(frontendPort),
-      TYPESOFANTS_ENV: "e2e",
+      TYPESOFANTS_ENV: ENVIRONMENT,
       ANT_MATCHMAKER_HTTP_PORT: String(consulPort),
       VERSION: "e2e",
     },
@@ -326,12 +332,12 @@ async function main() {
     upstream.on("error", () => res.writeHead(502).end());
     req.pipe(upstream);
   });
-  await listen(gateway, PORT);
+  await listen(gateway, SITE_PORT);
   await until(
-    async () => (await fetch(`http://127.0.0.1:${PORT}/blog/`)).ok,
+    async () => (await fetch(`http://127.0.0.1:${SITE_PORT}/blog/`)).ok,
     "the frontend",
   );
-  console.log(`The site is at http://127.0.0.1:${PORT}`);
+  console.log(`The ${ENVIRONMENT} site is at http://127.0.0.1:${SITE_PORT}`);
 }
 
 main().catch((e) => {

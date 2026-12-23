@@ -2,6 +2,7 @@ import "./globals.css";
 import { PropsWithChildren } from "react";
 import { Header } from "@/components/Header";
 import Footer from "@/components/Footer";
+import BetaBanner from "@/components/BetaBanner";
 import { Providers } from "@/app/providers";
 import { getAuth } from "@/state/user";
 import { WebVitals } from "@/app/WebVitals";
@@ -19,6 +20,7 @@ export default function RootLayout({ children }: PropsWithChildren) {
       >
         <WebVitals />
         <Providers user={user}>
+          <BetaBanner />
           <Header />
           <div className="mb-auto p-2">{children}</div>
           <Footer />

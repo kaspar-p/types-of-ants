@@ -17,11 +17,21 @@ export default defineConfig({
     toHaveScreenshot: { animations: "disabled" },
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: {
-    command: "node tests/e2e/site.ts",
-    url: "http://127.0.0.1:3299/blog/",
-    reuseExistingServer: false,
-    timeout: 60_000,
-    stdout: "ignore",
-  },
+  webServer: [
+    {
+      command: "node tests/e2e/site.ts",
+      url: "http://127.0.0.1:3299/blog/",
+      reuseExistingServer: false,
+      timeout: 60_000,
+      stdout: "ignore",
+    },
+    // The same site as beta, see beta.spec.ts.
+    {
+      command: "node tests/e2e/site.ts beta 3298",
+      url: "http://127.0.0.1:3298/blog/",
+      reuseExistingServer: false,
+      timeout: 60_000,
+      stdout: "ignore",
+    },
+  ],
 });

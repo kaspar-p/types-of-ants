@@ -136,6 +136,9 @@ before(async () => {
       "-1",
       "-grpc-port",
       "-1",
+      // Dev mode opens gRPC over TLS on 8503 otherwise, which a second agent can't.
+      "-grpc-tls-port",
+      "-1",
       // Another agent on this machine has the default WAN port.
       "-serf-wan-port",
       "-1",

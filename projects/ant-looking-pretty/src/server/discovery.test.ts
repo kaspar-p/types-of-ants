@@ -34,6 +34,9 @@ before(async () => {
       "-1",
       "-grpc-port",
       "-1",
+      // Dev mode opens gRPC over TLS on 8503 otherwise, which a second agent can't.
+      "-grpc-tls-port",
+      "-1",
       "-data-dir",
       mkdtempSync(join(tmpdir(), "consul-")),
     ],

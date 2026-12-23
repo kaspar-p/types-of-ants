@@ -17,7 +17,7 @@ trap 'rm -rf "$rendered"' EXIT
 # services: a throwaway agent with ant-archive in prod on it.
 free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("", 0)); print(s.getsockname()[1])'; }
 consul_port="$(free_port)"
-consul agent -dev -node lumberjack-test -http-port "$consul_port" -dns-port -1 -grpc-port -1 \
+consul agent -dev -node lumberjack-test -http-port "$consul_port" -dns-port -1 -grpc-port -1 -grpc-tls-port -1 \
   -serf-lan-port "$(free_port)" -serf-wan-port "$(free_port)" -server-port "$(free_port)" \
   >"$rendered/consul.log" 2>&1 &
 consul_pid=$!

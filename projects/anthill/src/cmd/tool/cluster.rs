@@ -209,7 +209,9 @@ pub struct InstanceNode {
 pub struct InstanceService {
     pub service: String,
     pub address: String,
-    pub port: u16,
+    /// None for a service registered without one, whose Port Consul leaves out.
+    #[serde(default)]
+    pub port: Option<u16>,
     #[serde(default)]
     pub meta: BTreeMap<String, String>,
 }
@@ -327,7 +329,10 @@ pub fn render_services(instances: &[Instance]) -> Vec<String> {
                 i.service.service.clone(),
                 i.node.node.clone(),
                 i.service.meta.get("role").cloned().unwrap_or_default(),
-                format!("{address}:{}", i.service.port),
+                match i.service.port {
+                    Some(port) => format!("{address}:{port}"),
+                    None => address,
+                },
                 health(&i.checks).to_string(),
                 failing,
             ]
@@ -551,6 +556,26 @@ mod test {
             on_005.contains("passing") && !on_005.contains("Agent alive"),
             "{lines:#?}"
         );
+    }
+
+    /// Consul leaves Port out of a service registered without one, like ant-lumberjack, which has
+    /// only a metrics port. It's shown at its address alone.
+    #[test]
+    fn services_show_an_instance_without_a_port() {
+        let instances: Vec<Instance> = serde_json::from_value(serde_json::json!([
+            {
+                "Node": { "Node": "antworker001" },
+                "Service": { "Service": "ant-lumberjack", "Address": "", "Meta": { "metrics_port": "3269", "role": "infra" } },
+                "Checks": [{ "Name": "Serf Health Status", "Status": "passing", "Output": "Agent alive and reachable" }]
+            }
+        ]))
+        .unwrap();
+
+        let lines = render_services(&instances);
+
+        let line = lines.iter().find(|l| l.contains("ant-lumberjack")).unwrap();
+        assert!(line.contains("antworker001"), "{lines:#?}");
+        assert!(!line.contains("antworker001:"), "{lines:#?}");
     }
 
     fn at(time: &str) -> DateTime<Utc> {
