@@ -204,3 +204,28 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       real errors when grepping.
       Want: `ah dev` starts the matchmaker, or the dev backend skips service
       registration when it's absent.
+- [ ] **A build's version names a commit it isn't.** `767-2026-12-23-17-15-f4792b6e`
+      held slabinfo and ant-lumberjack's PRIORITY change, uncommitted then and
+      later committed as d20b792: `ah build` builds the working tree and labels
+      it with HEAD. I first read the deployment as running the old code.
+      Want: the version marks a dirty tree, or `ah build` refuses one.
+- [ ] **Every deployment to antworker008/009 "fails".** They're in services.json
+      but not on the tailnet or in Consul, so each pipeline ends `failed` on their
+      artifact_replication with "Network is unreachable", even when every live
+      host finished.
+- [ ] **"vmap_area" in /proc/slabinfo may not be vmap_area.** SLUB merges caches
+      of one size and flags and names the line after the first, so antworker003's
+      561 MB "vmap_area" isn't in /proc/vmallocinfo, which lists ~1000 mappings.
+      /sys/kernel/slab/vmap_area links to the merged cache's directory, as do
+      the other names sharing it.
+- [ ] **ah system probe is for what a host can do, not what it's doing.** I
+      first put merged cache names and a sample of allocations in it.
+- [ ] **tp_btf refuses a tracepoint's void * argument.** kmem_cache_alloc's
+      `const void *ptr` failed the verifier ("arg1 type UNKNOWN is not a
+      struct"); raw_tp reads every argument as a u64 instead.
+- [ ] **Docker's kernel doesn't vmalloc for a new process.** 6.9+ reuses small
+      vmap areas from per-node pools, so 200 processes allocated no vmap_area on
+      6.11 though they would on 6.1. A vmalloc over a MiB, like a BPF map's, does.
+- [ ] **make deleted the libbpf headers after building.** Outputs of a pattern
+      rule only used as prerequisites are intermediate, removed at the end, so
+      the next compile outside make couldn't find them: .PRECIOUS keeps them.

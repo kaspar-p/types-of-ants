@@ -86,3 +86,12 @@ system. Facts go in `DESIGN.md` instead.
       Noise and DERP keys)? ant-backing-it-up only dumps Postgres, through a
       database's hand. Lost, every node registers again: hosts with
       `tailscale up --force-reauth` and a new key, the laptop by logging in.
+- [ ] What leaks vmap_area structs on antworker003 (8.7M of them, 561 MB of
+      SUnreclaim, while VmallocUsed is 40 MB) and antworker006 (273 MB), and
+      not the others? 003 grew about 5 MB/h around the clock from Dec 4 07:00
+      to Dec 11 19:00 UTC, then stopped; 006 grows in bursts (Dec 22 16:00 and
+      20:00, Dec 23 16:00). Fork rate doesn't match (002 forks as often as 006).
+      /proc/vmallocinfo on 003 lists ~1000 mappings, so the 8.7M objects aren't
+      mappings: likely another 64-byte cache SLUB merged into vmap_area's line.
+      Which one: the names linking to /sys/kernel/slab/vmap_area's target, and
+      the kernel stacks of 64-byte allocations.

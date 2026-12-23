@@ -1,0 +1,9 @@
+{
+  "project": "ant-worker-ebpf-exporter",
+  "description": "the typesofants per-host kernel metrics exporter, from eBPF",
+  "build": "makefile",
+  "cluster": "global_infrastructure",
+  "ports": {
+    "metrics": 3278
+  }
+}

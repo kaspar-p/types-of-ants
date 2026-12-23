@@ -76,6 +76,10 @@
         },
         {
           "env": "prod",
+          "project": "ant-worker-ebpf-exporter"
+        },
+        {
+          "env": "prod",
           "project": "ant-matchmaker",
           "additional_vars": {
             "ANT_MATCHMAKER_SERVER_FLAGS": "-server -bootstrap-expect=3"
@@ -130,6 +134,10 @@
         {
           "env": "beta",
           "project": "ant-worker-process-exporter"
+        },
+        {
+          "env": "beta",
+          "project": "ant-worker-ebpf-exporter"
         },
         {
           "env": "beta",
@@ -198,6 +206,10 @@
         },
         {
           "env": "prod",
+          "project": "ant-worker-ebpf-exporter"
+        },
+        {
+          "env": "prod",
           "project": "ant-matchmaker",
           "additional_vars": {
             "ANT_MATCHMAKER_SERVER_FLAGS": "-server -bootstrap-expect=3"
@@ -244,6 +256,10 @@
         {
           "env": "prod",
           "project": "ant-worker-process-exporter"
+        },
+        {
+          "env": "prod",
+          "project": "ant-worker-ebpf-exporter"
         },
         {
           "env": "prod",
@@ -297,6 +313,10 @@
         {
           "env": "prod",
           "project": "ant-worker-process-exporter"
+        },
+        {
+          "env": "prod",
+          "project": "ant-worker-ebpf-exporter"
         },
         {
           "env": "prod",
@@ -354,6 +374,10 @@
         {
           "env": "prod",
           "project": "ant-worker-process-exporter"
+        },
+        {
+          "env": "prod",
+          "project": "ant-worker-ebpf-exporter"
         },
         {
           "env": "prod",
@@ -417,6 +441,10 @@
         {
           "env": "prod",
           "project": "ant-worker-process-exporter"
+        },
+        {
+          "env": "prod",
+          "project": "ant-worker-ebpf-exporter"
         }
       ]
     },
@@ -447,6 +475,10 @@
         {
           "env": "prod",
           "project": "ant-worker-process-exporter"
+        },
+        {
+          "env": "prod",
+          "project": "ant-worker-ebpf-exporter"
         },
         {
           "env": "prod",
@@ -484,6 +516,10 @@
         {
           "env": "prod",
           "project": "ant-worker-process-exporter"
+        },
+        {
+          "env": "prod",
+          "project": "ant-worker-ebpf-exporter"
         },
         {
           "env": "prod",

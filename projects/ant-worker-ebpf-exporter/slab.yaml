@@ -1,0 +1,16 @@
+metrics:
+  counters:
+    - name: slab_vmap_area_allocations_total
+      help: Allocations from the slab cache /proc/slabinfo calls vmap_area, and the caches merged into it, by kernel stack
+      labels:
+        - name: kstack
+          size: 160
+          decoders:
+            - name: kstack
+    - name: slab_vmap_area_frees_total
+      help: Frees of objects counted by slab_vmap_area_allocations_total, by the kernel stack that allocated them
+      labels:
+        - name: kstack
+          size: 160
+          decoders:
+            - name: kstack

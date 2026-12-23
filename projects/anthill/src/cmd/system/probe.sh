@@ -359,7 +359,8 @@ function probe_kernel() {
       CONFIG_KPROBE_EVENTS CONFIG_FTRACE_SYSCALLS CONFIG_HZ CONFIG_NO_HZ_IDLE CONFIG_NO_HZ_FULL \
       CONFIG_PREEMPT_NONE CONFIG_PREEMPT_VOLUNTARY CONFIG_PREEMPT CONFIG_PREEMPT_DYNAMIC \
       CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE \
-      CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND CONFIG_ZRAM CONFIG_ZSWAP; do
+      CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND CONFIG_ZRAM CONFIG_ZSWAP CONFIG_SLUB \
+      CONFIG_SLAB_MERGE_DEFAULT CONFIG_SLUB_DEBUG CONFIG_MEM_ALLOC_PROFILING; do
       value="$(grep -E "^${option}=" <<< "$config" | cut -d= -f2-)"
       if [[ -z "$value" ]]; then
         grep -qE "^# ${option} is not set" <<< "$config" && value=n || value=unknown
@@ -411,6 +412,33 @@ function probe_tracefs() {
   emit tracefs.path "${path:-none}"
   # The events ant-following-trails attaches to.
   emit tracefs.events.cgroup:cgroup_mkdir "$(boolean test -n "$path" -a -e "$path/events/cgroup/cgroup_mkdir/id")"
+}
+
+# What an eBPF program can learn of the slab allocator. `slab.tracepoints` lists each kmem
+# tracepoint's fields, like whether an allocation names its cache. `slab.merging` says whether SLUB
+# merges caches of one object size and flags, under the first one's name in /proc/slabinfo, so that
+# a cache's line can count another's objects; slab_nomerge on the kernel's command line stops it.
+function probe_slab() {
+  progress slab
+  local tracing="" candidate event
+  for candidate in /sys/kernel/tracing /sys/kernel/debug/tracing; do
+    [[ -d "$candidate/events" ]] && tracing="$candidate" && break
+  done
+  for event in kmem_cache_alloc kmem_cache_free; do
+    if [[ -n "$tracing" && -r "$tracing/events/kmem/$event/format" ]]; then
+      sed -n 's/^[[:space:]]*field:.*[ *]\([A-Za-z_][A-Za-z0-9_]*\);.*/\1/p' "$tracing/events/kmem/$event/format" \
+        | grep -v '^common_' | emit_lines "slab.tracepoints.$event.fields"
+    else
+      feature "slab.tracepoints.$event" unsupported "no events/kmem/$event in tracefs"
+    fi
+  done
+  if grep -qwE 'sla[bu]_nomerge' /proc/cmdline; then
+    emit slab.merging "off, by the kernel's command line"
+  elif grep -qwE 'sla[bu]_merge' /proc/cmdline; then
+    emit slab.merging "on, by the kernel's command line"
+  else
+    emit slab.merging "the kernel's default, CONFIG_SLAB_MERGE_DEFAULT"
+  fi
 }
 
 function probe_ebpf() {
@@ -945,6 +973,7 @@ TESTS=(
   "cgroups probe_cgroups"
   "tracefs probe_tracefs"
   "ebpf probe_ebpf"
+  "slab probe_slab"
   "systemd probe_systemd"
   "docker probe_docker"
   "journald probe_journald"

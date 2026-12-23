@@ -190,6 +190,7 @@
       },
       "kernel": {
         "btf": "true",
+        "clocksource": "arch_sys_counter",
         "config": {
           "CONFIG_BPF_EVENTS": "y",
           "CONFIG_BPF_JIT": "y",
@@ -197,20 +198,57 @@
           "CONFIG_BPF_SYSCALL": "y",
           "CONFIG_BTRFS_FS": "y",
           "CONFIG_CGROUP_BPF": "y",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND": "n",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE": "n",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL": "y",
           "CONFIG_DEBUG_INFO_BTF": "y",
+          "CONFIG_FTRACE_SYSCALLS": "y",
+          "CONFIG_HZ": "250",
           "CONFIG_IKCONFIG_PROC": "y",
+          "CONFIG_KPROBES": "n",
+          "CONFIG_KPROBE_EVENTS": "unknown",
           "CONFIG_MEMCG": "y",
+          "CONFIG_MEM_ALLOC_PROFILING": "unknown",
           "CONFIG_NETCONSOLE": "n",
+          "CONFIG_NETFILTER_NETLINK_QUEUE": "m",
+          "CONFIG_NFT_QUEUE": "m",
+          "CONFIG_NF_CONNTRACK": "m",
           "CONFIG_NF_TABLES": "m",
+          "CONFIG_NO_HZ_FULL": "n",
+          "CONFIG_NO_HZ_IDLE": "y",
           "CONFIG_PERF_EVENTS": "y",
+          "CONFIG_PREEMPT": "y",
+          "CONFIG_PREEMPT_DYNAMIC": "y",
+          "CONFIG_PREEMPT_NONE": "n",
+          "CONFIG_PREEMPT_VOLUNTARY": "n",
           "CONFIG_SECCOMP": "y",
           "CONFIG_SECURITY_LOCKDOWN_LSM": "n",
+          "CONFIG_SLAB_MERGE_DEFAULT": "y",
+          "CONFIG_SLUB": "y",
+          "CONFIG_SLUB_DEBUG": "y",
           "CONFIG_TRACEPOINTS": "y",
           "CONFIG_TUN": "y",
           "CONFIG_USER_NS": "y",
-          "CONFIG_WIREGUARD": "m"
+          "CONFIG_WIREGUARD": "m",
+          "CONFIG_ZRAM": "m",
+          "CONFIG_ZSWAP": "y"
         },
         "config_source": "/boot/config-6.1.54-10001-gd517e36a604d",
+        "cpu_vulnerabilities": {
+          "gather_data_sampling": "Not affected",
+          "itlb_multihit": "Not affected",
+          "l1tf": "Not affected",
+          "mds": "Not affected",
+          "meltdown": "Not affected",
+          "mmio_stale_data": "Not affected",
+          "retbleed": "Not affected",
+          "spec_rstack_overflow": "Not affected",
+          "spec_store_bypass": "Not affected",
+          "spectre_v1": "Mitigation: __user pointer sanitization",
+          "spectre_v2": "Not affected",
+          "srbds": "Not affected",
+          "tsx_async_abort": "Not affected"
+        },
         "lockdown": "no lockdown LSM",
         "lsm": [
           "capability"
@@ -271,6 +309,29 @@
         }
       },
       "schema_version": "1",
+      "slab": {
+        "merging": "the kernel's default, CONFIG_SLAB_MERGE_DEFAULT",
+        "tracepoints": {
+          "kmem_cache_alloc": {
+            "fields": [
+              "call_site",
+              "ptr",
+              "bytes_req",
+              "bytes_alloc",
+              "gfp_flags",
+              "node",
+              "accounted"
+            ]
+          },
+          "kmem_cache_free": {
+            "fields": [
+              "call_site",
+              "ptr",
+              "name"
+            ]
+          }
+        }
+      },
       "sshd": {
         "authorized_keys": {
           "0": {
@@ -527,6 +588,7 @@
       },
       "kernel": {
         "btf": "true",
+        "clocksource": "arch_sys_counter",
         "config": {
           "CONFIG_BPF_EVENTS": "y",
           "CONFIG_BPF_JIT": "y",
@@ -534,20 +596,57 @@
           "CONFIG_BPF_SYSCALL": "y",
           "CONFIG_BTRFS_FS": "y",
           "CONFIG_CGROUP_BPF": "y",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND": "n",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE": "n",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL": "y",
           "CONFIG_DEBUG_INFO_BTF": "y",
+          "CONFIG_FTRACE_SYSCALLS": "y",
+          "CONFIG_HZ": "250",
           "CONFIG_IKCONFIG_PROC": "y",
+          "CONFIG_KPROBES": "n",
+          "CONFIG_KPROBE_EVENTS": "unknown",
           "CONFIG_MEMCG": "y",
+          "CONFIG_MEM_ALLOC_PROFILING": "unknown",
           "CONFIG_NETCONSOLE": "n",
+          "CONFIG_NETFILTER_NETLINK_QUEUE": "m",
+          "CONFIG_NFT_QUEUE": "m",
+          "CONFIG_NF_CONNTRACK": "m",
           "CONFIG_NF_TABLES": "m",
+          "CONFIG_NO_HZ_FULL": "n",
+          "CONFIG_NO_HZ_IDLE": "y",
           "CONFIG_PERF_EVENTS": "y",
+          "CONFIG_PREEMPT": "y",
+          "CONFIG_PREEMPT_DYNAMIC": "y",
+          "CONFIG_PREEMPT_NONE": "n",
+          "CONFIG_PREEMPT_VOLUNTARY": "n",
           "CONFIG_SECCOMP": "y",
           "CONFIG_SECURITY_LOCKDOWN_LSM": "n",
+          "CONFIG_SLAB_MERGE_DEFAULT": "y",
+          "CONFIG_SLUB": "y",
+          "CONFIG_SLUB_DEBUG": "y",
           "CONFIG_TRACEPOINTS": "y",
           "CONFIG_TUN": "y",
           "CONFIG_USER_NS": "y",
-          "CONFIG_WIREGUARD": "m"
+          "CONFIG_WIREGUARD": "m",
+          "CONFIG_ZRAM": "m",
+          "CONFIG_ZSWAP": "y"
         },
         "config_source": "/boot/config-6.1.54-10001-gd517e36a604d",
+        "cpu_vulnerabilities": {
+          "gather_data_sampling": "Not affected",
+          "itlb_multihit": "Not affected",
+          "l1tf": "Not affected",
+          "mds": "Not affected",
+          "meltdown": "Not affected",
+          "mmio_stale_data": "Not affected",
+          "retbleed": "Not affected",
+          "spec_rstack_overflow": "Not affected",
+          "spec_store_bypass": "Not affected",
+          "spectre_v1": "Mitigation: __user pointer sanitization",
+          "spectre_v2": "Not affected",
+          "srbds": "Not affected",
+          "tsx_async_abort": "Not affected"
+        },
         "lockdown": "no lockdown LSM",
         "lsm": [
           "capability"
@@ -608,6 +707,29 @@
         }
       },
       "schema_version": "1",
+      "slab": {
+        "merging": "the kernel's default, CONFIG_SLAB_MERGE_DEFAULT",
+        "tracepoints": {
+          "kmem_cache_alloc": {
+            "fields": [
+              "call_site",
+              "ptr",
+              "bytes_req",
+              "bytes_alloc",
+              "gfp_flags",
+              "node",
+              "accounted"
+            ]
+          },
+          "kmem_cache_free": {
+            "fields": [
+              "call_site",
+              "ptr",
+              "name"
+            ]
+          }
+        }
+      },
       "sshd": {
         "authorized_keys": {
           "0": {
@@ -864,6 +986,7 @@
       },
       "kernel": {
         "btf": "true",
+        "clocksource": "arch_sys_counter",
         "config": {
           "CONFIG_BPF_EVENTS": "y",
           "CONFIG_BPF_JIT": "y",
@@ -871,20 +994,57 @@
           "CONFIG_BPF_SYSCALL": "y",
           "CONFIG_BTRFS_FS": "y",
           "CONFIG_CGROUP_BPF": "y",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND": "n",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE": "n",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL": "y",
           "CONFIG_DEBUG_INFO_BTF": "y",
+          "CONFIG_FTRACE_SYSCALLS": "y",
+          "CONFIG_HZ": "250",
           "CONFIG_IKCONFIG_PROC": "y",
+          "CONFIG_KPROBES": "n",
+          "CONFIG_KPROBE_EVENTS": "unknown",
           "CONFIG_MEMCG": "y",
+          "CONFIG_MEM_ALLOC_PROFILING": "unknown",
           "CONFIG_NETCONSOLE": "n",
+          "CONFIG_NETFILTER_NETLINK_QUEUE": "m",
+          "CONFIG_NFT_QUEUE": "m",
+          "CONFIG_NF_CONNTRACK": "m",
           "CONFIG_NF_TABLES": "m",
+          "CONFIG_NO_HZ_FULL": "n",
+          "CONFIG_NO_HZ_IDLE": "y",
           "CONFIG_PERF_EVENTS": "y",
+          "CONFIG_PREEMPT": "y",
+          "CONFIG_PREEMPT_DYNAMIC": "y",
+          "CONFIG_PREEMPT_NONE": "n",
+          "CONFIG_PREEMPT_VOLUNTARY": "n",
           "CONFIG_SECCOMP": "y",
           "CONFIG_SECURITY_LOCKDOWN_LSM": "n",
+          "CONFIG_SLAB_MERGE_DEFAULT": "y",
+          "CONFIG_SLUB": "y",
+          "CONFIG_SLUB_DEBUG": "y",
           "CONFIG_TRACEPOINTS": "y",
           "CONFIG_TUN": "y",
           "CONFIG_USER_NS": "y",
-          "CONFIG_WIREGUARD": "m"
+          "CONFIG_WIREGUARD": "m",
+          "CONFIG_ZRAM": "m",
+          "CONFIG_ZSWAP": "y"
         },
         "config_source": "/boot/config-6.1.54-10001-gd517e36a604d",
+        "cpu_vulnerabilities": {
+          "gather_data_sampling": "Not affected",
+          "itlb_multihit": "Not affected",
+          "l1tf": "Not affected",
+          "mds": "Not affected",
+          "meltdown": "Not affected",
+          "mmio_stale_data": "Not affected",
+          "retbleed": "Not affected",
+          "spec_rstack_overflow": "Not affected",
+          "spec_store_bypass": "Not affected",
+          "spectre_v1": "Mitigation: __user pointer sanitization",
+          "spectre_v2": "Not affected",
+          "srbds": "Not affected",
+          "tsx_async_abort": "Not affected"
+        },
         "lockdown": "no lockdown LSM",
         "lsm": [
           "capability"
@@ -945,6 +1105,29 @@
         }
       },
       "schema_version": "1",
+      "slab": {
+        "merging": "the kernel's default, CONFIG_SLAB_MERGE_DEFAULT",
+        "tracepoints": {
+          "kmem_cache_alloc": {
+            "fields": [
+              "call_site",
+              "ptr",
+              "bytes_req",
+              "bytes_alloc",
+              "gfp_flags",
+              "node",
+              "accounted"
+            ]
+          },
+          "kmem_cache_free": {
+            "fields": [
+              "call_site",
+              "ptr",
+              "name"
+            ]
+          }
+        }
+      },
       "sshd": {
         "authorized_keys": {
           "0": {
@@ -1199,6 +1382,7 @@
       },
       "kernel": {
         "btf": "true",
+        "clocksource": "arch_sys_counter",
         "config": {
           "CONFIG_BPF_EVENTS": "y",
           "CONFIG_BPF_JIT": "y",
@@ -1206,26 +1390,57 @@
           "CONFIG_BPF_SYSCALL": "y",
           "CONFIG_BTRFS_FS": "y",
           "CONFIG_CGROUP_BPF": "y",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND": "n",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE": "n",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL": "y",
           "CONFIG_DEBUG_INFO_BTF": "y",
           "CONFIG_FTRACE_SYSCALLS": "y",
+          "CONFIG_HZ": "250",
           "CONFIG_IKCONFIG_PROC": "y",
           "CONFIG_KPROBES": "n",
           "CONFIG_KPROBE_EVENTS": "unknown",
           "CONFIG_MEMCG": "y",
+          "CONFIG_MEM_ALLOC_PROFILING": "unknown",
           "CONFIG_NETCONSOLE": "n",
           "CONFIG_NETFILTER_NETLINK_QUEUE": "m",
           "CONFIG_NFT_QUEUE": "m",
           "CONFIG_NF_CONNTRACK": "m",
           "CONFIG_NF_TABLES": "m",
+          "CONFIG_NO_HZ_FULL": "n",
+          "CONFIG_NO_HZ_IDLE": "y",
           "CONFIG_PERF_EVENTS": "y",
+          "CONFIG_PREEMPT": "y",
+          "CONFIG_PREEMPT_DYNAMIC": "y",
+          "CONFIG_PREEMPT_NONE": "n",
+          "CONFIG_PREEMPT_VOLUNTARY": "n",
           "CONFIG_SECCOMP": "y",
           "CONFIG_SECURITY_LOCKDOWN_LSM": "n",
+          "CONFIG_SLAB_MERGE_DEFAULT": "y",
+          "CONFIG_SLUB": "y",
+          "CONFIG_SLUB_DEBUG": "y",
           "CONFIG_TRACEPOINTS": "y",
           "CONFIG_TUN": "y",
           "CONFIG_USER_NS": "y",
-          "CONFIG_WIREGUARD": "m"
+          "CONFIG_WIREGUARD": "m",
+          "CONFIG_ZRAM": "m",
+          "CONFIG_ZSWAP": "y"
         },
         "config_source": "/boot/config-6.1.54-10001-gd517e36a604d",
+        "cpu_vulnerabilities": {
+          "gather_data_sampling": "Not affected",
+          "itlb_multihit": "Not affected",
+          "l1tf": "Not affected",
+          "mds": "Not affected",
+          "meltdown": "Not affected",
+          "mmio_stale_data": "Not affected",
+          "retbleed": "Not affected",
+          "spec_rstack_overflow": "Not affected",
+          "spec_store_bypass": "Not affected",
+          "spectre_v1": "Mitigation: __user pointer sanitization",
+          "spectre_v2": "Not affected",
+          "srbds": "Not affected",
+          "tsx_async_abort": "Not affected"
+        },
         "lockdown": "no lockdown LSM",
         "lsm": [
           "capability"
@@ -1286,6 +1501,29 @@
         }
       },
       "schema_version": "1",
+      "slab": {
+        "merging": "the kernel's default, CONFIG_SLAB_MERGE_DEFAULT",
+        "tracepoints": {
+          "kmem_cache_alloc": {
+            "fields": [
+              "call_site",
+              "ptr",
+              "bytes_req",
+              "bytes_alloc",
+              "gfp_flags",
+              "node",
+              "accounted"
+            ]
+          },
+          "kmem_cache_free": {
+            "fields": [
+              "call_site",
+              "ptr",
+              "name"
+            ]
+          }
+        }
+      },
       "sshd": {
         "authorized_keys": {
           "0": {
@@ -1540,6 +1778,7 @@
       },
       "kernel": {
         "btf": "true",
+        "clocksource": "arch_sys_counter",
         "config": {
           "CONFIG_BPF_EVENTS": "y",
           "CONFIG_BPF_JIT": "y",
@@ -1547,20 +1786,57 @@
           "CONFIG_BPF_SYSCALL": "y",
           "CONFIG_BTRFS_FS": "y",
           "CONFIG_CGROUP_BPF": "y",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND": "n",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE": "n",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL": "y",
           "CONFIG_DEBUG_INFO_BTF": "y",
+          "CONFIG_FTRACE_SYSCALLS": "y",
+          "CONFIG_HZ": "250",
           "CONFIG_IKCONFIG_PROC": "y",
+          "CONFIG_KPROBES": "n",
+          "CONFIG_KPROBE_EVENTS": "unknown",
           "CONFIG_MEMCG": "y",
+          "CONFIG_MEM_ALLOC_PROFILING": "unknown",
           "CONFIG_NETCONSOLE": "n",
+          "CONFIG_NETFILTER_NETLINK_QUEUE": "m",
+          "CONFIG_NFT_QUEUE": "m",
+          "CONFIG_NF_CONNTRACK": "m",
           "CONFIG_NF_TABLES": "m",
+          "CONFIG_NO_HZ_FULL": "n",
+          "CONFIG_NO_HZ_IDLE": "y",
           "CONFIG_PERF_EVENTS": "y",
+          "CONFIG_PREEMPT": "y",
+          "CONFIG_PREEMPT_DYNAMIC": "y",
+          "CONFIG_PREEMPT_NONE": "n",
+          "CONFIG_PREEMPT_VOLUNTARY": "n",
           "CONFIG_SECCOMP": "y",
           "CONFIG_SECURITY_LOCKDOWN_LSM": "n",
+          "CONFIG_SLAB_MERGE_DEFAULT": "y",
+          "CONFIG_SLUB": "y",
+          "CONFIG_SLUB_DEBUG": "y",
           "CONFIG_TRACEPOINTS": "y",
           "CONFIG_TUN": "y",
           "CONFIG_USER_NS": "y",
-          "CONFIG_WIREGUARD": "m"
+          "CONFIG_WIREGUARD": "m",
+          "CONFIG_ZRAM": "m",
+          "CONFIG_ZSWAP": "y"
         },
         "config_source": "/boot/config-6.1.54-10001-gd517e36a604d",
+        "cpu_vulnerabilities": {
+          "gather_data_sampling": "Not affected",
+          "itlb_multihit": "Not affected",
+          "l1tf": "Not affected",
+          "mds": "Not affected",
+          "meltdown": "Not affected",
+          "mmio_stale_data": "Not affected",
+          "retbleed": "Not affected",
+          "spec_rstack_overflow": "Not affected",
+          "spec_store_bypass": "Not affected",
+          "spectre_v1": "Mitigation: __user pointer sanitization",
+          "spectre_v2": "Not affected",
+          "srbds": "Not affected",
+          "tsx_async_abort": "Not affected"
+        },
         "lockdown": "no lockdown LSM",
         "lsm": [
           "capability"
@@ -1621,6 +1897,29 @@
         }
       },
       "schema_version": "1",
+      "slab": {
+        "merging": "the kernel's default, CONFIG_SLAB_MERGE_DEFAULT",
+        "tracepoints": {
+          "kmem_cache_alloc": {
+            "fields": [
+              "call_site",
+              "ptr",
+              "bytes_req",
+              "bytes_alloc",
+              "gfp_flags",
+              "node",
+              "accounted"
+            ]
+          },
+          "kmem_cache_free": {
+            "fields": [
+              "call_site",
+              "ptr",
+              "name"
+            ]
+          }
+        }
+      },
       "sshd": {
         "authorized_keys": {
           "0": {
@@ -1877,6 +2176,7 @@
       },
       "kernel": {
         "btf": "true",
+        "clocksource": "arch_sys_counter",
         "config": {
           "CONFIG_BPF_EVENTS": "y",
           "CONFIG_BPF_JIT": "y",
@@ -1884,20 +2184,57 @@
           "CONFIG_BPF_SYSCALL": "y",
           "CONFIG_BTRFS_FS": "y",
           "CONFIG_CGROUP_BPF": "y",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND": "n",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE": "n",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL": "y",
           "CONFIG_DEBUG_INFO_BTF": "y",
+          "CONFIG_FTRACE_SYSCALLS": "y",
+          "CONFIG_HZ": "250",
           "CONFIG_IKCONFIG_PROC": "y",
+          "CONFIG_KPROBES": "n",
+          "CONFIG_KPROBE_EVENTS": "unknown",
           "CONFIG_MEMCG": "y",
+          "CONFIG_MEM_ALLOC_PROFILING": "unknown",
           "CONFIG_NETCONSOLE": "n",
+          "CONFIG_NETFILTER_NETLINK_QUEUE": "m",
+          "CONFIG_NFT_QUEUE": "m",
+          "CONFIG_NF_CONNTRACK": "m",
           "CONFIG_NF_TABLES": "m",
+          "CONFIG_NO_HZ_FULL": "n",
+          "CONFIG_NO_HZ_IDLE": "y",
           "CONFIG_PERF_EVENTS": "y",
+          "CONFIG_PREEMPT": "y",
+          "CONFIG_PREEMPT_DYNAMIC": "y",
+          "CONFIG_PREEMPT_NONE": "n",
+          "CONFIG_PREEMPT_VOLUNTARY": "n",
           "CONFIG_SECCOMP": "y",
           "CONFIG_SECURITY_LOCKDOWN_LSM": "n",
+          "CONFIG_SLAB_MERGE_DEFAULT": "y",
+          "CONFIG_SLUB": "y",
+          "CONFIG_SLUB_DEBUG": "y",
           "CONFIG_TRACEPOINTS": "y",
           "CONFIG_TUN": "y",
           "CONFIG_USER_NS": "y",
-          "CONFIG_WIREGUARD": "m"
+          "CONFIG_WIREGUARD": "m",
+          "CONFIG_ZRAM": "m",
+          "CONFIG_ZSWAP": "y"
         },
         "config_source": "/boot/config-6.1.54-10001-gd517e36a604d",
+        "cpu_vulnerabilities": {
+          "gather_data_sampling": "Not affected",
+          "itlb_multihit": "Not affected",
+          "l1tf": "Not affected",
+          "mds": "Not affected",
+          "meltdown": "Not affected",
+          "mmio_stale_data": "Not affected",
+          "retbleed": "Not affected",
+          "spec_rstack_overflow": "Not affected",
+          "spec_store_bypass": "Not affected",
+          "spectre_v1": "Mitigation: __user pointer sanitization",
+          "spectre_v2": "Not affected",
+          "srbds": "Not affected",
+          "tsx_async_abort": "Not affected"
+        },
         "lockdown": "no lockdown LSM",
         "lsm": [
           "capability"
@@ -1958,6 +2295,29 @@
         }
       },
       "schema_version": "1",
+      "slab": {
+        "merging": "the kernel's default, CONFIG_SLAB_MERGE_DEFAULT",
+        "tracepoints": {
+          "kmem_cache_alloc": {
+            "fields": [
+              "call_site",
+              "ptr",
+              "bytes_req",
+              "bytes_alloc",
+              "gfp_flags",
+              "node",
+              "accounted"
+            ]
+          },
+          "kmem_cache_free": {
+            "fields": [
+              "call_site",
+              "ptr",
+              "name"
+            ]
+          }
+        }
+      },
       "sshd": {
         "authorized_keys": {
           "0": {
@@ -2208,6 +2568,7 @@
       },
       "kernel": {
         "btf": "true",
+        "clocksource": "arch_sys_counter",
         "config": {
           "CONFIG_BPF_EVENTS": "y",
           "CONFIG_BPF_JIT": "y",
@@ -2215,20 +2576,57 @@
           "CONFIG_BPF_SYSCALL": "y",
           "CONFIG_BTRFS_FS": "y",
           "CONFIG_CGROUP_BPF": "y",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND": "n",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE": "n",
+          "CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL": "y",
           "CONFIG_DEBUG_INFO_BTF": "y",
+          "CONFIG_FTRACE_SYSCALLS": "y",
+          "CONFIG_HZ": "250",
           "CONFIG_IKCONFIG_PROC": "y",
+          "CONFIG_KPROBES": "n",
+          "CONFIG_KPROBE_EVENTS": "unknown",
           "CONFIG_MEMCG": "y",
+          "CONFIG_MEM_ALLOC_PROFILING": "unknown",
           "CONFIG_NETCONSOLE": "n",
+          "CONFIG_NETFILTER_NETLINK_QUEUE": "m",
+          "CONFIG_NFT_QUEUE": "m",
+          "CONFIG_NF_CONNTRACK": "m",
           "CONFIG_NF_TABLES": "m",
+          "CONFIG_NO_HZ_FULL": "n",
+          "CONFIG_NO_HZ_IDLE": "y",
           "CONFIG_PERF_EVENTS": "y",
+          "CONFIG_PREEMPT": "y",
+          "CONFIG_PREEMPT_DYNAMIC": "y",
+          "CONFIG_PREEMPT_NONE": "n",
+          "CONFIG_PREEMPT_VOLUNTARY": "n",
           "CONFIG_SECCOMP": "y",
           "CONFIG_SECURITY_LOCKDOWN_LSM": "n",
+          "CONFIG_SLAB_MERGE_DEFAULT": "y",
+          "CONFIG_SLUB": "y",
+          "CONFIG_SLUB_DEBUG": "y",
           "CONFIG_TRACEPOINTS": "y",
           "CONFIG_TUN": "y",
           "CONFIG_USER_NS": "y",
-          "CONFIG_WIREGUARD": "m"
+          "CONFIG_WIREGUARD": "m",
+          "CONFIG_ZRAM": "m",
+          "CONFIG_ZSWAP": "y"
         },
         "config_source": "/boot/config-6.1.54-10001-gd517e36a604d",
+        "cpu_vulnerabilities": {
+          "gather_data_sampling": "Not affected",
+          "itlb_multihit": "Not affected",
+          "l1tf": "Not affected",
+          "mds": "Not affected",
+          "meltdown": "Not affected",
+          "mmio_stale_data": "Not affected",
+          "retbleed": "Not affected",
+          "spec_rstack_overflow": "Not affected",
+          "spec_store_bypass": "Not affected",
+          "spectre_v1": "Mitigation: __user pointer sanitization",
+          "spectre_v2": "Not affected",
+          "srbds": "Not affected",
+          "tsx_async_abort": "Not affected"
+        },
         "lockdown": "no lockdown LSM",
         "lsm": [
           "capability"
@@ -2289,6 +2687,29 @@
         }
       },
       "schema_version": "1",
+      "slab": {
+        "merging": "the kernel's default, CONFIG_SLAB_MERGE_DEFAULT",
+        "tracepoints": {
+          "kmem_cache_alloc": {
+            "fields": [
+              "call_site",
+              "ptr",
+              "bytes_req",
+              "bytes_alloc",
+              "gfp_flags",
+              "node",
+              "accounted"
+            ]
+          },
+          "kmem_cache_free": {
+            "fields": [
+              "call_site",
+              "ptr",
+              "name"
+            ]
+          }
+        }
+      },
       "sshd": {
         "authorized_keys": {
           "0": {
