@@ -11,7 +11,7 @@ debug: out
 release: BUILD_MODE = release
 release: out
 
-out: | build/.cache/$(ARCH)/ $(BUILD_OUTPUT_DIR)
+out: | $(BUILD_OUTPUT_DIR)
 	@echo "installing..." >> /dev/stderr
 	@npm ci >> /dev/stderr
 
