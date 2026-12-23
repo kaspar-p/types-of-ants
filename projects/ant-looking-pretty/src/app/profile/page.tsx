@@ -7,6 +7,7 @@ import { ErrorBoundary, LoadingBoundary } from "@/components/UnhappyPath";
 import Link from "next/link";
 import { useState } from "react";
 import { useUser } from "../UserProvider";
+import { Code, Heading, Text } from "@/components/Text";
 
 const formatPhoneNumber = (p: string): string => {
   const r = /^\+(\d)(\d{3})(\d{3})(\d{4})$/;
@@ -29,15 +30,15 @@ export default function ProfilePage() {
 
           <div className="m-3">
             {!user.loggedIn ? (
-              <h3>
+              <Heading>
                 seems like you aren&apos;t logged in:{" "}
                 <Link href={"/login"}>/login</Link>
-              </h3>
+              </Heading>
             ) : (
               <div className="flex flex-col md:w-12 xl:w-3/12">
                 <div>
                   <span className="min-w-min m-1">
-                    username: {user.user.username}
+                    <Text>username: {user.user.username}</Text>
                   </span>
                   <a
                     href="javascript:void"
@@ -47,50 +48,54 @@ export default function ProfilePage() {
                       setChangingUsername((s) => !s);
                     }}
                   >
-                    change?
+                    <Text>change?</Text>
                   </a>
                 </div>
 
                 <span className="min-w-min m-1">
-                  id: <code className="bg-slate-200">{user.user.userId}</code>
+                  <Text>
+                    id: <Code>{user.user.userId}</Code>
+                  </Text>
                 </span>
 
                 <span className="min-w-min m-1">
-                  {user.user.emails.length > 0 ? (
-                    <>
-                      email{user.user.emails.length > 1 ? "s" : ""}:{" "}
-                      <span>{user.user.emails.join(", ")}</span>
-                    </>
-                  ) : (
-                    <>emails: none!</>
-                  )}
+                  <Text>
+                    {user.user.emails.length > 0 ? (
+                      <>
+                        email{user.user.emails.length > 1 ? "s" : ""}:{" "}
+                        {user.user.emails.join(", ")}
+                      </>
+                    ) : (
+                      <>emails: none!</>
+                    )}
+                  </Text>
                 </span>
 
                 <span className="min-w-min m-1">
-                  {user.user.phoneNumbers.length > 0 ? (
-                    <>
-                      phone number
-                      {user.user.phoneNumbers.length > 1 ? "s" : ""}:{" "}
-                      <span>
+                  <Text>
+                    {user.user.phoneNumbers.length > 0 ? (
+                      <>
+                        phone number
+                        {user.user.phoneNumbers.length > 1 ? "s" : ""}:{" "}
                         {user.user.phoneNumbers
                           .map((p) => formatPhoneNumber(p))
                           .join(", ")}
-                      </span>
-                    </>
-                  ) : (
-                    <>phone numbers: none!</>
-                  )}
+                      </>
+                    ) : (
+                      <>phone numbers: none!</>
+                    )}
+                  </Text>
                 </span>
 
                 <span className="min-w-min m-1">
-                  created: <span>{user.user.joined.toLocaleString()}</span>
+                  <Text>created: {user.user.joined.toLocaleString()}</Text>
                 </span>
 
                 <button
                   className="min-w-min m-1"
                   onClick={() => setChangingPassword((s) => !s)}
                 >
-                  change password?
+                  <Text>change password?</Text>
                 </button>
                 {changingPassword && (
                   <ChangePasswordsBox

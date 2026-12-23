@@ -5,6 +5,17 @@
 /* @import "tailwindcss/preflight.css" layer(base); */
 @import "tailwindcss/utilities.css" layer(utilities);
 
+/*
+ * The only colors text is, see CLAUDE.md: Text's color prop, in src/components/Text.tsx.
+ * Static, so the browser test can read them where no class uses them.
+ */
+@theme static {
+  --color-primary: var(--color-black);
+  --color-good: var(--color-green-600);
+  --color-bad: var(--color-red-600);
+  --color-info: var(--color-blue-700);
+}
+
 *,
 *::before,
 *::after {
@@ -13,6 +24,8 @@
 
 body {
   overflow-x: hidden;
+  color: var(--color-primary);
+  font-family: serif;
 }
 
 #banner {

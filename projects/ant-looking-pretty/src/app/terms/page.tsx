@@ -1,29 +1,42 @@
 import Link from "next/link";
-import { TermSection, TermSectionTitle } from "./terms-of-service/page";
+import { TermSection } from "./terms-of-service/page";
+import { Strong, Text } from "@/components/Text";
 
 export default function TermsPage() {
   return (
     <div className="h-full flex flex-col items-center justify-center">
       <TermSection>
-        <TermSectionTitle>terms & conditions</TermSectionTitle>
+        <Text>
+          <Strong>terms & conditions</Strong>
+        </Text>
         <p>
-          The following are documents for the privacy policy, terms of service,
-          and SMS terms of service for typesofants.org
+          <Text>
+            The following are documents for the privacy policy, terms of
+            service, and SMS terms of service for typesofants.org
+          </Text>
         </p>
         <ul>
           <li>
-            privacy policy:{" "}
-            <Link href="/terms/privacy-policy">/terms/privacy-policy</Link>
+            <Text>
+              privacy policy:{" "}
+              <Link href="/terms/privacy-policy">/terms/privacy-policy</Link>
+            </Text>
           </li>
           <li>
-            terms of service:{" "}
-            <Link href="/terms/terms-of-service">/terms/terms-of-service</Link>
+            <Text>
+              terms of service:{" "}
+              <Link href="/terms/terms-of-service">
+                /terms/terms-of-service
+              </Link>
+            </Text>
           </li>
           <li>
-            sms terms of service:{" "}
-            <Link href="/terms/terms-of-service/sms">
-              /terms/terms-of-service/sms
-            </Link>
+            <Text>
+              sms terms of service:{" "}
+              <Link href="/terms/terms-of-service/sms">
+                /terms/terms-of-service/sms
+              </Link>
+            </Text>
           </li>
         </ul>
       </TermSection>

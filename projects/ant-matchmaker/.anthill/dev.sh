@@ -6,6 +6,8 @@ repository_root="$(git rev-parse --show-toplevel)"
 
 # Usage: ah dev ant-matchmaker [node:1/N | node:2/N | node:3/N]
 # Omitting the arg (or node:1/1) runs a single-node cluster that immediately elects itself leader.
+# Every variant but client is a cluster on this laptop alone, bound to 127.0.0.1: left to pick,
+# Consul takes the network's address and breaks once the laptop moves to another network.
 NODE_VARIANT="${1:-single}"
 
 export BIN="consul"
@@ -13,7 +15,7 @@ export PERSIST_DIR="$repository_root/projects/ant-matchmaker/dev-fs/consul-data"
 
 if [[ "$NODE_VARIANT" == "single" || "$NODE_VARIANT" == "node:1/1" ]]; then
   echo "Starting single-node Consul cluster..."
-  export ANT_MATCHMAKER_SERVER_FLAGS="-server -node=local-node1 -bootstrap-expect=1"
+  export ANT_MATCHMAKER_SERVER_FLAGS="-server -node=local-node1 -bootstrap-expect=1 -bind=127.0.0.1"
   export ANT_MATCHMAKER_RETRY_JOIN_FLAGS=""
 
 elif [[ "$NODE_VARIANT" == "client" ]]; then
@@ -57,12 +59,12 @@ elif [[ "$NODE_VARIANT" == "client" ]]; then
 
 elif [[ "$NODE_VARIANT" == "node:1/3" ]]; then
   echo "Starting 3-node cluster: node 1 of 3"
-  export ANT_MATCHMAKER_SERVER_FLAGS="-server -node=local-node1 -bootstrap-expect=3"
+  export ANT_MATCHMAKER_SERVER_FLAGS="-server -node=local-node1 -bootstrap-expect=3 -bind=127.0.0.1"
   export ANT_MATCHMAKER_RETRY_JOIN_FLAGS=""
 
 elif [[ "$NODE_VARIANT" == "node:2/3" ]]; then
   echo "Starting 3-node cluster: node 2 of 3"
-  export ANT_MATCHMAKER_SERVER_FLAGS="-server -node=local-node2 -bootstrap-expect=3"
+  export ANT_MATCHMAKER_SERVER_FLAGS="-server -node=local-node2 -bootstrap-expect=3 -bind=127.0.0.1"
   export ANT_MATCHMAKER_GOSSIP_PORT="9991"
   export ANT_MATCHMAKER_HTTP_PORT="9992"
   export ANT_MATCHMAKER_SERVER_PORT="9993"
@@ -72,7 +74,7 @@ elif [[ "$NODE_VARIANT" == "node:2/3" ]]; then
 
 elif [[ "$NODE_VARIANT" == "node:3/3" ]]; then
   echo "Starting 3-node cluster: node 3 of 3"
-  export ANT_MATCHMAKER_SERVER_FLAGS="-server -node=local-node3 -bootstrap-expect=3"
+  export ANT_MATCHMAKER_SERVER_FLAGS="-server -node=local-node3 -bootstrap-expect=3 -bind=127.0.0.1"
   export ANT_MATCHMAKER_GOSSIP_PORT="9994"
   export ANT_MATCHMAKER_HTTP_PORT="9995"
   export ANT_MATCHMAKER_SERVER_PORT="9996"

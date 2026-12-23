@@ -1,5 +1,6 @@
 import { password } from "@/server/posts";
 import { useState, FormEvent } from "react";
+import { Text, Title } from "@/components/Text";
 
 export type ChangePasswordsBoxProps = {
   secret: string;
@@ -40,12 +41,16 @@ export function ChangePasswordsBox(props: ChangePasswordsBoxProps) {
 
   return (
     <>
-      <h2>enter new password</h2>
-      <div>change the password for your account</div>
+      <Title>enter new password</Title>
+      <div>
+        <Text>change the password for your account</Text>
+      </div>
 
       <form autoComplete="off" onSubmit={(e) => handleNewPasswords(e)}>
         <div className="grid grid-cols-3 gap-0">
-          <span className="flex flex-col justify-center">password:</span>
+          <span className="flex flex-col justify-center">
+            <Text>password:</Text>
+          </span>
           <input
             className="m-1"
             type="password"
@@ -58,13 +63,11 @@ export function ChangePasswordsBox(props: ChangePasswordsBoxProps) {
               setPasswordValidationMsg({ valid: false, msg: "" });
             }}
           />
-          <span
-            className={`flex flex-col justify-center m-1 text-red-600 content-center`}
-          >
-            {" "}
-          </span>
+          <span className="flex flex-col justify-center m-1 content-center" />
 
-          <span className="flex flex-col justify-center">repeat password:</span>
+          <span className="flex flex-col justify-center">
+            <Text>repeat password:</Text>
+          </span>
           <input
             className="m-1"
             type="password"
@@ -77,20 +80,14 @@ export function ChangePasswordsBox(props: ChangePasswordsBoxProps) {
               setPasswordValidationMsg({ valid: false, msg: "" });
             }}
           />
-          <span
-            className={`flex flex-col justify-center m-1 text-red-600 content-center`}
-          >
-            {" "}
-          </span>
+          <span className="flex flex-col justify-center m-1 content-center" />
         </div>
         <div className="w-8/12">
           <input type="submit" value="change password" />
-          <span
-            className={`flex flex-col justify-center m-1 text-${
-              passwordValidationMsg.valid ? "green" : "red"
-            }-600 content-center`}
-          >
-            {passwordValidationMsg.msg}
+          <span className="flex flex-col justify-center m-1 content-center">
+            <Text color={passwordValidationMsg.valid ? "good" : "bad"}>
+              {passwordValidationMsg.msg}
+            </Text>
           </span>
         </div>
       </form>

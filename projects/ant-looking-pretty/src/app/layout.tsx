@@ -14,10 +14,7 @@ export default function RootLayout({ children }: PropsWithChildren) {
 
   return (
     <html lang="en">
-      <body
-        className="flex flex-col h-screen m-0"
-        style={{ fontFamily: "serif" }}
-      >
+      <body className="flex flex-col h-screen m-0">
         <WebVitals />
         <Providers user={user}>
           <BetaBanner />

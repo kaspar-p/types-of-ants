@@ -4,6 +4,7 @@ import { useState } from "react";
 import { suggestAnt, webAction } from "../server/posts";
 import { useHandle } from "@/utils/useHandle";
 import { useRouter } from "next/navigation";
+import { Text } from "@/components/Text";
 
 function validator(text: string): { valid: boolean; msg: string } {
   let msg = "";
@@ -40,18 +41,24 @@ export function SuggestionBox(props: SuggestionBoxProps) {
   });
 
   const message = validMsg ? (
-    <div className="text-green-600">{validMsg}</div>
+    <div>
+      <Text color="good">{validMsg}</Text>
+    </div>
   ) : errorMsg ? (
-    <div className="text-red-600">{errorMsg}</div>
+    <div>
+      <Text color="bad">{errorMsg}</Text>
+    </div>
   ) : loadingMsg ? (
-    <div className="text-blue-700">{loadingMsg}</div>
-  ) : (
-    ""
-  );
+    <div>
+      <Text color="info">{loadingMsg}</Text>
+    </div>
+  ) : null;
 
   return (
     <div>
-      <div className="pl-3">have any new ant suggestions?</div>
+      <div className="pl-3">
+        <Text>have any new ant suggestions?</Text>
+      </div>
       <form
         className="flex flex-row flex-wrap pl-2"
         autoComplete="off"

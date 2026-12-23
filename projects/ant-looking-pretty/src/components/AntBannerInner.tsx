@@ -2,6 +2,7 @@
 
 import { PropsWithChildren, useState } from "react";
 import Marquee from "react-fast-marquee";
+import { Text } from "./Text";
 
 function formatDate(d: Date): string {
   const months = [
@@ -35,9 +36,11 @@ export function AntBannerInner({
     >
       <>
         <div>
-          discovered {bannerAnts?.ants.length} new ant
-          {(bannerAnts?.ants.length ?? 0) > 1 ? "s" : ""} on{" "}
-          {formatDate(bannerAnts?.date || new Date())}:
+          <Text>
+            discovered {bannerAnts?.ants.length} new ant
+            {(bannerAnts?.ants.length ?? 0) > 1 ? "s" : ""} on{" "}
+            {formatDate(bannerAnts?.date || new Date())}:
+          </Text>
         </div>
 
         {/* The marquee only renders in the browser: its line is kept from the start, so nothing
@@ -55,7 +58,7 @@ export function AntBannerInner({
                 className="inline-block whitespace-nowrap pr-4 pl-4"
                 style={{ paddingRight: "15px", paddingLeft: "15px" }}
               >
-                {ant}
+                <Text>{ant}</Text>
               </div>
             ))}
           </Marquee>

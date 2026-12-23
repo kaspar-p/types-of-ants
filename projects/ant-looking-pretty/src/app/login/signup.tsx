@@ -1,6 +1,7 @@
 import { signup } from "@/server/posts";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
+import { Text } from "@/components/Text";
 
 export type SignupBoxProps = {
   setWeakAuth: (weakAuth: boolean) => void;
@@ -88,10 +89,14 @@ export function SignupBox(props: SignupBoxProps) {
 
   return (
     <div>
-      <div className="mb-2">if you don&apos;t have an account, signup:</div>
+      <div className="mb-2">
+        <Text>if you don&apos;t have an account, signup:</Text>
+      </div>
       <form autoComplete="off" onSubmit={(event) => handle(event)}>
         <div className="grid grid-cols-3 gap-0">
-          <span className="flex flex-col justify-center">your username: </span>
+          <span className="flex flex-col justify-center">
+            <Text>your username: </Text>
+          </span>
           <input
             className="m-1"
             type="text"
@@ -104,12 +109,12 @@ export function SignupBox(props: SignupBoxProps) {
               setUsernameValidationMsg("");
             }}
           />
-          <span
-            className={`flex flex-col justify-center m-1 text-red-600 content-center`}
-          >
-            {usernameValidationMsg}
+          <span className="flex flex-col justify-center m-1 content-center">
+            <Text color="bad">{usernameValidationMsg}</Text>
           </span>
-          <span className="flex flex-col justify-center">your password: </span>
+          <span className="flex flex-col justify-center">
+            <Text>your password: </Text>
+          </span>
           <input
             className="m-1"
             type="password"
@@ -121,14 +126,12 @@ export function SignupBox(props: SignupBoxProps) {
               setPasswordValidationMsg("");
             }}
           />
-          <span
-            className={`flex flex-col justify-center m-1 text-red-600 content-center`}
-          >
-            {passwordValidationMsg}
+          <span className="flex flex-col justify-center m-1 content-center">
+            <Text color="bad">{passwordValidationMsg}</Text>
           </span>
 
           <span className="flex flex-col justify-center">
-            repeat password:{" "}
+            <Text>repeat password: </Text>
           </span>
           <input
             className="m-1"
@@ -141,22 +144,20 @@ export function SignupBox(props: SignupBoxProps) {
               setPasswordValidationMsg("");
             }}
           />
-          <span
-            className={`flex flex-col justify-center m-1 text-red-600 content-center`}
-          >
-            {" "}
-          </span>
+          <span className="flex flex-col justify-center m-1 content-center" />
         </div>
 
         <div className="flex flex-row w-8/12">
           <input type="submit" className="w-full m-1" value="signup" />
         </div>
-        <span
-          className={`m-1 text-${
-            formState.loading ? "blue" : formState.success ? "green" : "red"
-          }-600 content-center`}
-        >
-          {formState.loading ? "loading..." : formState.msg}
+        <span className="m-1 content-center">
+          <Text
+            color={
+              formState.loading ? "info" : formState.success ? "good" : "bad"
+            }
+          >
+            {formState.loading ? "loading..." : formState.msg}
+          </Text>
         </span>
       </form>
     </div>

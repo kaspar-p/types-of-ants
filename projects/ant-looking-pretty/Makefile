@@ -15,6 +15,9 @@ out: | build/.cache/$(ARCH)/ $(BUILD_OUTPUT_DIR)
 	@echo "installing..." >> /dev/stderr
 	@npm ci >> /dev/stderr
 
+	@echo "linting..." >> /dev/stderr
+	@npm run lint >> /dev/stderr
+
 	@echo "building..." >> /dev/stderr
 	@npm run build >> /dev/stderr
 

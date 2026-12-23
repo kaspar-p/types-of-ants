@@ -5,6 +5,7 @@ import { LogoutButton } from "./LogoutButton";
 import { VersionNumber } from "./VersionNumber";
 import { AntsDiscoveredToDate } from "./AntsDiscoveredToDate";
 import { getAuth } from "@/state/user";
+import { Heading, SiteTitle, Text } from "./Text";
 
 export async function Header() {
   // Started together, and the version and total below share these requests.
@@ -12,44 +13,58 @@ export async function Header() {
 
   return (
     <>
-      <div className="p-5" style={{ fontFamily: "serif" }}>
+      <div className="p-5">
         <div className="flex flex-row align-center justify-center">
-          <h1 className="mb-0 pb-5">
-            types of ants{" "}
-            <span className="text-xs font-mono">
-              v1.
-              <VersionNumber />
-            </span>
-          </h1>
+          <SiteTitle className="mb-0 pb-5">
+            types of ants <VersionNumber />
+          </SiteTitle>
         </div>
 
-        <h3 className="text-center m-0">
+        <Heading className="text-center m-0">
           ants discovered to date: <AntsDiscoveredToDate />
-        </h3>
+        </Heading>
 
         <div className="flex flex-col gap-y-2 py-4 max-w-md mx-auto">
           <div className="text-center flex flex-row gap-x-2 align-center justify-center">
-            {!user.loggedIn && <Button path="/login">log in / signup</Button>}
-            <Button path="/">home</Button>
+            {!user.loggedIn && (
+              <Button path="/login">
+                <Text>log in / signup</Text>
+              </Button>
+            )}
+            <Button path="/">
+              <Text>home</Text>
+            </Button>
             {user.loggedIn && (
               <>
-                <Button path="/profile">profile</Button>
-                <Button path="/feed">feed</Button>
+                <Button path="/profile">
+                  <Text>profile</Text>
+                </Button>
+                <Button path="/feed">
+                  <Text>feed</Text>
+                </Button>
               </>
             )}
 
-            <Button path="/blog">blog</Button>
+            <Button path="/blog">
+              <Text>blog</Text>
+            </Button>
 
-            {user.loggedIn && <LogoutButton>logout</LogoutButton>}
+            {user.loggedIn && (
+              <LogoutButton>
+                <Text>logout</Text>
+              </LogoutButton>
+            )}
           </div>
 
           <div className="text-center flex flex-row gap-x-2 align-center justify-center">
             <Link href="https://twitter.com/typesofants">
-              <button className="cursor-pointer">twitter @typesofants</button>
+              <button className="cursor-pointer">
+                <Text>twitter @typesofants</Text>
+              </button>
             </Link>
             <Link href="https://github.com/kaspar-p/types-of-ants">
               <button id="github-link" className="cursor-pointer">
-                ant who wants to read the code
+                <Text>ant who wants to read the code</Text>
               </button>
             </Link>
           </div>

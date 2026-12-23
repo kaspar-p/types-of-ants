@@ -5,6 +5,7 @@ import { SignupBox } from "./signup";
 import { LoginBox } from "./login";
 import { useRouter } from "next/navigation";
 import { useUser } from "@/app/UserProvider";
+import { Title } from "@/components/Text";
 
 export default function LoginPage() {
   const { user } = useUser();
@@ -22,11 +23,11 @@ export default function LoginPage() {
     <div className="h-full w-full flex flex-col md:flex-row justify-center">
       <>
         <div className="m-4 w-full md:w-8/12 xl:w-3/12">
-          <h2>login</h2>
+          <Title>login</Title>
           <LoginBox setWeakAuth={setWeakAuth} />
         </div>
         <div className="m-4 w-full md:w-8/12 xl:w-3/12">
-          <h2>signup</h2>
+          <Title>signup</Title>
           <SignupBox setWeakAuth={setWeakAuth} />
         </div>
       </>

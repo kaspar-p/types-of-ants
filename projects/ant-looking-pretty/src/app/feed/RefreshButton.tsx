@@ -2,6 +2,7 @@
 
 import { webAction } from "@/server/posts";
 import { useRouter } from "next/navigation";
+import { Text } from "@/components/Text";
 
 /** Renders the feed again on the server, without an action a deploy would rename. */
 export function RefreshButton() {
@@ -18,7 +19,7 @@ export function RefreshButton() {
         refresh();
       }}
     >
-      refresh
+      <Text>refresh</Text>
     </button>
   );
 }

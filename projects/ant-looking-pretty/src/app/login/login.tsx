@@ -3,6 +3,7 @@ import { LoginForm, loginOutcome } from "./loginOutcome";
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { Text } from "@/components/Text";
 
 export type LoginBoxProps = {
   setWeakAuth: (weakAuth: boolean) => void;
@@ -53,10 +54,14 @@ export const LoginBox = (props: LoginBoxProps) => {
 
   return (
     <div>
-      <div className="mb-2">if you already have an account, login:</div>
+      <div className="mb-2">
+        <Text>if you already have an account, login:</Text>
+      </div>
       <form autoComplete="off" onSubmit={(event) => handleLogin(event)}>
         <div className="grid grid-cols-3 gap-0">
-          <span className="flex flex-col justify-center">your username:</span>
+          <span className="flex flex-col justify-center">
+            <Text>your username:</Text>
+          </span>
           <input
             className="m-1"
             type="text"
@@ -69,12 +74,12 @@ export const LoginBox = (props: LoginBoxProps) => {
               setLoginValidationMsg("");
             }}
           />
-          <span
-            className={`flex flex-col justify-center m-1 text-red-600 content-center`}
-          >
-            {loginValidationMsg}
+          <span className="flex flex-col justify-center m-1 content-center">
+            <Text color="bad">{loginValidationMsg}</Text>
           </span>
-          <span className="flex flex-col justify-center">your password:</span>
+          <span className="flex flex-col justify-center">
+            <Text>your password:</Text>
+          </span>
           <input
             className="m-1"
             type="password"
@@ -86,23 +91,27 @@ export const LoginBox = (props: LoginBoxProps) => {
               setPasswordAttemptValidationMsg("");
             }}
           />
-          <span className="flex flex-col justify-center m-1 text-red-600 content-center">
-            {passwordAttemptValidationMsg}
+          <span className="flex flex-col justify-center m-1 content-center">
+            <Text color="bad">{passwordAttemptValidationMsg}</Text>
           </span>
         </div>
 
         <div className="flex flex-row justify-start w-8/12">
-          <Link href="/login/forgot-password">forgot your password?</Link>
+          <Link href="/login/forgot-password">
+            <Text>forgot your password?</Text>
+          </Link>
         </div>
         <div className="flex flex-row justify-center w-8/12">
           <input type="submit" className="w-full m-1" value="login" />
         </div>
-        <span
-          className={`m-1 text-${
-            formState.loading ? "blue" : formState.success ? "green" : "red"
-          }-600 content-center`}
-        >
-          {formState.loading ? "loading..." : formState.msg}
+        <span className="m-1 content-center">
+          <Text
+            color={
+              formState.loading ? "info" : formState.success ? "good" : "bad"
+            }
+          >
+            {formState.loading ? "loading..." : formState.msg}
+          </Text>
         </span>
       </form>
     </div>

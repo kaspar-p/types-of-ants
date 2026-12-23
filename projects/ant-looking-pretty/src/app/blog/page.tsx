@@ -1,12 +1,15 @@
 import Link from "next/link";
+import { Strong, Text } from "@/components/Text";
 
 export default function Blog() {
   return (
     <div className="flex flex-row justify-evenly">
       <div></div>
       <div className="w-2xl text-left">
-        <div className="text-2xl">
-          <strong>ants on a blog</strong>
+        <div>
+          <Text size="2xl">
+            <Strong>ants on a blog</Strong>
+          </Text>
         </div>
         <BlogListEntry
           title="typesofants.org moves to nyc"
@@ -30,9 +33,13 @@ function BlogListEntry(props: BlogListEntryProps) {
     <div>
       <div className="pl-6 flex flex-row space-x-3">
         <Link href={props.href}>
-          <div className="text-xl">{props.title}</div>
+          <div>
+            <Text size="xl">{props.title}</Text>
+          </div>
         </Link>
-        <div className="place-self-center">{props.formattedDate}</div>
+        <div className="place-self-center">
+          <Text>{props.formattedDate}</Text>
+        </div>
       </div>
     </div>
   );

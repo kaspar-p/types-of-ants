@@ -4,6 +4,7 @@ import { Ant, getUnseenAnts } from "@/server/queries";
 import Link from "next/link";
 import { RefreshButton } from "./RefreshButton";
 import { Suspense } from "react";
+import { Heading, Text } from "@/components/Text";
 
 export function formatDate(millis: string): string {
   const months = [
@@ -46,12 +47,18 @@ function AntPost({ ant }: AntPostProps) {
   return (
     <div className="p-1.5">
       <div>
-        <Link href={`/im/${ant.createdByUsername}`}>
-          @{ant.createdByUsername}
-        </Link>{" "}
-        <small className="pl-1">{formatDatetime(ant.createdAt)}</small>
+        <Text>
+          <Link href={`/im/${ant.createdByUsername}`}>
+            @{ant.createdByUsername}
+          </Link>{" "}
+          <span className="pl-1">
+            <Text size="small">{formatDatetime(ant.createdAt)}</Text>
+          </span>
+        </Text>
       </div>
-      <div className="pl-4">{ant.antName}</div>
+      <div className="pl-4">
+        <Text>{ant.antName}</Text>
+      </div>
     </div>
   );
 }
@@ -77,12 +84,12 @@ export default async function FeedPage() {
     <div>
       <InputBanner refreshOnSuggestion />
 
-      <h3 className="mb-1">
+      <Heading className="mb-1">
         latest ant submissions ({unseenAnts?.length ?? 0}): <RefreshButton />
-      </h3>
+      </Heading>
 
       <ErrorBoundary isError={isError}>
-        <Suspense fallback="loading...">
+        <Suspense fallback={<Text>loading...</Text>}>
           {unseenAnts?.map((ant, i) => (
             <AntPost key={i} ant={ant} />
           ))}

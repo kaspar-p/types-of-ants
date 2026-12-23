@@ -1,4 +1,5 @@
 import React, { ReactNode } from "react";
+import { Text } from "@/components/Text";
 
 export function ErrorBoundary(props: {
   isError: boolean;
@@ -6,7 +7,11 @@ export function ErrorBoundary(props: {
   children: ReactNode;
 }) {
   return props.isError
-    ? (props.fallback ?? <div>error...</div>)
+    ? (props.fallback ?? (
+        <div>
+          <Text>error...</Text>
+        </div>
+      ))
     : props.children;
 }
 
@@ -15,7 +20,14 @@ export function LoadingBoundary(props: {
   fallback?: ReactNode;
   children: ReactNode;
 }) {
-  if (props.isLoading) return props.fallback ?? <div>loading...</div>;
+  if (props.isLoading)
+    return (
+      props.fallback ?? (
+        <div>
+          <Text>loading...</Text>
+        </div>
+      )
+    );
   return props.children;
 }
 

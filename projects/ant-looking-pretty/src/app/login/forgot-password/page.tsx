@@ -5,6 +5,7 @@ import { passwordResetCode, passwordResetSecret } from "@/server/posts";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { useUser } from "../../UserProvider";
+import { Text, Title } from "@/components/Text";
 
 /** Text with an @ is an email, anything else a phone number. */
 function isEmail(contact: string): boolean {
@@ -98,16 +99,18 @@ export default function Page() {
   return (
     <div className="h-full w-full flex flex-col md:flex-row justify-center">
       <div className="m-4 w-full md:w-8/12 xl:w-3/12">
-        <h2>reset your password</h2>
+        <Title>reset your password</Title>
         <div>
-          enter the email or phone number on your account. you will receive a
-          one-time code there.
+          <Text>
+            enter the email or phone number on your account. you will receive a
+            one-time code there.
+          </Text>
         </div>
 
         <form autoComplete="off" onSubmit={(e) => handleCodeRequest(e)}>
           <div className="grid grid-cols-3 gap-0">
             <span className="flex flex-col justify-center">
-              your email or phone number:
+              <Text>your email or phone number:</Text>
             </span>
             <input
               className="m-1"
@@ -121,34 +124,32 @@ export default function Page() {
                 setContactValidationMsg("");
               }}
             />
-            <span
-              className={`flex flex-col justify-center m-1 text-red-600 content-center`}
-            >
-              {contactValidationMsg}
+            <span className="flex flex-col justify-center m-1 content-center">
+              <Text color="bad">{contactValidationMsg}</Text>
             </span>
           </div>
 
           <div className="w-8/12">
             <input type="submit" value="send one-time code" />
-            <span
-              className={`flex flex-col justify-center m-1 text-${
-                codeRequestValidationMsg.valid ? "green" : "red"
-              }-600 content-center`}
-            >
-              {codeRequestValidationMsg.msg}
+            <span className="flex flex-col justify-center m-1 content-center">
+              <Text color={codeRequestValidationMsg.valid ? "good" : "bad"}>
+                {codeRequestValidationMsg.msg}
+              </Text>
             </span>
           </div>
         </form>
 
         {step >= 1 && (
           <>
-            <h2>submit your one-time code</h2>
-            <div>enter the one-time code sent to {contact}.</div>
+            <Title>submit your one-time code</Title>
+            <div>
+              <Text>enter the one-time code sent to {contact}.</Text>
+            </div>
 
             <form autoComplete="off" onSubmit={(e) => handleSecretRequest(e)}>
               <div className="grid grid-cols-3 gap-0">
                 <span className="flex flex-col justify-center">
-                  one-time code:
+                  <Text>one-time code:</Text>
                 </span>
                 <input
                   className="m-1"
@@ -162,20 +163,16 @@ export default function Page() {
                     setSecretRequestValidationMsg({ valid: false, msg: "" });
                   }}
                 />
-                <span
-                  className={`flex flex-col justify-center m-1 text-red-600 content-center`}
-                >
-                  {" "}
-                </span>
+                <span className="flex flex-col justify-center m-1 content-center" />
               </div>
               <div className="w-8/12">
                 <input type="submit" value="submit one-time code" />
-                <span
-                  className={`flex flex-col justify-center m-1 text-${
-                    secretRequestValidationMsg.valid ? "green" : "red"
-                  }-600 content-center`}
-                >
-                  {secretRequestValidationMsg.msg}
+                <span className="flex flex-col justify-center m-1 content-center">
+                  <Text
+                    color={secretRequestValidationMsg.valid ? "good" : "bad"}
+                  >
+                    {secretRequestValidationMsg.msg}
+                  </Text>
                 </span>
               </div>
             </form>

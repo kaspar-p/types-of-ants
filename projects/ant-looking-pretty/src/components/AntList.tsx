@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { antListHtml, ListedAnt } from "./antListHtml";
+import { Text } from "./Text";
 
 const formatDatetime = (d: Date) => {
   return d.toLocaleTimeString() + " " + d.toLocaleDateString();
@@ -21,27 +22,38 @@ function AntDetails(props: {
   return (
     <div className="flex flex-col justify-between gap-y-1 mb-2 pl-4">
       <div>
-        suggested by {ant.by === "nobody" ? "an anonymous user" : `@${ant.by}`}{" "}
-        at {formatDatetime(new Date(ant.createdAt))}
+        <Text>
+          suggested by{" "}
+          {ant.by === "nobody" ? "an anonymous user" : `@${ant.by}`} at{" "}
+          {formatDatetime(new Date(ant.createdAt))}
+        </Text>
       </div>
       <div>
-        released at {formatDatetime(new Date(ant.releasedAt))} in discovery #
-        {ant.release}
+        <Text>
+          released at {formatDatetime(new Date(ant.releasedAt))} in discovery #
+          {ant.release}
+        </Text>
       </div>
       {canLike ? (
         liked && favoritedAt ? (
           <div className="flex flex-row gap-x-1">
-            favorited at {formatDatetime(new Date(favoritedAt * 1000))}
+            <Text>
+              favorited at {formatDatetime(new Date(favoritedAt * 1000))}
+            </Text>
           </div>
         ) : (
-          <div>not your favorite {":("}</div>
+          <div>
+            <Text>not your favorite {":("}</Text>
+          </div>
         )
       ) : (
         <div>
-          <a id="login-link" href="/login">
-            login
-          </a>{" "}
-          for more!
+          <Text>
+            <a id="login-link" href="/login">
+              login
+            </a>{" "}
+            for more!
+          </Text>
         </div>
       )}
     </div>

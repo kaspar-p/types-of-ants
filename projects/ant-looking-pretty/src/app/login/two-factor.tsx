@@ -1,10 +1,12 @@
 "use client";
 
+import { Link } from "@/components/Link";
 import { useTimedText } from "@/components/useTimedText";
 import { addEmail, addPhoneNumber, verificationAttempt } from "@/server/posts";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { useUser } from "../UserProvider";
+import { Option, Text } from "@/components/Text";
 
 export const TwoFactorVerificationBox = () => {
   const [option, setOption] = useState<"email" | "phone">("email");
@@ -91,8 +93,10 @@ export const TwoFactorVerificationBox = () => {
   return (
     <div>
       <div className="mb-2">
-        enter your preferred two-factor authentication message. you will receive
-        an SMS text message or email with a one-time code.
+        <Text>
+          enter your preferred two-factor authentication message. you will
+          receive an SMS text message or email with a one-time code.
+        </Text>
       </div>
       <form autoComplete="off" onSubmit={(event) => handleSend(event)}>
         <div className="grid grid-cols-3 gap-0">
@@ -101,8 +105,8 @@ export const TwoFactorVerificationBox = () => {
             defaultValue={"email"}
             onChange={(e) => setOption(e.target.value as "phone" | "email")}
           >
-            <option>email</option>
-            <option>phone</option>
+            <Option value="email">email</Option>
+            <Option value="phone">phone</Option>
           </select>
 
           <input
@@ -119,14 +123,24 @@ export const TwoFactorVerificationBox = () => {
               setKeyValidationMsg("");
             }}
           />
-          <span
-            className={`flex flex-col justify-center m-1 ${
-              keyValidationMsg ? "text-red-600" : "text-green-600"
-            } content-center`}
-          >
-            {keyValidationMsg || keySuccessMsg || ""}
+          <span className="flex flex-col justify-center m-1 content-center">
+            <Text color={keyValidationMsg ? "bad" : "good"}>
+              {keyValidationMsg || keySuccessMsg}
+            </Text>
           </span>
         </div>
+
+        {option === "phone" && (
+          <p className="mt-1">
+            <Text>
+              by providing your phone number, you agree to receive sms messages
+              from typesofants.org for authentication purposes. message and data
+              rates may apply. message frequency varies. reply stop to opt out.{" "}
+              <Link href="/terms/privacy-policy/">privacy policy</Link> |{" "}
+              <Link href="/terms/terms-of-service/sms/">sms terms</Link>
+            </Text>
+          </p>
+        )}
 
         <div className="flex flex-row w-8/12">
           <input
@@ -143,7 +157,9 @@ export const TwoFactorVerificationBox = () => {
           onSubmit={(event) => handleVerificationAttempt(event)}
         >
           <div className="grid grid-cols-3 gap-0">
-            <span className="flex flex-col justify-center">one-time code:</span>
+            <span className="flex flex-col justify-center">
+              <Text>one-time code:</Text>
+            </span>
             <input
               className="m-1"
               type="text"
@@ -156,10 +172,8 @@ export const TwoFactorVerificationBox = () => {
               }}
             />
           </div>
-          <span
-            className={`flex flex-col justify-center m-1 text-red-600 content-center`}
-          >
-            {keyValidationMsg}
+          <span className="flex flex-col justify-center m-1 content-center">
+            <Text color="bad">{keyValidationMsg}</Text>
           </span>
 
           <div className="flex flex-row w-8/12">
