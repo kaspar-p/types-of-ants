@@ -127,3 +127,29 @@ test("two-factor by phone shows the sms disclosure, by email doesn't", async ({
   await page.selectOption('select[name="method"]', "email");
   await expect(disclosure).toHaveCount(0);
 });
+
+/** Twilio's reviewers are sent straight to the phone choice, and may read the page without scripts. */
+test("two-factor with ?choice=phone starts on phone, its disclosure in the page as served", async ({
+  page,
+  request,
+}) => {
+  const served = await (
+    await request.get("/login/two-factor/?choice=phone")
+  ).text();
+  expect(served).toContain("by providing your phone number");
+  expect(served).toContain('href="/terms/terms-of-service/sms/"');
+
+  await page.goto("/login/two-factor/?choice=phone");
+  await expect(page.locator('select[name="method"]')).toHaveValue("phone");
+  await expect(page.getByText("by providing your phone number")).toBeVisible();
+});
+
+test("two-factor without a known choice starts on email", async ({ page }) => {
+  for (const path of ["/login/two-factor/", "/login/two-factor/?choice=fax"]) {
+    await page.goto(path);
+    await expect(page.locator('select[name="method"]')).toHaveValue("email");
+    await expect(page.getByText("by providing your phone number")).toHaveCount(
+      0,
+    );
+  }
+});

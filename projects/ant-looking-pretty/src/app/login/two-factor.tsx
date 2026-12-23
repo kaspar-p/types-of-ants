@@ -8,8 +8,13 @@ import { FormEvent, useState } from "react";
 import { useUser } from "../UserProvider";
 import { Option, Text } from "@/components/Text";
 
-export const TwoFactorVerificationBox = () => {
-  const [option, setOption] = useState<"email" | "phone">("email");
+export type TwoFactorMethod = "email" | "phone";
+
+export const TwoFactorVerificationBox = (props: {
+  /** The method chosen when the form opens. */
+  method: TwoFactorMethod;
+}) => {
+  const [option, setOption] = useState<TwoFactorMethod>(props.method);
   const [key, setKey] = useState<string>("");
   const [keyValidationMsg, setKeyValidationMsg] = useTimedText("");
   const [keySuccessMsg, setKeySuccessMsg] = useTimedText("");
@@ -102,8 +107,8 @@ export const TwoFactorVerificationBox = () => {
         <div className="grid grid-cols-3 gap-0">
           <select
             name="method"
-            defaultValue={"email"}
-            onChange={(e) => setOption(e.target.value as "phone" | "email")}
+            defaultValue={props.method}
+            onChange={(e) => setOption(e.target.value as TwoFactorMethod)}
           >
             <Option value="email">email</Option>
             <Option value="phone">phone</Option>
