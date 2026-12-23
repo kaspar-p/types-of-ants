@@ -1,7 +1,13 @@
 use ant_data_farm::AntDataFarmClient;
 use ant_library::{clock::WallClock, rng::SystemRng};
 use ant_library::{get_mode, sd::reader::ServiceDiscovery};
-use ant_on_the_web::{email::MailjetEmailSender, sms::Sms, state::InnerApiState, ApiOptions};
+use ant_on_the_web::{
+    email::MailjetEmailSender,
+    sms::Sms,
+    state::InnerApiState,
+    x_ant::{XAntNames, X_ANT_NAMES},
+    ApiOptions,
+};
 use std::{path::PathBuf, sync::Arc};
 use tracing::debug;
 
@@ -17,17 +23,25 @@ async fn main() {
         ant_library::sd::Role::from_env().expect("role from TYPESOFANTS_ENV"),
     );
 
-    let dao = AntDataFarmClient::connect_discovered(Arc::new(sd.clone()), vec![])
+    let dao = Arc::new(
+        AntDataFarmClient::connect_discovered(Arc::new(sd.clone()), vec![])
+            .await
+            .expect("db connection failed"),
+    );
+    let x_ant = XAntNames::load(dao.clone(), X_ANT_NAMES)
         .await
-        .expect("db connection failed");
+        .expect("reading x-ant names failed");
 
     debug!("Setting up state...");
     let state = InnerApiState {
         // Static files all stored locally in ./static
         static_dir: PathBuf::from("./static"),
 
+        version: ant_library::manifest_file::read_local_manifest_file(None).commit_number,
+
         sd: Arc::new(sd),
-        dao: Arc::new(dao),
+        dao,
+        x_ant: Arc::new(x_ant),
 
         // Twilio client for sending texts
         sms: Arc::new(Sms::new(

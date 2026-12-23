@@ -1,4 +1,4 @@
-FROM nginx
+FROM nginx:1.31.11
 
 # Use NGINX interpolation to turn this file into /etc/nginx/conf.d/default.conf,
 # overwriting the previous file there.

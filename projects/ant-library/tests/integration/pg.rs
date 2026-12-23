@@ -126,3 +126,34 @@ async fn test_database_runs_postgres_18_7() {
 
     assert_eq!(version, "18.7");
 }
+
+/// A request after a quiet spell finds a connection already open and migrated, instead of waiting
+/// for one to connect and log in.
+#[tokio::test]
+#[traced_test]
+async fn pool_opens_its_idle_connections_after_migrations_before_any_request() {
+    let db = TestDatabase::new("ant-data-farm").await;
+    let pool = ant_library::db::database_connection(&db.config)
+        .await
+        .unwrap();
+    let opened = pool.state().statistics.connections_created;
+
+    for _ in 0..50 {
+        if pool.state().idle_connections >= ant_library::db::MIN_IDLE_CONNECTIONS {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(pool.state().idle_connections >= ant_library::db::MIN_IDLE_CONNECTIONS);
+
+    // Each sees what migrations made, which a connection opened before them wouldn't.
+    let mut held = vec![];
+    for _ in 0..ant_library::db::MIN_IDLE_CONNECTIONS {
+        let con = pool.get().await.unwrap();
+        con.query_one("select count(*) from ant_release", &[])
+            .await
+            .unwrap();
+        held.push(con);
+    }
+    assert_eq!(pool.state().statistics.connections_created, opened);
+}

@@ -1,5 +1,8 @@
 use crate::fixture::{FixtureOptions, TestFixture};
-use ant_data_farm::{ants::AntId, releases::AntReleaseRequest};
+use ant_data_farm::{
+    ants::{AntId, AntStatus},
+    releases::AntReleaseRequest,
+};
 use ant_on_the_web::{
     ants::{
         CreateReleaseRequest, CreateReleaseResponse, DeclineAntRequest, DeclinedAntsRequest,
@@ -14,28 +17,12 @@ use http::StatusCode;
 use tracing_test::traced_test;
 use uuid::Uuid;
 
-/// Connections every request has taken from the pool so far.
-fn checkouts(fixture: &TestFixture) -> u64 {
-    fixture.state.dao.pool.state().statistics.get_started
-}
-
-/// Waits for what a request spawned, the telemetry it writes, to give its connection back.
-async fn settled(fixture: &TestFixture) {
-    for _ in 0..50 {
-        let state = fixture.state.dao.pool.state();
-        if state.connections == state.idle_connections {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-}
-
-/// Every request finds its user, or "nobody", picks a random ant for its x-ant header and writes a
-/// page visit, one query each however many users there are, and the count is one more.
+/// A request waits on the count alone: its x-ant name is from memory, an anonymous visitor is the
+/// "nobody" user read once, and the page visit is written after the response. However many users
+/// there are, that's the count and the visit.
 #[tokio::test]
 #[traced_test]
-async fn ants_total_returns_200_taking_four_database_connections() {
+async fn ants_total_returns_200_taking_two_database_connections() {
     let fixture = TestFixture::new(FixtureOptions::new()).await;
     for n in 0..10 {
         fixture
@@ -50,14 +37,51 @@ async fn ants_total_returns_200_taking_four_database_connections() {
             .await
             .unwrap();
     }
-    settled(&fixture).await;
+    // The first visit reads the "nobody" user, every later one knows it.
+    fixture.client.get("/api/ants/total").send().await;
+    fixture.settled().await;
 
-    let before = checkouts(&fixture);
+    let before = fixture.checkouts();
     let res = fixture.client.get("/api/ants/total").send().await;
     assert_eq!(res.status(), StatusCode::OK);
-    settled(&fixture).await;
+    fixture.settled().await;
 
-    assert_eq!(checkouts(&fixture) - before, 4);
+    assert_eq!(fixture.checkouts() - before, 2);
+}
+
+/// A logged-in visitor is looked up once, for the ants they favorited and for their page visit
+/// alike: the user, the ants and the visit.
+#[tokio::test]
+#[traced_test]
+async fn ants_released_ants_returns_200_looking_up_the_user_once() {
+    let (fixture, cookie) = TestFixture::with_auth(FixtureOptions::new()).await;
+    fixture.settled().await;
+
+    let before = fixture.checkouts();
+    let res = fixture
+        .client
+        .get("/api/ants/released-ants")
+        .header("Cookie", cookie.as_str())
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    fixture.settled().await;
+
+    assert_eq!(fixture.checkouts() - before, 3);
+}
+
+/// The x-ant names are read again once they run out, so every response keeps its header.
+#[tokio::test]
+#[traced_test]
+async fn ants_total_returns_200_with_an_x_ant_header_after_its_names_run_out() {
+    let fixture = TestFixture::new(FixtureOptions::new().with_x_ant_names(2)).await;
+
+    for _ in 0..5 {
+        let res = fixture.client.get("/api/ants/total").send().await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(res.headers().get("x-ant").is_some(), "{:?}", res.headers());
+        fixture.settled().await;
+    }
 }
 
 /// The site always shows every released ant, so they come in one response.
@@ -1070,4 +1094,173 @@ async fn ants_decline_returns_200_for_declining_new_ant() {
         assert_eq!(body.errors[0].field.clone().unwrap(), "ant_id");
         assert_eq!(body.errors[0].msg, "Ant already declined.");
     }
+}
+
+#[tokio::test]
+#[traced_test]
+async fn ants_unreleased_ants_returns_200_newest_unreleased_ant_first() {
+    let (fixture, cookie) = TestFixture::with_admin_auth(FixtureOptions::new()).await;
+    let nobody = fixture.state.dao.users.get_nobody().await.unwrap();
+    let mut suggested = vec![];
+    for name in ["older ant", "newer ant"] {
+        let ant = fixture
+            .state
+            .dao
+            .ants
+            .add_unreleased_ant(name.to_string(), nobody.user_id, nobody.username.clone())
+            .await
+            .unwrap();
+        suggested.push(ant.ant_id);
+    }
+
+    let res = fixture
+        .client
+        .get("/api/ants/unreleased-ants?page=0")
+        .header("Cookie", &cookie)
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: UnreleasedAntsResponse = res.json().await;
+    let ids = body.ants.iter().map(|a| a.ant_id).collect::<Vec<AntId>>();
+    assert_eq!(ids[..2], [suggested[1], suggested[0]]);
+    assert!(body.ants.iter().all(|a| a.status == AntStatus::Unreleased));
+    assert!(body.ants.is_sorted_by(|a, b| a.created_at >= b.created_at));
+}
+
+#[tokio::test]
+#[traced_test]
+async fn ants_unreleased_ants_returns_404_past_its_last_page() {
+    let (fixture, cookie) = TestFixture::with_admin_auth(FixtureOptions::new()).await;
+
+    for page in [-1, 1] {
+        let res = fixture
+            .client
+            .get(&format!("/api/ants/unreleased-ants?page={page}"))
+            .header("Cookie", &cookie)
+            .send()
+            .await;
+
+        assert_eq!(res.status(), StatusCode::NOT_FOUND, "page {page}");
+    }
+}
+
+#[tokio::test]
+#[traced_test]
+async fn ants_declined_ants_returns_200_most_recently_declined_first() {
+    let (fixture, cookie) = TestFixture::with_admin_auth(FixtureOptions::new()).await;
+    let nobody = fixture.state.dao.users.get_nobody().await.unwrap();
+    let ant = fixture
+        .state
+        .dao
+        .ants
+        .add_unreleased_ant(
+            "declined ant".to_string(),
+            nobody.user_id,
+            nobody.username.clone(),
+        )
+        .await
+        .unwrap();
+    let res = fixture
+        .client
+        .post("/api/ants/decline")
+        .header("Cookie", &cookie)
+        .json(&DeclineAntRequest { ant_id: ant.ant_id })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let res = fixture
+        .client
+        .get("/api/ants/declined-ants")
+        .header("Cookie", &cookie)
+        .json(&DeclinedAntsRequest { page: 0 })
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: DeclinedAntsResponse = res.json().await;
+    assert_eq!(body.ants[0].ant_id, ant.ant_id);
+    assert!(body.ants.iter().all(|a| a.status == AntStatus::Declined));
+}
+
+#[tokio::test]
+#[traced_test]
+async fn ants_declined_ants_returns_200_with_a_next_page_until_its_last() {
+    let (fixture, cookie) = TestFixture::with_admin_auth(FixtureOptions::new()).await;
+
+    let mut page = 0;
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        let res = fixture
+            .client
+            .get("/api/ants/declined-ants")
+            .header("Cookie", &cookie)
+            .json(&DeclinedAntsRequest { page })
+            .send()
+            .await;
+        assert_eq!(res.status(), StatusCode::OK, "page {page}");
+        let body: DeclinedAntsResponse = res.json().await;
+        assert!(!body.ants.is_empty(), "page {page}");
+        assert!(
+            body.ants.iter().all(|a| seen.insert(a.ant_id)),
+            "page {page}"
+        );
+        if !body.has_next_page {
+            break;
+        }
+        page += 1;
+    }
+
+    let res = fixture
+        .client
+        .get("/api/ants/declined-ants")
+        .header("Cookie", &cookie)
+        .json(&DeclinedAntsRequest { page: page + 1 })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+#[traced_test]
+async fn ants_declined_ants_returns_404_negative_page() {
+    let (fixture, cookie) = TestFixture::with_admin_auth(FixtureOptions::new()).await;
+
+    for page in [-1, i32::MIN] {
+        let res = fixture
+            .client
+            .get("/api/ants/declined-ants")
+            .header("Cookie", &cookie)
+            .json(&DeclinedAntsRequest { page })
+            .send()
+            .await;
+
+        assert_eq!(res.status(), StatusCode::NOT_FOUND, "page {page}");
+    }
+}
+
+/// The home page waits on this: the latest release and its ants are one query, and the page visit
+/// is written after the response.
+#[tokio::test]
+#[traced_test]
+async fn ants_latest_ants_returns_200_taking_two_database_connections() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+    // The first visit reads the "nobody" user, every later one knows it.
+    fixture.client.get("/api/ants/latest-ants").send().await;
+    fixture.settled().await;
+
+    let before = fixture.checkouts();
+    let res = fixture.client.get("/api/ants/latest-ants").send().await;
+    assert_eq!(res.status(), StatusCode::OK);
+    fixture.settled().await;
+
+    assert_eq!(fixture.checkouts() - before, 2);
+    let body: LatestAntsResponse = res.json().await;
+    assert!(!body.ants.is_empty());
+    assert!(body.ants.iter().all(|a| matches!(
+        &a.status,
+        AntStatus::Released(r)
+            if r.release_number == body.release && r.created_at.timestamp() == body.date.timestamp()
+    )));
 }

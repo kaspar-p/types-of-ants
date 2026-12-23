@@ -1,6 +1,8 @@
 use bb8::ManageConnection;
+use prometheus_client::metrics::histogram::{exponential_buckets, Histogram};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
+use std::time::Instant;
 use tokio::task::JoinHandle;
 use tokio_postgres::{Client, NoTls};
 use tracing::debug;
@@ -12,6 +14,8 @@ pub struct TrackedConnection {
     conn: Client,
     host: String,
     pub port: u16,
+    /// When the pool last handed it out, to time how long it's held.
+    checked_out_at: Option<Instant>,
 }
 
 impl Deref for TrackedConnection {
@@ -56,6 +60,12 @@ pub struct PostgresManager {
     dbname: String,
     user: String,
     password: String,
+    held_seconds: Histogram,
+}
+
+/// Half a millisecond to about 8 seconds: a query on the LAN is a few milliseconds.
+fn held_buckets() -> Histogram {
+    Histogram::new(exponential_buckets(0.0005, 2.0, 15))
 }
 
 impl PostgresManager {
@@ -75,6 +85,7 @@ impl PostgresManager {
             dbname: dbname.into(),
             user: user.into(),
             password: password.into(),
+            held_seconds: held_buckets(),
         }
     }
 
@@ -95,7 +106,14 @@ impl PostgresManager {
             dbname: dbname.into(),
             user: user.into(),
             password: password.into(),
+            held_seconds: held_buckets(),
         }
+    }
+
+    /// Seconds each checkout held its connection, recorded as it's given back. A DAO checks out
+    /// once a query, so this is a query's time as the service sees it.
+    pub fn held_seconds(&self) -> Histogram {
+        self.held_seconds.clone()
     }
 }
 
@@ -162,24 +180,33 @@ impl ManageConnection for PostgresManager {
             conn: client,
             host: ep.address,
             port: ep.port,
+            checked_out_at: None,
         })
     }
 
+    /// bb8 checks every connection it hands out (`test_on_check_out`, on by default), so a
+    /// valid one is a checkout.
     async fn is_valid(&self, conn: &mut Self::Connection) -> Result<(), Self::Error> {
         if conn.conn.is_closed() {
             return Err(PoolError::ConnectionClosed);
         }
         // Static connections never change endpoint; skip the resolve.
-        if let ServiceRef::Static { .. } = &self.source {
-            return Ok(());
+        if let ServiceRef::Dynamic { .. } = &self.source {
+            match self.source.resolve().await {
+                Some(ref ep) if ep.address == conn.host && ep.port == conn.port => {}
+                _ => return Err(PoolError::EndpointChanged),
+            }
         }
-        match self.source.resolve().await {
-            Some(ref ep) if ep.address == conn.host && ep.port == conn.port => Ok(()),
-            _ => Err(PoolError::EndpointChanged),
-        }
+        conn.checked_out_at = Some(Instant::now());
+        Ok(())
     }
 
+    /// bb8 asks as each connection is given back, so this is where a checkout ends.
     fn has_broken(&self, conn: &mut Self::Connection) -> bool {
+        if let Some(checked_out_at) = conn.checked_out_at.take() {
+            self.held_seconds
+                .observe(checked_out_at.elapsed().as_secs_f64());
+        }
         conn.conn.is_closed()
     }
 }

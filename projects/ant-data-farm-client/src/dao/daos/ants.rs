@@ -65,6 +65,16 @@ pub struct AntsDao {
     pool: Arc<ConnectionPool>,
 }
 
+/// The release of a row joined to `release`, its `created_at` read as `release_created_at`.
+fn row_to_release(row: &Row) -> Release {
+    Release {
+        release_number: row.get("release_number"),
+        release_label: row.get("release_label"),
+        created_at: row.get("release_created_at"),
+        created_by: UserId(row.get("creator_user_id")),
+    }
+}
+
 fn row_to_ant(row: &Row) -> Ant {
     let tweeted_at: Option<DateTime<Utc>> = row.get("tweeted_at");
     let ant_content: Option<String> = row.get("ant_content");
@@ -72,12 +82,7 @@ fn row_to_ant(row: &Row) -> Ant {
 
     let status = {
         if ant_content.is_some() {
-            AntStatus::Released(Release {
-                release_number: row.get("release_number"),
-                release_label: row.get("release_label"),
-                created_at: row.get("release_created_at"),
-                created_by: UserId(row.get("creator_user_id")),
-            })
+            AntStatus::Released(row_to_release(row))
         } else if declined_at.is_some() {
             AntStatus::Declined
         } else {
@@ -193,14 +198,9 @@ impl AntsDao {
         Ok(rows.into_iter().map(|row| row_to_ant(&row)).collect())
     }
 
-    /// Released ants only, read through inner joins instead of every suggestion: those of
-    /// `release` when there is one, all of them otherwise. With a `user`, each has when they
-    /// favorited it.
-    pub async fn get_released(
-        &self,
-        user: Option<&UserId>,
-        release: Option<i32>,
-    ) -> Result<Vec<Ant>> {
+    /// Released ants only, read through inner joins instead of every suggestion. With a `user`,
+    /// each has when they favorited it.
+    pub async fn get_released(&self, user: Option<&UserId>) -> Result<Vec<Ant>> {
         let rows = self
             .pool
             .get()
@@ -231,11 +231,144 @@ impl AntsDao {
                     left join registered_user on ant.ant_user_id = registered_user.user_id
                     left join favorite on
                         favorite.ant_id = ant.ant_id and favorite.user_id = $1
-            where
-                $2::int is null or ant_release.release_number = $2
             order by ant_release.ant_content_hash nulls first
             ",
-                &[&user.map(|u| u.0), &release],
+                &[&user.map(|u| u.0)],
+            )
+            .await?;
+
+        Ok(rows.iter().map(row_to_ant).collect())
+    }
+
+    /// The latest release and its ants, read together: no release is `None`.
+    pub async fn get_latest_released(&self) -> Result<Option<(Release, Vec<Ant>)>> {
+        let rows = self
+            .pool
+            .get()
+            .await?
+            .query(
+                "
+            with latest as (
+                select release_number, release_label, created_at, creator_user_id
+                from release
+                order by created_at desc
+                limit 1
+            )
+            select
+                release.release_number,
+                release.release_label,
+                release.created_at as release_created_at,
+                release.creator_user_id,
+                ant.ant_id,
+                ant.suggested_content,
+                ant_release.ant_content,
+                ant_release.ant_content_hash,
+                ant.created_at,
+                registered_user.user_name,
+                ant.ant_user_id,
+                ant_declined.ant_declined_at,
+                ant_tweeted.tweeted_at
+            from
+                latest as release
+                    left join ant_release on ant_release.release_number = release.release_number
+                    left join ant on ant.ant_id = ant_release.ant_id
+                    left join ant_declined on ant.ant_id = ant_declined.ant_id
+                    left join ant_tweeted on ant.ant_id = ant_tweeted.ant_id
+                    left join registered_user on ant.ant_user_id = registered_user.user_id
+            order by ant_release.ant_content_hash nulls first
+            ",
+                &[],
+            )
+            .await?;
+
+        // A release without ants is one row of the release alone.
+        Ok(rows.first().map(|first| {
+            let ants = rows
+                .iter()
+                .filter(|row| row.get::<_, Option<uuid::Uuid>>("ant_id").is_some())
+                .map(row_to_ant)
+                .collect();
+            (row_to_release(first), ants)
+        }))
+    }
+
+    /// Ants neither released nor declined, newest first: `limit` of them after skipping `offset`.
+    pub async fn get_unreleased(&self, limit: usize, offset: usize) -> Result<Vec<Ant>> {
+        let rows = self
+            .pool
+            .get()
+            .await?
+            .query(
+                "
+            select
+                ant.ant_id,
+                ant.suggested_content,
+                ant_release.ant_content,
+                ant_release.ant_content_hash,
+                ant_release.release_number,
+                ant.created_at,
+                registered_user.user_name,
+                ant.ant_user_id,
+                ant_declined.ant_declined_at,
+                ant_tweeted.tweeted_at,
+                release.release_label,
+                release.release_number,
+                release.created_at as release_created_at,
+                release.creator_user_id
+            from
+                ant left join ant_release on ant.ant_id = ant_release.ant_id
+                    left join ant_declined on ant.ant_id = ant_declined.ant_id
+                    left join ant_tweeted on ant.ant_id = ant_tweeted.ant_id
+                    left join registered_user on ant.ant_user_id = registered_user.user_id
+                    left join release on ant_release.release_number = release.release_number
+            where
+                ant_release.ant_id is null and ant_declined.ant_id is null
+            order by ant.created_at desc, ant.ant_id
+            limit $1 offset $2
+            ",
+                &[&i64::try_from(limit)?, &i64::try_from(offset)?],
+            )
+            .await?;
+
+        Ok(rows.iter().map(row_to_ant).collect())
+    }
+
+    /// Declined ants that weren't released after all, most recently declined first: `limit` of
+    /// them after skipping `offset`.
+    pub async fn get_declined(&self, limit: usize, offset: usize) -> Result<Vec<Ant>> {
+        let rows = self
+            .pool
+            .get()
+            .await?
+            .query(
+                "
+            select
+                ant.ant_id,
+                ant.suggested_content,
+                ant_release.ant_content,
+                ant_release.ant_content_hash,
+                ant_release.release_number,
+                ant.created_at,
+                registered_user.user_name,
+                ant.ant_user_id,
+                ant_declined.ant_declined_at,
+                ant_tweeted.tweeted_at,
+                release.release_label,
+                release.release_number,
+                release.created_at as release_created_at,
+                release.creator_user_id
+            from
+                ant join ant_declined on ant.ant_id = ant_declined.ant_id
+                    left join ant_release on ant.ant_id = ant_release.ant_id
+                    left join ant_tweeted on ant.ant_id = ant_tweeted.ant_id
+                    left join registered_user on ant.ant_user_id = registered_user.user_id
+                    left join release on ant_release.release_number = release.release_number
+            where
+                ant_release.ant_id is null
+            order by ant_declined.ant_declined_at desc, ant.ant_id
+            limit $1 offset $2
+            ",
+                &[&i64::try_from(limit)?, &i64::try_from(offset)?],
             )
             .await?;
 
@@ -263,15 +396,13 @@ impl AntsDao {
                 release.release_label,
                 release.release_number,
                 release.created_at as release_created_at,
-                release.creator_user_id,
-                favorite.favorited_at
+                release.creator_user_id
             from 
                 ant left join ant_release on ant.ant_id = ant_release.ant_id
                     left join ant_declined on ant.ant_id = ant_declined.ant_id
                     left join ant_tweeted on ant.ant_id = ant_tweeted.ant_id
                     left join registered_user on ant.ant_user_id = registered_user.user_id
                     left join release on ant_release.release_number = release.release_number
-                    left join favorite on favorite.user_id = registered_user.user_id
             where
                 ant.ant_id = $1
             ",
@@ -279,7 +410,7 @@ impl AntsDao {
             )
             .await?;
 
-        return Ok(rows.first().map(|row| row_to_ant(row)));
+        Ok(rows.first().map(row_to_ant))
     }
 
     pub async fn is_favorite_ant(
@@ -436,27 +567,23 @@ impl AntsDao {
         Ok(count)
     }
 
-    pub async fn get_random_released_name(&self) -> Result<Option<String>> {
-        let row = self
+    /// Up to `limit` released ants' names, in a random order.
+    pub async fn get_random_released_names(&self, limit: usize) -> Result<Vec<String>> {
+        let rows = self
             .pool
             .get()
             .await?
-            .query_opt(
-                "select ant_content from ant_release order by random() limit 1",
-                &[],
+            .query(
+                "select ant_content from ant_release order by random() limit $1",
+                &[&i64::try_from(limit)?],
             )
             .await?;
 
-        Ok(row.map(|r| r.get("ant_content")))
+        Ok(rows.iter().map(|r| r.get("ant_content")).collect())
     }
 
     pub async fn get_all_released(&self) -> Result<Vec<Ant>> {
-        Ok(self
-            .get_all()
-            .await?
-            .into_iter()
-            .filter(|ant| matches!(ant.status, AntStatus::Released(_)))
-            .collect::<Vec<Ant>>())
+        self.get_released(None).await
     }
 
     pub async fn add_unreleased_ant(

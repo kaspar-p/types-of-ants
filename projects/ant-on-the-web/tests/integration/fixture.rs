@@ -20,6 +20,7 @@ use ant_on_the_web::{
         AddResolution, GetUserResponse, LoginMethod, LoginRequest, LoginResponse, SignupRequest,
         VerificationAttemptRequest, VerificationSubmission,
     },
+    x_ant::{XAntNames, X_ANT_NAMES},
     ApiOptions,
 };
 use http::{header::SET_COOKIE, HeaderMap, StatusCode};
@@ -73,6 +74,9 @@ impl SmsSender for TestSmsSender {
     }
 }
 
+/// The version the fixture's server says it is, as a deployed one says its commit number.
+pub const VERSION: &str = "4242";
+
 pub struct TestFixture {
     pub client: TestClient,
     pub state: InnerApiState,
@@ -83,6 +87,7 @@ pub struct TestFixture {
 pub struct FixtureOptions {
     enable_throttle: bool,
     seed: [u8; 32],
+    x_ant_names: usize,
 }
 
 impl FixtureOptions {
@@ -90,11 +95,20 @@ impl FixtureOptions {
         FixtureOptions {
             enable_throttle: false,
             seed: [123u8; 32],
+            x_ant_names: X_ANT_NAMES,
         }
     }
 
     pub fn with_throttle(mut self) -> Self {
         self.enable_throttle = true;
+
+        self
+    }
+
+    /// How many released names the x-ant header is taken from before they're read again, fewer
+    /// than prod's so a test runs out of them in a few requests.
+    pub fn with_x_ant_names(mut self, names: usize) -> Self {
+        self.x_ant_names = names;
 
         self
     }
@@ -135,6 +149,7 @@ impl TestFixture {
 
         let consul = ConsulFixture::new().await;
 
+        let dao = Arc::new(AntDataFarmClient::connect(&db.config).await.unwrap());
         let state = InnerApiState {
             static_dir: PathBuf::from("./tests/integration/test-static"),
 
@@ -143,7 +158,13 @@ impl TestFixture {
                 ant_library::sd::Role::Prod,
             )),
 
-            dao: Arc::new(AntDataFarmClient::connect(&db.config).await.unwrap()),
+            version: VERSION.to_string(),
+            x_ant: Arc::new(
+                XAntNames::load(dao.clone(), opts.x_ant_names)
+                    .await
+                    .unwrap(),
+            ),
+            dao,
             sms: Arc::new(sms),
             email: Arc::new(TestEmailSender::new()),
 
@@ -167,6 +188,23 @@ impl TestFixture {
             _guard: db,
             _consul: consul,
         };
+    }
+
+    /// Connections every request has taken from the pool so far.
+    pub fn checkouts(&self) -> u64 {
+        self.state.dao.pool.state().statistics.get_started
+    }
+
+    /// Waits for what requests spawned, like the telemetry they write, to give its connection back.
+    pub async fn settled(&self) {
+        for _ in 0..50 {
+            let state = self.state.dao.pool.state();
+            if state.connections == state.idle_connections {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 
     /// Get a test webserver and database, along with a valid COOKIE header value.

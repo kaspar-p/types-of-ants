@@ -2,7 +2,7 @@ use ant_data_farm::web_actions::{WebAction, WebTargetType};
 use axum::{
     extract::{FromRequestParts, Request, State},
     middleware::Next,
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use serde::{Deserialize, Serialize};
 use tower_cookies::Cookies;
@@ -67,7 +67,8 @@ where
 }
 
 /// Propagate the cookie associated with telemetry. If there isn't one, generate one and set it.
-/// Saves the web request uri into the database.
+/// Saves the web request uri into the database, after the response: the visitor is the user the
+/// handler looked up, when it did, or is looked up then, so the request never waits on it.
 pub async fn telemetry_cookie_middleware(
     State(InnerApiState { dao, .. }): ApiState,
     telemetry: TelemetryCookie, // This has to be here to run the extractor.
@@ -75,41 +76,31 @@ pub async fn telemetry_cookie_middleware(
     req: Request,
     next: Next,
 ) -> Response {
-    let user = optional_authenticate(auth.as_ref(), &dao)
-        .await
-        .map_err(|e| {
-            error!("error finding user during telemetry: {e:?}");
-            return AntOnTheWebError::InternalServerError {
-                id: "ANT-ERR-119",
-                err: None,
+    let uri = req.uri().to_string();
+    let res = next.run(req).await;
+
+    tokio::spawn(async move {
+        let user = match optional_authenticate(auth.as_ref(), &dao).await {
+            Ok(user) => user,
+            Err(e) => {
+                error!("ANT-ERR-119: finding the user of a page visit: {e:?}");
+                return;
             }
-            .into_response();
-        });
-
-    let uri = req.uri().to_string().clone();
-
-    match user {
-        Ok(u) => {
-            tokio::spawn(async move {
-                info!("Writing telemetry action for page visit to: {uri}");
-                dao.web_actions
-                    .new_action(
-                        telemetry.token,
-                        &u.clone().user_id,
-                        &WebAction::Visit,
-                        &WebTargetType::Page,
-                        &uri,
-                    )
-                    .await
-                    .unwrap_or_else(|e| {
-                        error!("Writing telemetry failed: {e:#}");
-                    });
+        };
+        info!("Writing telemetry action for page visit to: {uri}");
+        dao.web_actions
+            .new_action(
+                telemetry.token,
+                &user.user_id,
+                &WebAction::Visit,
+                &WebTargetType::Page,
+                &uri,
+            )
+            .await
+            .unwrap_or_else(|e| {
+                error!("Writing telemetry failed: {e:#}");
             });
-        }
-        Err(_) => {
-            //
-        }
-    }
+    });
 
-    next.run(req).await
+    res
 }

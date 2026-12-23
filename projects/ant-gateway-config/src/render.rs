@@ -124,7 +124,9 @@ pub fn render(routes: &[Route], config: &RenderConfig) -> String {
         for server in servers {
             writeln!(conf, "    server {server} max_fails=3 fail_timeout=10s;").unwrap();
         }
-        writeln!(conf, "    keepalive 16;\n}}").unwrap();
+        // nginx closes an idle upstream connection first, so it never reuses one the upstream
+        // closed: every upstream keeps them longer (ant-looking-pretty's KEEP_ALIVE_TIMEOUT).
+        writeln!(conf, "    keepalive 16;\n    keepalive_timeout 60s;\n}}").unwrap();
     }
 
     for (domain, locations) in &domains {

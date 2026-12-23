@@ -1,7 +1,8 @@
-use std::{fs::read_to_string, path::PathBuf, sync::Arc};
+use std::{fs::read_to_string, ops::Deref, path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use bb8::{Pool, PooledConnection};
+use prometheus_client::metrics::histogram::Histogram;
 use std::fs::read_dir;
 use tracing::debug;
 
@@ -21,8 +22,32 @@ pub struct DatabaseCredentialsConfig {
 
 /// A bb8 connection pool backed by `PostgresManager`. For static connections the
 /// manager holds a fixed endpoint; for SD-based connections it re-resolves on every checkout
-/// and recycles connections when the endpoint changes.
-pub type ConnectionPool = Pool<PostgresManager>;
+/// and recycles connections when the endpoint changes. bb8 doesn't hand back its manager, so the
+/// pool keeps the manager's timings for its metrics.
+#[derive(Clone)]
+pub struct ConnectionPool {
+    pool: Pool<PostgresManager>,
+    held_seconds: Histogram,
+}
+
+impl ConnectionPool {
+    /// See `PostgresManager::held_seconds`.
+    pub fn held_seconds(&self) -> &Histogram {
+        &self.held_seconds
+    }
+}
+
+impl Deref for ConnectionPool {
+    type Target = Pool<PostgresManager>;
+    fn deref(&self) -> &Self::Target {
+        &self.pool
+    }
+}
+
+/// Connections a pool keeps open while idle. bb8 closes an idle connection after 10 minutes, and
+/// opening one on a request's path is a connect and a login on a slow CPU; replacing them happens
+/// in the background instead.
+pub const MIN_IDLE_CONNECTIONS: u32 = 2;
 
 /// Build a static connection pool from a `DatabaseConfig` (host/port known at startup).
 pub async fn database_connection(config: &DatabaseConfig) -> Result<ConnectionPool, anyhow::Error> {
@@ -31,21 +56,16 @@ pub async fn database_connection(config: &DatabaseConfig) -> Result<ConnectionPo
         config.host, config.port, config.database_name
     );
 
-    let manager = PostgresManager::new_static(
-        &config.host,
-        config.port,
-        &config.database_name,
-        &config.database_user,
-        &config.database_password,
-    );
-    let db: ConnectionPool = Pool::builder().build(manager).await?;
-
-    for migration_dir in &config.migration_dirs {
-        let con = db.get().await?;
-        apply_migrations(con, migration_dir).await?;
-    }
-
-    Ok(db)
+    let manager = || {
+        PostgresManager::new_static(
+            &config.host,
+            config.port,
+            &config.database_name,
+            &config.database_user,
+            &config.database_password,
+        )
+    };
+    migrated_pool(manager, &config.migration_dirs).await
 }
 
 /// Build a dynamic connection pool whose host/port are resolved via Consul on every
@@ -58,21 +78,40 @@ pub async fn database_connection_dynamic(
     let service = service.into();
     debug!("Connecting to database '{}' via service discovery", service);
 
-    let manager = PostgresManager::new_dynamic(
-        sd,
-        service,
-        &config.database_name,
-        &config.database_user,
-        &config.database_password,
-    );
-    let db: ConnectionPool = Pool::builder().build(manager).await?;
+    let manager = || {
+        PostgresManager::new_dynamic(
+            sd.clone(),
+            service.clone(),
+            &config.database_name,
+            &config.database_user,
+            &config.database_password,
+        )
+    };
+    migrated_pool(manager, &config.migration_dirs).await
+}
 
-    for migration_dir in &config.migration_dirs {
-        let con = db.get().await?;
-        apply_migrations(con, migration_dir).await?;
+/// Migrates on a connection of its own before the pool opens its idle ones: a migration that
+/// sets the database's search_path reaches only sessions opened after it.
+async fn migrated_pool(
+    manager: impl Fn() -> PostgresManager,
+    migration_dirs: &[PathBuf],
+) -> Result<ConnectionPool, anyhow::Error> {
+    if !migration_dirs.is_empty() {
+        let migrating = Pool::builder().max_size(1).build(manager()).await?;
+        for migration_dir in migration_dirs {
+            apply_migrations(migrating.get().await?, migration_dir).await?;
+        }
     }
 
-    Ok(db)
+    let manager = manager();
+    let held_seconds = manager.held_seconds();
+    Ok(ConnectionPool {
+        pool: Pool::builder()
+            .min_idle(Some(MIN_IDLE_CONNECTIONS))
+            .build(manager)
+            .await?,
+        held_seconds,
+    })
 }
 
 #[async_trait]

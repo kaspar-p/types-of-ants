@@ -8,7 +8,12 @@
 #
 # Changes nothing that outlives it, except `systemd-creds encrypt --with-key=host` makes
 # /var/lib/systemd/credential.secret if there isn't one, the host key encrypted credentials would
-# use anyway. Every throwaway unit, directory and compose project is removed on exit.
+# use anyway. Every throwaway unit, directory and compose project is removed on exit, and every
+# kernel setting a measurement changes, like the CPU frequency governor, is set back.
+#
+# Measurements are under `performance_approximately`, and the host's state when probed under
+# `health`: both change from one probe to the next, unlike the rest. Measurements are rounded to two
+# significant digits, so noise alone changes them less often.
 #
 
 set -uo pipefail
@@ -48,9 +53,32 @@ function boolean() {
 units=()
 cleanup_dirs=()
 compose_projects=()
+# Kernel settings a measurement changed, each `path<TAB>value before`, set back in reverse order.
+restores=()
+
+# Writes a kernel setting under /sys, keeping what it was so cleanup sets it back.
+function set_sys() {
+  local path="$1"
+  local value="$2"
+  local before
+  before="$(cat "$path" 2> /dev/null)" || return 1
+  restores+=("$path"$'\t'"$before")
+  { echo "$value" > "$path"; } 2> /dev/null
+}
+
+# Sets back every setting set_sys changed.
+function restore_sys() {
+  local index entry
+  for ((index = ${#restores[@]} - 1; index >= 0; index--)); do
+    entry="${restores[$index]}"
+    { echo "${entry#*$'\t'}" > "${entry%%$'\t'*}"; } 2> /dev/null
+  done
+  restores=()
+}
 
 function cleanup() {
   local unit dir project
+  restore_sys
   for unit in "${units[@]}"; do
     systemctl stop "$unit" 2> /dev/null
     systemctl reset-failed "$unit" 2> /dev/null
@@ -154,6 +182,7 @@ function probe_hardware() {
     [[ -n "$MODEL" ]] && emit "hardware.block_devices.$NAME.model" "$MODEL"
     [[ -n "$FSTYPE" ]] && emit "hardware.block_devices.$NAME.fstype" "$FSTYPE"
     [[ -n "$MOUNTPOINT" ]] && emit "hardware.block_devices.$NAME.mountpoint" "$MOUNTPOINT"
+    [[ "$TYPE" == disk ]] && probe_disk "$NAME"
   done < <(lsblk -b -n -P -o NAME,TYPE,SIZE,ROTA,TRAN,MODEL,RM,FSTYPE,MOUNTPOINT 2> /dev/null)
 
   emit hardware.root_filesystem.source "$(findmnt -n -o SOURCE /)"
@@ -177,6 +206,115 @@ function probe_hardware() {
     emit "hardware.network_interfaces.$name.wireless" "$(boolean test -d "$interface/wireless")"
     speed="$(cat "$interface/speed" 2> /dev/null)"
     [[ "$speed" =~ ^[0-9]+$ && "$speed" -gt 0 ]] && emit "hardware.network_interfaces.$name.speed_mbps" "$speed"
+    probe_link "$name"
+  done
+}
+
+# A disk's identity and queue: an SD card's name, maker and date say which card it is, and the I/O
+# scheduler and read-ahead what every read and write on it goes through.
+function probe_disk() {
+  local name="$1"
+  local block="/sys/block/$name"
+  local key="hardware.block_devices.$name"
+  local field value
+  # SD and eMMC cards. manfid and oemid are hexadecimal, date is month/year of making.
+  for field in type name manfid oemid date; do
+    value="$(cat "$block/device/$field" 2> /dev/null)"
+    [[ -n "$value" ]] && emit "$key.card.$field" "$value"
+  done
+  value="$(sed -nE 's/.*\[([^]]+)\].*/\1/p' "$block/queue/scheduler" 2> /dev/null)"
+  [[ -n "$value" ]] && emit "$key.scheduler" "$value"
+  value="$(cat "$block/queue/read_ahead_kb" 2> /dev/null)"
+  [[ -n "$value" ]] && emit "$key.read_ahead_kb" "$value"
+  value="$(cat "$block/queue/discard_max_bytes" 2> /dev/null)"
+  [[ -n "$value" ]] && emit "$key.discard" "$([[ "$value" -gt 0 ]] && echo true || echo false)"
+}
+
+# How a wired link runs: half duplex or Energy-Efficient Ethernet, which sleeps the link between
+# packets, add latency to every round trip.
+function probe_link() {
+  local name="$1"
+  local key="hardware.network_interfaces.$name"
+  local value
+  value="$(cat "/sys/class/net/$name/duplex" 2> /dev/null)"
+  [[ -n "$value" && "$value" != unknown ]] && emit "$key.duplex" "$value"
+  emit "$key.mtu" "$(cat "/sys/class/net/$name/mtu" 2> /dev/null)"
+  if command -v ethtool > /dev/null; then
+    value="$(ethtool --show-eee "$name" 2> /dev/null | sed -nE 's/^\s*EEE status:\s*//p')"
+    emit "$key.energy_efficient_ethernet" "${value:-unsupported}"
+  fi
+}
+
+function probe_power() {
+  progress power
+  local cpus=(/sys/devices/system/cpu/cpu[0-9]*)
+  local policy=/sys/devices/system/cpu/cpu0/cpufreq
+  if [[ -d "$policy" ]]; then
+    emit power.cpufreq.driver "$(cat "$policy/scaling_driver")"
+    cat "${cpus[@]/%//cpufreq/scaling_governor}" 2> /dev/null | sort -u | emit_lines power.cpufreq.governors
+    tr ' ' '\n' < "$policy/scaling_available_governors" | sort | emit_lines power.cpufreq.available_governors
+    cat "${cpus[@]/%//cpufreq/scaling_min_freq}" 2> /dev/null |
+      awk '{ print int($1 / 1000) }' | sort -un | emit_lines power.cpufreq.min_mhz
+    cat "${cpus[@]/%//cpufreq/scaling_max_freq}" 2> /dev/null |
+      awk '{ print int($1 / 1000) }' | sort -un | emit_lines power.cpufreq.max_mhz
+    tr ' ' '\n' < "$policy/scaling_available_frequencies" 2> /dev/null |
+      awk 'NF { print int($1 / 1000) }' | sort -n | emit_lines power.cpufreq.available_mhz
+    emit power.cpufreq.transition_latency_ns "$(cat "$policy/cpuinfo_transition_latency" 2> /dev/null)"
+    # How often schedutil may change the frequency, once per policy or for all of them.
+    local rate
+    rate="$(cat "$policy/schedutil/rate_limit_us" /sys/devices/system/cpu/cpufreq/schedutil/rate_limit_us 2> /dev/null | head -n 1)"
+    [[ -n "$rate" ]] && emit power.cpufreq.schedutil_rate_limit_us "$rate"
+  else
+    emit power.cpufreq.driver none
+  fi
+
+  local cpuidle=/sys/devices/system/cpu/cpuidle
+  if [[ -d "$cpuidle" ]]; then
+    emit power.cpuidle.driver "$(cat "$cpuidle/current_driver" 2> /dev/null)"
+    emit power.cpuidle.governor "$(cat "$cpuidle/current_governor" "$cpuidle/current_governor_ro" 2> /dev/null | head -n 1)"
+    # Each idle state a CPU can sleep in, and how long it takes to wake from it.
+    local state index
+    for state in /sys/devices/system/cpu/cpu0/cpuidle/state*; do
+      [[ -d "$state" ]] || continue
+      index="$(basename "$state")"
+      emit "power.cpuidle.states.$index.name" "$(cat "$state/name")"
+      emit "power.cpuidle.states.$index.exit_latency_us" "$(cat "$state/latency")"
+      emit "power.cpuidle.states.$index.target_residency_us" "$(cat "$state/residency")"
+      emit "power.cpuidle.states.$index.disabled" "$([[ "$(cat "$state/disable")" == 1 ]] && echo true || echo false)"
+    done
+  fi
+
+  # Where each sensor trips, which is when the kernel slows the CPU down. Their temperatures are
+  # under health.
+  local zone type trip
+  for zone in /sys/class/thermal/thermal_zone*; do
+    [[ -e "$zone/type" ]] || continue
+    type="$(cat "$zone/type")"
+    for trip in "$zone"/trip_point_*_temp; do
+      [[ -e "$trip" ]] || continue
+      emit "power.thermal.$type.trips[]" \
+        "$(cat "${trip%_temp}_type") $(awk '{ print int($1 / 1000) }' "$trip")C"
+    done
+  done
+}
+
+function probe_memory() {
+  progress memory
+  # Swap and where it lives: a partition or file on an SD card is far slower than zram.
+  local filename type size priority index=0
+  while read -r filename type size _ priority; do
+    emit "memory.swaps.$index.filename" "$filename"
+    emit "memory.swaps.$index.type" "$type"
+    emit "memory.swaps.$index.size_mib" "$((size / 1024))"
+    emit "memory.swaps.$index.priority" "$priority"
+    index=$((index + 1))
+  done < <(tail -n +2 /proc/swaps)
+  emit memory.transparent_hugepages "$(sed -nE 's/.*\[([^]]+)\].*/\1/p' /sys/kernel/mm/transparent_hugepage/enabled 2> /dev/null)"
+  emit memory.zswap "$(cat /sys/module/zswap/parameters/enabled 2> /dev/null || echo absent)"
+  local sysctl
+  for sysctl in vm/swappiness vm/vfs_cache_pressure vm/overcommit_memory vm/dirty_ratio \
+    vm/dirty_background_ratio vm/dirty_expire_centisecs vm/min_free_kbytes; do
+    emit "memory.sysctl.$sysctl" "$(cat "/proc/sys/$sysctl" 2> /dev/null || echo absent)"
   done
 }
 
@@ -216,7 +354,12 @@ function probe_kernel() {
     for option in CONFIG_BPF_SYSCALL CONFIG_CGROUP_BPF CONFIG_BPF_JIT CONFIG_BPF_JIT_ALWAYS_ON \
       CONFIG_BPF_EVENTS CONFIG_PERF_EVENTS CONFIG_TRACEPOINTS CONFIG_DEBUG_INFO_BTF \
       CONFIG_IKCONFIG_PROC CONFIG_MEMCG CONFIG_USER_NS CONFIG_SECCOMP CONFIG_SECURITY_LOCKDOWN_LSM \
-      CONFIG_TUN CONFIG_WIREGUARD CONFIG_NF_TABLES CONFIG_BTRFS_FS CONFIG_NETCONSOLE; do
+      CONFIG_TUN CONFIG_WIREGUARD CONFIG_NF_TABLES CONFIG_BTRFS_FS CONFIG_NETCONSOLE \
+      CONFIG_NFT_QUEUE CONFIG_NETFILTER_NETLINK_QUEUE CONFIG_NF_CONNTRACK CONFIG_KPROBES \
+      CONFIG_KPROBE_EVENTS CONFIG_FTRACE_SYSCALLS CONFIG_HZ CONFIG_NO_HZ_IDLE CONFIG_NO_HZ_FULL \
+      CONFIG_PREEMPT_NONE CONFIG_PREEMPT_VOLUNTARY CONFIG_PREEMPT CONFIG_PREEMPT_DYNAMIC \
+      CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE \
+      CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND CONFIG_ZRAM CONFIG_ZSWAP; do
       value="$(grep -E "^${option}=" <<< "$config" | cut -d= -f2-)"
       if [[ -z "$value" ]]; then
         grep -qE "^# ${option} is not set" <<< "$config" && value=n || value=unknown
@@ -237,6 +380,17 @@ function probe_kernel() {
   fi
   tr ',' '\n' < /sys/kernel/security/lsm 2> /dev/null | emit_lines kernel.lsm
   emit kernel.btf "$(boolean test -e /sys/kernel/btf/vmlinux)"
+  emit kernel.clocksource "$(cat /sys/devices/system/clocksource/clocksource0/current_clocksource 2> /dev/null)"
+  # The full preemption model chosen at boot, when the kernel can switch between them.
+  local preempt
+  preempt="$(sed -nE 's/.*\(([a-z]+)\).*/\1/p' /sys/kernel/debug/sched/preempt 2> /dev/null)"
+  [[ -n "$preempt" ]] && emit kernel.preempt "$preempt"
+  # Mitigations for CPU vulnerabilities, which make every syscall and context switch cost more.
+  local vulnerability
+  for vulnerability in /sys/devices/system/cpu/vulnerabilities/*; do
+    [[ -r "$vulnerability" ]] || continue
+    emit "kernel.cpu_vulnerabilities.$(basename "$vulnerability")" "$(cat "$vulnerability")"
+  done
 }
 
 function probe_cgroups() {
@@ -574,19 +728,255 @@ function probe_network() {
   emit network.ipv6_global "$(boolean test -n "$(ip -6 -o addr show dev "$dev" scope global)")"
 }
 
-probe_meta
-probe_hardware
-probe_os
-probe_kernel
-probe_cgroups
-probe_tracefs
-probe_ebpf
-probe_systemd
-probe_docker
-probe_journald
-probe_sshd
-probe_access
-probe_firewall
-probe_dns
-probe_time
-probe_network
+# Prints a measurement's p50 and p90 in milliseconds, from the timings in ms on stdin, one per line,
+# or nothing without any.
+function quantiles() {
+  python3 -c '
+import sys
+times = sorted(float(line) for line in sys.stdin if line.strip())
+if not times:
+    sys.exit()
+def approx(ms):
+    rounded = float("%.2g" % ms)
+    return "%d" % rounded if rounded >= 10 else "%.2g" % rounded
+print(approx(times[len(times) // 2]), approx(times[int(len(times) * 0.9)]))
+'
+}
+
+# Times a small burst of CPU work, about 1.5ms at a Cortex-A53's full speed like a request's share
+# of a service's work, on the last CPU: back to back, or each after 300ms idle, like requests
+# arriving apart. Prints one time in ms per line.
+function cpu_bursts() {
+  python3 - "$1" << 'PY'
+import os, sys, time
+os.sched_setaffinity(0, {max(os.sched_getaffinity(0))})
+def burst():
+    start = time.perf_counter()
+    x = 0
+    for i in range(2000):
+        x += i * i
+    return (time.perf_counter() - start) * 1000
+for _ in range(5):
+    burst()
+for _ in range(25):
+    if sys.argv[1] == "after_idle":
+        time.sleep(0.3)
+    print(burst())
+PY
+}
+
+# Emits the p50 and p90 of a burst measurement: emit_bursts <key> <back_to_back|after_idle>
+function emit_bursts() {
+  local p50 p90
+  read -r p50 p90 < <(cpu_bursts "$2" | quantiles)
+  emit "$1.p50" "$p50"
+  emit "$1.p90" "$p90"
+}
+
+# Whether python3 is there to time with, emitting why not under `key` when it isn't.
+function can_time() {
+  command -v python3 > /dev/null && return 0
+  emit "$1.skipped" "no python3 to time with"
+  return 1
+}
+
+function probe_performance_cpu() {
+  progress performance_approximately.cpu
+  local p=performance_approximately
+  can_time "$p.cpu" || return
+
+  # One core's speed: the same work for everyone, so hosts compare.
+  emit "$p.cpu.single_core_ms" "$(python3 -c '
+import time
+start = time.perf_counter()
+x = 0
+for i in range(2000000):
+    x += i * i
+print("%.2g" % ((time.perf_counter() - start) * 1000))
+' | awk '{ printf "%d\n", $1 }')"
+
+  # How much slower work is when it arrives after idle, as requests do: the CPU has slowed down or
+  # gone to sleep, and the burst may end before it's up to speed. The same with the performance
+  # governor, which keeps every CPU at its top frequency, and with the deep idle states, those
+  # taking over 100us to wake from, turned off. Each is set back right after.
+  local b="$p.cpu.burst_ms"
+  emit_bursts "$b.back_to_back" back_to_back
+  emit_bursts "$b.after_idle" after_idle
+
+  local cpus=(/sys/devices/system/cpu/cpu[0-9]*)
+  local cpu state can_govern=false can_idle=false
+  grep -qw performance /sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors 2> /dev/null && can_govern=true
+  local deep=()
+  for state in /sys/devices/system/cpu/cpu0/cpuidle/state*; do
+    [[ -d "$state" && "$(cat "$state/latency")" -gt 100 ]] && deep+=("$(basename "$state")")
+  done
+  [[ ${#deep[@]} -gt 0 ]] && can_idle=true
+
+  function performance_governor() {
+    for cpu in "${cpus[@]}"; do
+      set_sys "$cpu/cpufreq/scaling_governor" performance || return 1
+    done
+  }
+  function no_deep_idle() {
+    for cpu in "${cpus[@]}"; do
+      for state in "${deep[@]}"; do
+        set_sys "$cpu/cpuidle/$state/disable" 1 || return 1
+      done
+    done
+  }
+
+  local governor_skip="" idle_skip=""
+  [[ "$can_govern" == true ]] || governor_skip="no performance governor"
+  [[ "$can_idle" == true ]] || idle_skip="no idle state taking over 100us to wake from"
+  if [[ -z "$governor_skip" ]] && ! performance_governor; then
+    governor_skip="couldn't set the performance governor"
+  fi
+  [[ -z "$governor_skip" ]] && emit_bursts "$b.after_idle_performance_governor" after_idle
+  restore_sys
+  if [[ -z "$idle_skip" ]] && ! no_deep_idle; then
+    idle_skip="couldn't turn the deep idle states off"
+  fi
+  [[ -z "$idle_skip" ]] && emit_bursts "$b.after_idle_without_deep_idle" after_idle
+  restore_sys
+  if [[ -z "$governor_skip$idle_skip" ]] && performance_governor && no_deep_idle; then
+    emit_bursts "$b.after_idle_performance_governor_without_deep_idle" after_idle
+  fi
+  restore_sys
+  [[ -n "$governor_skip" ]] && emit "$b.after_idle_performance_governor.skipped" "$governor_skip"
+  [[ -n "$idle_skip" ]] && emit "$b.after_idle_without_deep_idle.skipped" "$idle_skip"
+  [[ -n "$governor_skip$idle_skip" ]] &&
+    emit "$b.after_idle_performance_governor_without_deep_idle.skipped" "${governor_skip:-$idle_skip}"
+}
+
+function probe_performance_storage() {
+  progress performance_approximately.storage
+  local p=performance_approximately
+  can_time "$p.storage" || return
+
+  # A 4KiB write made durable on the root filesystem, what a database pays for every commit.
+  local dir
+  dir="$(mktemp -d /var/tmp/probe-host.XXXXXX)"
+  cleanup_dirs+=("$dir")
+  local p50 p90
+  read -r p50 p90 < <(python3 - "$dir/fsync" << 'PY' | quantiles
+import os, sys, time
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT, 0o600)
+block = os.urandom(4096)
+for i in range(40):
+    os.pwrite(fd, block, i * 4096)
+    start = time.perf_counter()
+    os.fsync(fd)
+    print((time.perf_counter() - start) * 1000)
+PY
+  )
+  emit "$p.storage.fsync_4k_ms.p50" "$p50"
+  emit "$p.storage.fsync_4k_ms.p90" "$p90"
+}
+
+function probe_performance_network() {
+  progress performance_approximately.network
+  local p=performance_approximately
+  can_time "$p.network" || return
+
+  # The round trip to the router, the first hop of every request between hosts.
+  local gateway
+  gateway="$(ip route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')"
+  if [[ -n "$gateway" ]]; then
+    local p50 p90
+    read -r p50 p90 < <(ping -n -c 20 -i 0.2 "$gateway" 2> /dev/null |
+      sed -nE 's/.*time=([0-9.]+) ms.*/\1/p' | quantiles)
+    if [[ -n "$p50" ]]; then
+      emit "$p.network.gateway_rtt_ms.p50" "$p50"
+      emit "$p.network.gateway_rtt_ms.p90" "$p90"
+    else
+      emit "$p.network.gateway_rtt_ms.skipped" "no reply from $gateway"
+    fi
+  fi
+}
+
+function probe_health() {
+  progress health
+  emit health.uptime_days "$(awk '{ print int($1 / 86400) }' /proc/uptime)"
+  emit health.load_average "$(cut -d' ' -f1-3 /proc/loadavg)"
+  emit health.memory_available_mib "$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)"
+  emit health.swap_used_mib "$(awk '/^SwapTotal:/ { t = $2 } /^SwapFree:/ { f = $2 } END { print int((t - f) / 1024) }' /proc/meminfo)"
+  # The share of the last 5 minutes some task waited on the CPU, memory or I/O.
+  local resource kind
+  for resource in cpu memory io; do
+    for kind in some full; do
+      [[ -r "/proc/pressure/$resource" ]] || continue
+      emit "health.pressure.$resource.${kind}_avg300" \
+        "$(awk -v k="$kind" '$1 == k { sub("avg300=", "", $4); print $4 }' "/proc/pressure/$resource")"
+    done
+  done
+  local zone
+  for zone in /sys/class/thermal/thermal_zone*; do
+    [[ -e "$zone/temp" ]] || continue
+    emit "health.thermal.$(cat "$zone/type")_celsius" "$(awk '{ print int($1 / 1000) }' "$zone/temp")"
+  done
+  systemctl --failed --plain --no-legend 2> /dev/null | awk '{ print $1 }' | emit_lines health.failed_units
+  emit health.kernel_errors_this_boot "$(journalctl -k -b -p err --no-pager -q 2> /dev/null | wc -l)"
+  emit health.oom_kills_this_boot "$(journalctl -k -b --no-pager -q 2> /dev/null | grep -c 'Out of memory: Killed process')"
+  # A btrfs filesystem's error counters since they were last reset: corruption on an SD card shows
+  # here first.
+  local line device counter count
+  if [[ "$(findmnt -n -o FSTYPE /)" == btrfs ]] && command -v btrfs > /dev/null; then
+    while read -r line count; do
+      device="$(sed -nE 's/^\[([^]]+)\].*/\1/p' <<< "$line")"
+      counter="${line##*.}"
+      emit "health.btrfs.$(basename "$device").$counter" "$count"
+    done < <(btrfs device stats / 2> /dev/null)
+  fi
+}
+
+# Each test, run in this order, as `<name> <function>`: a test writes only under the key it's named
+# for, so `ah system probe --test <name>,...` runs some and replaces only their keys. The
+# measurements come first, while nothing else the probe runs is busy on the host.
+TESTS=(
+  "performance_approximately.cpu probe_performance_cpu"
+  "performance_approximately.storage probe_performance_storage"
+  "performance_approximately.network probe_performance_network"
+  "health probe_health"
+  "hardware probe_hardware"
+  "power probe_power"
+  "memory probe_memory"
+  "os probe_os"
+  "kernel probe_kernel"
+  "cgroups probe_cgroups"
+  "tracefs probe_tracefs"
+  "ebpf probe_ebpf"
+  "systemd probe_systemd"
+  "docker probe_docker"
+  "journald probe_journald"
+  "sshd probe_sshd"
+  "access probe_access"
+  "firewall probe_firewall"
+  "dns probe_dns"
+  "time probe_time"
+  "network probe_network"
+)
+
+# The tests named as arguments, every test without any.
+function main() {
+  local entry name function known selected
+  for selected in "$@"; do
+    known=false
+    for entry in "${TESTS[@]}"; do
+      [[ "${entry%% *}" == "$selected" ]] && known=true
+    done
+    if [[ "$known" == false ]]; then
+      echo "no test named $selected" >&2
+      exit 1
+    fi
+  done
+  probe_meta
+  for entry in "${TESTS[@]}"; do
+    name="${entry%% *}"
+    function="${entry#* }"
+    if [[ $# -eq 0 ]] || grep -qxF "$name" < <(printf '%s\n' "$@"); then
+      "$function"
+    fi
+  done
+}
+
+main "$@"

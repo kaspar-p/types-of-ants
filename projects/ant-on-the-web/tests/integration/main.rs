@@ -13,5 +13,6 @@ pub mod sms;
 pub mod throttle;
 pub mod two_factor;
 pub mod users;
+pub mod version;
 pub mod web_actions;
 pub mod webhooks;

@@ -243,6 +243,30 @@ echo 'export PATH="$PATH:/home/ant/installs"' >> ~/.bashrc
 source ~/.bashrc
 ```
 
+## CPU frequency
+
+A host running a database or the gateway keeps its CPUs at their top frequency,
+see `images/typesofants-cpu-performance.service`. From the repository's root,
+for a host like antworker006:
+
+```bash
+scp images/typesofants-cpu-performance.service \
+  antworker006.hosts.typesofants.org:/tmp/
+ssh -t antworker006.hosts.typesofants.org \
+  'sudo install -m 0644 /tmp/typesofants-cpu-performance.service /etc/systemd/system/ &&
+   sudo systemctl daemon-reload &&
+   sudo systemctl enable --now typesofants-cpu-performance.service &&
+   cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor'
+```
+
+Every CPU then says `performance`, after a reboot too. To hand them back to
+schedutil:
+
+```bash
+ssh -t antworker006.hosts.typesofants.org \
+  'sudo systemctl disable --now typesofants-cpu-performance.service'
+```
+
 ## Record in `services.jsonc`
 
 Record the host in `services.jsonc` to receive deployments. Mark at least

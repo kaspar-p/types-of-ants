@@ -1,0 +1,24 @@
+# Keeps every CPU at its top frequency from boot: the performance cpufreq governor, instead of the
+# kernel's default schedutil. Under schedutil an idle core sits at 100-250MHz, and a short burst of
+# work arriving after idle, like a request or a query, often ends before the core is up to speed.
+# `ah system probe --test performance_approximately.cpu` measures it: compare `burst_ms.after_idle`
+# with `burst_ms.after_idle_performance_governor`. It costs idle power and heat, which
+# `ah system probe --test health` shows as `health.thermal`.
+#
+# Installed by hand on the hosts that want it, see docs/libre-notes.md, "CPU frequency". Stopping it
+# hands the CPUs back to schedutil.
+
+[Unit]
+Description=types-of-ants: every CPU at its top frequency (performance governor)
+# The governors are the kernel's own, but a cpufreq driver built as a module loads by then.
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Fails, and shows in `systemctl --failed`, on a host without cpufreq.
+ExecStart=/bin/sh -c 'for governor in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo performance > "$governor" || exit 1; done'
+ExecStop=/bin/sh -c 'for governor in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo schedutil > "$governor"; done'
+
+[Install]
+WantedBy=multi-user.target

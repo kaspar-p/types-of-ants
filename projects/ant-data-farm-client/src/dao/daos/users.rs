@@ -35,6 +35,8 @@ pub struct User {
 
 pub struct UsersDao {
     pool: Arc<ConnectionPool>,
+    /// The anonymous user every visitor without an account is, read once.
+    nobody: tokio::sync::OnceCell<User>,
 }
 
 fn row_to_user(user_row: &Row) -> User {
@@ -52,7 +54,10 @@ fn row_to_user(user_row: &Row) -> User {
 #[async_trait::async_trait]
 impl DaoTrait<UsersDao, User> for UsersDao {
     async fn new(pool: Arc<ConnectionPool>) -> Result<UsersDao, anyhow::Error> {
-        Ok(UsersDao { pool })
+        Ok(UsersDao {
+            pool,
+            nobody: tokio::sync::OnceCell::new(),
+        })
     }
 
     async fn get_one_by_id(&self, user_id: &UserId) -> Result<Option<User>, anyhow::Error> {
@@ -305,6 +310,19 @@ impl UsersDao {
             )
             .await?;
         Ok(row.as_ref().map(row_to_user))
+    }
+
+    /// The "nobody" user, anyone without an account, read from the database once.
+    pub async fn get_nobody(&self) -> Result<User, anyhow::Error> {
+        let nobody = self
+            .nobody
+            .get_or_try_init(|| async {
+                self.get_one_by_user_name("nobody")
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("no 'nobody' user"))
+            })
+            .await?;
+        Ok(nobody.clone())
     }
 
     pub async fn get_one_by_user_name(

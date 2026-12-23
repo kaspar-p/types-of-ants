@@ -10,6 +10,19 @@ in bug fixes, avoid old, legacy, or abandoned software. Bugs with occurrences in
 one place should be fixed in all places, or factored into common utilities that
 can be fixed in one place.
 
+## Agent notes
+
+Two files in `.agents/` grow as you work, in the same session you hit them:
+
+- `.agents/UNCLEAR.md`: what the repository can't tell you, like production
+  data and open questions about the system. Verified facts go in design docs
+  instead.
+- `.agents/FRICTION.md`: every stumble, however small. Terms used for two
+  things, names that say something other than what the thing is, things that
+  weren't what they looked like at first glance, commands that failed the first
+  time, wrong conclusions you had to take back. Write each one down when it
+  happens, not at the end.
+
 ## Style: always follow pre-existing patterns
 
 Pre-existing style always takes precedent. Before adding new code, look at how

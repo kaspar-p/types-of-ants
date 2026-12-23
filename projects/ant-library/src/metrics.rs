@@ -368,6 +368,13 @@ impl Collector for PoolCollector {
             MetricType::Counter,
         )?)?;
 
+        self.0.held_seconds().encode(encoder.encode_descriptor(
+            "db_pool_held_seconds",
+            "Seconds each checkout held its database connection. A DAO checks out once a query, so it's a query's time as the service sees it: network, database and both hosts' CPUs.",
+            None,
+            MetricType::Histogram,
+        )?)?;
+
         Ok(())
     }
 }

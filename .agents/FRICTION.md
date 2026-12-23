@@ -1,8 +1,82 @@
 # Friction
 
-What got in the way of a fast agentic frontend loop (run the stack, seed data,
-look at the page, change code, look again). Gathered while getting
-ant-zookeeper-fe running locally on 2026-11-15. Most impactful first.
+Every stumble an agent makes: terms used for two things, names that say
+something other than what the thing is, things that at first glance weren't
+what they turned out to be, commands that failed the first time, and whatever
+got in the way of a fast loop. Each is a candidate for a rename, a doc line or a
+tool. Missing production data and open questions go in `UNCLEAR.md` instead.
+
+## Names and terms
+
+- [ ] **`ant-data-farm-client`'s crate is `ant-data-farm`.** `cargo -p
+      ant-data-farm-client` fails with "did not match any packages", and
+      `projects/ant-data-farm` is the database itself, not the crate.
+- [ ] **Ops' "DB queries per API request" counts transactions.** It is
+      `xact_commit` over requests, and a query outside a transaction is one, so
+      it reads like a query count but isn't per-query time or a query count.
+- [ ] **The gateway's request time on a STALE cache hit isn't the visitor's
+      wait.** nginx logs about 0.6s for STALE answers, the time to refresh the
+      cache in the background; over HTTP/2 the visitor gets the stale page in
+      milliseconds. I first reported it as visitors waiting 0.6s.
+- [ ] **"The database is slow" was the CPU.** Queries were all buffer hits;
+      the same query takes 2.4ms back to back and 11ms (p50) 300ms apart,
+      because `schedutil` lets an idle Cortex-A53 drop to 100MHz. Postgres
+      timing alone can't tell the two apart.
+- [ ] **A released ant's `ant_content_hash` isn't its release order.** New
+      releases are inserted without a hash, so `order by ant_content_hash nulls
+      first` puts them first, and the frontend's own sort is still needed.
+- [ ] **`get_all_released` and the unreleased and declined listings read every
+      ant.** Their names read like filtered queries; they filtered `get_all` in
+      Rust (fixed 2026-12-23).
+- [ ] **`released-ants` takes `?page=` and ignores it.** It answers every
+      released ant with `hasNextPage: false`, while `unreleased-ants` pages by
+      `?page=` and `declined-ants` pages by a JSON body on a GET.
+- [ ] **The test database has more than a page of declined ants.** Over 1,000,
+      so page 0 has a next page; a test assuming one page fails.
+
+- [ ] **`alter database ... set search_path` reaches only later sessions.**
+      `001_bootstrap_schema.sql` sets it, so a connection opened before
+      migrations can't see `ant_release`. Opening a pool's idle connections at
+      build broke every test on a fresh database until migrations ran first.
+
+- [ ] **`latest-ants`' `date` is whole seconds, its ants' release dates
+      aren't.** `LatestAntsResponse.date` is `ts_seconds`, while each ant's
+      `release.createdAt` keeps the database's microseconds, so the same instant
+      compares unequal.
+
+- [ ] **`node_cpu_scaling_frequency_hertz` reads high on idle hosts.** The
+      scrape wakes the CPU it measures, so it shows about 1GHz while a request
+      arriving after idle gets 100 to 250MHz. Only a burst timed after idle
+      (`ah system probe --test performance_approximately.cpu`) shows it.
+- [ ] **bb8's `Pool` doesn't hand back its manager.** Anything the manager
+      records, like connection hold times, has to be kept next to the pool
+      (`ConnectionPool` holds `held_seconds` for this).
+- [ ] **`print_request_response` looked like it slowed every response.** It
+      collects every body, but axum's `Json` bodies are already one chunk, so
+      for ant-on-the-web it costs next to nothing. It would hold a streamed
+      body in memory.
+
+## Commands
+
+- [ ] **`ah` must run from the repository root.** Elsewhere it panicked
+      "Malformed or missing .env".
+- [ ] **`ah tool logs --limit` stops at 5000.** Loki refuses more, so 20000 is
+      an error, not a capped answer.
+- [ ] **zsh's `echo` turns `\t` into a tab.** Use `printf` to pass text with
+      backslashes.
+- [ ] **Timing a TCP connect from bash measures bash.** Forking `date` around
+      the connect read 25ms; Python measured the same connect at 1.65ms.
+- [ ] **`probe.sh` runs with `set -u`.** A `local x` left unset fails the whole
+      probe on every host at its first read ("unbound variable"); my smoke test
+      skipped the CPU test and missed it.
+- [ ] **`ssh antworker001` doesn't resolve.** Hosts are
+      `antworker001.hosts.typesofants.org`; the short name works only in `ah`.
+- [ ] **Next's standalone server drops idle connections after 5s.** Node's
+      default `keepAliveTimeout`, unless `KEEP_ALIVE_TIMEOUT` is set, while the
+      gateway's upstream pool kept them for nginx's default 60s.
+- [ ] **Prepared statements made `get_released` slower.** Its
+      `$2::int is null or ...` gets a generic plan once cached, worse than the
+      re-planned query. "Prepare everything" isn't free here.
 
 ## Running the stack safely
 

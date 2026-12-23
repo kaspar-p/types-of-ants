@@ -28,7 +28,7 @@ use super::{
 /// The cookie is a secret artifact that (if correct), proves the user is who they say they are.
 pub const AUTH_COOKIE_NAME: &str = "typesofants_auth";
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthClaims {
     /// JWT subject, as per standard.
     pub sub: UserId,
@@ -46,7 +46,16 @@ pub struct AuthClaims {
     /// only be able to access routes to resend 2fa codes, submit 2fa codes, and logout.
     #[serde(default = "default_needs_2fa")] // backwards compat
     pub needs_2fa: bool,
+
+    /// The user these claims are for, looked up at most once per request: every copy of one
+    /// request's claims shares it, see [`request_claims`].
+    #[serde(skip)]
+    user: Arc<tokio::sync::OnceCell<User>>,
 }
+
+/// A request's claims once read from its cookie, so the middleware and the handler share them.
+#[derive(Clone)]
+struct RequestClaims(Option<AuthClaims>);
 
 fn default_needs_2fa() -> bool {
     true
@@ -58,6 +67,7 @@ impl AuthClaims {
             sub: user_id,
             exp: 2000000000, // may 2033, my problem then!
             needs_2fa: true,
+            user: Arc::default(),
         }
     }
 
@@ -124,6 +134,60 @@ async fn decode_jwt_cookie(
     }
 }
 
+/// The request's claims, read from its auth cookie the first time they're asked for and kept in
+/// the request after: the middleware and the handler get the same ones, and the same user.
+async fn request_claims<S>(
+    parts: &mut http::request::Parts,
+    state: &S,
+) -> Result<Option<AuthClaims>, AntOnTheWebError>
+where
+    InnerApiState: FromRef<S>,
+    S: Send + Sync,
+{
+    if let Some(RequestClaims(claims)) = parts.extensions.get::<RequestClaims>() {
+        return Ok(claims.clone());
+    }
+    let claims = read_claims(parts, state).await?;
+    parts.extensions.insert(RequestClaims(claims.clone()));
+    Ok(claims)
+}
+
+async fn read_claims<S>(
+    parts: &mut http::request::Parts,
+    state: &S,
+) -> Result<Option<AuthClaims>, AntOnTheWebError>
+where
+    InnerApiState: FromRef<S>,
+    S: Send + Sync,
+{
+    let cookies = Cookies::from_request_parts(parts, state)
+        .await
+        .map_err(|e| {
+            error!("Failed to parse cookies: {:?}", e);
+            return AntOnTheWebError::InternalServerError {
+                id: "ANT-ERR-118",
+                err: None,
+            };
+        })?;
+
+    let cookie = match cookies.get(AUTH_COOKIE_NAME) {
+        Some(cookie) => cookie,
+        None => {
+            debug!(
+                "cookie had no '{}' key, no authentication",
+                AUTH_COOKIE_NAME
+            );
+            return Ok(None);
+        }
+    };
+
+    let state = InnerApiState::from_ref(state);
+    let decoded = decode_jwt_cookie(&state, cookie.value()).await?;
+
+    info!("Authentication successful.");
+    Ok(Some(decoded))
+}
+
 /// Implement OptionalFromRequestParts for AuthClaims because not every API
 /// needs to be strictly authenticated, it just helps if it is. For example, /api/ants/suggest
 /// does not require it, but should use it if it's included.
@@ -138,32 +202,7 @@ where
         parts: &mut http::request::Parts,
         state: &S,
     ) -> Result<Option<Self>, Self::Rejection> {
-        let cookies = Cookies::from_request_parts(parts, state)
-            .await
-            .map_err(|e| {
-                error!("Failed to parse cookies: {:?}", e);
-                return AntOnTheWebError::InternalServerError {
-                    id: "ANT-ERR-118",
-                    err: None,
-                };
-            })?;
-
-        let cookie = match cookies.get(AUTH_COOKIE_NAME) {
-            Some(cookie) => cookie,
-            None => {
-                info!(
-                    "cookie had no '{}' key for optional auth, skipping...",
-                    AUTH_COOKIE_NAME
-                );
-                return Ok(None);
-            }
-        };
-
-        let state = InnerApiState::from_ref(state);
-        let decoded = decode_jwt_cookie(&state, cookie.value()).await?;
-
-        info!("Authentication successful.");
-        Ok(Some(decoded))
+        request_claims(parts, state).await
     }
 }
 
@@ -180,27 +219,11 @@ where
         parts: &mut http::request::Parts,
         state: &S,
     ) -> Result<Self, Self::Rejection> {
-        let cookies = Cookies::from_request_parts(parts, state)
-            .await
-            .map_err(|e| {
-                error!("Failed to parse cookies: {:?}", e);
-                return AntOnTheWebError::InternalServerError {
-                    id: "ANT-ERR-118",
-                    err: None,
-                };
-            })?;
-
-        let cookie = cookies
-            .get(AUTH_COOKIE_NAME)
+        request_claims(parts, state)
+            .await?
             .ok_or(AntOnTheWebError::ValidationError(ValidationError::one(
                 ValidationMessage::msg("Invalid authorization token."),
-            )))?;
-
-        let state = InnerApiState::from_ref(state);
-
-        let auth = decode_jwt_cookie(&state, cookie.value()).await?;
-        info!("Authentication successful.");
-        Ok(auth)
+            )))
     }
 }
 
@@ -214,15 +237,16 @@ pub async fn authenticate_weak(
     dao: &Arc<AntDataFarmClient>,
 ) -> Result<User, AntOnTheWebError> {
     info!("Attempting weak authentication.");
-    let user = {
-        let user = dao.users.get_one_by_id(&auth.sub).await?;
-        user
-    };
-
-    match user {
-        None => Err(AntOnTheWebError::AccessDenied(Some(auth.sub.to_string()))),
-        Some(user) => Ok(user),
-    }
+    let user = auth
+        .user
+        .get_or_try_init(|| async {
+            dao.users
+                .get_one_by_id(&auth.sub)
+                .await?
+                .ok_or_else(|| AntOnTheWebError::AccessDenied(Some(auth.sub.to_string())))
+        })
+        .await?;
+    Ok(user.clone())
 }
 
 /// Routes like POST /users/phone-number should either allow strongly auth'd users (for adding new phone numbers)
@@ -341,11 +365,7 @@ pub async fn optional_authenticate(
     dao: &Arc<AntDataFarmClient>,
 ) -> Result<User, AntOnTheWebError> {
     match optional_strict_authenticate(auth, dao).await? {
-        None => Ok(dao
-            .users
-            .get_one_by_user_name("nobody")
-            .await?
-            .expect("nobody user exists")),
+        None => Ok(dao.users.get_nobody().await?),
         Some(user) => Ok(user),
     }
 }

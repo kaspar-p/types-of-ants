@@ -133,3 +133,56 @@ async fn add_tweeted(_logging: &()) {
         },
     }
 }
+
+/// An ant read alone is no one's favorite: a favorite is one user's, and nothing names a user.
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread")]
+async fn get_one_by_id_reads_the_ant_once_without_its_creators_favorites() {
+    let fixture = test_fixture(
+        "get_one_by_id_reads_the_ant_once_without_its_creators_favorites",
+        None,
+    )
+    .await;
+    let container = fixture.image.start().await.unwrap();
+
+    let port = container.get_host_port_ipv4(5432).await.unwrap();
+    let dao = AntDataFarmClient::connect(&DatabaseConfig {
+        port: port,
+        database_name: "typesofants".to_string(),
+        database_user: "test".to_string(),
+        database_password: "test".to_string(),
+        host: "localhost".to_string(),
+        migration_dirs: vec![],
+    })
+    .await
+    .expect("Connected!");
+
+    let creator = dao
+        .users
+        .create_user(
+            "creator".to_string(),
+            "password".to_string(),
+            "user".to_string(),
+        )
+        .await
+        .unwrap();
+    let ant = dao
+        .ants
+        .add_unreleased_ant(
+            "an ant".to_string(),
+            creator.user_id,
+            creator.username.clone(),
+        )
+        .await
+        .unwrap();
+    for other in dao.ants.get_all_released().await.unwrap().iter().take(2) {
+        dao.ants
+            .favorite_ant(&creator.user_id, &other.ant_id, chrono::Utc::now())
+            .await
+            .unwrap();
+    }
+
+    let found = dao.ants.get_one_by_id(&ant.ant_id).await.unwrap().unwrap();
+    assert_eq!(found.ant_id, ant.ant_id);
+    assert_eq!(found.favorited_at, None);
+}

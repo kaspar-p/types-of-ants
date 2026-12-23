@@ -48,6 +48,14 @@ system. Facts go in `DESIGN.md` instead.
       today? In particular, does it ever reach Tailscale's own DERP servers
       through its built-in bootstrap DNS fallback (Go package
       `tailscale.com/net/dnsfallback`), and is there a way to turn that off?
+- [ ] Does the `performance` cpufreq governor (or a higher `scaling_min_freq`,
+      or disabling the 16ms `cpu-sleep-0` idle state) remove the slowdown of
+      work arriving after idle on the Cortex-A53 hosts? On 2026-12-23 a ~1.7ms
+      CPU burst took 6.9ms p50 / 17.7ms p90 when spaced 300ms apart on 001 and
+      006 under `schedutil` (cores read 100-250MHz at wake), and a Postgres
+      query on 006 2.4ms back to back but 11ms p50 / 28ms p90 spaced.
+      `ah system probe --test performance_approximately.cpu` measures all
+      three in `images/hosts.describe.json`.
 - [ ] Does the router support UPnP or NAT-PMP, and is it on? It decides how
       often tailnet connections from outside go direct instead of through the
       DERP.

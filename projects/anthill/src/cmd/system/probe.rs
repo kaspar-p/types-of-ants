@@ -11,20 +11,27 @@ use std::{
 use ant_library::services::{host_address, host_id, Services};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 
 use crate::git::GitState;
 
 /// Learns what each host is: its hardware, OS, kernel, and which systemd, Docker and eBPF features
-/// work there, tried with throwaway units. Each host's facts replace what
-/// images/hosts.describe.json knew of it; a host that fails keeps what was known. Asks once for
-/// the ant user's sudo password, the same on every host.
+/// work there, tried with throwaway units, with how fast it is and how healthy. Each host's facts
+/// replace what images/hosts.describe.json knew of it; a host that fails keeps what was known.
+/// Probes every host at once, and asks once for the ant user's sudo password, the same on every
+/// host.
 #[derive(clap::Args)]
 pub struct ProbeCmd {
     /// The hosts to probe, each as 008, antworker008 or antworker008.hosts.typesofants.org.
     /// Without any, every host ant-host-agent deploys to.
     hosts: Vec<String>,
+
+    /// The tests to run, comma-separated, each named by the key it writes, like
+    /// `performance_approximately.cpu,health`. Only their keys are replaced. Without any, every
+    /// test.
+    #[arg(long, value_delimiter = ',')]
+    test: Vec<String>,
 }
 
 /// The version of `images/hosts.describe.json`'s shape.
@@ -36,10 +43,54 @@ const DESCRIBE_PATH: &str = "images/hosts.describe.json";
 /// Run on each host as root.
 const PROBE_SH: &str = include_str!("probe.sh");
 
-/// Run by the ant user's login shell. It reads the password's line, then the script, from stdin,
-/// and hands only the password to sudo: the script's own stdin is then empty, so nothing it runs
-/// can read the script, or the password.
-const REMOTE_COMMAND: &str = r#"IFS= read -r password; script="$(cat)"; printf '%s\n' "$password" | sudo -S -p '' bash -c "$script""#;
+/// Run by the ant user's login shell. It reads the password's line, the tests' line, then the
+/// script, from stdin, and hands only the password to sudo: the script's own stdin is then empty,
+/// so nothing it runs can read the script, or the password. The tests are the script's arguments,
+/// names from its table that split on spaces.
+const REMOTE_COMMAND: &str = r#"IFS= read -r password; IFS= read -r tests; script="$(cat)"; printf '%s\n' "$password" | sudo -S -p '' bash -c "$script" probe-host $tests"#;
+
+/// The tests probe.sh runs, in order, as `(name, function)`: its `TESTS` table, each line
+/// `"<name> <function>"`.
+pub(crate) fn tests() -> Vec<(&'static str, &'static str)> {
+    PROBE_SH
+        .split_once("\nTESTS=(\n")
+        .and_then(|(_, rest)| rest.split_once("\n)\n"))
+        .expect("probe.sh has a TESTS table")
+        .0
+        .lines()
+        .map(|line| {
+            line.trim()
+                .trim_matches('"')
+                .split_once(' ')
+                .expect("a test is a name and a function")
+        })
+        .collect()
+}
+
+/// The tests asked for, in the order probe.sh runs them, each once. A name probe.sh has no test
+/// for is refused, before anything runs.
+pub(crate) fn selected_tests(asked: &[String]) -> Result<Vec<&'static str>, anyhow::Error> {
+    let tests = tests();
+    let unknown: Vec<&String> = asked
+        .iter()
+        .filter(|name| !tests.iter().any(|(test, _)| test == name))
+        .collect();
+    let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
+    anyhow::ensure!(
+        unknown.is_empty(),
+        "no test named {}, the tests are {}",
+        unknown
+            .iter()
+            .map(|name| name.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+        names.join(", ")
+    );
+    Ok(names
+        .into_iter()
+        .filter(|name| asked.iter().any(|asked| asked == name))
+        .collect())
+}
 
 pub async fn probe(cmd: ProbeCmd) -> Result<(), anyhow::Error> {
     let root = GitState::new().context("failed to find git root")?.root;
@@ -51,12 +102,14 @@ pub async fn probe(cmd: ProbeCmd) -> Result<(), anyhow::Error> {
     };
     hosts.sort();
     hosts.dedup();
+    let tests = selected_tests(&cmd.test)?;
 
     let password = rpassword::prompt_password("sudo password for ant: ")
         .context("reading the sudo password")?;
     tracing::info!("Probing {} host(s)...", hosts.len());
     let outcomes =
-        futures::future::join_all(hosts.iter().map(|host| probe_host(host, &password))).await;
+        futures::future::join_all(hosts.iter().map(|host| probe_host(host, &password, &tests)))
+            .await;
 
     let mut probed = vec![];
     let mut failed = 0;
@@ -82,7 +135,7 @@ pub async fn probe(cmd: ProbeCmd) -> Result<(), anyhow::Error> {
             Err(e) if e.kind() == ErrorKind::NotFound => Describe::default(),
             Err(e) => return Err(e).with_context(|| format!("reading {DESCRIBE_PATH}")),
         };
-        let merged = serde_json::to_string_pretty(&merge(existing, probed))?;
+        let merged = serde_json::to_string_pretty(&merge(existing, probed, &tests))?;
         std::fs::write(&path, merged + "\n").with_context(|| format!("writing {DESCRIBE_PATH}"))?;
         tracing::info!("Wrote {}", path.display());
     }
@@ -92,13 +145,17 @@ pub async fn probe(cmd: ProbeCmd) -> Result<(), anyhow::Error> {
 }
 
 /// Runs probe.sh on `host` as root, over SSH.
-async fn probe_host(host: &str, password: &str) -> (Duration, Result<Node, String>) {
+async fn probe_host(
+    host: &str,
+    password: &str,
+    tests: &[&str],
+) -> (Duration, Result<Node, String>) {
     let started = Instant::now();
-    let result = run_probe(host, password).await;
+    let result = run_probe(host, password, tests).await;
     (started.elapsed(), result)
 }
 
-async fn run_probe(host: &str, password: &str) -> Result<Node, String> {
+async fn run_probe(host: &str, password: &str, tests: &[&str]) -> Result<Node, String> {
     let home = std::env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
     let mut child = tokio::process::Command::new("ssh")
         // An unknown host key or a missing key fails, never prompts.
@@ -113,7 +170,7 @@ async fn run_probe(host: &str, password: &str) -> Result<Node, String> {
         .map_err(|e| format!("running ssh: {e}"))?;
     let mut stdin = child.stdin.take().expect("stdin is piped");
     stdin
-        .write_all(format!("{password}\n{PROBE_SH}").as_bytes())
+        .write_all(format!("{password}\n{}\n{PROBE_SH}", tests.join(" ")).as_bytes())
         .await
         .map_err(|e| format!("writing to ssh: {e}"))?;
     drop(stdin);
@@ -223,18 +280,59 @@ fn insert(
 }
 
 /// The host knowledge with each probed host's facts replacing what was known of it. A host that
-/// failed keeps what was known, so probing again never loses anything.
-pub(crate) fn merge(existing: Describe, probed: Vec<(String, Node)>) -> Describe {
+/// failed keeps what was known, so probing again never loses anything. With `tests`, only their
+/// keys are replaced, and what the probe says of itself, like when it ran; without, all of a host.
+pub(crate) fn merge(existing: Describe, probed: Vec<(String, Node)>, tests: &[&str]) -> Describe {
     let mut hosts = existing.hosts;
     for (host, facts) in probed {
-        hosts.insert(
-            host,
-            serde_json::to_value(facts).expect("a tree of strings serializes"),
-        );
+        let facts = serde_json::to_value(facts).expect("a tree of strings serializes");
+        let merged = match tests.is_empty() {
+            true => facts,
+            false => {
+                let mut known = hosts.remove(&host).unwrap_or_else(|| json!({}));
+                replace_tests(&mut known, &facts, tests);
+                known
+            }
+        };
+        hosts.insert(host, merged);
     }
     Describe {
         schema_version: SCHEMA_VERSION.to_string(),
         hosts,
+    }
+}
+
+/// Replaces each test's key in `known` with what `facts` has there, or removes it when the test
+/// found nothing, and takes the probe's own top-level facts, which aren't any test's.
+fn replace_tests(known: &mut Value, facts: &Value, tests: &[&str]) {
+    let tested: Vec<&str> = tests
+        .iter()
+        .map(|test| test.split('.').next().expect("split yields one"))
+        .collect();
+    if let (Value::Object(known), Value::Object(facts)) = (&mut *known, facts) {
+        for (key, value) in facts {
+            if value.is_string() && !tested.contains(&key.as_str()) {
+                known.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    for test in tests {
+        let path: Vec<&str> = test.split('.').collect();
+        let found = path.iter().try_fold(facts, |node, part| node.get(part));
+        let (last, parents) = path.split_last().expect("a test has a name");
+        let mut node = &mut *known;
+        for part in parents {
+            node = node
+                .as_object_mut()
+                .expect("a host's facts are sections")
+                .entry(part.to_string())
+                .or_insert_with(|| json!({}));
+        }
+        let section = node.as_object_mut().expect("a test's parent is a section");
+        match found {
+            Some(value) => section.insert(last.to_string(), value.clone()),
+            None => section.remove(*last),
+        };
     }
 }
 
@@ -264,7 +362,10 @@ mod test {
     use ant_library::services::Services;
     use serde_json::json;
 
-    use super::{failure, fleet, merge, parse, report_line, Describe, Node, Outcome};
+    use super::{
+        failure, fleet, merge, parse, report_line, selected_tests, tests, Describe, Node, Outcome,
+        PROBE_SH,
+    };
 
     fn leaf(value: &str) -> Node {
         Node::Leaf(value.to_string())
@@ -356,6 +457,112 @@ mod test {
     }
 
     #[test]
+    fn tests_are_probe_shs_table_each_naming_a_function_it_defines() {
+        let tests = tests();
+
+        assert!(
+            tests.iter().any(|(name, _)| *name == "hardware"),
+            "{tests:?}"
+        );
+        assert!(
+            tests
+                .iter()
+                .any(|(name, _)| *name == "performance_approximately.cpu"),
+            "{tests:?}"
+        );
+        for (name, function) in &tests {
+            assert!(
+                PROBE_SH.contains(&format!("function {function}() {{")),
+                "{name}'s {function} isn't defined in probe.sh"
+            );
+        }
+    }
+
+    #[test]
+    fn selected_tests_refuses_a_name_probe_sh_has_no_test_for() {
+        let err = selected_tests(&["health".to_string(), "cpu_typo".to_string()]).unwrap_err();
+
+        assert!(format!("{err:#}").contains("cpu_typo"), "{err:#}");
+        assert!(format!("{err:#}").contains("health"), "{err:#}");
+    }
+
+    #[test]
+    fn selected_tests_keeps_probe_shs_order_once_each() {
+        let selected = selected_tests(&[
+            "health".to_string(),
+            "performance_approximately.cpu".to_string(),
+            "health".to_string(),
+        ])
+        .unwrap();
+
+        assert_eq!(selected, vec!["performance_approximately.cpu", "health"]);
+    }
+
+    #[test]
+    fn merge_with_tests_replaces_only_their_keys() {
+        let existing = Describe {
+            schema_version: "1".to_string(),
+            hosts: BTreeMap::from([(
+                "antworker001".to_string(),
+                json!({
+                    "host": "antworker001",
+                    "observed_at": "2026-12-01",
+                    "hardware": { "machine": "aarch64" },
+                    "health": { "uptime_days": "3", "failed_units": ["old.service"] },
+                    "performance_approximately": {
+                        "cpu": { "single_core_ms": "900" },
+                        "storage": { "fsync_4k_ms": { "p50": "4" } }
+                    }
+                }),
+            )]),
+        };
+
+        let merged = merge(
+            existing,
+            vec![(
+                "antworker001".to_string(),
+                parse(
+                    "host\tantworker001\nobserved_at\t2026-12-23\nhealth.uptime_days\t45\n\
+                     performance_approximately.cpu.single_core_ms\t880\n",
+                )
+                .unwrap(),
+            )],
+            &["performance_approximately.cpu", "health"],
+        );
+
+        assert_eq!(
+            merged.hosts["antworker001"],
+            json!({
+                "host": "antworker001",
+                "observed_at": "2026-12-23",
+                "hardware": { "machine": "aarch64" },
+                "health": { "uptime_days": "45" },
+                "performance_approximately": {
+                    "cpu": { "single_core_ms": "880" },
+                    "storage": { "fsync_4k_ms": { "p50": "4" } }
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn merge_with_tests_into_a_new_host_writes_what_they_found() {
+        let merged = merge(
+            Describe::default(),
+            vec![(
+                "antworker009".to_string(),
+                parse("host\tantworker009\nhealth.uptime_days\t1\n").unwrap(),
+            )],
+            &["health"],
+        );
+
+        assert_eq!(
+            merged.hosts["antworker009"],
+            json!({ "host": "antworker009", "health": { "uptime_days": "1" } })
+        );
+    }
+
+    #[test]
     fn merge_replaces_probed_hosts_and_keeps_the_rest() {
         let existing = Describe {
             schema_version: "1".to_string(),
@@ -371,6 +578,7 @@ mod test {
                 ("antworker001".to_string(), parse("host\tnew\n").unwrap()),
                 ("antworker003".to_string(), parse("host\tadded\n").unwrap()),
             ],
+            &[],
         );
 
         assert_eq!(
@@ -391,6 +599,7 @@ mod test {
         let merged = merge(
             Describe::default(),
             vec![("antworker001".to_string(), parse("host\tnew\n").unwrap())],
+            &[],
         );
 
         assert_eq!(merged.schema_version, "1");

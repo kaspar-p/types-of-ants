@@ -1,10 +1,11 @@
 use ant_library::routes::Routes;
+use axum::extract::State;
 use axum::{response::IntoResponse, routing::get};
 
-use crate::state::ApiRoutes;
+use crate::state::{ApiRoutes, ApiState, InnerApiState};
 
-async fn current_version() -> impl IntoResponse {
-    ant_library::manifest_file::read_local_manifest_file(None).commit_number
+async fn current_version(State(InnerApiState { version, .. }): ApiState) -> impl IntoResponse {
+    version
 }
 
 pub fn routes() -> ApiRoutes {

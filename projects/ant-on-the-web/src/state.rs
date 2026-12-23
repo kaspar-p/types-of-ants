@@ -8,15 +8,23 @@ use axum::{
 };
 use std::{path::PathBuf, sync::Arc};
 
-use crate::clients::{email::EmailSender, sms::SmsSender};
+use crate::{
+    clients::{email::EmailSender, sms::SmsSender},
+    x_ant::XAntNames,
+};
 
 #[derive(Clone, FromRef)]
 pub struct InnerApiState {
     /// Where static assets (JS, CSS) are stored.
     pub static_dir: PathBuf,
 
+    /// What /api/version answers, the deployed commit's number, read once at startup.
+    pub version: String,
+
     pub sd: Arc<ServiceDiscovery>,
     pub dao: Arc<AntDataFarmClient>,
+    /// Where each response's x-ant header comes from.
+    pub x_ant: Arc<XAntNames>,
     pub sms: Arc<dyn SmsSender>,
     pub email: Arc<dyn EmailSender>,
 

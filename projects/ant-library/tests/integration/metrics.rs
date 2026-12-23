@@ -96,3 +96,34 @@ async fn metrics_returns_200_db_pool_checkouts_and_connections() {
     );
     drop(held);
 }
+
+/// How long each checkout holds its connection, a query's time as the service sees it: the
+/// network, the database and both hosts' CPUs, which the database's own timing leaves out.
+#[tokio::test]
+#[traced_test]
+async fn metrics_returns_200_db_pool_connection_held_seconds() {
+    let db = TestDatabase::new("ant-data-farm").await;
+    let pool = Arc::new(database_connection(&db.config).await.unwrap());
+
+    let mut telemetry = Telemetry::new("ant-on-the-web");
+    telemetry.register_pool(pool.clone());
+    let before = scrape(&telemetry).await;
+    let count = |text: &str| sample(text, "ant_on_the_web_db_pool_held_seconds_count");
+    let sum = |text: &str| sample(text, "ant_on_the_web_db_pool_held_seconds_sum");
+
+    for _ in 0..3 {
+        let con = pool.get().await.unwrap();
+        con.query_one("select pg_sleep(0.05)", &[]).await.unwrap();
+    }
+
+    let text = scrape(&telemetry).await;
+    assert_eq!(
+        count(&text).unwrap() - count(&before).unwrap_or(0.0),
+        3.0,
+        "{text}"
+    );
+    assert!(
+        sum(&text).unwrap() - sum(&before).unwrap_or(0.0) >= 0.15,
+        "{text}"
+    );
+}

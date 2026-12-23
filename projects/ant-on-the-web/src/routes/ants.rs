@@ -53,29 +53,23 @@ async fn unreleased_ants(
     State(InnerApiState { dao, .. }): ApiState,
     query: Query<Pagination>,
 ) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
-    let mut unreleased_ants = dao
-        .ants
-        .get_all()
-        .await?
-        .into_iter()
-        .filter_map(|ant| match ant.status {
-            AntStatus::Unreleased => Some(ant),
-            _ => None,
-        })
-        .collect::<Vec<Ant>>();
-    unreleased_ants.sort();
-    unreleased_ants.reverse();
+    let offset = page_offset(query.page)?;
+    let ants = dao.ants.get_unreleased(PAGE_SIZE, offset).await?;
+    if ants.is_empty() {
+        return Err(AntOnTheWebError::NoSuchPage { page: query.page });
+    }
 
-    let ants_page = unreleased_ants
-        .chunks(PAGE_SIZE)
-        .nth(query.page as usize)
-        .ok_or(AntOnTheWebError::NoSuchPage { page: query.page })?;
+    Ok(AntOnTheWebResponse::UnreleasedAntsResponse(
+        UnreleasedAntsResponse { ants },
+    ))
+}
 
-    return Ok(AntOnTheWebResponse::UnreleasedAntsResponse(
-        UnreleasedAntsResponse {
-            ants: ants_page.to_vec(),
-        },
-    ));
+/// The number of ants before `page`, a page that can't exist is no such page.
+fn page_offset(page: i32) -> Result<usize, AntOnTheWebError> {
+    usize::try_from(page)
+        .ok()
+        .and_then(|p| p.checked_mul(PAGE_SIZE))
+        .ok_or(AntOnTheWebError::NoSuchPage { page })
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -95,28 +89,21 @@ async fn declined_ants(
     State(InnerApiState { dao, .. }): ApiState,
     Json(req): Json<DeclinedAntsRequest>,
 ) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
-    let declined_ants = dao
-        .ants
-        .get_all()
-        .await?
-        .into_iter()
-        .filter_map(|ant| match ant.status {
-            AntStatus::Declined => Some(ant),
-            _ => None,
-        })
-        .collect::<Vec<Ant>>();
+    let offset = page_offset(req.page)?;
+    // One more than a page says whether there's a next one.
+    let mut ants = dao.ants.get_declined(PAGE_SIZE + 1, offset).await?;
+    if ants.is_empty() {
+        return Err(AntOnTheWebError::NoSuchPage { page: req.page });
+    }
+    let has_next_page = ants.len() > PAGE_SIZE;
+    ants.truncate(PAGE_SIZE);
 
-    let mut chunks = declined_ants.chunks(PAGE_SIZE);
-    let ants_page = chunks
-        .nth(req.page.try_into().unwrap())
-        .ok_or(AntOnTheWebError::NoSuchPage { page: req.page })?;
-
-    return Ok(AntOnTheWebResponse::DeclinedAntsResponse(
+    Ok(AntOnTheWebResponse::DeclinedAntsResponse(
         DeclinedAntsResponse {
-            ants: ants_page.to_vec(),
-            has_next_page: chunks.len() > 0,
+            ants,
+            has_next_page,
         },
-    ));
+    ))
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -151,7 +138,7 @@ async fn released_ants(
 
     let ants = dao
         .ants
-        .get_released(user.as_ref().map(|u| &u.user_id), None)
+        .get_released(user.as_ref().map(|u| &u.user_id))
         .await?
         .into_iter()
         .filter_map(|ant| match ant.status {
@@ -339,15 +326,11 @@ pub struct LatestAntsResponse {
 async fn latest_ants(
     State(InnerApiState { dao, .. }): ApiState,
 ) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
-    let latest_release = dao
-        .releases
-        .get_latest_release()
+    let (latest_release, current_release_ants) = dao
+        .ants
+        .get_latest_released()
         .await?
         .ok_or(AntOnTheWebError::NoSuchResource)?;
-    let current_release_ants = dao
-        .ants
-        .get_released(None, Some(latest_release.release_number))
-        .await?;
 
     Ok(AntOnTheWebResponse::LatestAntsResponse(
         LatestAntsResponse {

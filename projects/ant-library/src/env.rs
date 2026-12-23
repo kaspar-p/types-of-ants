@@ -38,7 +38,9 @@ pub fn load_dotenv() -> Result<Option<PathBuf>, dotenvy::Error> {
 
 fn missing_is_none<T>(loaded: Result<T, dotenvy::Error>) -> Result<Option<T>, dotenvy::Error> {
     match loaded {
-        Err(dotenvy::Error::Io(io_err)) if io_err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(dotenvy::Error::Io(io_err)) if io_err.kind() == std::io::ErrorKind::NotFound => {
+            Ok(None)
+        }
         loaded => loaded.map(Some),
     }
 }
@@ -64,6 +66,9 @@ mod tests {
 
         let loaded = missing_is_none(dotenvy::from_path(&path));
 
-        assert!(matches!(loaded, Err(dotenvy::Error::LineParse(..))), "{loaded:?}");
+        assert!(
+            matches!(loaded, Err(dotenvy::Error::LineParse(..))),
+            "{loaded:?}"
+        );
     }
 }
