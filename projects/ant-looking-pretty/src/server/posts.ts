@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod/mini";
 import { getEndpoint, getFetchOptions } from "./lib";
 import { QueryResponse } from "./rpc";
 import { backendFetch } from "./backend";

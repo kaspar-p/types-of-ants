@@ -1,15 +1,15 @@
 import { cache } from "react";
-import { z } from "zod";
+import * as z from "zod/mini";
 import { getEndpoint, getFetchOptions } from "./lib";
 import { backendFetch } from "./backend";
 
 const antSchema = z.object({
   antId: z.string(),
-  hash: z.number().optional(),
+  hash: z.optional(z.number()),
   antName: z.string(),
   createdAt: z.string(),
   createdByUsername: z.string(),
-  favoritedAt: z.date().optional(),
+  favoritedAt: z.optional(z.date()),
   status: z.union([
     z.literal("unreleased"),
     z.object({
@@ -26,18 +26,18 @@ export type Ant = z.infer<typeof antSchema>;
 
 export const releasedAntSchema = z.object({
   antId: z.string(),
-  hash: z.number().optional(),
+  hash: z.optional(z.number()),
   antName: z.string(),
   createdAt: z.string(),
   createdByUsername: z.string(),
-  favoritedAt: z
-    .union([z.number(), z.string()])
-    .nullable()
-    .transform((v) => {
+  favoritedAt: z.pipe(
+    z.nullable(z.union([z.number(), z.string()])),
+    z.transform((v) => {
       if (v === null) return null;
       if (typeof v === "number") return v;
       return Math.floor(new Date(v).getTime() / 1000);
     }),
+  ),
   release: z.object({
     createdAt: z.string(),
     createdBy: z.string(),

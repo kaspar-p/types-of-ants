@@ -80,6 +80,12 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **Forced-break columns aren't "exactly today's look".** They keep each
       column's ants and height, but CSS columns are all one width, where the
       flex columns were each as wide as their longest name.
+- [ ] **`import { z } from "zod/mini"` ships all of zod/mini.** Turbopack can't
+      tree-shake the `z` object, so the home page's scripts grew from 749 KB to
+      845 KB, JSON Schema and all. `import * as z from "zod/mini"` shipped 61 KB.
+- [ ] **Forced-break columns aren't "exactly today's look".** They keep each
+      column's ants and height, but CSS columns are all one width, where the
+      flex columns were each as wide as their longest name.
 
 ## Commands
 

@@ -25,7 +25,7 @@ import {
   Histogram,
   Registry,
 } from "prom-client";
-import { z } from "zod";
+import * as z from "zod/mini";
 import { BackendRecorder, TELEMETRY } from "./backend";
 import { log } from "./log";
 
@@ -125,40 +125,43 @@ const PHASES: Record<string, readonly string[]> = {
 };
 
 /** What the browser beacons to /vitals/, see app/WebVitals.tsx. */
+const millis = () => z.number().check(z.nonnegative(), z.lte(1e9));
+
 export const vitalsSchema = z.object({
-  pathname: z.string().max(2048),
+  pathname: z.string().check(z.maxLength(2048)),
   metrics: z
     .array(
       z
         .object({
           name: z.enum(["TTFB", "FCP", "LCP", "INP", "CLS", "DocumentSize"]),
-          value: z.number().nonnegative().max(1e9),
+          value: millis(),
           // The element that was the vital's culprit, as a CSS selector.
-          target: z.string().max(300).optional(),
+          target: z.optional(z.string().check(z.maxLength(300))),
           // Milliseconds, by the vital's own parts.
-          phases: z
-            .record(z.string(), z.number().nonnegative().max(1e9))
-            .optional(),
+          phases: z.optional(z.record(z.string(), millis())),
         })
-        .refine(
-          (m) =>
-            Object.keys(m.phases ?? {}).every((p) =>
-              PHASES[m.name].includes(p),
-            ),
-          "a phase the vital doesn't have",
+        .check(
+          z.refine(
+            (m) =>
+              Object.keys(m.phases ?? {}).every((p) =>
+                PHASES[m.name].includes(p),
+              ),
+            "a phase the vital doesn't have",
+          ),
         ),
     )
-    .max(10),
-  errors: z
-    .array(
-      z.object({
-        kind: z.enum(["error", "unhandledrejection"]),
-        message: z.string().max(1000),
-        source: z.string().max(1000).optional(),
-      }),
-    )
-    .max(10)
-    .optional(),
+    .check(z.maxLength(10)),
+  errors: z.optional(
+    z
+      .array(
+        z.object({
+          kind: z.enum(["error", "unhandledrejection"]),
+          message: z.string().check(z.maxLength(1000)),
+          source: z.optional(z.string().check(z.maxLength(1000))),
+        }),
+      )
+      .check(z.maxLength(10)),
+  ),
 });
 
 type Vitals = z.infer<typeof vitalsSchema>;

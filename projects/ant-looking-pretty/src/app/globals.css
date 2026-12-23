@@ -119,8 +119,11 @@ body {
 }
 
 /*
- * The ant list, see components/AntColumns. Each layout is shown at the widths the list used to
- * pick it at with media queries in JavaScript, so the server's HTML already lays out right.
+ * The ant list, see components/antListHtml: every ant once, in as many columns as the widths the
+ * list has always switched at. Each width's columns start at the ants marked ant-starts-{columns},
+ * so they're cut where they always were and each is as tall as its own ants: an opened ant makes
+ * only its column longer, and no ant moves to another. Firefox doesn't break columns where told
+ * and balances them by height instead.
  */
 /*
  * The list streams in: a browser painting half of it lays out fewer, wider columns that move as
@@ -130,32 +133,41 @@ body {
   visibility: hidden;
 }
 
-.ant-layout {
-  display: none;
+.ant-columns {
+  column-count: 5;
+  column-gap: 0.5rem;
 }
-.ant-layout-5 {
-  display: flex;
-}
-@media only screen and (max-width: 768px),
-  only screen and (min-width: 769px) and (max-width: 992px),
-  only screen and (min-width: 993px) and (max-width: 1200px) {
-  .ant-layout-5 {
-    display: none;
-  }
+.ant-starts-5 {
+  break-before: column;
 }
 @media only screen and (max-width: 768px) {
-  .ant-layout-1 {
-    display: flex;
+  .ant-columns {
+    column-count: 1;
+  }
+  .ant-starts-5 {
+    break-before: auto;
   }
 }
 @media only screen and (min-width: 769px) and (max-width: 992px) {
-  .ant-layout-2 {
-    display: flex;
+  .ant-columns {
+    column-count: 2;
+  }
+  .ant-starts-5 {
+    break-before: auto;
+  }
+  .ant-starts-2 {
+    break-before: column;
   }
 }
 @media only screen and (min-width: 993px) and (max-width: 1200px) {
-  .ant-layout-3 {
-    display: flex;
+  .ant-columns {
+    column-count: 3;
+  }
+  .ant-starts-5 {
+    break-before: auto;
+  }
+  .ant-starts-3 {
+    break-before: column;
   }
 }
 
@@ -163,19 +175,11 @@ body {
  * An ant: the box, row, name and icons the list has always had, written once here instead of
  * as Tailwind classes on each of the thousands of ants, with Tailwind's own values.
  */
-.ant-layout {
-  flex-direction: row;
-  gap: 0.5rem;
-  justify-content: center;
-}
-.ant-column {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  justify-content: flex-start;
-}
 .ant {
   display: flex;
+  break-inside: avoid;
+  /* The space between ants their columns used to keep. */
+  margin-bottom: 0.25rem;
   flex-direction: column;
   width: 100%;
   justify-content: center;

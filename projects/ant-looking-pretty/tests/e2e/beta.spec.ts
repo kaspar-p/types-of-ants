@@ -20,9 +20,7 @@ test.describe("beta", () => {
     test(`beta looks the same at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/");
-      await expect(
-        page.locator(".ant-layout:visible .ant").first(),
-      ).toBeVisible();
+      await expect(page.locator(".ant-list .ant").first()).toBeVisible();
 
       await expect(page).toHaveScreenshot(`beta-${width}.png`);
     });

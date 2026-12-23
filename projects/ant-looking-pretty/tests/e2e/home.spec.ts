@@ -1,8 +1,13 @@
 import { expect, Page, test } from "@playwright/test";
 
-/** An ant in the list for this width, by its name. Every layout has a copy, one is shown. */
+/** See the scripts test. */
+const SCRIPT_BUDGET_KB = 560;
+/** See the HTML test. */
+const HTML_BUDGET_KB = 650;
+
+/** An ant in the list, by its name. */
 function ant(page: Page, name: string) {
-  return page.locator(".ant-layout:visible .ant", {
+  return page.locator(".ant-list .ant", {
     has: page.locator(".ant-name", { hasText: new RegExp(`^${name}$`) }),
   });
 }
@@ -15,6 +20,20 @@ function errors(page: Page): string[] {
   return seen;
 }
 
+/** Each ant's index and the left edge of the column it's in. */
+function columnOfEachAnt(page: Page): Promise<Record<number, number>> {
+  return page
+    .locator(".ant-list .ant")
+    .evaluateAll((ants) =>
+      Object.fromEntries(
+        ants.map((a) => [
+          Number(a.getAttribute("data-ant")),
+          Math.round(a.getBoundingClientRect().left),
+        ]),
+      ),
+    );
+}
+
 for (const [width, columns] of [
   [375, 1],
   [800, 2],
@@ -22,26 +41,80 @@ for (const [width, columns] of [
   [1280, 5],
   [1600, 5],
 ]) {
-  test(`home shows every ant in ${columns} columns at ${width}px`, async ({
+  test(`home shows every ant once in ${columns} columns at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/");
 
-    await expect(page.locator(".ant-layout:visible .ant-column")).toHaveCount(
-      columns,
+    await expect(page.locator(".ant-list .ant")).toHaveCount(1296);
+    await expect(page.locator(".ant-list .ant:visible")).toHaveCount(1296);
+    // Each column starts where the list has always cut it: the ants over its columns.
+    const columnOf = await columnOfEachAnt(page);
+    const lefts = Array.from(new Set(Object.values(columnOf))).sort(
+      (a, b) => a - b,
     );
-    await expect(page.locator(".ant-layout:visible .ant")).toHaveCount(1296);
+    expect(lefts.length).toBe(columns);
+    const firsts = lefts.map((left) =>
+      Math.min(
+        ...Object.entries(columnOf)
+          .filter(([, l]) => l === left)
+          .map(([index]) => Number(index)),
+      ),
+    );
+    expect(firsts).toEqual(
+      lefts.map((_, c) => Math.trunc((c * 1296) / columns)),
+    );
   });
 }
+
+test("opening an ant moves no ant to another column", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/");
+  const before = await columnOfEachAnt(page);
+
+  const red = ant(page, "red ant");
+  await red.locator(".ant-name").click();
+  await expect(red).toHaveAttribute("data-open");
+
+  expect(await columnOfEachAnt(page)).toEqual(before);
+});
+
+/**
+ * The scripts the home page loads, uncompressed. Phones parse and compile every byte, so a library
+ * pulled into the browser by accident, like all of zod, shows here first.
+ */
+test(`home loads its scripts in under ${SCRIPT_BUDGET_KB} KB`, async ({
+  page,
+}) => {
+  const sizes: Promise<number>[] = [];
+  page.on("response", (res) => {
+    if (res.request().resourceType() === "script") {
+      sizes.push(res.body().then((b) => b.length));
+    }
+  });
+  await page.goto("/");
+  await page.waitForLoadState("networkidle");
+
+  const total = (await Promise.all(sizes)).reduce((a, b) => a + b, 0);
+  expect(total / 1024).toBeLessThan(SCRIPT_BUDGET_KB);
+});
+
+/**
+ * The home page's HTML, uncompressed, its ants included. The browser parses every byte before the
+ * list shows, so the list written out once per layout, or its data sent twice, shows here first.
+ */
+test(`home's HTML is under ${HTML_BUDGET_KB} KB`, async ({ page }) => {
+  const res = await page.goto("/");
+  const html = await res!.body();
+  expect(html.length / 1024).toBeLessThan(HTML_BUDGET_KB);
+});
 
 for (const width of [375, 1280]) {
   test(`home looks the same at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/");
-    await expect(
-      page.locator(".ant-layout:visible .ant").first(),
-    ).toBeVisible();
+    await expect(page.locator(".ant-list .ant").first()).toBeVisible();
 
     await expect(page).toHaveScreenshot(`home-${width}.png`);
   });

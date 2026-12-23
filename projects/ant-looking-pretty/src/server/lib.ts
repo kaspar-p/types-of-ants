@@ -1,7 +1,7 @@
 import { PHASE_PRODUCTION_BUILD } from "next/dist/shared/lib/constants";
-import { z } from "zod";
+import * as z from "zod/mini";
 
-const environmentSchema = z.string().optional();
+const environmentSchema = z.optional(z.string());
 
 const isBuildTime = process.env.NEXT_PHASE === PHASE_PRODUCTION_BUILD;
 const isClientSide = typeof document !== "undefined";

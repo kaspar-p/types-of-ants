@@ -60,15 +60,12 @@ function AntDetails(props: {
   );
 }
 
-/**
- * The ant list's HTML, from the server, and what clicking it does. Every layout has a copy of each
- * ant, so opening or favoriting one changes all its copies: a resized window shows the same.
- */
+/** The ant list's HTML, from the server, and what clicking it does. */
 export function AntList(props: { ants: ListedAnt[]; canLike: boolean }) {
   const list = useRef<HTMLDivElement>(null);
   const { push } = useRouter();
-  /** Opened ants, by index, each with the element its details render into in every copy. */
-  const [opened, setOpened] = useState<Map<number, HTMLElement[]>>(new Map());
+  /** Opened ants, by index, each with the element its details render into. */
+  const [opened, setOpened] = useState<Map<number, HTMLElement>>(new Map());
   /** Favorites changed since the page loaded, by index. */
   const [favorites, setFavorites] = useState<Map<number, number | null>>(
     new Map(),
@@ -96,30 +93,23 @@ export function AntList(props: { ants: ListedAnt[]; canLike: boolean }) {
   useEffect(() => {
     const element = list.current;
     if (!element) return;
-    const copies = (selector: string) =>
-      Array.from(element.querySelectorAll<HTMLElement>(selector));
+    const find = (selector: string) =>
+      element.querySelector<HTMLElement>(selector);
 
-    const toggle = (index: number) => {
+    const toggle = (ant: HTMLElement, index: number) => {
       const next = new Map(opened);
-      const slots = next.get(index);
-      if (slots) {
-        slots.forEach((slot) => slot.remove());
+      const slot = next.get(index);
+      if (slot) {
+        slot.remove();
         next.delete(index);
       } else {
-        next.set(
-          index,
-          copies(`[data-ant="${index}"]`).map((ant) => {
-            // Its children lay out as the ant's own, like the details always did.
-            const slot = document.createElement("div");
-            slot.style.display = "contents";
-            ant.appendChild(slot);
-            return slot;
-          }),
-        );
+        // Its children lay out as the ant's own, like the details always did.
+        const created = document.createElement("div");
+        created.style.display = "contents";
+        ant.appendChild(created);
+        next.set(index, created);
       }
-      copies(`[data-ant="${index}"]`).forEach((ant) =>
-        ant.toggleAttribute("data-open", !slots),
-      );
+      ant.toggleAttribute("data-open", !slot);
       setOpened(next);
     };
 
@@ -135,8 +125,9 @@ export function AntList(props: { ants: ListedAnt[]; canLike: boolean }) {
               ? res.favoritedAt
               : null;
           setFavorites((before) => new Map(before).set(index, at));
-          copies(`[data-heart="${index}"]`).forEach((heart) =>
-            heart.toggleAttribute("data-liked", at !== null),
+          find(`[data-heart="${index}"]`)?.toggleAttribute(
+            "data-liked",
+            at !== null,
           );
           break;
         }
@@ -161,8 +152,8 @@ export function AntList(props: { ants: ListedAnt[]; canLike: boolean }) {
         push("/login");
         return;
       }
-      const ant = target.closest("[data-ant]");
-      if (ant) toggle(Number(ant.getAttribute("data-ant")));
+      const ant = target.closest<HTMLElement>("[data-ant]");
+      if (ant) toggle(ant, Number(ant.getAttribute("data-ant")));
     };
     element.addEventListener("mousedown", onMouseDown);
     return () => element.removeEventListener("mousedown", onMouseDown);
@@ -175,17 +166,15 @@ export function AntList(props: { ants: ListedAnt[]; canLike: boolean }) {
         className="mt-2 ant-list"
         dangerouslySetInnerHTML={inner}
       />
-      {Array.from(opened).flatMap(([index, slots]) =>
-        slots.map((slot, copy) =>
-          createPortal(
-            <AntDetails
-              ant={props.ants[index]}
-              canLike={props.canLike}
-              favoritedAt={favoritedAt(index)}
-            />,
-            slot,
-            `${index}-${copy}`,
-          ),
+      {Array.from(opened).map(([index, slot]) =>
+        createPortal(
+          <AntDetails
+            ant={props.ants[index]}
+            canLike={props.canLike}
+            favoritedAt={favoritedAt(index)}
+          />,
+          slot,
+          String(index),
         ),
       )}
     </>

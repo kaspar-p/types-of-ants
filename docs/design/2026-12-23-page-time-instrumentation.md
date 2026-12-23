@@ -54,6 +54,22 @@ probes' page time, each p50, p90 and p99 by route. The Hosts row graphs the
 busiest programs' CPU by host from ant-worker-process-exporter, scraped by the
 `services` job once it's deployed.
 
+### 5. The home page's weight
+
+The ant list is written once, in CSS columns (`.ant-columns`), not once per
+width. Each width's columns start at the ants `antListHtml` marks
+`ant-starts-{columns}`, every length / columns ants, where CSS breaks a column
+(`break-before: column`), so each column holds the ants it always did and is as
+tall as they are: opening an ant makes only its column longer. Firefox doesn't
+force column breaks and balances its columns by height instead. CSS columns are
+one width each.
+
+The schemas are zod/mini's, imported as `import * as z from "zod/mini"`: the
+form `import { z }` can't be tree-shaken and ships all of zod/mini.
+
+e2e's home tests hold the page to its weight: its HTML under 650 KB and its
+scripts under 560 KB, uncompressed.
+
 ## Tests
 
 - ant-library's `metrics_returns_200_request_duration_buckets_at_most_sqrt2_apart`,
@@ -64,3 +80,7 @@ busiest programs' CPU by host from ant-worker-process-exporter, scraped by the
   `page_returns_200_time_outside_backend_calls_by_route`, whose backend answers
   after 400 ms: the page's own time leaves those 400 ms out once, though its
   calls overlap.
+- e2e's `home shows every ant once in {n} columns at {width}px`, each column
+  starting at the ant it always did, `opening an ant moves no ant to another
+  column`, `home's HTML is under 650 KB` and `home loads its scripts in under
+  560 KB`.
