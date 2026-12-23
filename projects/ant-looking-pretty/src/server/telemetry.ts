@@ -51,10 +51,10 @@ const REQUEST_BUCKETS = exponentialBuckets(
 
 /**
  * The uptime probes, ant-just-checking-in's blackbox_exporter, which sends its default User-Agent,
- * "Blackbox Exporter/<version>". They load the home page every few seconds, each time after the
+ * "Blackbox-Exporter/<version>". They load the home page every few seconds, each time after the
  * server idled, so their pages are counted apart from visitors'.
  */
-const PROBE_USER_AGENT = "Blackbox Exporter/";
+const PROBE_USER_AGENT = "Blackbox-Exporter/";
 
 type Client = "probe" | "visitor";
 

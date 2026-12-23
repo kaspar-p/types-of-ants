@@ -318,7 +318,7 @@ test("page_returns_200_probes_counted_apart_from_visitors", async () => {
   const before = await metrics();
 
   const probe = await fetch(`${site}/`, {
-    headers: { "User-Agent": "Blackbox Exporter/0.28.0" },
+    headers: { "User-Agent": "Blackbox-Exporter/0.28.0" },
   });
   assert.equal(probe.status, 200);
   await probe.text();

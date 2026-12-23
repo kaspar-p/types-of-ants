@@ -10,7 +10,7 @@ quantile from.
 ## Today
 
 - The uptime probes are ant-just-checking-in's blackbox_exporter, sending its
-  default User-Agent, `Blackbox Exporter/<version>`. `prometheus.yml.ctmpl`
+  default User-Agent, `Blackbox-Exporter/<version>`. `prometheus.yml.ctmpl`
   probes www.typesofants.org and each typo domain that redirects to it, every
   30s from each blackbox_exporter, so the home page gets a probe every few
   seconds, each after the server idled since the last.
@@ -32,7 +32,7 @@ ant-looking-pretty's `REQUEST_BUCKETS` are the same, 5 ms to 10 s.
 
 ### 2. Probes apart from visitors
 
-A request whose User-Agent starts with `Blackbox Exporter/` is a `probe`, any
+A request whose User-Agent starts with `Blackbox-Exporter/` is a `probe`, any
 other a `visitor`. `http_requests_total` and `http_request_duration_seconds`
 carry it as `client`, and the request's log line says `client=`.
 

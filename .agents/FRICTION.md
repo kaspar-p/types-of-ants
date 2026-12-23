@@ -86,6 +86,10 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **Forced-break columns aren't "exactly today's look".** They keep each
       column's ants and height, but CSS columns are all one width, where the
       flex columns were each as wide as their longest name.
+- [ ] **blackbox_exporter's User-Agent is `Blackbox-Exporter/0.28.0`, hyphenated.**
+      I wrote `Blackbox Exporter/` from memory, in the code and in its test, so
+      the test passed and prod counted every probe as a visitor. Running the
+      exporter against a listener showed the real header.
 
 ## Commands
 
