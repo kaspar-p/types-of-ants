@@ -14,6 +14,12 @@ const TEXT_STYLE_CLASS =
 const textStyleMessage =
   "Text is styled only by the components in src/components/Text.tsx, see CLAUDE.md.";
 
+const joinedTextMessage =
+  "Give each of several things its own element, spaced by layout, never text joined by a separator, see CLAUDE.md.";
+
+/** A pipe, middle dot or bullet standing alone between things, rather than in a sentence. */
+const SEPARATOR = "(^|\\s)[|\\u00b7\\u2022](\\s|$)";
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -48,6 +54,15 @@ const eslintConfig = defineConfig([
           selector:
             'JSXAttribute[name.name="style"] Property[key.name=/^(color|fontSize|fontWeight|fontStyle|fontFamily)$/]',
           message: textStyleMessage,
+        },
+        {
+          selector:
+            ":matches(JSXElement, JSXFragment) > JSXExpressionContainer CallExpression[callee.property.name='join']",
+          message: joinedTextMessage,
+        },
+        {
+          selector: `JSXText[value=/${SEPARATOR}/], JSXExpressionContainer > Literal[value=/${SEPARATOR}/]`,
+          message: joinedTextMessage,
         },
       ],
     },

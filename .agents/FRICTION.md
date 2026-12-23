@@ -263,3 +263,10 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       node_exporter 1.10.2) wrote meminfo's Zswapped into ZswapBytes, so the
       compressed pool's size was never exported and its stand-in matched swap
       used to the page, which read as zswap compressing nothing.
+- [ ] **ant-looking-pretty's profile column is 320px.** It's
+      `md:w-12 xl:w-3/12`, so a flex row there wraps, and spacing with only
+      `gap-x` measures 0 between the wrapped items. Lists stack in a `flex-col`
+      with a `gap-y`.
+- [ ] **A scripted replace silently did nothing.** A Python heredoc's `\u00b7`
+      became the real character, which didn't match the escape a bash heredoc
+      had written to the file. Grep after a scripted edit.

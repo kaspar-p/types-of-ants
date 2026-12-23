@@ -9,7 +9,11 @@ const COLORS = ["primary", "good", "bad", "info"];
 const APP = join(__dirname, "../../src/app");
 const PAGES = readdirSync(APP, { recursive: true, encoding: "utf8" })
   .filter((f) => f.endsWith(`${sep}page.tsx`) || f === "page.tsx")
-  .map((f) => relative(APP, join(APP, f, "..")).split(sep).join("/"))
+  .map((f) =>
+    relative(APP, join(APP, f, ".."))
+      .split(sep)
+      .join("/"),
+  )
   .filter((dir) => !dir.includes("["))
   .map((dir) => (dir ? `/${dir}/` : "/"));
 
@@ -73,7 +77,9 @@ for (const path of PAGES) {
   });
 }
 
-test("the four colors are four different colors, and not links'", async ({ page }) => {
+test("the four colors are four different colors, and not links'", async ({
+  page,
+}) => {
   await page.goto("/");
   expect(Object.keys(await colorValues(page))).toHaveLength(COLORS.length + 1);
 });

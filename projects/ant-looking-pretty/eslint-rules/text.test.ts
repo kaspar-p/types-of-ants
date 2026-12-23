@@ -16,7 +16,7 @@ async function lint(fixture: string) {
   return result.messages.map((m) => `${m.line} ${m.ruleId}`);
 }
 
-test("text outside the text components, and text styled by classes, are refused", async () => {
+test("text outside the text components, text styled by classes, and text joined by separators are refused", async () => {
   assert.deepEqual(await lint("refused.tsx"), [
     "7 text/no-text-outside-text",
     "8 text/no-text-outside-text",
@@ -37,9 +37,12 @@ test("text outside the text components, and text styled by classes, are refused"
     "18 no-restricted-syntax",
     "20 no-restricted-syntax",
     "20 text/no-text-outside-text",
+    "21 no-restricted-syntax",
+    "23 no-restricted-syntax",
+    "27 no-restricted-syntax",
   ]);
 });
 
-test("text in the text components, links and bold in it, and placing classes are allowed", async () => {
+test("text in the text components, links and bold in it, and placing classes, joined or not, are allowed", async () => {
   assert.deepEqual(await lint("allowed.tsx"), []);
 });

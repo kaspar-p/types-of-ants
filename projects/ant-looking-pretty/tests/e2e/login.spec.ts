@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectApart } from "./layout";
 
 test("a username turned down says why, and stays on login", async ({
   page,
@@ -117,6 +118,11 @@ test("two-factor by phone shows the sms disclosure, by email doesn't", async ({
   await expect(
     disclosure.getByRole("link", { name: "sms terms" }),
   ).toHaveAttribute("href", "/terms/terms-of-service/sms/");
+  await expect(disclosure).not.toContainText(/[|\u00b7\u2022]/);
+  await expectApart(
+    disclosure.getByRole("link", { name: "privacy policy" }),
+    disclosure.getByRole("link", { name: "sms terms" }),
+  );
 
   await page.selectOption('select[name="method"]', "email");
   await expect(disclosure).toHaveCount(0);

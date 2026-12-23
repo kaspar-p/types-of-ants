@@ -58,33 +58,39 @@ export default function ProfilePage() {
                   </Text>
                 </span>
 
-                <span className="min-w-min m-1">
-                  <Text>
-                    {user.user.emails.length > 0 ? (
-                      <>
-                        email{user.user.emails.length > 1 ? "s" : ""}:{" "}
-                        {user.user.emails.join(", ")}
-                      </>
-                    ) : (
-                      <>emails: none!</>
-                    )}
-                  </Text>
+                <span className="min-w-min m-1 flex flex-row gap-x-2">
+                  {user.user.emails.length > 0 ? (
+                    <>
+                      <Text>
+                        email{user.user.emails.length > 1 ? "s" : ""}:
+                      </Text>
+                      <span className="flex flex-col gap-y-1">
+                        {user.user.emails.map((email) => (
+                          <Text key={email}>{email}</Text>
+                        ))}
+                      </span>
+                    </>
+                  ) : (
+                    <Text>emails: none!</Text>
+                  )}
                 </span>
 
-                <span className="min-w-min m-1">
-                  <Text>
-                    {user.user.phoneNumbers.length > 0 ? (
-                      <>
+                <span className="min-w-min m-1 flex flex-row gap-x-2">
+                  {user.user.phoneNumbers.length > 0 ? (
+                    <>
+                      <Text>
                         phone number
-                        {user.user.phoneNumbers.length > 1 ? "s" : ""}:{" "}
-                        {user.user.phoneNumbers
-                          .map((p) => formatPhoneNumber(p))
-                          .join(", ")}
-                      </>
-                    ) : (
-                      <>phone numbers: none!</>
-                    )}
-                  </Text>
+                        {user.user.phoneNumbers.length > 1 ? "s" : ""}:
+                      </Text>
+                      <span className="flex flex-col gap-y-1">
+                        {user.user.phoneNumbers.map((p) => (
+                          <Text key={p}>{formatPhoneNumber(p)}</Text>
+                        ))}
+                      </span>
+                    </>
+                  ) : (
+                    <Text>phone numbers: none!</Text>
+                  )}
                 </span>
 
                 <span className="min-w-min m-1">

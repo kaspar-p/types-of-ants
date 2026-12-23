@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Text } from "@/components/Text";
 
-export function Refused(props: { msg: string; count: number }) {
+export function Refused(props: { msg: string; count: number; list: string[] }) {
   return (
     <div>
       <p>raw text in a paragraph</p>
@@ -18,6 +18,15 @@ export function Refused(props: { msg: string; count: number }) {
         <small>small</small> <strong>bold</strong> <code>id</code>
       </Text>
       <h3>a heading</h3>
+      <Text>{props.list.join(", ")}</Text>
+      <Text>
+        <Link href="/a">a</Link> | <Link href="/b">b</Link>
+      </Text>
+      <Text>
+        <Link href="/a">a</Link>
+        {" · "}
+        <Link href="/b">b</Link>
+      </Text>
     </div>
   );
 }

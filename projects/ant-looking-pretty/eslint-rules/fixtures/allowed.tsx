@@ -24,6 +24,7 @@ export function Allowed(props: { msg: string; children: ReactNode }) {
       <SmallText>{`v1.${props.msg}`}</SmallText>
       <div>{props.children}</div>
       <div>{props.msg ? <Text>{props.msg}</Text> : null}</div>
+      <div className={["m-1", "p-1"].join(" ")} />
     </div>
   );
 }

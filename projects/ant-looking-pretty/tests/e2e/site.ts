@@ -26,8 +26,8 @@ const STANDALONE = join(import.meta.dirname, "../../.next/standalone");
 const USER = {
   userId: "00000000-0000-0000-0000-0000000000aa",
   username: "someone",
-  emails: ["someone@example.com"],
-  phoneNumbers: [],
+  emails: ["someone@example.com", "someone.else@example.com"],
+  phoneNumbers: ["+15555550123", "+15555550199"],
   joined: 1700000000,
 };
 
