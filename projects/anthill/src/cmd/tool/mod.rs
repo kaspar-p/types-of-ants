@@ -1,17 +1,19 @@
-//! Tools for operating the typesofants fleet: its logs, its metrics, its dashboards and its
-//! deployments and its tailnet.
+//! Tools for operating the typesofants fleet: its logs, its metrics, its dashboards, its
+//! deployments, its tailnet and its secrets.
 
 pub mod ant_monitor;
 pub mod cluster;
 pub mod deployments;
 pub mod logs;
 pub mod metrics;
+pub mod secret;
 mod series;
 pub mod tailnet;
 mod window;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
+use ant_zookeeper::secrets::{Keychain, SecretStore};
 use anthill_manifest::AnthillManifest;
 use anyhow::Context;
 
@@ -31,6 +33,7 @@ enum Tool {
     Deployments(deployments::DeploymentsCmd),
     Cluster(cluster::ClusterCmd),
     Tailnet(tailnet::TailnetCmd),
+    Secret(secret::SecretCmd),
 }
 
 pub async fn tool(cmd: ToolCmd) -> Result<(), anyhow::Error> {
@@ -41,13 +44,22 @@ pub async fn tool(cmd: ToolCmd) -> Result<(), anyhow::Error> {
         Tool::Deployments(cmd) => deployments::deployments(cmd).await,
         Tool::Cluster(cmd) => cluster::cluster(cmd).await,
         Tool::Tailnet(cmd) => tailnet::tailnet(cmd).await,
+        Tool::Secret(cmd) => secret::secret(cmd).await,
     }
 }
 
 /// ant-zookeeper's state on this machine: its environments' build.cfg files and secrets.
-fn zookeeper_root() -> Result<PathBuf, anyhow::Error> {
+pub(crate) fn zookeeper_root() -> Result<PathBuf, anyhow::Error> {
     let root = GitState::new().context("failed to find git root")?.root;
     Ok(root.join("projects/ant-zookeeper/dev-fs/dev-fs"))
+}
+
+/// ant-zookeeper's secrets-db on this machine, encrypted to the identity in the Keychain.
+pub(crate) fn zookeeper_secrets() -> Result<SecretStore, anyhow::Error> {
+    Ok(SecretStore::new(
+        zookeeper_root()?,
+        Arc::new(Keychain::secrets_db()),
+    ))
 }
 
 /// `project`'s prod address, at its anthill.json domain.

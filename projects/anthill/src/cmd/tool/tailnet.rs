@@ -7,7 +7,9 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::zookeeper_root;
+use ant_zookeeper::secrets::SecretId;
+
+use super::{zookeeper_root, zookeeper_secrets};
 use crate::git::GitState;
 
 /// The typesofants tailnet, through ant-switchboard's (headscale's) REST API at its public
@@ -79,13 +81,15 @@ pub async fn tailnet(cmd: TailnetCmd) -> Result<(), anyhow::Error> {
             println!("Removed {node}");
         }
         Action::RotateApiKey => {
-            let path = api_key_path()?;
+            let secrets = zookeeper_secrets()?;
+            let mut path = None;
             headscale
                 .rotate_api_key(|key| {
-                    std::fs::write(&path, key)
-                        .with_context(|| format!("writing {}", path.display()))
+                    path = Some(secrets.write(API_KEY, key.as_bytes())?);
+                    Ok(())
                 })
                 .await?;
+            let path = path.expect("the new key was written");
             println!(
                 "Wrote the new API key to {}; every other key is expired.",
                 path.display()
@@ -103,15 +107,11 @@ async fn join_host(
     tags: &[String],
 ) -> Result<(), anyhow::Error> {
     let key = headscale.preauth_key(None, tags).await?;
-    let path = ant_zookeeper::fs::host_specific_secret_file_path(
-        &zookeeper_root()?,
-        "prod",
-        &tunneler_secret(projects)?,
-        host,
-    );
-    std::fs::create_dir_all(path.parent().context("a secret's directory")?)?;
-    std::fs::write(&path, key_string(&key)?)
-        .with_context(|| format!("writing {}", path.display()))?;
+    let name = tunneler_secret(projects)?;
+    let path = zookeeper_secrets()?.write(
+        SecretId::new("prod", &name, Some(host)),
+        key_string(&key)?.as_bytes(),
+    )?;
     println!(
         "Wrote {host}'s key, tagged {}, to {}. It expires {}: ant-tunneler's next deploy \
          there joins with it.",
@@ -160,14 +160,12 @@ fn tunneler_secret(projects: &Path) -> Result<String, anyhow::Error> {
     )
 }
 
-/// Where this tool keeps ant-switchboard's API key, with prod's secrets.
-fn api_key_path() -> Result<std::path::PathBuf, anyhow::Error> {
-    Ok(ant_zookeeper::fs::secret_file_path(
-        &zookeeper_root()?,
-        "prod",
-        "ant_switchboard_api_key",
-    ))
-}
+/// ant-switchboard's API key, which this tool keeps with prod's secrets.
+const API_KEY: SecretId = SecretId {
+    environment: "prod",
+    name: "ant_switchboard_api_key",
+    host: None,
+};
 
 fn read_json(file: &Path) -> Result<Value, anyhow::Error> {
     let text =
@@ -348,13 +346,10 @@ impl Headscale {
             .with_context(|| format!("reading {}", build_cfg.display()))?
             .remove("ANT_SWITCHBOARD_URL")
             .with_context(|| format!("no ANT_SWITCHBOARD_URL in {}", build_cfg.display()))?;
-        let key_file = api_key_path()?;
-        let api_key = std::fs::read_to_string(&key_file).with_context(|| {
-            format!(
-                "no API key at {}: ant-switchboard's api-key.sh makes one",
-                key_file.display()
-            )
-        })?;
+        let api_key = zookeeper_secrets()?
+            .read(API_KEY)
+            .context("no API key: ant-switchboard's api-key.sh makes one")?;
+        let api_key = String::from_utf8(api_key).context("the API key isn't text")?;
         Ok(Self::new(&url, api_key.trim()))
     }
 

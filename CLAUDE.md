@@ -116,6 +116,10 @@ so its stdout can be piped.
   gone; `rotate-api-key` replaces its own API key. Without a working key,
   ant-switchboard's `api-key.sh` makes one on its host
   (`docs/design/2026-12-21-headscale.md`, Operations).
+- `ah tool secret create <env> <name> [--host <host>]` encrypts a secret read
+  from stdin into ant-zookeeper's secrets-db, to the age identity in the macOS
+  Keychain, and removes its plaintext file; `ah tool secret read` prints one
+  decrypted. Never write a `.secret` file into secrets-db by hand.
 - Log dashboards are `log/<service>` for prod and `log/beta/<service>` for beta,
   in the `beta` folder, each filtered by `role` and a `host` selector, and
   `log/host` for hosts' own lines. ant-gateway-config's logs are a panel in

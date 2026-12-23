@@ -19,6 +19,7 @@ pub mod headers;
 pub mod host_architecture;
 pub mod manifest_file;
 pub mod metrics;
+pub mod path_component;
 pub mod middleware;
 pub mod rng;
 pub mod routes;

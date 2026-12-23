@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::fs::exists;
 use std::io::Read;
 use std::path::PathBuf;
 use std::{fs::File, io::Write};
@@ -27,11 +26,8 @@ use tempfile::tempdir_in;
 use tokio::fs::create_dir_all;
 use tracing::{info, warn};
 
-use crate::fs::{
-    artifact_file_name, artifact_persist_dir, envs_persist_dir, host_specific_secret_file_path,
-    project_envs_file_name, secret_file_path,
-};
-use crate::{err::AntZookeeperError, state::AntZookeeperState};
+use crate::fs::{artifact_file_name, artifact_persist_dir, envs_persist_dir, project_envs_file_name};
+use crate::{err::AntZookeeperError, secrets::SecretId, state::AntZookeeperState};
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -132,39 +128,20 @@ fn validate_secret_exists(
         .collect::<HashSet<_>>();
 
     for environment in &environments {
-        if secret.is_host_specific() {
-            for (host_id, _) in hosts.iter() {
-                let secret_file = host_specific_secret_file_path(
-                    &state.root_dir,
-                    environment,
-                    secret.name(),
-                    host_id,
-                );
-                if !exists(&secret_file)? {
-                    return Err(AntZookeeperError::validation_msg(
-                        format!(
-                            "Secret '{}' is not present in '{}' for '{}' at: {}",
-                            secret.name(),
-                            environment,
-                            host_id,
-                            secret_file.display()
-                        )
-                        .as_str(),
-                    ));
-                }
-            }
+        let hosts: Vec<Option<&str>> = if secret.is_host_specific() {
+            hosts.iter().map(|(host_id, _)| Some(*host_id)).collect()
         } else {
-            let secret_file = secret_file_path(&state.root_dir, environment, secret.name());
-            if !exists(&secret_file)? {
-                return Err(AntZookeeperError::validation_msg(
-                    format!(
-                        "Secret '{}' is not present in '{}' at: {}",
-                        secret.name(),
-                        environment,
-                        secret_file.display()
-                    )
-                    .as_str(),
-                ));
+            vec![None]
+        };
+        for host in hosts {
+            let id = SecretId::new(environment, secret.name(), host);
+            if !state.secrets.exists(id)? {
+                let at = host.map(|h| format!(" for '{h}'")).unwrap_or_default();
+                return Err(AntZookeeperError::validation_msg(&format!(
+                    "Secret '{}' is not present in '{environment}'{at} at: {}",
+                    secret.name(),
+                    state.secrets.encrypted_path(id)?.display()
+                )));
             }
         }
     }

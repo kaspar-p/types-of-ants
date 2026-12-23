@@ -17,14 +17,15 @@ use tracing::{info, warn};
 
 use crate::{
     event_loop::{replicate::artifact_manifest, routes::hosts_running},
-    fs::{artifact_persist_dir, host_specific_secret_file_path, secret_file_path},
+    fs::{artifact_persist_dir, secret_file_name},
+    secrets::{SecretId, SecretStore},
     state::AntZookeeperState,
 };
 
 /// Every database's monitoring user's password, which its shell migrations set.
 const MONITORING_PASSWORD_SECRET: &str = "ant_db_monitoring_password";
 
-/// A database to migrate, and the secret files its shell migrations are given.
+/// A database to migrate, and the secrets its shell migrations are given.
 #[derive(Debug, Clone)]
 pub struct MigrationTarget {
     pub host: String,
@@ -32,9 +33,8 @@ pub struct MigrationTarget {
     pub database: String,
     pub user: String,
     pub password: String,
-    pub user_file: PathBuf,
-    pub database_file: PathBuf,
-    pub monitoring_password_file: PathBuf,
+    /// The monitoring user's password, which shell migrations set, when the environment has one.
+    pub monitoring_password: Option<String>,
 }
 
 /// The database runs from a container its host deployment just restarted, it can take a moment.
@@ -145,13 +145,30 @@ pub async fn apply_pending(
 }
 
 /// Shell migrations take the secret files, host and port as arguments and the password in
-/// PGPASSWORD, as scripts/migrate.sh ran them.
+/// PGPASSWORD, as scripts/migrate.sh ran them. The files are written to a directory only this
+/// user can read, deleted when the migration ends, since secrets are otherwise only on disk
+/// encrypted.
 async fn run_shell(target: &MigrationTarget, path: &Path) -> Result<(), anyhow::Error> {
+    let files = tempfile::tempdir()?;
+    let file = |name: &str, value: Option<&str>| -> Result<PathBuf, anyhow::Error> {
+        let path = files.path().join(secret_file_name(name));
+        if let Some(value) = value {
+            std::fs::write(&path, value)?;
+        }
+        Ok(path)
+    };
+    let user_file = file("user", Some(&target.user))?;
+    let database_file = file("database", Some(&target.database))?;
+    let monitoring_password_file = file(
+        MONITORING_PASSWORD_SECRET,
+        target.monitoring_password.as_deref(),
+    )?;
+
     let output = tokio::process::Command::new("bash")
         .arg(path)
-        .arg(&target.user_file)
-        .arg(&target.database_file)
-        .arg(&target.monitoring_password_file)
+        .arg(&user_file)
+        .arg(&database_file)
+        .arg(&monitoring_password_file)
         .arg(&target.host)
         .arg(target.port.to_string())
         .env("PGPASSWORD", &target.password)
@@ -209,29 +226,24 @@ pub(crate) fn read_artifact_file(artifact: &Path, path: &str) -> Result<String, 
     anyhow::bail!("no {path} in {}", artifact.display())
 }
 
-/// A secret's file for a database on `host`, chosen like the secret push chooses it.
-fn secret_path(
-    root_dir: &PathBuf,
+/// A secret of a database on `host`, chosen like the secret push chooses it.
+fn secret_id<'a>(
     manifest: &AnthillManifest,
-    environment: &str,
-    host: &str,
-    name: &str,
-) -> PathBuf {
+    environment: &'a str,
+    host: &'a str,
+    name: &'a str,
+) -> SecretId<'a> {
     let host_specific = manifest
         .secrets
         .iter()
         .any(|s| s.name() == name && s.is_host_specific());
-    if host_specific {
-        host_specific_secret_file_path(root_dir, environment, name, host)
-    } else {
-        secret_file_path(root_dir, environment, name)
-    }
+    SecretId::new(environment, name, host_specific.then_some(host))
 }
 
 /// The database `manifest` describes, in `environment` on `host`, with the secrets its own
 /// container gets.
 pub(crate) fn migration_target(
-    root_dir: &PathBuf,
+    secrets: &SecretStore,
     manifest: &AnthillManifest,
     environment: &str,
     host: &str,
@@ -250,24 +262,25 @@ pub(crate) fn migration_target(
         .as_ref()
         .and_then(|p| p.primary)
         .with_context(|| format!("{} has no primary port", manifest.project))?;
-    let path = |name: &str| secret_path(root_dir, manifest, environment, host, name);
-    let read = |file: &PathBuf| {
-        std::fs::read_to_string(file)
-            .map(|s| s.trim_end().to_string())
-            .with_context(|| format!("read {}", file.display()))
+    let read = |name: &str| -> Result<String, anyhow::Error> {
+        let value = secrets.read(secret_id(manifest, environment, host, name))?;
+        Ok(String::from_utf8(value)
+            .with_context(|| format!("{name} isn't text"))?
+            .trim_end()
+            .to_string())
     };
+    let monitoring = secret_id(manifest, environment, host, MONITORING_PASSWORD_SECRET);
 
-    let user_file = path(username_secret_name);
-    let database_file = path(database_secret_name);
     Ok(MigrationTarget {
         host: host_address(host),
         port,
-        user: read(&user_file)?,
-        database: read(&database_file)?,
-        password: read(&path(password_secret_name))?,
-        user_file,
-        database_file,
-        monitoring_password_file: path(MONITORING_PASSWORD_SECRET),
+        user: read(username_secret_name)?,
+        database: read(database_secret_name)?,
+        password: read(password_secret_name)?,
+        monitoring_password: match secrets.exists(monitoring)? {
+            true => Some(read(MONITORING_PASSWORD_SECRET)?),
+            false => None,
+        },
     })
 }
 
@@ -303,7 +316,14 @@ pub(crate) async fn migrate_step(
         tokio::task::spawn_blocking(move || extract_migrations(&artifact, &dir, &dest)).await??;
     }
 
-    let target = migration_target(&state.root_dir, &manifest, environment, host)?;
+    let target = {
+        let (secrets, environment, host) =
+            (state.secrets.clone(), environment.to_string(), host.to_string());
+        tokio::task::spawn_blocking(move || {
+            migration_target(&secrets, &manifest, &environment, &host)
+        })
+        .await??
+    };
     let applied = apply_pending(&target, migrations.path()).await?;
     info!("Migrated {project} in {environment}: {applied:?}");
     Ok(())
@@ -340,6 +360,7 @@ mod test {
     use tempfile::TempDir;
 
     use super::{extract_migrations, migration_target};
+    use crate::secrets::{memory::store_with_identity, SecretId};
 
     /// A build like `ah build` makes for a database: its files, and the migrations at `dir`.
     fn build(root: &Path, dir: &str) -> std::path::PathBuf {
@@ -392,23 +413,64 @@ mod test {
         assert_eq!(names(out.path()), vec!["001_bootstrap.sql", "002_reset.sh"]);
     }
 
-    /// The same files the database's own container loads, a host-specific secret from its host's.
+    /// The same secrets the database's own container loads, a host-specific secret from its
+    /// host's, encrypted or not.
     #[test]
     fn migration_target_reads_the_environments_secrets() {
         let root = TempDir::new().unwrap();
-        let secrets = root.path().join("secrets-db").join("prod");
-        fs::create_dir_all(secrets.join("hosts").join("antworker006")).unwrap();
-        fs::write(secrets.join("ant_data_farm_user.secret"), "ants\n").unwrap();
-        fs::write(secrets.join("ant_data_farm_db.secret"), "typesofants").unwrap();
-        fs::write(
-            secrets
-                .join("hosts")
-                .join("antworker006")
-                .join("ant_data_farm_password.secret"),
-            "hunter2",
-        )
-        .unwrap();
-        let manifest: AnthillManifest = serde_json::from_str(
+        let secrets = store_with_identity(root.path());
+        let plaintext = root.path().join("secrets-db").join("prod");
+        fs::create_dir_all(&plaintext).unwrap();
+        fs::write(plaintext.join("ant_data_farm_user.secret"), "ants\n").unwrap();
+        secrets
+            .write(SecretId::new("prod", "ant_data_farm_db", None), b"typesofants")
+            .unwrap();
+        secrets
+            .write(
+                SecretId::new("prod", "ant_data_farm_password", Some("antworker006")),
+                b"hunter2",
+            )
+            .unwrap();
+        secrets
+            .write(
+                SecretId::new("prod", "ant_db_monitoring_password", None),
+                b"watching",
+            )
+            .unwrap();
+        let manifest = manifest();
+
+        let target = migration_target(&secrets, &manifest, "prod", "antworker006").unwrap();
+
+        assert_eq!(target.host, "antworker006.hosts.typesofants.org");
+        assert_eq!(target.port, 7000);
+        assert_eq!(target.user, "ants");
+        assert_eq!(target.database, "typesofants");
+        assert_eq!(target.password, "hunter2");
+        assert_eq!(target.monitoring_password.as_deref(), Some("watching"));
+    }
+
+    /// Only shell migrations use the monitoring password, a database without one still migrates.
+    #[test]
+    fn migration_target_without_a_monitoring_password() {
+        let root = TempDir::new().unwrap();
+        let secrets = store_with_identity(root.path());
+        for name in ["ant_data_farm_user", "ant_data_farm_db"] {
+            secrets.write(SecretId::new("prod", name, None), b"x").unwrap();
+        }
+        secrets
+            .write(
+                SecretId::new("prod", "ant_data_farm_password", Some("antworker006")),
+                b"hunter2",
+            )
+            .unwrap();
+
+        let target = migration_target(&secrets, &manifest(), "prod", "antworker006").unwrap();
+
+        assert_eq!(target.monitoring_password, None);
+    }
+
+    fn manifest() -> AnthillManifest {
+        serde_json::from_str(
             r#"{
               "project": "ant-data-farm",
               "build": "docker",
@@ -426,25 +488,6 @@ mod test {
               ]
             }"#,
         )
-        .unwrap();
-
-        let target = migration_target(
-            &root.path().to_path_buf(),
-            &manifest,
-            "prod",
-            "antworker006",
-        )
-        .unwrap();
-
-        assert_eq!(target.host, "antworker006.hosts.typesofants.org");
-        assert_eq!(target.port, 7000);
-        assert_eq!(target.user, "ants");
-        assert_eq!(target.database, "typesofants");
-        assert_eq!(target.password, "hunter2");
-        assert_eq!(target.user_file, secrets.join("ant_data_farm_user.secret"));
-        assert_eq!(
-            target.monitoring_password_file,
-            secrets.join("ant_db_monitoring_password.secret")
-        );
+        .unwrap()
     }
 }

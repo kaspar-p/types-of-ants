@@ -20,10 +20,10 @@ use tracing::info;
 use crate::{
     event_loop::deploy::ant_host_agent,
     fs::{
-        artifact_persist_dir, envs_persist_dir, global_envs_file_name,
-        host_specific_secret_file_path, project_envs_file_name, secret_file_path,
+        artifact_persist_dir, envs_persist_dir, global_envs_file_name, project_envs_file_name,
         services_file_name, services_persist_dir,
     },
+    secrets::SecretId,
     state::AntZookeeperState,
 };
 
@@ -70,15 +70,18 @@ pub async fn push_secrets_step(
     let ant_host_agent = ant_host_agent(state, host).await;
 
     for secret in manifest.secrets {
-        let src_file = if secret.is_host_specific() {
-            host_specific_secret_file_path(&state.root_dir, environment, secret.name(), host)
-        } else {
-            secret_file_path(&state.root_dir, environment, secret.name())
-        };
         // Bytes, not text: a secret can be key material, the application decides how to read it.
-        let value = tokio::fs::read(&src_file)
-            .await
-            .with_context(|| format!("read {}", src_file.display()))?;
+        // It's decrypted in memory, on disk it's only ever encrypted.
+        let value = {
+            let secrets = state.secrets.clone();
+            let environment = environment.to_string();
+            let name = secret.name().to_string();
+            let host = secret.is_host_specific().then(|| host.to_string());
+            tokio::task::spawn_blocking(move || {
+                secrets.read(SecretId::new(&environment, &name, host.as_deref()))
+            })
+            .await??
+        };
 
         info!("Pushing secret [{}] to [{host}]", secret.name());
         ant_host_agent

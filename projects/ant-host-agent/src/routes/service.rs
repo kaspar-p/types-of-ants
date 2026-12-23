@@ -46,13 +46,7 @@ fn socket_name(service_id: &str) -> String {
 /// Service IDs and versions become file names, directory names and systemd unit names, so they
 /// must not be able to point anywhere else, like "../escaped" or "x/../../etc".
 pub(crate) fn validate_path_component(field: &str, value: &str) -> Result<(), AntHostAgentError> {
-    let valid = !value.is_empty()
-        && !value.contains("..")
-        && value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
-
-    if !valid {
+    if !ant_library::path_component::is_path_component(value) {
         return Err(AntHostAgentError::validation_msg(&format!(
             "Invalid {field} [{value}], must only contain [A-Za-z0-9._-] and not '..'"
         )));

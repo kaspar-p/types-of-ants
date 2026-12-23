@@ -6,11 +6,11 @@
 # It's the way in that needs no API key: headscale's own CLI, over headscale's unix socket, which
 # only root on this host can open. So it works when every API key is lost, expired or leaked.
 #
-# Run it from the laptop, at the repository's root. The key goes straight into the secret
-# `ah tool tailnet` reads:
+# Run it from the laptop. The key goes straight into the secret `ah tool tailnet` reads,
+# encrypted:
 #
 #   ssh antworker007 sudo /home/ant/service/ant-switchboard/current/api-key.sh \
-#     > projects/ant-zookeeper/dev-fs/dev-fs/secrets-db/prod/ant_switchboard_api_key.secret
+#     | ah tool secret create prod ant_switchboard_api_key
 #
 # Then `ah tool tailnet list` answers. antworker007 is where services.json runs
 # ant-switchboard today; if it moves, ssh to its new host instead.
@@ -26,7 +26,7 @@
 # What it does, in order:
 #   1. Makes a key that expires in 100 years: it's replaced when it may have leaked, never
 #      because it ran out.
-#   2. Prints it to stdout, alone, and nothing else there, so the redirect above writes only the
+#   2. Prints it to stdout, alone, and nothing else there, so the pipe above stores only the
 #      key. Everything else goes to stderr.
 #   3. Only then expires every other API key, so exactly one works afterwards: this one. If the
 #      print fails, like a redirect into a directory that isn't there, nothing is expired.

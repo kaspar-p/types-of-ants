@@ -14,10 +14,8 @@ set +o allexport
 source "$(deploy_env_filepath "$deploy_env")"
 set -o allexport
 
-secrets_dir="$(find_secrets_dir "$deploy_env")"
-
-PGPASSWORD="$(cat "$secrets_dir/ant_db_monitoring_password.secret")" psql \
+PGPASSWORD="$(read_secret "$deploy_env" ant_db_monitoring_password)" psql \
   --host "$ANT_DATA_FARM_HOST" \
   --port "$ANT_DATA_FARM_PORT" \
   --username monitoring \
-  --dbname "$(cat "$secrets_dir/ant_data_farm_db.secret")"
+  --dbname "$(read_secret "$deploy_env" ant_data_farm_db)"

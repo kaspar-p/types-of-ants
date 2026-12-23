@@ -1,6 +1,4 @@
 use std::{
-    io::Write,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -19,9 +17,15 @@ use tracing::{debug, info, warn};
 use ant_library::services::Services;
 
 use crate::{
-    err::AntZookeeperError, event_loop::routes::gateway_hosts, fs::secret_file_path,
+    err::AntZookeeperError,
+    event_loop::routes::gateway_hosts,
+    secrets::{SecretId, SecretStore},
     state::AntZookeeperState,
 };
+
+/// The gateway's certificate and key, as secrets.
+const CERTIFICATE_SECRET: &str = "tls_cert";
+const KEY_SECRET: &str = "tls_key";
 
 /// The gateway's certificate, one for every name it serves, renewed automatically.
 pub const GATEWAY_CERTIFICATE_DOMAINS: [&str; 3] = [
@@ -96,13 +100,16 @@ pub(crate) fn renewal_due(days_left: Option<i64>) -> bool {
     days_left.is_none_or(|days| days < RENEW_WITHIN_DAYS)
 }
 
-/// Days until the PEM certificate at `path` expires, none when there's no file.
-pub(crate) fn certificate_days_left(path: &Path) -> Result<Option<i64>, anyhow::Error> {
-    let pem = match std::fs::read(path) {
-        Ok(pem) => pem,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
+/// Days until `environment`'s gateway certificate expires, none when it has none.
+pub(crate) fn certificate_days_left(
+    secrets: &SecretStore,
+    environment: &str,
+) -> Result<Option<i64>, anyhow::Error> {
+    let id = SecretId::new(environment, CERTIFICATE_SECRET, None);
+    if !secrets.exists(id)? {
+        return Ok(None);
+    }
+    let pem = secrets.read(id)?;
     let certificate = openssl::x509::X509::from_pem(&pem)?;
     let diff = openssl::asn1::Asn1Time::days_from_now(0)?.diff(certificate.not_after())?;
     Ok(Some(diff.days as i64))
@@ -111,7 +118,7 @@ pub(crate) fn certificate_days_left(path: &Path) -> Result<Option<i64>, anyhow::
 /// Renew the gateway's certificate when it's within 60 days of expiring, through POST /cert/cert,
 /// which allows one attempt a day. Run hourly from main.
 pub async fn renew_gateway_certificate_if_due(
-    root_dir: &Path,
+    secrets: &SecretStore,
     services: &Services,
     zookeeper_port: u16,
 ) {
@@ -120,11 +127,18 @@ pub async fn renew_gateway_certificate_if_due(
         warn!("ANT-ERR-198: No ant-gateway in services.json to renew the certificate of");
         return;
     };
-    let cert = secret_file_path(&root_dir.to_path_buf(), environment, "tls_cert");
-    let days_left = match certificate_days_left(&cert) {
-        Ok(days_left) => days_left,
+    let days_left = {
+        let (secrets, environment) = (secrets.clone(), environment.clone());
+        tokio::task::spawn_blocking(move || certificate_days_left(&secrets, &environment)).await
+    };
+    let days_left = match days_left {
+        Ok(Ok(days_left)) => days_left,
+        Ok(Err(e)) => {
+            warn!("ANT-ERR-160: Can't read {environment}'s {CERTIFICATE_SECRET}: {e:#}");
+            return;
+        }
         Err(e) => {
-            warn!("ANT-ERR-160: Can't read {}: {e:#}", cert.display());
+            warn!("ANT-ERR-160: Can't read {environment}'s {CERTIFICATE_SECRET}: {e:#}");
             return;
         }
     };
@@ -192,7 +206,7 @@ pub struct ProvisionCertificateRequest {
 /// Write a certificate and its key as the gateway's tls_cert and tls_key secrets of each of
 /// `environments`, replacing the previous ones. A deploy of ant-gateway pushes them to its host.
 pub(crate) fn store_certificate(
-    root_dir: &PathBuf,
+    secrets: &SecretStore,
     environments: &[String],
     certificate: &str,
     key: &str,
@@ -201,23 +215,8 @@ pub(crate) fn store_certificate(
         if env.is_empty() || !env.chars().all(|c| c.is_ascii_lowercase()) {
             anyhow::bail!("invalid environment [{env}]");
         }
-        for (name, content) in [("tls_cert", certificate), ("tls_key", key)] {
-            let path = secret_file_path(root_dir, env, name);
-            let dir = path.parent().expect("secret files are in a directory");
-            std::fs::create_dir_all(dir)?;
-            let tmp = dir.join(format!(".{name}.secret.tmp"));
-            {
-                let mut file = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .truncate(true)
-                    .mode(0o600)
-                    .open(&tmp)?;
-                file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-                file.write_all(content.as_bytes())?;
-                file.sync_all()?;
-            }
-            std::fs::rename(&tmp, &path)?;
+        for (name, content) in [(CERTIFICATE_SECRET, certificate), (KEY_SECRET, key)] {
+            let path = secrets.write(SecretId::new(env, name, None), content.as_bytes())?;
             info!("Wrote {}", path.display());
         }
     }
@@ -348,7 +347,7 @@ async fn provision_certificate(
     clean_acme_records(&state, &req.domains).await?;
 
     store_certificate(
-        &state.root_dir,
+        &state.secrets,
         &req.environments,
         files.certificate(),
         files.private_key(),
@@ -367,9 +366,9 @@ pub fn routes() -> Routes<AntZookeeperState> {
 
 #[cfg(test)]
 mod test {
-    use std::os::unix::fs::PermissionsExt;
-
     use tempfile::TempDir;
+
+    use crate::secrets::{memory::store_with_identity, SecretId, SecretStore};
 
     use chrono::{Duration, TimeZone, Utc};
 
@@ -451,7 +450,7 @@ mod test {
     #[test]
     fn certificate_days_left_reads_the_expiry() {
         let root = TempDir::new().unwrap();
-        let path = root.path().join("tls_cert.secret");
+        let secrets = store_with_identity(root.path());
         let key =
             openssl::pkey::PKey::from_rsa(openssl::rsa::Rsa::generate(2048).unwrap()).unwrap();
         let mut builder = openssl::x509::X509::builder().unwrap();
@@ -465,34 +464,31 @@ mod test {
         builder
             .sign(&key, openssl::hash::MessageDigest::sha256())
             .unwrap();
-        std::fs::write(&path, builder.build().to_pem().unwrap()).unwrap();
+        secrets
+            .write(
+                SecretId::new("prod", "tls_cert", None),
+                &builder.build().to_pem().unwrap(),
+            )
+            .unwrap();
 
-        let days = certificate_days_left(&path).unwrap().unwrap();
+        let days = certificate_days_left(&secrets, "prod").unwrap().unwrap();
 
         assert!((29..=30).contains(&days), "{days}");
-        assert_eq!(
-            certificate_days_left(&root.path().join("missing")).unwrap(),
-            None
-        );
+        assert_eq!(certificate_days_left(&secrets, "beta").unwrap(), None);
     }
 
-    fn read(root: &TempDir, env: &str, name: &str) -> String {
-        std::fs::read_to_string(
-            root.path()
-                .join("secrets-db")
-                .join(env)
-                .join(format!("{name}.secret")),
-        )
-        .unwrap()
+    fn read(secrets: &SecretStore, env: &str, name: &str) -> String {
+        String::from_utf8(secrets.read(SecretId::new(env, name, None)).unwrap()).unwrap()
     }
 
     /// One certificate serves every environment it's requested for, as the gateway's secrets.
     #[test]
     fn store_certificate_writes_the_gateway_secrets_of_each_environment() {
         let root = TempDir::new().unwrap();
+        let secrets = store_with_identity(root.path());
 
         store_certificate(
-            &root.path().to_path_buf(),
+            &secrets,
             &["prod".to_string(), "beta".to_string()],
             "CERT",
             "KEY",
@@ -500,37 +496,32 @@ mod test {
         .unwrap();
 
         for env in ["prod", "beta"] {
-            assert_eq!(read(&root, env, "tls_cert"), "CERT");
-            assert_eq!(read(&root, env, "tls_key"), "KEY");
+            assert_eq!(read(&secrets, env, "tls_cert"), "CERT");
+            assert_eq!(read(&secrets, env, "tls_key"), "KEY");
+            assert!(secrets
+                .encrypted_path(SecretId::new(env, "tls_key", None))
+                .unwrap()
+                .exists());
         }
     }
 
     #[test]
-    fn store_certificate_replaces_the_previous_one_readable_only_by_its_owner() {
+    fn store_certificate_replaces_the_previous_one() {
         let root = TempDir::new().unwrap();
+        let secrets = store_with_identity(root.path());
         let envs = ["prod".to_string()];
-        store_certificate(&root.path().to_path_buf(), &envs, "OLD", "OLD").unwrap();
+        store_certificate(&secrets, &envs, "OLD", "OLD").unwrap();
 
-        store_certificate(&root.path().to_path_buf(), &envs, "CERT", "KEY").unwrap();
+        store_certificate(&secrets, &envs, "CERT", "KEY").unwrap();
 
-        assert_eq!(read(&root, "prod", "tls_key"), "KEY");
-        let key = root
-            .path()
-            .join("secrets-db")
-            .join("prod")
-            .join("tls_key.secret");
-        assert_eq!(
-            std::fs::metadata(key).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        assert_eq!(read(&secrets, "prod", "tls_key"), "KEY");
     }
 
     #[test]
     fn store_certificate_refuses_an_environment_that_isnt_a_name() {
         let root = TempDir::new().unwrap();
+        let secrets = store_with_identity(root.path());
 
-        assert!(
-            store_certificate(&root.path().to_path_buf(), &["../x".to_string()], "C", "K").is_err()
-        );
+        assert!(store_certificate(&secrets, &["../x".to_string()], "C", "K").is_err());
     }
 }

@@ -107,13 +107,16 @@ function is_project_docker() {
   test "$(get_build "$project")" == "docker"
 }
 
-function find_secrets_dir() {
+# Print a secret's value. dev's are plaintext in secrets/dev, the others are in ant-zookeeper's
+# secrets-db, read through `ah tool secret read`, which decrypts them.
+function read_secret() {
   local deploy_env="$1"
+  local name="$2"
 
   if [[ $deploy_env == "dev" ]]; then
-    echo "$repository_root/secrets/dev"
+    cat "$repository_root/secrets/dev/$name.secret"
   else
-    echo "$repository_root/projects/ant-zookeeper/dev-fs/dev-fs/secrets-db/$deploy_env"
+    ah tool secret read "$deploy_env" "$name"
   fi
 }
 

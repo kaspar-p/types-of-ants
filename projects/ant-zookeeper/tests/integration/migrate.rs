@@ -29,22 +29,15 @@ fn table_migration(table: &str) -> String {
     )
 }
 
-/// The database to migrate, with secret files like a host's credstore holds them.
-fn target(db: &TestDatabase, secrets: &Path) -> MigrationTarget {
-    let file = |name: &str, value: &str| {
-        let path = secrets.join(format!("{name}.secret"));
-        fs::write(&path, value).unwrap();
-        path
-    };
+/// The database to migrate, with the secrets its shell migrations get.
+fn target(db: &TestDatabase) -> MigrationTarget {
     MigrationTarget {
         host: db.config.host.clone(),
         port: db.config.port,
         database: db.config.database_name.clone(),
         user: db.config.database_user.clone(),
         password: db.config.database_password.clone(),
-        user_file: file("user", &db.config.database_user),
-        database_file: file("database", &db.config.database_name),
-        monitoring_password_file: file("monitoring_password", "monitoring"),
+        monitoring_password: Some("monitoring".to_string()),
     }
 }
 
@@ -83,10 +76,10 @@ async fn tables(db: &TestDatabase) -> Vec<String> {
 #[traced_test]
 async fn migrate_applies_the_migrations_above_the_highest_applied() {
     let db = TestDatabase::new("ant-data-farm").await;
-    let (migrations, secrets) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let migrations = TempDir::new().unwrap();
     migration(migrations.path(), "001_bootstrap.sql", FIRST);
     migration(migrations.path(), "002_ant.sql", &table_migration("ant"));
-    let target = target(&db, secrets.path());
+    let target = target(&db);
 
     let applied = apply_pending(&target, migrations.path()).await.unwrap();
     assert_eq!(applied, vec!["001_bootstrap.sql", "002_ant.sql"]);
@@ -106,9 +99,9 @@ async fn migrate_applies_the_migrations_above_the_highest_applied() {
 #[traced_test]
 async fn migrate_applies_nothing_when_up_to_date() {
     let db = TestDatabase::new("ant-data-farm").await;
-    let (migrations, secrets) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let migrations = TempDir::new().unwrap();
     migration(migrations.path(), "001_bootstrap.sql", FIRST);
-    let target = target(&db, secrets.path());
+    let target = target(&db);
     apply_pending(&target, migrations.path()).await.unwrap();
 
     let applied = apply_pending(&target, migrations.path()).await.unwrap();
@@ -121,7 +114,7 @@ async fn migrate_applies_nothing_when_up_to_date() {
 #[traced_test]
 async fn migrate_stops_at_a_failing_migration() {
     let db = TestDatabase::new("ant-data-farm").await;
-    let (migrations, secrets) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let migrations = TempDir::new().unwrap();
     migration(migrations.path(), "001_bootstrap.sql", FIRST);
     migration(
         migrations.path(),
@@ -134,7 +127,7 @@ async fn migrate_stops_at_a_failing_migration() {
         &table_migration("release"),
     );
 
-    let result = apply_pending(&target(&db, secrets.path()), migrations.path()).await;
+    let result = apply_pending(&target(&db), migrations.path()).await;
 
     let err = format!("{:#}", result.unwrap_err());
     assert!(err.contains("002_broken.sql"), "{err}");
@@ -143,35 +136,38 @@ async fn migrate_stops_at_a_failing_migration() {
 
 /// Shell migrations, like resetting the monitoring user's password, get what scripts/migrate.sh
 /// gave them: the user, database and monitoring password files, the host and port, and
-/// PGPASSWORD.
+/// PGPASSWORD. The files exist only while the migration runs.
 #[tokio::test]
 #[traced_test]
 async fn migrate_runs_shell_migrations_with_the_secret_files() {
     let db = TestDatabase::new("ant-data-farm").await;
-    let (migrations, secrets) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let out = secrets.path().join("out");
+    let (migrations, out_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let out = out_dir.path().join("out");
+    let files = out_dir.path().join("files");
     migration(migrations.path(), "001_bootstrap.sql", FIRST);
     migration(
         migrations.path(),
         "002_reset.sh",
         &format!(
-            "#!/bin/bash\nprintf '%s\\n' \"$@\" > {out}\necho \"pgpassword=$PGPASSWORD\" >> {out}\n",
-            out = out.display()
+            "#!/bin/bash\n\
+             {{ cat \"$1\"; echo; cat \"$2\"; echo; cat \"$3\"; echo; echo \"$4\"; echo \"$5\"; }} > {out}\n\
+             echo \"pgpassword=$PGPASSWORD\" >> {out}\n\
+             printf '%s\\n' \"$1\" \"$2\" \"$3\" > {files}\n",
+            out = out.display(),
+            files = files.display()
         ),
     );
-    let target = target(&db, secrets.path());
+    let target = target(&db);
 
     let applied = apply_pending(&target, migrations.path()).await.unwrap();
 
     assert_eq!(applied, vec!["001_bootstrap.sql", "002_reset.sh"]);
     let expected = format!(
-        "{}\n{}\n{}\n{}\n{}\npgpassword={}\n",
-        target.user_file.display(),
-        target.database_file.display(),
-        target.monitoring_password_file.display(),
-        target.host,
-        target.port,
-        target.password
+        "{}\n{}\nmonitoring\n{}\n{}\npgpassword={}\n",
+        target.user, target.database, target.host, target.port, target.password
     );
     assert_eq!(fs::read_to_string(&out).unwrap(), expected);
+    for file in fs::read_to_string(&files).unwrap().lines() {
+        assert!(!Path::new(file).exists(), "{file} outlived its migration");
+    }
 }

@@ -6,7 +6,12 @@ use ant_library::{
     find_up::find_up,
     services::{host_address, Services},
 };
-use ant_zookeeper::{consul::ConsulKv, dns::CloudFlareDns, state::AntZookeeperState};
+use ant_zookeeper::{
+    consul::ConsulKv,
+    dns::CloudFlareDns,
+    secrets::{Keychain, SecretStore},
+    state::AntZookeeperState,
+};
 use ant_zookeeper_db::AntZooStorageClient;
 use anyhow::Context;
 use rsa::rand_core::OsRng;
@@ -54,9 +59,11 @@ async fn main() -> Result<(), anyhow::Error> {
             .collect(),
     );
 
-    let renewal_root_dir = root_dir.clone();
+    let secrets = SecretStore::new(root_dir.clone(), Arc::new(Keychain::secrets_db()));
+    let renewal_secrets = secrets.clone();
     let state = AntZookeeperState {
         root_dir,
+        secrets,
 
         services: Arc::new(services),
 
@@ -92,11 +99,11 @@ async fn main() -> Result<(), anyhow::Error> {
     scheduler
         .add(
             Job::new_async("every 1 hour", move |_, _| {
-                let root_dir = renewal_root_dir.clone();
+                let secrets = renewal_secrets.clone();
                 let services = renewal_services.clone();
                 Box::pin(async move {
                     ant_zookeeper::routes::cert::renew_gateway_certificate_if_due(
-                        &root_dir, &services, port,
+                        &secrets, &services, port,
                     )
                     .await;
                 })

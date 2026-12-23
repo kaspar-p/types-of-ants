@@ -6,6 +6,7 @@ use ant_zookeeper::{
     pipeline::dispatch::dispatch,
     pipeline_engine::engine::{Dispatch, DispatchDirection, Node},
     routes::service::{UpsertRevisionRequest, UpsertRevisionResponse},
+    secrets::SecretId,
 };
 use assertables::assert_contains;
 use http::StatusCode;
@@ -344,6 +345,46 @@ async fn dispatch_artifact_replication_leaves_secrets_out_of_the_artifact() {
         .join("v1.1");
     assert!(installed.exists());
     assert!(!installed.join("secrets").exists());
+}
+
+/// secrets-db holds the secret encrypted, the host gets it decrypted.
+#[test]
+#[traced_test]
+async fn dispatch_secret_push_decrypts_an_encrypted_secret() {
+    let fixture = Fixture::new(function_name!()).await;
+    for env in ["beta", "prod"] {
+        fixture
+            .state
+            .secrets
+            .write(SecretId::new(env, "jwt", None), b"hunter2")
+            .unwrap();
+    }
+    tokio::fs::create_dir_all(fixture.state.root_dir.join("tmp"))
+        .await
+        .unwrap();
+    let revision_id = upsert_revision(&fixture).await;
+    upload_archive(
+        &fixture,
+        "ant-host-agent-and-proj1-v1",
+        &revision_id,
+        "aarch64",
+        "v1",
+    )
+    .await;
+
+    dispatch(
+        fixture.state.clone(),
+        secret_push_dispatch(&revision_id, "antworker001"),
+    )
+    .await
+    .unwrap();
+
+    let pushed = fixture
+        .ant_host_agent_state
+        .credstore_dir
+        .join("ant-host-agent")
+        .join("jwt.secret");
+    assert_eq!(fs::read_to_string(pushed).unwrap(), "hunter2");
 }
 
 /// Key material isn't text: the exact bytes reach the host.

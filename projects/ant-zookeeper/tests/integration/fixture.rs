@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Mutex as StdMutex},
 };
 
 use ant_gateway_config::{
@@ -27,6 +27,7 @@ use ant_zookeeper::{
     consul::ConsulKv,
     dns::{Dns, DnsRecord, RecordContent, TxtRecord},
     make_routes,
+    secrets::{IdentityStore, SecretStore},
     state::AntZookeeperState,
 };
 use ant_zookeeper_db::AntZooStorageClient;
@@ -479,7 +480,10 @@ impl Fixture {
         let ant_gateway_config_factory =
             TestAntGatewayConfigService::new(ant_gateway_config_state.clone(), &services).await;
 
+        let identities = MemoryIdentities::default();
+        identities.put(&age::pq::Identity::generate()).unwrap();
         let state = AntZookeeperState {
+            secrets: SecretStore::new(root_dir.clone(), Arc::new(identities)),
             dns: Arc::new(Mutex::new(TestDns::new())),
             rng: OsRng,
             services: Arc::new(services),
@@ -542,5 +546,22 @@ impl Fixture {
         }
 
         dst
+    }
+}
+
+/// secrets-db's identity, in memory instead of the Keychain.
+#[derive(Default)]
+struct MemoryIdentities(StdMutex<Option<age::pq::Identity>>);
+
+impl IdentityStore for MemoryIdentities {
+    fn get(&self) -> Result<Option<age::pq::Identity>, anyhow::Error> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+
+    fn put(&self, identity: &age::pq::Identity) -> Result<(), anyhow::Error> {
+        let mut stored = self.0.lock().unwrap();
+        anyhow::ensure!(stored.is_none(), "an identity is already stored");
+        *stored = Some(identity.clone());
+        Ok(())
     }
 }

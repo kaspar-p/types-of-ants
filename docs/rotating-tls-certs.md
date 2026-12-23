@@ -18,9 +18,10 @@ curl \
 
 Don't repeat it often: Let's Encrypt allows 5 identical certificates a week.
 ant-zookeeper answers the DNS challenge through Cloudflare, then writes the
-certificate and key to `secrets-db/{env}/tls_cert.secret` and `tls_key.secret`
-for each environment. Its hourly renewal does the same for the environments
-`services.json` runs ant-gateway in. acme-lib also keeps its own copy in `certs-db/`.
+certificate and key, encrypted, to `secrets-db/{env}/tls_cert.secret.age` and
+`tls_key.secret.age` for each environment. Its hourly renewal does the same for
+the environments `services.json` runs ant-gateway in. acme-lib also keeps its
+own copy in `certs-db/`.
 
 Then install it the regular way, the deploy pushes the new secrets and restarts
 the gateway with them:

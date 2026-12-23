@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use serde_json::Value;
 
-use super::{prod_url, zookeeper_root};
+use ant_zookeeper::secrets::SecretId;
+
+use super::{prod_url, zookeeper_secrets};
 
 /// Prod's Grafana, ant-monitor-fe: its dashboards, read and written through its API.
 #[derive(clap::Args)]
@@ -128,13 +130,15 @@ impl Grafana {
     /// Prod's ant-monitor-fe, at its anthill.json domain, as the agents' service account, whose
     /// token ant-zookeeper keeps with prod's secrets.
     fn new() -> Result<Self, anyhow::Error> {
-        let token_file = ant_zookeeper::fs::secret_file_path(
-            &zookeeper_root()?,
-            "prod",
-            "ant_monitor_fe_agentic_auth_token",
-        );
-        let token = std::fs::read_to_string(&token_file)
-            .with_context(|| format!("no token at {}", token_file.display()))?
+        let token = zookeeper_secrets()?
+            .read(SecretId::new(
+                "prod",
+                "ant_monitor_fe_agentic_auth_token",
+                None,
+            ))
+            .context("no token for ant-monitor-fe")?;
+        let token = String::from_utf8(token)
+            .context("the token isn't text")?
             .trim()
             .to_string();
         Ok(Self {

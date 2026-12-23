@@ -10,10 +10,14 @@ use tokio::sync::Mutex;
 use crate::consul::ConsulKv;
 use crate::dns::Dns;
 use crate::pipeline_engine::engine::PipelineEngine;
+use crate::secrets::SecretStore;
 
 #[derive(Clone)]
 pub struct AntZookeeperState {
     pub root_dir: PathBuf,
+
+    /// Every environment's secrets, in secrets-db under `root_dir`.
+    pub secrets: SecretStore,
 
     pub services: Arc<Services>,
 
