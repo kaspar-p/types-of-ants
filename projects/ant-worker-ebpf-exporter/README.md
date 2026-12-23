@@ -6,10 +6,11 @@ project: each is `<name>.bpf.c`, compiled to `<name>.bpf.o`, with `<name>.yaml`
 saying how its maps become metrics, named `ebpf_exporter_*`.
 
 - `slab`: allocations from the slab cache `/proc/slabinfo` calls `vmap_area`,
-  and frees of them, by the kernel stack that allocated each object. SLUB merges
-  caches of one object size into one named after the first, so the stacks tell
-  apart what that line counts. What a stack still holds is
-  `ebpf_exporter_slab_vmap_area_allocations_total - ebpf_exporter_slab_vmap_area_frees_total`.
+  by the kernel stack that allocates, and frees to it, by the stack that frees.
+  SLUB merges caches of one object size into one named after the first, so the
+  stacks tell apart what that line counts, like zswap's entries
+  (`zswap_frontswap_store` allocates them, `zswap_free_entry` frees them): a
+  kind allocated faster than it's freed is what the cache grows by.
 
 Building compiles the programs with a clang that has a BPF target, like
 Homebrew's LLVM (`brew install llvm`): Apple's clang has none.

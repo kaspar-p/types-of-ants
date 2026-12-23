@@ -79,11 +79,12 @@ kstack="$(sed -E 's/.*kstack="([^"]*)".*/\1/' <<<"$stack")"
 first="${kstack%%\\n*}"
 [[ "$first" == kmem_cache_alloc* ]] || fail "the stack starts at $first, not the allocation: $stack"
 
-# A free is counted under the stack that allocated the object.
+# A free is counted under its own stack, which starts where it's freed.
 freed="$(grep -m1 "^$frees{" <<<"$metrics" || true)"
 [[ -n "$freed" ]] || fail "no frees counted after 40 loads of the program"
-labels="${freed#"$frees"}"
-grep -qF "$allocations${labels% *} " <<<"$metrics" || fail "a free's stack isn't an allocation's: $freed"
+kstack="$(sed -E 's/.*kstack="([^"]*)".*/\1/' <<<"$freed")"
+first="${kstack%%\\n*}"
+[[ "$first" == kmem_cache_free ]] || fail "the free's stack starts at $first, not the free: $freed"
 
 # OpenTelemetry's batch of traces goes out each 5s, to a collector no host has.
 sleep "$((started + 6 > SECONDS ? started + 6 - SECONDS : 0))"
