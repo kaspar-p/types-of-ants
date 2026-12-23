@@ -90,6 +90,10 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       I wrote `Blackbox Exporter/` from memory, in the code and in its test, so
       the test passed and prod counted every probe as a visitor. Running the
       exporter against a listener showed the real header.
+- [ ] **The gateway's access log is JSON, so `--grep '"GET / '` finds nothing.**
+      I took that for "the gateway doesn't ship its logs". It does, one JSON
+      object a line with `user_agent`, `cache` and `request_time`; grep a
+      field instead, like `--grep '"uri":"/",'`.
 
 ## Commands
 
