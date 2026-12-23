@@ -67,5 +67,8 @@ grep -q '^node_slabinfo_object_size_bytes{slab="kmalloc-' <<<"$metrics" \
 # from the swap device, don't count.
 grep -q '^node_vmstat_zswpout ' <<<"$metrics" || fail "no zswap stores: $(grep -m3 '^node_vmstat' <<<"$metrics")"
 grep -q '^node_vmstat_zswpin ' <<<"$metrics" || fail "no zswap loads"
+# zswap's pool, compressed, and the pages it holds, uncompressed: procfs before v0.20.1 wrote the
+# second over the first.
+grep -q '^node_memory_Zswapped_bytes ' <<<"$metrics" || fail "no pages zswap holds: $(grep '^node_memory_Zswap' <<<"$metrics")"
 
 echo "ant-worker-node-metrics-exporter: ok" >&2

@@ -1,6 +1,6 @@
 PROJECT = ant-worker-node-metrics-exporter
 
-NODE_EXPORTER_VERSION=1.10.2
+NODE_EXPORTER_VERSION=1.13.1
 
 ifeq ($(PROMETHEUS_OS),)
     $(error PROMETHEUS_OS is not set. Please define it.)

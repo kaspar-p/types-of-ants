@@ -74,6 +74,12 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **prom-client writes `le` first, prometheus_client (Rust) last.** A
       test matching `name_bucket{labels,le=` works for one and not the other;
       match the labels anywhere in the line.
+- [ ] **`import { z } from "zod/mini"` ships all of zod/mini.** Turbopack can't
+      tree-shake the `z` object, so the home page's scripts grew from 749 KB to
+      845 KB, JSON Schema and all. `import * as z from "zod/mini"` shipped 61 KB.
+- [ ] **Forced-break columns aren't "exactly today's look".** They keep each
+      column's ants and height, but CSS columns are all one width, where the
+      flex columns were each as wide as their longest name.
 
 ## Commands
 
@@ -241,3 +247,13 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **Frames in the kstack label have no offsets.** I matched
       `zswap_free_entry\+` and got nothing: the decoder writes bare names joined
       by newlines.
+- [ ] **increase() over a window holding an exporter's restart drops counts.**
+      Twice I compared eBPF allocations less frees with slabinfo, and with
+      zswap's stored pages, over a window that began before the exporter
+      restarted on deploy, and read the gap as uncounted frees. Two readings
+      on the host, 120s apart, matched exactly: 234 entries allocated, 56
+      freed, 178 more pages stored.
+- [ ] **node_memory_Zswap_bytes was Zswapped.** procfs before v0.20.1 (in
+      node_exporter 1.10.2) wrote meminfo's Zswapped into ZswapBytes, so the
+      compressed pool's size was never exported and its stand-in matched swap
+      used to the page, which read as zswap compressing nothing.
