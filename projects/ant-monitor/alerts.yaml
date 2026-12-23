@@ -42,6 +42,26 @@ groups:
         annotations:
           summary: "{{ $labels.instance }} has {{ $value | humanizePercentage }} of its memory available"
 
+      # Memory the kernel holds for itself and can't give back under pressure: a leak in a driver
+      # or the kernel, like z3fold's handles under zswap that took antworker003's to 657 MB. Healthy
+      # hosts hold under 10% and grow by less than 24 MB a day. ant-worker-ebpf-exporter's stacks
+      # say what allocates it, when it's the 64-byte caches /proc/slabinfo calls vmap_area.
+      - alert: host.slab_growing
+        expr: deriv(node_memory_SUnreclaim_bytes[1d]) * 86400 > 24e6
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}'s unreclaimable slab grows {{ $value | humanize1024 }}B a day, see ebpf_exporter_slab_vmap_area_allocations_total by kstack"
+
+      - alert: host.slab_high
+        expr: node_memory_SUnreclaim_bytes / node_memory_MemTotal_bytes > 0.15
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}'s unreclaimable slab is {{ $value | humanizePercentage }} of its memory"
+
       # btrfs keeps its error counters on disk, across reboots: only new errors alert, a disk's old
       # ones would otherwise alert forever.
       - alert: host.disk_errors

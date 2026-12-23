@@ -146,6 +146,58 @@ tests:
           - exp_labels: {severity: warning, job: ant-lumberjack, instance: antworker005, role: infra}
             exp_annotations: {summary: "antworker005 logged 4 kernel errors in the last hour, see ah tool logs kernel:host --host antworker005"}
 
+  # antworker003's grew 2-4 MB an hour for a week, z3fold's handles left behind by zswap.
+  - name: unreclaimable slab growing 48 MB a day is growing
+    interval: 1h
+    input_series:
+      - series: 'node_memory_SUnreclaim_bytes{job="ant-worker-node-metrics-exporter", instance="antworker003", role="infra"}'
+        values: "100000000+2000000x30"
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: host.slab_growing
+        exp_alerts:
+          - exp_labels: {severity: warning, job: ant-worker-node-metrics-exporter, instance: antworker003, role: infra}
+            exp_annotations: {summary: "antworker003's unreclaimable slab grows 45.78MiB a day, see ebpf_exporter_slab_vmap_area_allocations_total by kstack"}
+
+  - name: unreclaimable slab that goes up and down without growing isn't growing
+    interval: 1h
+    input_series:
+      - series: 'node_memory_SUnreclaim_bytes{job="ant-worker-node-metrics-exporter", instance="antworker005", role="infra"}'
+        values: "100000000 120000000 100000000 120000000 100000000 120000000 100000000 120000000 100000000 120000000 100000000 120000000 100000000 120000000 100000000 120000000 100000000 120000000 100000000 120000000 100000000 120000000 100000000 120000000 100000000 120000000 100000000 120000000"
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: host.slab_growing
+        exp_alerts: []
+
+  - name: unreclaimable slab over 15% of memory is high
+    interval: 1m
+    input_series:
+      - series: 'node_memory_SUnreclaim_bytes{job="ant-worker-node-metrics-exporter", instance="antworker003", role="infra"}'
+        values: "400000000x90"
+      - series: 'node_memory_MemTotal_bytes{job="ant-worker-node-metrics-exporter", instance="antworker003", role="infra"}'
+        values: "2000000000x90"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: host.slab_high
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: host.slab_high
+        exp_alerts:
+          - exp_labels: {severity: warning, job: ant-worker-node-metrics-exporter, instance: antworker003, role: infra}
+            exp_annotations: {summary: "antworker003's unreclaimable slab is 20% of its memory"}
+
+  - name: unreclaimable slab under 15% of memory isn't high
+    interval: 1m
+    input_series:
+      - series: 'node_memory_SUnreclaim_bytes{job="ant-worker-node-metrics-exporter", instance="antworker005", role="infra"}'
+        values: "200000000x90"
+      - series: 'node_memory_MemTotal_bytes{job="ant-worker-node-metrics-exporter", instance="antworker005", role="infra"}'
+        values: "2000000000x90"
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: host.slab_high
+        exp_alerts: []
+
   - name: a database the exporter can't reach is down, not the exporter's own scrape
     interval: 1m
     input_series:
