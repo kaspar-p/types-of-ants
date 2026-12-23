@@ -2,9 +2,10 @@
 
 # `ah dev ant-matchmaker client` binds the laptop's tailnet address when Tailscale is up, so the
 # servers gossip back to it from off the LAN too, and its RPCs to them leave from an address the
-# tailnet carries. It leaves Consul to pick the private address when Tailscale isn't up. Fakes of
-# `tailscale` and `consul` on PATH stand in for the real ones: consul prints the arguments it was
-# started with.
+# tailnet carries. It leaves Consul to pick the private address when Tailscale isn't up. It joins
+# with prod's gossip key, decrypted by `ah tool secret read` into a file that's gone once Consul
+# answers. Fakes of `tailscale`, `consul`, `ah` and `curl` on PATH stand in for the real ones:
+# consul prints the arguments it was started with.
 
 set -euo pipefail
 
@@ -30,9 +31,20 @@ client() {
     ANT_MATCHMAKER_CLIENT_SERVER_PORT=13992 "$dev_sh" client 2>/dev/null
 }
 
+cat >"$fakes/ah" <<'FAKE'
+#!/bin/bash
+[[ "$*" == "tool secret read prod consul_gossip_encryption_key" ]] && echo 'encrypt = "gossip"'
+FAKE
+# Consul answers at once.
+cat >"$fakes/curl" <<'FAKE'
+#!/bin/bash
+exit 0
+FAKE
+
 mkdir "$fakes/up" "$fakes/down"
-cp "$fakes/consul" "$fakes/up/consul"
-cp "$fakes/consul" "$fakes/down/consul"
+for dir in up down; do
+  cp "$fakes/consul" "$fakes/ah" "$fakes/curl" "$fakes/$dir/"
+done
 cat >"$fakes/up/tailscale" <<'FAKE'
 #!/bin/bash
 [[ "$*" == "ip -4" ]] && echo 100.64.0.7
@@ -43,7 +55,7 @@ cat >"$fakes/down/tailscale" <<'FAKE'
 echo "not logged in" >&2
 exit 1
 FAKE
-chmod +x "$fakes"/*/consul "$fakes"/*/tailscale
+chmod +x "$fakes"/*/*
 
 args="$(client "$fakes/up")"
 [[ " $args " == *" -bind=100.64.0.7 "* ]] || fail "with Tailscale up, consul ran with: $args"
@@ -53,3 +65,13 @@ args="$(client "$fakes/down")"
 [[ " $args " != *" -bind"* && " $args " != *" -advertise"* ]] ||
   fail "with Tailscale down, consul ran with: $args"
 echo "ok: with Tailscale down, Consul picks the address itself" >&2
+
+key_file="$(tr ' ' '\n' <<<"$args" | sed -n 's/^-config-file=\(.*consul_gossip_encryption_key\.secret\)$/\1/p')"
+[[ -n "$key_file" ]] || fail "consul ran with no gossip key file: $args"
+for _ in $(seq 50); do
+  [[ -e "$key_file" ]] || break
+  sleep 0.1
+done
+[[ ! -e "$key_file" ]] || fail "the decrypted gossip key outlived Consul's start: $key_file"
+[[ "$key_file" != *secrets-db* ]] || fail "consul read the key from secrets-db: $key_file"
+echo "ok: the gossip key is decrypted only until Consul answers" >&2

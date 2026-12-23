@@ -1,5 +1,4 @@
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 
 use crate::fixture::Fixture;
 use ant_zookeeper::routes::deployment::{
@@ -12,15 +11,9 @@ use stdext::function_name;
 use tracing_test::traced_test;
 
 fn setup_gateway_secrets(fixture: &Fixture) {
-    let secret_root = fixture.state.root_dir.join("secrets-db");
-    for path in [
-        secret_root.join("beta").join("tls_cert.secret"),
-        secret_root.join("prod").join("tls_cert.secret"),
-        secret_root.join("beta").join("tls_key.secret"),
-        secret_root.join("prod").join("tls_key.secret"),
-    ] {
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        File::create(path).unwrap().write_all(b"secret").unwrap();
+    for env in ["beta", "prod"] {
+        fixture.secret(env, "tls_cert", b"secret");
+        fixture.secret(env, "tls_key", b"secret");
     }
 }
 

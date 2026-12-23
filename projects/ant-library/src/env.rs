@@ -1,4 +1,7 @@
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use anyhow::Context;
 
@@ -24,4 +27,43 @@ pub fn env_vars_to_map(path: &Path) -> Result<HashMap<String, String>, anyhow::E
     }
 
     Ok(variables)
+}
+
+/// Loads the nearest .env above the working directory into the environment: on a host, the
+/// installation's settings, which a deploy writes. A program without one, like `ah`, loads nothing,
+/// and each setting it reads still says when it's missing.
+pub fn load_dotenv() -> Result<Option<PathBuf>, dotenvy::Error> {
+    missing_is_none(dotenvy::dotenv())
+}
+
+fn missing_is_none<T>(loaded: Result<T, dotenvy::Error>) -> Result<Option<T>, dotenvy::Error> {
+    match loaded {
+        Err(dotenvy::Error::Io(io_err)) if io_err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        loaded => loaded.map(Some),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_env_file_loads_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let loaded = missing_is_none(dotenvy::from_path(dir.path().join(".env")));
+
+        assert!(matches!(loaded, Ok(None)), "{loaded:?}");
+    }
+
+    #[test]
+    fn a_malformed_env_file_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".env");
+        std::fs::write(&path, "ANT_LIBRARY_TEST_MALFORMED='unterminated\n").unwrap();
+
+        let loaded = missing_is_none(dotenvy::from_path(&path));
+
+        assert!(matches!(loaded, Err(dotenvy::Error::LineParse(..))), "{loaded:?}");
+    }
 }

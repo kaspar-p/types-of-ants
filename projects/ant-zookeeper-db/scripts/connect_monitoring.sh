@@ -6,13 +6,16 @@ deploy_env="$1"
 
 repository_root="$(git rev-parse --show-toplevel)"
 
+# shellcheck disable=SC1091
+source "$repository_root/scripts/lib.sh"
+
 set +o allexport
 # shellcheck disable=SC1090
-source "$repository_root/secrets/$deploy_env/build.cfg"
+source "$(deploy_env_filepath "$deploy_env")"
 set -o allexport
 
-PGPASSWORD="$(cat "$repository_root/secrets/$deploy_env/ant_db_monitoring_password.secret")" psql \
+PGPASSWORD="$(read_secret "$deploy_env" ant_db_monitoring_password)" psql \
   --host "$ANT_ZOOKEEPER_DB_HOST" \
   --port "$ANT_ZOOKEEPER_DB_PORT" \
   --username monitoring \
-  --dbname "$(cat "$repository_root/secrets/$deploy_env/ant_zookeeper_db_db.secret")"
+  --dbname "$(read_secret "$deploy_env" ant_zookeeper_db_db)"

@@ -107,8 +107,8 @@ function is_project_docker() {
   test "$(get_build "$project")" == "docker"
 }
 
-# Print a secret's value. dev's are plaintext in secrets/dev, the others are in ant-zookeeper's
-# secrets-db, read through `ah tool secret read`, which decrypts them.
+# Print a secret's value: dev's from secrets/dev, the others decrypted from ant-zookeeper's
+# secrets-db by `ah tool secret read`.
 function read_secret() {
   local deploy_env="$1"
   local name="$2"

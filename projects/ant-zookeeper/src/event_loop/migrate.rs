@@ -414,14 +414,14 @@ mod test {
     }
 
     /// The same secrets the database's own container loads, a host-specific secret from its
-    /// host's, encrypted or not.
+    /// host's.
     #[test]
     fn migration_target_reads_the_environments_secrets() {
         let root = TempDir::new().unwrap();
         let secrets = store_with_identity(root.path());
-        let plaintext = root.path().join("secrets-db").join("prod");
-        fs::create_dir_all(&plaintext).unwrap();
-        fs::write(plaintext.join("ant_data_farm_user.secret"), "ants\n").unwrap();
+        secrets
+            .write(SecretId::new("prod", "ant_data_farm_user", None), b"ants\n")
+            .unwrap();
         secrets
             .write(SecretId::new("prod", "ant_data_farm_db", None), b"typesofants")
             .unwrap();

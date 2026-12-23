@@ -1,6 +1,5 @@
 use std::{
-    fs::{create_dir_all, exists, File},
-    io::Write,
+    fs::exists,
     path::Path,
 };
 
@@ -171,19 +170,9 @@ async fn service_artifact_returns_200_happy_path() {
     let fixture = fixture::Fixture::new(function_name!()).await;
 
     // register secrets
-    {
-        let secret_root = fixture.state.root_dir.join("secrets-db");
-        let paths = vec![
-            secret_root.join("beta").join("tls_cert.secret"),
-            secret_root.join("prod").join("tls_cert.secret"),
-            secret_root.join("beta").join("tls_key.secret"),
-            secret_root.join("prod").join("tls_key.secret"),
-        ];
-        for p in paths {
-            create_dir_all(p.parent().unwrap()).unwrap();
-            let mut file = File::create(p).unwrap();
-            file.write_all("secret value".as_bytes()).unwrap();
-        }
+    for env in ["beta", "prod"] {
+        fixture.secret(env, "tls_cert", b"secret value");
+        fixture.secret(env, "tls_key", b"secret value");
     }
 
     // Create revision
@@ -247,17 +236,8 @@ async fn service_artifact_includes_env_file() {
     let fixture = fixture::Fixture::new(function_name!()).await;
 
     // register secrets
-    {
-        let secret_root = fixture.state.root_dir.join("secrets-db");
-        let paths = vec![
-            secret_root.join("beta").join("jwt.secret"),
-            secret_root.join("prod").join("jwt.secret"),
-        ];
-        for p in paths {
-            create_dir_all(p.parent().unwrap()).unwrap();
-            let mut file = File::create(p).unwrap();
-            file.write_all("secret value".as_bytes()).unwrap();
-        }
+    for env in ["beta", "prod"] {
+        fixture.secret(env, "jwt", b"secret value");
     }
 
     // REPLICATE
@@ -412,19 +392,9 @@ async fn service_artifact_docker_compose_includes_variables() {
     let fixture = Fixture::new(function_name!()).await;
 
     // register secrets
-    {
-        let secret_root = fixture.state.root_dir.join("secrets-db");
-        let paths = vec![
-            secret_root.join("beta").join("tls_cert.secret"),
-            secret_root.join("prod").join("tls_cert.secret"),
-            secret_root.join("beta").join("tls_key.secret"),
-            secret_root.join("prod").join("tls_key.secret"),
-        ];
-        for p in paths {
-            create_dir_all(p.parent().unwrap()).unwrap();
-            let mut file = File::create(p).unwrap();
-            file.write_all("secret value".as_bytes()).unwrap();
-        }
+    for env in ["beta", "prod"] {
+        fixture.secret(env, "tls_cert", b"secret value");
+        fixture.secret(env, "tls_key", b"secret value");
     }
 
     // REPLICATE
@@ -620,17 +590,8 @@ async fn service_revision_returns_200_with_same_if_architectures_unfinished() {
     let fixture = Fixture::new(function_name!()).await;
 
     // register secrets
-    {
-        let secret_root = fixture.state.root_dir.join("secrets-db");
-        let paths = vec![
-            secret_root.join("beta").join("jwt.secret"),
-            secret_root.join("prod").join("jwt.secret"),
-        ];
-        for p in paths {
-            create_dir_all(p.parent().unwrap()).unwrap();
-            let mut file = File::create(p).unwrap();
-            file.write_all("secret value".as_bytes()).unwrap();
-        }
+    for env in ["beta", "prod"] {
+        fixture.secret(env, "jwt", b"secret value");
     }
 
     // Create revision
@@ -782,17 +743,8 @@ async fn service_revision_returns_200_with_same_if_version_differs() {
     let fixture = Fixture::new(function_name!()).await;
 
     // register secrets
-    {
-        let secret_root = fixture.state.root_dir.join("secrets-db");
-        let paths = vec![
-            secret_root.join("beta").join("jwt.secret"),
-            secret_root.join("prod").join("jwt.secret"),
-        ];
-        for p in paths {
-            create_dir_all(p.parent().unwrap()).unwrap();
-            let mut file = File::create(p).unwrap();
-            file.write_all("secret value".as_bytes()).unwrap();
-        }
+    for env in ["beta", "prod"] {
+        fixture.secret(env, "jwt", b"secret value");
     }
 
     // Create revision

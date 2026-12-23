@@ -7,8 +7,8 @@ use tracing::debug;
 /// https://systemd.io/CREDENTIALS
 ///
 /// Where the name of the file matches the name of the secret with the ".secret" suffix.
-/// The file must be in plaintext, either mounted via ramfs in systemd or actually plaintext
-/// during development.
+/// The file holds the secret's value itself: systemd's credential on a host, a file of
+/// secrets/dev or one `ah run` decrypts, on the laptop.
 ///
 /// ```rs
 /// let db_name: String = load_secret("my_db_name")
@@ -69,8 +69,8 @@ fn find_secret(secret: &str, secret_dir: Option<PathBuf>) -> Vec<PathBuf> {
 /// https://systemd.io/CREDENTIALS
 ///
 /// Where the name of the file matches the name of the secret with the ".secret" suffix.
-/// The file must be in plaintext, either mounted via ramfs in systemd or actually plaintext
-/// during development.
+/// The file holds the secret's value itself: systemd's credential on a host, a file of
+/// secrets/dev or one `ah run` decrypts, on the laptop.
 ///
 /// ```rs
 /// let secret_key: Vec<u8> = load_secret("my-secret_key")

@@ -27,7 +27,7 @@ use ant_zookeeper::{
     consul::ConsulKv,
     dns::{Dns, DnsRecord, RecordContent, TxtRecord},
     make_routes,
-    secrets::{IdentityStore, SecretStore},
+    secrets::{IdentityStore, SecretId, SecretStore},
     state::AntZookeeperState,
 };
 use ant_zookeeper_db::AntZooStorageClient;
@@ -512,6 +512,14 @@ impl Fixture {
             _consul: consul,
             _guard,
         }
+    }
+
+    /// Write `name` to secrets-db in `environment`, encrypted, as `ah tool secret create` does.
+    pub fn secret(&self, environment: &str, name: &str, value: &[u8]) {
+        self.state
+            .secrets
+            .write(SecretId::new(environment, name, None), value)
+            .unwrap();
     }
 
     /// Create a tarfile from a test directory in the "archives/" directory, with the VERSION file

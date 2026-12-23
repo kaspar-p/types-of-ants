@@ -20,9 +20,12 @@ set -u
 
 repository_root="$(git rev-parse --show-toplevel)"
 
+# shellcheck disable=SC1091
+source "$repository_root/scripts/lib.sh"
+
 set +o allexport
 # shellcheck disable=SC1090
-source "$repository_root/secrets/$deploy_env/build.cfg"
+source "$(deploy_env_filepath "$deploy_env")"
 set -o allexport
 
 project_underscores="${project//-/_}"
@@ -30,12 +33,12 @@ project_underscores_upper="$(echo "$project_underscores" | tr '[:lower:]' '[:upp
 
 host_var="${project_underscores_upper}_HOST"
 port_var="${project_underscores_upper}_PORT"
-username_secret="${project_underscores}_user.secret"
-dbname_secret="${project_underscores}_db.secret"
-password_secret="${project_underscores}_password.secret"
+username_secret="${project_underscores}_user"
+dbname_secret="${project_underscores}_db"
+password_secret="${project_underscores}_password"
 
-PGPASSWORD="$(cat "$repository_root/secrets/$deploy_env/$password_secret")" psql \
+PGPASSWORD="$(read_secret "$deploy_env" "$password_secret")" psql \
   --host "${!host_var}" \
   --port "${!port_var}" \
-  --username "$(cat "$repository_root/secrets/$deploy_env/$username_secret")" \
-  --dbname "$(cat "$repository_root/secrets/$deploy_env/$dbname_secret")"
+  --username "$(read_secret "$deploy_env" "$username_secret")" \
+  --dbname "$(read_secret "$deploy_env" "$dbname_secret")"

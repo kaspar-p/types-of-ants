@@ -1,12 +1,10 @@
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 
 use ant_zookeeper::{
     dns::RecordContent,
     pipeline::dispatch::dispatch,
     pipeline_engine::engine::{Dispatch, DispatchDirection, Node},
     routes::service::{UpsertRevisionRequest, UpsertRevisionResponse},
-    secrets::SecretId,
 };
 use assertables::assert_contains;
 use http::StatusCode;
@@ -94,17 +92,7 @@ async fn dispatch_artifact_replication_registers_and_installs_service() {
     // ant-host-agent-and-proj1-v1/anthill.json requires a "jwt" secret in all environments
     // (register_artifact validates secrets for both "beta" and "prod")
     for env in ["beta", "prod"] {
-        let secret_path = fixture
-            .state
-            .root_dir
-            .join("secrets-db")
-            .join(env)
-            .join("jwt.secret");
-        fs::create_dir_all(secret_path.parent().unwrap()).unwrap();
-        File::create(&secret_path)
-            .unwrap()
-            .write_all(b"secret")
-            .unwrap();
+        fixture.secret(env, "jwt", b"secret");
     }
 
     let revision_id = upsert_revision(&fixture).await;
@@ -144,17 +132,7 @@ async fn dispatch_artifact_replication_refuses_a_compose_file_with_an_undefined_
         .await
         .unwrap();
     for env in ["beta", "prod"] {
-        let secret_path = fixture
-            .state
-            .root_dir
-            .join("secrets-db")
-            .join(env)
-            .join("jwt.secret");
-        fs::create_dir_all(secret_path.parent().unwrap()).unwrap();
-        File::create(&secret_path)
-            .unwrap()
-            .write_all(b"secret")
-            .unwrap();
+        fixture.secret(env, "jwt", b"secret");
     }
     let revision_id = upsert_revision(&fixture).await;
     upload_archive(
@@ -266,17 +244,7 @@ async fn revision_of_archive(fixture: &Fixture, archive: &str, value: &[u8]) -> 
         .await
         .unwrap();
     for env in ["beta", "prod"] {
-        let secret_path = fixture
-            .state
-            .root_dir
-            .join("secrets-db")
-            .join(env)
-            .join("jwt.secret");
-        fs::create_dir_all(secret_path.parent().unwrap()).unwrap();
-        File::create(&secret_path)
-            .unwrap()
-            .write_all(value)
-            .unwrap();
+        fixture.secret(env, "jwt", value);
     }
 
     let revision_id = upsert_revision(fixture).await;
@@ -350,14 +318,10 @@ async fn dispatch_artifact_replication_leaves_secrets_out_of_the_artifact() {
 /// secrets-db holds the secret encrypted, the host gets it decrypted.
 #[test]
 #[traced_test]
-async fn dispatch_secret_push_decrypts_an_encrypted_secret() {
+async fn dispatch_secret_push_decrypts_the_secret() {
     let fixture = Fixture::new(function_name!()).await;
     for env in ["beta", "prod"] {
-        fixture
-            .state
-            .secrets
-            .write(SecretId::new(env, "jwt", None), b"hunter2")
-            .unwrap();
+        fixture.secret(env, "jwt", b"hunter2");
     }
     tokio::fs::create_dir_all(fixture.state.root_dir.join("tmp"))
         .await

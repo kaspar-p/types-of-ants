@@ -6,7 +6,7 @@ use axum::{
 };
 use http::{header, HeaderValue};
 use std::{env::set_var, fmt::Display};
-use tracing::{debug, Level};
+use tracing::{debug, error, Level};
 use tracing_subscriber::{fmt::writer::Tee, EnvFilter, FmtSubscriber};
 
 pub mod clock;
@@ -68,7 +68,7 @@ where
     unsafe {
         set_var("RUST_LOG", "debug");
     }
-    dotenv::dotenv().expect("Malformed or missing .env file");
+    let dotenv = env::load_dotenv();
 
     // Initialize tracing
     let subscriber = FmtSubscriber::builder()
@@ -98,6 +98,9 @@ where
     tracing::subscriber::set_global_default(subscriber).unwrap();
 
     debug!("Logs initialized...");
+    if let Err(e) = dotenv {
+        error!("Failed to load .env, some settings may be missing: {e}");
+    }
 }
 
 #[derive(Debug)]

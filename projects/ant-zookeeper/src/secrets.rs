@@ -1,7 +1,6 @@
-//! secrets-db, the laptop's store of every environment's secrets. A secret is written encrypted
-//! with age, as `{name}.secret.age`, to the identity in the macOS Keychain, and decrypted in
-//! memory only when it's used. A plaintext `{name}.secret` is still read, until every secret is
-//! encrypted.
+//! secrets-db, the laptop's store of every environment's secrets. Each is encrypted with age, as
+//! `{name}.secret.age`, to the identity in the macOS Keychain, and decrypted in memory only when
+//! it's used.
 
 use std::{
     fs::OpenOptions,
@@ -203,14 +202,9 @@ impl SecretStore {
         })
     }
 
-    /// The secret's encrypted file, which `write` writes.
+    /// The secret's file.
     pub fn encrypted_path(&self, id: SecretId) -> Result<PathBuf, anyhow::Error> {
         Ok(self.dir(id)?.join(encrypted_file_name(id.name)))
-    }
-
-    /// The secret's plaintext file, which is still read until it's encrypted.
-    pub fn plaintext_path(&self, id: SecretId) -> Result<PathBuf, anyhow::Error> {
-        Ok(self.dir(id)?.join(secret_file_name(id.name)))
     }
 
     fn identity(&self) -> Result<Identity, anyhow::Error> {
@@ -222,39 +216,25 @@ impl SecretStore {
 
     /// The secret's value, decrypted.
     pub fn read(&self, id: SecretId) -> Result<Vec<u8>, anyhow::Error> {
-        let encrypted = self.encrypted_path(id)?;
-        let plaintext = self.plaintext_path(id)?;
-        match (encrypted.exists(), plaintext.exists()) {
-            (true, true) => anyhow::bail!(
-                "both {} and {} exist, remove the one that isn't current",
-                encrypted.display(),
-                plaintext.display()
+        let path = self.encrypted_path(id)?;
+        let ciphertext = match std::fs::read(&path) {
+            Ok(ciphertext) => ciphertext,
+            Err(e) if e.kind() == ErrorKind::NotFound => anyhow::bail!(
+                "no secret at {}: `ah tool secret create` encrypts one",
+                path.display()
             ),
-            (true, false) => {
-                let ciphertext = std::fs::read(&encrypted)
-                    .with_context(|| format!("read {}", encrypted.display()))?;
-                let identity = self.identity()?;
-                age::decrypt(&identity, &ciphertext)
-                    .with_context(|| format!("decrypt {}", encrypted.display()))
-            }
-            (false, true) => {
-                std::fs::read(&plaintext).with_context(|| format!("read {}", plaintext.display()))
-            }
-            (false, false) => anyhow::bail!(
-                "no secret at {} or {}",
-                encrypted.display(),
-                plaintext.display()
-            ),
-        }
+            Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+        };
+        let identity = self.identity()?;
+        age::decrypt(&identity, &ciphertext).with_context(|| format!("decrypt {}", path.display()))
     }
 
-    /// Whether the secret exists, encrypted or not.
+    /// Whether the secret exists.
     pub fn exists(&self, id: SecretId) -> Result<bool, anyhow::Error> {
-        Ok(self.encrypted_path(id)?.exists() || self.plaintext_path(id)?.exists())
+        Ok(self.encrypted_path(id)?.exists())
     }
 
-    /// Write the secret encrypted, replacing it and removing its plaintext file. Returns where
-    /// it's written.
+    /// Write the secret encrypted, replacing it. Returns where it's written.
     pub fn write(&self, id: SecretId, value: &[u8]) -> Result<PathBuf, anyhow::Error> {
         let path = self.encrypted_path(id)?;
         let identity = self.identity()?;
@@ -278,16 +258,31 @@ impl SecretStore {
             file.sync_all()?;
         }
         std::fs::rename(&tmp, &path)?;
-
-        let plaintext = self.plaintext_path(id)?;
-        match std::fs::remove_file(&plaintext) {
-            Ok(()) => {}
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(e).with_context(|| format!("remove {}", plaintext.display()));
-            }
-        }
         Ok(path)
+    }
+
+    /// `environment`'s secrets `names`, decrypted as `{name}.secret` files in a directory only this
+    /// user can read, for a process that reads them with `load_secret` on this machine. The
+    /// directory and its files are removed when it's dropped.
+    pub fn decrypted_dir(
+        &self,
+        environment: &str,
+        names: &[&str],
+    ) -> Result<tempfile::TempDir, anyhow::Error> {
+        let dir = tempfile::Builder::new()
+            .prefix("typesofants-secrets-")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()?;
+        for name in names {
+            let value = self.read(SecretId::new(environment, name, None))?;
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(dir.path().join(secret_file_name(name)))?;
+            file.write_all(&value)?;
+        }
+        Ok(dir)
     }
 
     /// Make secrets-db's identity when it has none and no secret is encrypted yet, so the first
@@ -390,12 +385,6 @@ mod tests {
         host: None,
     };
 
-    fn plaintext(root: &TempDir, relative: &str, value: &[u8]) {
-        let path = root.path().join("secrets-db").join(relative);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, value).unwrap();
-    }
-
     #[test]
     fn write_is_read_back() {
         let root = TempDir::new().unwrap();
@@ -413,11 +402,7 @@ mod tests {
 
         let path = store.write(JWT, b"hunter2").unwrap();
 
-        assert_eq!(
-            path,
-            root.path().join("secrets-db/beta/jwt.secret.age"),
-            "an encrypted secret is named for its plaintext one"
-        );
+        assert_eq!(path, root.path().join("secrets-db/beta/jwt.secret.age"));
         let on_disk = std::fs::read_to_string(&path).unwrap();
         assert!(on_disk.starts_with("-----BEGIN AGE ENCRYPTED FILE-----"));
         assert!(!on_disk.contains("hunter2"));
@@ -451,19 +436,7 @@ mod tests {
     }
 
     #[test]
-    fn write_replaces_the_plaintext_secret() {
-        let root = TempDir::new().unwrap();
-        let store = store_with_identity(&root);
-        plaintext(&root, "beta/jwt.secret", b"old");
-
-        store.write(JWT, b"new").unwrap();
-
-        assert!(!root.path().join("secrets-db/beta/jwt.secret").exists());
-        assert_eq!(store.read(JWT).unwrap(), b"new");
-    }
-
-    #[test]
-    fn write_replaces_an_encrypted_secret() {
+    fn write_replaces_the_secret() {
         let root = TempDir::new().unwrap();
         let store = store_with_identity(&root);
         store.write(JWT, b"old").unwrap();
@@ -471,31 +444,6 @@ mod tests {
         store.write(JWT, b"new").unwrap();
 
         assert_eq!(store.read(JWT).unwrap(), b"new");
-    }
-
-    #[test]
-    fn read_falls_back_to_a_plaintext_secret() {
-        let root = TempDir::new().unwrap();
-        plaintext(&root, "beta/jwt.secret", b"hunter2");
-
-        // Plaintext needs no identity: prod's secrets work before it has one.
-        assert_eq!(
-            store_without_identity(&root).read(JWT).unwrap(),
-            b"hunter2"
-        );
-    }
-
-    #[test]
-    fn read_refuses_a_secret_that_is_both_encrypted_and_plaintext() {
-        let root = TempDir::new().unwrap();
-        let store = store_with_identity(&root);
-        store.write(JWT, b"encrypted").unwrap();
-        plaintext(&root, "beta/jwt.secret", b"written after");
-
-        let err = store.read(JWT).unwrap_err().to_string();
-
-        assert!(err.contains("jwt.secret.age"), "{err}");
-        assert!(err.contains("jwt.secret "), "{err}");
     }
 
     #[test]
@@ -525,7 +473,7 @@ mod tests {
         let on_003 = SecretId::new("beta", "storage_auth", Some("antworker003"));
 
         let path = store.write(on_002, b"two").unwrap();
-        plaintext(&root, "beta/hosts/antworker003/storage_auth.secret", b"three");
+        store.write(on_003, b"three").unwrap();
 
         assert_eq!(
             path,
@@ -539,15 +487,49 @@ mod tests {
             .unwrap());
     }
 
+    /// The files a process that reads `load_secret` is given, gone with the directory.
     #[test]
-    fn exists_finds_encrypted_and_plaintext_secrets() {
+    fn decrypted_dir_holds_each_secret_only_while_it_lives() {
         let root = TempDir::new().unwrap();
         let store = store_with_identity(&root);
         store.write(JWT, b"hunter2").unwrap();
-        plaintext(&root, "prod/jwt.secret", b"hunter2");
+        store
+            .write(SecretId::new("beta", "db_password", None), b"\x00\xff")
+            .unwrap();
+
+        let dir = store.decrypted_dir("beta", &["jwt", "db_password"]).unwrap();
+        let path = dir.path().to_path_buf();
+
+        assert_eq!(std::fs::read(path.join("jwt.secret")).unwrap(), b"hunter2");
+        assert_eq!(
+            std::fs::read(path.join("db_password.secret")).unwrap(),
+            b"\x00\xff"
+        );
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o700);
+        assert_eq!(mode(&path.join("jwt.secret")), 0o600);
+        drop(dir);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn decrypted_dir_refuses_a_missing_secret() {
+        let root = TempDir::new().unwrap();
+        let store = store_with_identity(&root);
+
+        let err = store.decrypted_dir("beta", &["jwt"]).unwrap_err().to_string();
+
+        assert!(err.contains("jwt.secret.age"), "{err}");
+    }
+
+    #[test]
+    fn exists_finds_written_secrets() {
+        let root = TempDir::new().unwrap();
+        let store = store_with_identity(&root);
+        store.write(JWT, b"hunter2").unwrap();
 
         assert!(store.exists(JWT).unwrap());
-        assert!(store.exists(SecretId::new("prod", "jwt", None)).unwrap());
+        assert!(!store.exists(SecretId::new("prod", "jwt", None)).unwrap());
         assert!(!store.exists(SecretId::new("beta", "other", None)).unwrap());
     }
 
@@ -570,7 +552,6 @@ mod tests {
     #[test]
     fn ensure_identity_makes_one_when_nothing_is_encrypted() {
         let root = TempDir::new().unwrap();
-        plaintext(&root, "beta/jwt.secret", b"hunter2");
         let store = store_without_identity(&root);
 
         store.ensure_identity().unwrap();

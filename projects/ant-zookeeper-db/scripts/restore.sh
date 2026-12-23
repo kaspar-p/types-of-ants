@@ -7,9 +7,12 @@ backup_filepath="$2"
 
 repository_root="$(git rev-parse --show-toplevel)"
 
+# shellcheck disable=SC1091
+source "$repository_root/scripts/lib.sh"
+
 set +o allexport
 # shellcheck disable=SC1090
-source "$repository_root/secrets/$deploy_env/build.cfg"
+source "$(deploy_env_filepath "$deploy_env")"
 set -o allexport
 
 if [[ "$deploy_env" = 'prod' ]]; then
@@ -33,10 +36,10 @@ fi
 
 echo "... RESTORING" >> /dev/stderr 
 
-PGPASSWORD="$(cat "$repository_root/secrets/$deploy_env/ant_zookeeper_db_password.secret")" psql \
+PGPASSWORD="$(read_secret "$deploy_env" ant_zookeeper_db_password)" psql \
   --host "$ANT_ZOOKEEPER_DB_HOST" \
   --port "$ANT_ZOOKEEPER_DB_PORT" \
-  --username "$(cat "$repository_root/secrets/$deploy_env/ant_zookeeper_db_user.secret")" \
+  --username "$(read_secret "$deploy_env" ant_zookeeper_db_user)" \
   --dbname template1 \
   --file "$backup_filepath" \
   --echo-all \

@@ -18,8 +18,8 @@ pub struct SecretCmd {
 
 #[derive(clap::Subcommand)]
 enum Action {
-    /// Encrypts the secret read from stdin, replacing the secret and removing its plaintext file.
-    /// The first secret encrypted makes the Keychain's identity.
+    /// Encrypts the secret read from stdin, replacing the secret. The first secret encrypted makes
+    /// the Keychain's identity.
     Create(SecretArgs),
     /// Writes the secret, decrypted, to stdout, for scripts like a database's connect.sh.
     Read(SecretArgs),

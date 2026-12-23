@@ -20,7 +20,20 @@ elif [[ "$NODE_VARIANT" == "client" ]]; then
   # One cluster holds prod and beta, told apart by each service's role, so this one client reaches
   # both: "ah curl ant-on-the-web:beta" and ":prod" filter by role.
   echo "Starting a client of the typesofants cluster (port ${ANT_MATCHMAKER_CLIENT_HTTP_PORT})..."
-  export TYPESOFANTS_SECRET_DIR="$repository_root/projects/ant-zookeeper/dev-fs/dev-fs/secrets-db/prod"
+  # It joins with prod's gossip key, decrypted into a directory only this user reads. Consul reads
+  # it once, as it starts, so it's removed as soon as Consul answers, or after a minute if it never
+  # does. Not by a trap: `ah dev` stops Consul with SIGKILL, which runs none.
+  TYPESOFANTS_SECRET_DIR="$(mktemp -d)"
+  export TYPESOFANTS_SECRET_DIR
+  (umask 077 && ah tool secret read prod consul_gossip_encryption_key \
+    >"$TYPESOFANTS_SECRET_DIR/consul_gossip_encryption_key.secret")
+  (
+    for _ in $(seq 300); do
+      curl -sf -o /dev/null "http://127.0.0.1:$ANT_MATCHMAKER_CLIENT_HTTP_PORT/v1/agent/self" && break
+      sleep 0.2
+    done
+    rm -rf "$TYPESOFANTS_SECRET_DIR"
+  ) &
   ANT_MATCHMAKER_RETRY_JOIN_FLAGS="$(sed -n 's/^ANT_MATCHMAKER_RETRY_JOIN_FLAGS="\(.*\)"$/\1/p' \
     "$repository_root/projects/ant-zookeeper/dev-fs/dev-fs/envs/prod.build.cfg")"
   export ANT_MATCHMAKER_RETRY_JOIN_FLAGS

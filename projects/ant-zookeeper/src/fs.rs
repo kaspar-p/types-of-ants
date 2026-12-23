@@ -31,27 +31,7 @@ pub fn global_envs_file_name(environment: &str) -> String {
     format!("{environment}.build.cfg")
 }
 
-pub fn host_specific_secret_file_path(
-    root_dir: &PathBuf,
-    environment: &str,
-    secret_name: &str,
-    host: &str,
-) -> PathBuf {
-    root_dir
-        .join("secrets-db")
-        .join(environment)
-        .join("hosts")
-        .join(host)
-        .join(secret_file_name(secret_name))
-}
-
-pub fn secret_file_path(root_dir: &PathBuf, environment: &str, secret_name: &str) -> PathBuf {
-    root_dir
-        .join("secrets-db")
-        .join(environment)
-        .join(secret_file_name(secret_name))
-}
-
+/// A secret's file, `{name}.secret`, as a unit's credentials and secrets/dev hold it.
 pub fn secret_file_name(secret_name: &str) -> String {
     format!("{secret_name}.secret")
 }
