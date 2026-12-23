@@ -1,0 +1,7 @@
+# Every program is its own group, named after its command, like `unattended-upgr` or `consul`.
+# Kernel threads have no command line and are left out: their names, like kworker/u8:3-btrfs, change
+# with their work, and node_exporter counts the kernel's CPU time already.
+process_names:
+  - name: "{{.Comm}}"
+    cmdline:
+      - ".+"

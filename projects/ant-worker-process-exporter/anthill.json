@@ -1,0 +1,9 @@
+{
+  "project": "ant-worker-process-exporter",
+  "description": "the typesofants per-host process metrics exporter",
+  "build": "makefile",
+  "cluster": "global_infrastructure",
+  "ports": {
+    "metrics": 3277
+  }
+}

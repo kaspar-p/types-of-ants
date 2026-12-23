@@ -10,8 +10,10 @@ a disk that starts failing raises an alert before anyone reads a log.
 
 The journald source (`projects/ant-lumberjack/journald.yaml`) keeps three kinds
 of entries: typesofants services (`_SYSTEMD_SLICE=typesofants.slice`), the
-kernel's (`_TRANSPORT=kernel`), and any unit's at `err` or worse
-(`PRIORITY` 0 to 3), like a failed logrotate. Vector applies `include_matches`
+kernel's (`_TRANSPORT=kernel`), and any unit's at `info` or worse
+(`PRIORITY` 0 to 6), like a failed logrotate or systemd starting
+`apt-daily-upgrade.service`, which says what else ran when a host slowed. Only
+`debug` is left out. Vector applies `include_matches`
 itself, keeping an entry when any one field matches, and runs journalctl
 without match arguments: it reads the whole journal either way, so the kernel's
 lines cost no extra reading and share the source's saved cursor. Boot messages
@@ -23,9 +25,14 @@ container or in the slice, from the host's own:
 
 | Label   | Service line                    | Host line                                                   |
 | ------- | ------------------------------- | ----------------------------------------------------------- |
-| `app`   | unit or container name          | `kernel`, or the unit's name (`logrotate`)                  |
+| `app`   | unit or container name          | `kernel`, the unit's name (`logrotate`), or a scope's program (`systemd`, `sudo`) |
 | `level` | tracing's line prefix           | journald's `PRIORITY`: 0-3 error, 4 warn, 5-6 info, 7 debug |
 | `role`  | the service's role in Consul    | `host`                                                      |
+
+A scope's lines are named after their program, journald's `SYSLOG_IDENTIFIER`:
+systemd's own, in `init.scope`, are `systemd`, and a login's, in
+`session-1234.scope`, are `sshd` or `sudo`, where each login's scope would be a
+new `app` every time.
 
 `roles.yaml.ctmpl` looks up a service's role and leaves `host` alone. `host` is
 a value of the `role` label only, not a `Role` in Consul. The `labeled_{role}`
@@ -42,6 +49,7 @@ Prometheus target, so `instance` names the host.
 ```
 ah tool logs kernel:host --host antworker005 --grep 'BTRFS|mmc'
 ah tool logs logrotate:host --host antworker005
+ah tool logs systemd:host --host antworker003 --grep 'apt-daily'
 ah tool logs kernel:host --level error --since 7d --stats --by host
 ```
 
@@ -67,6 +75,11 @@ In the `hosts` group of `projects/ant-monitor/alerts.yaml`:
 - `projects/ant-lumberjack/tests/labeled.test.yaml`, run by `tests/run.sh`
   against the rendered `vector.yaml` and a `roles.yaml` that consul-template
   renders from a throwaway Consul agent with one service on it.
+- `projects/ant-lumberjack/tests/journald.sh`, also run by `tests/run.sh`: the
+  Vector that deploys reads a journal that `systemd-journal-remote` writes from
+  hand-made entries, in an Ubuntu 22.04 container, through `journald.yaml` with
+  only `since_now` off and the journal's directory set. Unit lines at info and
+  warning are kept, debug lines only from the kernel and typesofants.slice.
 - `projects/ant-monitor/alerts.test.yaml`: growing btrfs errors alert, a count
   that doesn't grow doesn't, and kernel error lines alert.
 

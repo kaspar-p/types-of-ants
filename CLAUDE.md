@@ -75,8 +75,10 @@ so its stdout can be piped.
   each step in place of printing them. Lines carry `app`, `host`, `level` and
   `role` (prod, beta, dev or infra) labels. A host's own lines are
   `role="host"`: the kernel's as `app="kernel"`, like a disk's errors with
-  `ah tool logs kernel:host --host antworker005 --grep 'BTRFS|mmc'`, and other
-  units' errors under the unit's name, like `logrotate:host`.
+  `ah tool logs kernel:host --host antworker005 --grep 'BTRFS|mmc'`, other
+  units' lines but debug under the unit's name, like `logrotate:host`, and
+  systemd's own as `systemd:host`, like which timer started what with
+  `--grep 'Starting|Finished'`.
 - `ah tool metrics` reads ant-monitor (Prometheus), every environment's metrics,
   told apart by `role`. `names 'probe_.*'` lists metrics, `labels probe_success`
   their labels and values, `query '<promql>'` a moment or a range. `--changes`

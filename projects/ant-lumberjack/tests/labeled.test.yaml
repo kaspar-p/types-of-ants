@@ -52,6 +52,65 @@ tests:
               assert_eq!(.role, "host")
               assert_eq!(.level, "error")
 
+  - name: an OS unit's info line is the host's, at info
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "Starting Daily apt upgrade and clean activities..."
+          _SYSTEMD_UNIT: apt-daily-upgrade.service
+          _SYSTEMD_SLICE: system.slice
+          SYSLOG_IDENTIFIER: apt.systemd.daily
+          _TRANSPORT: stdout
+          PRIORITY: "6"
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.app, "apt-daily-upgrade")
+              assert_eq!(.role, "host")
+              assert_eq!(.level, "info")
+
+  - name: systemd's own line is named systemd, not its scope
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "Finished Daily apt upgrade and clean activities."
+          _SYSTEMD_UNIT: init.scope
+          _SYSTEMD_SLICE: -.slice
+          SYSLOG_IDENTIFIER: systemd
+          UNIT: apt-daily-upgrade.service
+          _TRANSPORT: journal
+          PRIORITY: "6"
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.app, "systemd")
+              assert_eq!(.role, "host")
+
+  - name: a login session's line is named after its program, not the session
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "ant : TTY=pts/0 ; PWD=/home/ant ; USER=root ; COMMAND=/usr/bin/journalctl"
+          _SYSTEMD_UNIT: session-1234.scope
+          _SYSTEMD_SLICE: user-1000.slice
+          SYSLOG_IDENTIFIER: sudo
+          _TRANSPORT: syslog
+          PRIORITY: "5"
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.app, "sudo")
+              assert_eq!(.role, "host")
+
   - name: a service's line keeps its Consul role and tracing's level
     inputs:
       - insert_at: labeled

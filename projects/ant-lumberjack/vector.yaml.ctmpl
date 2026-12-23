@@ -13,6 +13,10 @@ transforms:
       service = exists(.container_name) || ._SYSTEMD_SLICE == "typesofants.slice"
       if ._TRANSPORT == "kernel" {
         .app = "kernel"
+      } else if ends_with(string(._SYSTEMD_UNIT) ?? "", ".scope") && exists(.SYSLOG_IDENTIFIER) {
+        # A scope is systemd itself (init.scope) or a login (session-1234.scope), whose programs,
+        # systemd, sshd or sudo, name it: each login's own name would be a new app every time.
+        .app = string!(.SYSLOG_IDENTIFIER)
       } else if exists(._SYSTEMD_UNIT) {
         .app = replace(string!(._SYSTEMD_UNIT), r'\.service$', "")
       } else if exists(.container_name) {

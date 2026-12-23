@@ -31,6 +31,9 @@ consul-template -once -template "$tests_dir/../roles.yaml.ctmpl:$rendered/roles.
 echo "ant-lumberjack: tests/labeled.test.yaml" >>/dev/stderr
 vector test "$rendered/vector.yaml" "$rendered/roles.yaml" "$tests_dir/labeled.test.yaml"
 
+# The entries the journal source keeps, read by the Vector that deploys, in a container.
+"$tests_dir/journald.sh"
+
 for manifest in "$projects_dir"/*/anthill.json; do
   log_metrics="$(jq -r '.observability.log_metrics // empty' "$manifest")"
   if [[ -z "$log_metrics" ]]; then
