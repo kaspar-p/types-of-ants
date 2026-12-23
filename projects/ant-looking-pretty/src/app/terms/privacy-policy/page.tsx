@@ -9,7 +9,7 @@ export default function PrivacyPolicyPage() {
           <Strong>privacy policy</Strong>
         </Text>
         <p>
-          <Text>Last Updated: 2025-08-03</Text>
+          <Text>Last Updated: 2026-12-23</Text>
         </p>
         <p>
           <Text>
@@ -151,11 +151,11 @@ export default function PrivacyPolicyPage() {
             <Text>
               Marketing and Advertising. We use your personal information for
               marketing and promotional purposes, such as to send marketing,
-              advertising and promotional communications by email, text message
-              or postal mail, and to show you online advertisements for products
-              or services on the Services or other websites, including based on
-              items you previously have purchased or added to your cart and
-              other activity on the Services.
+              advertising and promotional communications by email, and to show
+              you online advertisements for products or services on the Services
+              or other websites, including based on items you previously have
+              purchased or added to your cart and other activity on the
+              Services.
             </Text>
           </li>
           <li>
@@ -212,18 +212,6 @@ export default function PrivacyPolicyPage() {
           </li>
           <li>
             <Text>
-              With business and marketing partners to provide marketing services
-              and advertise to you. Our business and marketing partners will use
-              your information in accordance with their own privacy notices.
-              Depending on where you reside, you may have a right to direct us
-              not to share information about you to show you targeted
-              advertisements and marketing based on your online activity with
-              different merchants and websites. You can exercise your rights to
-              opt-out of those uses here.
-            </Text>
-          </li>
-          <li>
-            <Text>
               When you direct, request us or otherwise consent to our disclosure
               of certain information to third parties, such as to ship you
               products or through your use of social media widgets or login
@@ -246,6 +234,14 @@ export default function PrivacyPolicyPage() {
             </Text>
           </li>
         </ul>
+        <p>
+          <Text>
+            Mobile numbers, SMS opt-in data and consent, and contact information
+            will not be shared with or sold to third parties, including business
+            and marketing partners. No mobile information will be shared with
+            third parties or affiliates for marketing or promotional purposes.
+          </Text>
+        </p>
       </TermSection>
       <TermSection>
         <Text>

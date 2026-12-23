@@ -21,3 +21,16 @@ test("the sms terms promise only one-time codes, and say how STOP and HELP work"
   await expect(terms).toContainText("kaspar@typesofants.org");
   await expect(terms).not.toContainText("Privacy Policy from time to time");
 });
+
+/** Twilio's 10DLC review refuses a privacy policy that lets mobile numbers go to marketers. */
+test("the privacy policy never shares or sells mobile numbers or sms consent", async ({
+  page,
+}) => {
+  await page.goto("/terms/privacy-policy/");
+  const policy = page.locator("body");
+  await expect(policy).toContainText(
+    "Mobile numbers, SMS opt-in data and consent, and contact information will not be shared with or sold to third parties, including business and marketing partners.",
+  );
+  await expect(policy).not.toContainText(/business and marketing partners to/i);
+  await expect(policy).not.toContainText(/by email, text message/i);
+});
