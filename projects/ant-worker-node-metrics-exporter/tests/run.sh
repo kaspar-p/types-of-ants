@@ -63,4 +63,9 @@ grep -q '^node_slabinfo_active_objects{slab="kmalloc-' <<<"$metrics" \
 grep -q '^node_slabinfo_object_size_bytes{slab="kmalloc-' <<<"$metrics" \
   || fail "no kmalloc slab cache's object size"
 
+# Pages zswap compressed into memory and read back, which pswpout and pswpin, written to and read
+# from the swap device, don't count.
+grep -q '^node_vmstat_zswpout ' <<<"$metrics" || fail "no zswap stores: $(grep -m3 '^node_vmstat' <<<"$metrics")"
+grep -q '^node_vmstat_zswpin ' <<<"$metrics" || fail "no zswap loads"
+
 echo "ant-worker-node-metrics-exporter: ok" >&2

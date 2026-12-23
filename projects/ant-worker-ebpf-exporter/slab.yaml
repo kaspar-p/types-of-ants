@@ -14,3 +14,18 @@ metrics:
           size: 160
           decoders:
             - name: kstack
+    - name: slab_vmap_area_frees_uncounted_total
+      help: Objects allocated from the slab cache /proc/slabinfo calls vmap_area that left it without slab_vmap_area_frees_total counting them, by the function that allocated them and how
+      labels:
+        - name: allocator
+          size: 8
+          decoders:
+            - name: ksym
+        - name: how
+          size: 8
+          decoders:
+            - name: static_map
+              static_map:
+                1: kfree
+                2: kmem_cache_free naming another cache
+                3: allocated again without a free

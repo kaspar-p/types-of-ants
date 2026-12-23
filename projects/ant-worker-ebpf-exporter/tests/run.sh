@@ -86,6 +86,12 @@ kstack="$(sed -E 's/.*kstack="([^"]*)".*/\1/' <<<"$freed")"
 first="${kstack%%\\n*}"
 [[ "$first" == kmem_cache_free ]] || fail "the free's stack starts at $first, not the free: $freed"
 
+# Frees the frees counter misses are counted apart, by watching every kfree too.
+for program in kmem_cache_alloc kmem_cache_free kfree; do
+  grep -q "^ebpf_exporter_ebpf_program_info{.*program=\"$program\"" <<<"$metrics" \
+    || fail "no $program program attached: $(grep '^ebpf_exporter_ebpf_program_info' <<<"$metrics")"
+done
+
 # OpenTelemetry's batch of traces goes out each 5s, to a collector no host has.
 sleep "$((started + 6 > SECONDS ? started + 6 - SECONDS : 0))"
 if docker exec "$run_id" grep -q 'traces export' /tmp/exporter.log; then

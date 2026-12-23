@@ -229,3 +229,15 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **make deleted the libbpf headers after building.** Outputs of a pattern
       rule only used as prerequisites are intermediate, removed at the end, so
       the next compile outside make couldn't find them: .PRECIOUS keeps them.
+- [ ] **pswpout doesn't count zswap's stores.** On 6.1 a page zswap keeps never
+      reaches the swap device, so node_vmstat_pswpout read ~1.3k pages in 6h on
+      antworker006 while its eBPF counted ~94k zswap stores an hour. zswpout and
+      zswpin are what count those, outside node_exporter's default vmstat fields.
+- [ ] **Allocations minus frees outran /proc/slabinfo.** The eBPF's allocations
+      less frees grew antworker006's merged "vmap_area" cache by ~115k objects
+      an hour while slabinfo grew by ~44k, so some frees weren't counted; I had
+      dropped the kfree hook a commit earlier, sure that zswap, z3fold and
+      vmalloc all free with kmem_cache_free.
+- [ ] **Frames in the kstack label have no offsets.** I matched
+      `zswap_free_entry\+` and got nothing: the decoder writes bare names joined
+      by newlines.

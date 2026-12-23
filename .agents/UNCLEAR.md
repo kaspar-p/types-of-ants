@@ -92,6 +92,9 @@ system. Facts go in `DESIGN.md` instead.
       to Dec 11 19:00 UTC, then stopped; 006 grows in bursts (Dec 22 16:00 and
       20:00, Dec 23 16:00). Fork rate doesn't match (002 forks as often as 006).
       /proc/vmallocinfo on 003 lists ~1000 mappings, so the 8.7M objects aren't
-      mappings: likely another 64-byte cache SLUB merged into vmap_area's line.
-      Which one: the names linking to /sys/kernel/slab/vmap_area's target, and
-      the kernel stacks of 64-byte allocations.
+      mappings. ant-worker-ebpf-exporter's stacks say the line is mostly zswap's:
+      zswap_frontswap_store's entries and z3fold's, from kswapd, merged into it.
+      003 holds 8.77M objects with 148 MB swapped (~36k pages), 006 4.33M with
+      478 MB. Does /sys/kernel/debug/zswap/stored_pages match the swapped pages
+      while the objects don't, a zswap or z3fold leak, and does
+      /sys/module/zswap/parameters/zpool say z3fold?
