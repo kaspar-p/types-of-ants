@@ -211,7 +211,7 @@ test("page_returns_200_counted_and_timed_by_route", async () => {
   await res.text();
 
   const text = await metrics();
-  const labels = '{method="GET",route="/",status="200"}';
+  const labels = '{method="GET",route="/",status="200",client="visitor"}';
   assert.ok(
     (sample(text, `ant_looking_pretty_http_requests_total${labels}`) ?? 0) >= 1,
     text,
@@ -263,6 +263,129 @@ test("page_returns_200_logs_the_request_at_info", async () => {
   assert.match(line, /route=\/ /);
   assert.match(line, /status=200/);
   assert.match(line, /latency=\d+ ms/);
+  assert.match(line, /client=visitor/);
+});
+
+/** A histogram's bucket bounds in order, from its `_bucket` series that have all these labels. */
+function bucketBounds(text: string, name: string, labels: string[]): number[] {
+  return text
+    .split("\n")
+    .filter((l) => l.startsWith(`${name}_bucket{`))
+    .filter((l) => labels.every((label) => l.includes(label)))
+    .map((l) => l.split('le="')[1].split('"')[0])
+    .filter((le) => le !== "+Inf")
+    .map(Number);
+}
+
+/**
+ * A quantile interpolates within one bucket: with bounds at most sqrt(2) apart, a 680ms page reads
+ * as at most 905ms. Doubling buckets read it as 0.88s.
+ */
+test("page_returns_200_duration_buckets_at_most_sqrt2_apart", async () => {
+  const res = await fetch(`${site}/`);
+  assert.equal(res.status, 200);
+  await res.text();
+
+  const text = await metrics();
+  const page = ['route="/"', 'status="200"', 'client="visitor"'];
+  for (const [name, labels] of [
+    ["ant_looking_pretty_http_request_duration_seconds", page],
+    ["ant_looking_pretty_http_request_outside_backend_seconds", page],
+    [
+      "ant_looking_pretty_backend_request_duration_seconds",
+      ['path="/api/version"', 'status="200"'],
+    ],
+  ] as const) {
+    const bounds = bucketBounds(text, name, [...labels]);
+    assert.ok(bounds.length > 1, `no buckets for ${name} in:\n${text}`);
+    assert.ok(
+      bounds[0] <= 0.005 && bounds[bounds.length - 1] >= 10,
+      `${name}: ${bounds}`,
+    );
+    for (let i = 1; i < bounds.length; i++) {
+      assert.ok(
+        bounds[i] / bounds[i - 1] <= Math.SQRT2 + 1e-9,
+        `${name}: ${bounds}`,
+      );
+    }
+  }
+});
+
+/** The uptime probes load the home page every few seconds, after idling: apart from visitors. */
+test("page_returns_200_probes_counted_apart_from_visitors", async () => {
+  const series = (client: string) =>
+    `ant_looking_pretty_http_requests_total{method="GET",route="/",status="200",client="${client}"}`;
+  const before = await metrics();
+
+  const probe = await fetch(`${site}/`, {
+    headers: { "User-Agent": "Blackbox Exporter/0.28.0" },
+  });
+  assert.equal(probe.status, 200);
+  await probe.text();
+  const visitor = await fetch(`${site}/`, {
+    headers: { "User-Agent": "Mozilla/5.0 (Macintosh)" },
+  });
+  assert.equal(visitor.status, 200);
+  await visitor.text();
+
+  const text = await metrics();
+  for (const client of ["probe", "visitor"]) {
+    assert.equal(
+      (sample(text, series(client)) ?? 0) -
+        (sample(before, series(client)) ?? 0),
+      1,
+      `${client} in:\n${text}`,
+    );
+  }
+});
+
+/**
+ * A page's time outside its calls to ant-on-the-web is the server's own work, rendering: the part
+ * that's slow when the page is too big for the host's CPU, not the backend.
+ */
+test("page_returns_200_time_outside_backend_calls_by_route", async () => {
+  const labels = '{method="GET",route="/",status="200",client="visitor"}';
+  const total = (text: string) =>
+    sample(
+      text,
+      `ant_looking_pretty_http_request_duration_seconds_sum${labels}`,
+    ) ?? 0;
+  const outside = (text: string) =>
+    sample(
+      text,
+      `ant_looking_pretty_http_request_outside_backend_seconds_sum${labels}`,
+    ) ?? 0;
+  const count = (text: string) =>
+    sample(
+      text,
+      `ant_looking_pretty_http_request_outside_backend_seconds_count${labels}`,
+    ) ?? 0;
+  const before = await metrics();
+
+  backendDelay = 400;
+  try {
+    const res = await fetch(`${site}/`);
+    assert.equal(res.status, 200);
+    await res.text();
+  } finally {
+    backendDelay = 0;
+  }
+  // Next.js ends a request's span just after its last byte.
+  await until(
+    async () => count(await metrics()) > count(before),
+    "the page's span",
+  );
+
+  const text = await metrics();
+  const took = total(text) - total(before);
+  const own = outside(text) - outside(before);
+  assert.equal(count(text) - count(before), 1, text);
+  assert.ok(took >= 0.4, `took ${took}s`);
+  // Its backend calls overlap: the 400ms is taken out once, not once per call.
+  assert.ok(
+    own > 0 && own <= took - 0.38,
+    `took ${took}s, ${own}s outside backend calls`,
+  );
 });
 
 /** A scanner's paths never become labels, or one scan could make thousands of series. */

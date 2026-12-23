@@ -1,5 +1,5 @@
 use bb8::ManageConnection;
-use prometheus_client::metrics::histogram::{exponential_buckets, Histogram};
+use prometheus_client::metrics::histogram::Histogram;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::time::Instant;
@@ -63,9 +63,9 @@ pub struct PostgresManager {
     held_seconds: Histogram,
 }
 
-/// Half a millisecond to about 8 seconds: a query on the LAN is a few milliseconds.
+/// Half a millisecond to 8 seconds: a query on the LAN is a few milliseconds.
 fn held_buckets() -> Histogram {
-    Histogram::new(exponential_buckets(0.0005, 2.0, 15))
+    crate::metrics::seconds_histogram(0.0005, 8.0)
 }
 
 impl PostgresManager {

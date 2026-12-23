@@ -56,6 +56,25 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       for ant-on-the-web it costs next to nothing. It would hold a streamed
       body in memory.
 
+- [ ] **"Page time" for `/` is mostly the prober.** 743 of 745 home page
+      requests in 3 hours came every ~15s, the blackbox probe of
+      www.typesofants.org. The Frontend row's page time is the probe's, after
+      15s idle each time, not visitors'.
+- [ ] **The page time p50 of 0.88s was really 0.68s.** The duration buckets
+      double (320, 640, 1280 ms), and histogram_quantile interpolates inside
+      640-1280. Logs' `latency=` are exact; check them before trusting a
+      quantile.
+- [ ] **A "fixed grid" isn't fixed columns.** Grid rows are shared across
+      columns, so every wrapped ant name left a gap beside it in every other
+      column, not only an opened one. I described it to the user as gaps only
+      on opening.
+- [ ] **ant-worker-process-exporter is committed but not running.** d20b792
+      reads as if each host exports per-program CPU, but it was never
+      deployed: `namedprocess_*` matches nothing in Prometheus.
+- [ ] **prom-client writes `le` first, prometheus_client (Rust) last.** A
+      test matching `name_bucket{labels,le=` works for one and not the other;
+      match the labels anywhere in the line.
+
 ## Commands
 
 - [ ] **`ah` must run from the repository root.** Elsewhere it panicked
@@ -74,9 +93,32 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **Next's standalone server drops idle connections after 5s.** Node's
       default `keepAliveTimeout`, unless `KEEP_ALIVE_TIMEOUT` is set, while the
       gateway's upstream pool kept them for nginx's default 60s.
+- [ ] **`ah deploy a b c` says "one after another" but its deployments
+      overlap.** Deploying ant-gateway with ant-on-the-web failed
+      ant-on-the-web's `route_proxy_update`: the gateway container was
+      restarting for its own deployment (`nginx -t ... is not running`).
+      `ah tool deployments retry` on the failed node finished it.
 - [ ] **Prepared statements made `get_released` slower.** Its
       `$2::int is null or ...` gets a generic plan once cached, worse than the
       re-planned query. "Prepare everything" isn't free here.
+- [ ] **zsh expands `--include=*.tsx` itself.** Unquoted, `grep -rn x src
+      --include=*.tsx` fails with "no matches found" before grep runs. Quote it:
+      `--include='*.tsx'`.
+- [ ] **The shell's `grep` is ugrep, which refuses big repeats.** A pattern
+      like `[^"]{0,250}` fails with "exceeds complexity limits"; read the
+      transcript with Python instead.
+- [ ] **Two `npm run test:e2e` runs in one checkout break each other.** Each
+      rebuilds `.next/standalone`, so another session's build deletes it under
+      a running test ("no standalone build"). Check `ps` for a `next build` in
+      the same project first.
+- [ ] **zsh doesn't split `$F`.** `F="a b"; git checkout -- $F` passes one
+      path "a b". Write the paths out or use an array.
+- [ ] **`ah tool` needs to run inside the repository.** From the scratchpad it
+      fails with "failed to find git root".
+- [ ] **`ah tool ant-monitor read` matches the exact title.** The dashboard is
+      `ops`, not `Ops`.
+- [ ] **Turbopack refuses a symlinked `node_modules`.** A copy of a Next
+      project to build elsewhere needs `cp -cR` (APFS clone) of it instead.
 
 ## Running the stack safely
 

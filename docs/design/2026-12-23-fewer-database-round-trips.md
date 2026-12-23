@@ -97,7 +97,8 @@ search_path` reaches only sessions opened after it.
 records how long it was held as bb8 takes it back (`has_broken`), into
 `ConnectionPool::held_seconds`. `register_pool` exports it as
 `{service}_db_pool_held_seconds`, and Ops' Backend row graphs its p50, p90 and
-p99.
+p99, from buckets sqrt(2) apart (see
+2026-12-23-page-time-instrumentation.md).
 
 ## Tests
 

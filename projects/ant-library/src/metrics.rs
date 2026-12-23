@@ -182,9 +182,16 @@ impl Drop for InFlight {
     }
 }
 
+/// A histogram of seconds from `from` to at least `to`, each bucket sqrt(2) above the last. A
+/// quantile interpolates within one bucket, so it's off by at most that: doubling buckets made a
+/// 680ms page read as 0.88s.
+pub fn seconds_histogram(from: f64, to: f64) -> Histogram {
+    let length = ((to / from).log2() * 2.0).ceil() as u16 + 1;
+    Histogram::new(exponential_buckets(from, std::f64::consts::SQRT_2, length))
+}
+
 fn request_buckets() -> Histogram {
-    // 5ms to about 10s.
-    Histogram::new(exponential_buckets(0.005, 2.0, 12))
+    seconds_histogram(0.005, 10.0)
 }
 
 /// A service's metrics, served at `/metrics`. Every metric is named after the service, so the

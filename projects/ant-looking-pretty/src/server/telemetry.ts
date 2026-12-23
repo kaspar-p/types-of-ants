@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { subscribe } from "node:diagnostics_channel";
 import { readFileSync } from "node:fs";
 import {
@@ -37,8 +38,63 @@ const PREFIX = "ant_looking_pretty_";
 /** The span Next.js opens around each request it answers, see next/dist/server/base-server. */
 const REQUEST_SPAN = "BaseServer.handleRequest";
 
-/** 5ms to about 10s, like ant_library's. */
-const REQUEST_BUCKETS = exponentialBuckets(0.005, 2, 12);
+/**
+ * 5ms to 10s, each bucket sqrt(2) above the last, like ant_library's seconds_histogram. A quantile
+ * interpolates within one bucket, so it's off by at most that: doubling buckets made a 680ms page
+ * read as 0.88s.
+ */
+const REQUEST_BUCKETS = exponentialBuckets(
+  0.005,
+  Math.SQRT2,
+  Math.ceil(Math.log2(10 / 0.005) * 2) + 1,
+);
+
+/**
+ * The uptime probes, ant-just-checking-in's blackbox_exporter, which sends its default User-Agent,
+ * "Blackbox Exporter/<version>". They load the home page every few seconds, each time after the
+ * server idled, so their pages are counted apart from visitors'.
+ */
+const PROBE_USER_AGENT = "Blackbox Exporter/";
+
+type Client = "probe" | "visitor";
+
+function clientOf(userAgent: string | undefined): Client {
+  return userAgent?.startsWith(PROBE_USER_AGENT) ? "probe" : "visitor";
+}
+
+/** What a request's telemetry knows about it while it's answered: who asked, and its backend calls. */
+type RequestRecord = {
+  client: Client;
+  /** Each call to ant-on-the-web, from its start to its end, by performance.now(). */
+  backendCalls: { start: number; end?: number }[];
+};
+
+/**
+ * The request a span or backend call belongs to. Node.js reads a request, publishes it, and calls
+ * Next.js's handler all in one go, so a record entered then is the one everything that request
+ * does sees, its spans and fetches too.
+ */
+const requests = new AsyncLocalStorage<RequestRecord>();
+
+/** Milliseconds within [from, to] that one or more calls covered, each overlap counted once. */
+function coveredMillis(
+  calls: RequestRecord["backendCalls"],
+  from: number,
+  to: number,
+): number {
+  const spans = calls
+    .map(({ start, end }) => [Math.max(start, from), Math.min(end ?? to, to)])
+    .filter(([start, end]) => end > start)
+    .sort((a, b) => a[0] - b[0]);
+  let covered = 0;
+  let reached = from;
+  for (const [start, end] of spans) {
+    if (end <= reached) continue;
+    covered += end - Math.max(start, reached);
+    reached = end;
+  }
+  return covered;
+}
 /** 64 bytes to 1GiB, like ant_library's. */
 const RESPONSE_SIZE_BUCKETS = exponentialBuckets(64, 4, 13);
 
@@ -172,14 +228,23 @@ export class Telemetry implements BackendRecorder {
 
   private requests = new Counter({
     name: `${PREFIX}http_requests_total`,
-    help: "HTTP requests, by method, matched route and status.",
-    labelNames: ["method", "route", "status"],
+    help: "HTTP requests, by method, matched route, status and client, probe or visitor.",
+    labelNames: ["method", "route", "status", "client"],
     registers: [this.registry],
   });
   private duration = new Histogram({
     name: `${PREFIX}http_request_duration_seconds`,
-    help: "Seconds to answer an HTTP request, by method, matched route and status.",
-    labelNames: ["method", "route", "status"],
+    help: "Seconds to answer an HTTP request, by method, matched route, status and client, probe or visitor.",
+    labelNames: ["method", "route", "status", "client"],
+    buckets: REQUEST_BUCKETS,
+    registers: [this.registry],
+  });
+  private outsideBackend = new Histogram({
+    name: `${PREFIX}http_request_outside_backend_seconds`,
+    help:
+      "Seconds of answering an HTTP request not spent waiting on ant-on-the-web: the server's own " +
+      "work, like rendering. By method, matched route, status and client, probe or visitor.",
+    labelNames: ["method", "route", "status", "client"],
     buckets: REQUEST_BUCKETS,
     registers: [this.registry],
   });
@@ -392,30 +457,59 @@ export class Telemetry implements BackendRecorder {
     }
   }
 
-  /** Counts, times and logs every request Next.js answers, from the span it opens around it. */
+  /**
+   * Counts, times and logs every request Next.js answers, from the span it opens around it, and
+   * how much of that time wasn't spent waiting on ant-on-the-web.
+   */
   spanProcessor(): SpanProcessor {
     const isRequest = (span: Span | ReadableSpan) =>
       span.attributes["next.span_type"] === REQUEST_SPAN;
+    // A span's request, and when it started by performance.now(), which backend calls are timed by.
+    const started = new WeakMap<
+      object,
+      { record?: RequestRecord; at: number }
+    >();
     return {
       onStart: (span) => {
-        if (isRequest(span)) this.inFlight.inc({ method: method(span) });
+        if (!isRequest(span)) return;
+        started.set(span, {
+          record: requests.getStore(),
+          at: performance.now(),
+        });
+        this.inFlight.inc({ method: method(span) });
       },
       onEnd: (span) => {
         if (!isRequest(span)) return;
+        const start = started.get(span);
         const labels = {
           method: method(span),
           // Next.js sets it to the matched app route, like "/im/[profile]", never the path.
           route: String(span.attributes["http.route"] ?? "unmatched"),
           status: String(span.attributes["http.status_code"] ?? 0),
+          // Every request Node.js's server read has a record, see watchNode.
+          client: start?.record?.client ?? "unknown",
         };
         const seconds = span.duration[0] + span.duration[1] / 1e9;
+        const backendMillis =
+          start?.record === undefined
+            ? 0
+            : coveredMillis(
+                start.record.backendCalls,
+                start.at,
+                start.at + seconds * 1000,
+              );
         this.inFlight.dec({ method: labels.method });
         this.requests.inc(labels);
         this.duration.observe(labels, seconds);
+        this.outsideBackend.observe(
+          labels,
+          Math.max(0, seconds - backendMillis / 1000),
+        );
         log.info(
           "ant_looking_pretty",
-          `request{method=${labels.method} route=${labels.route} uri=${span.attributes["http.target"]}}: ` +
-            `finished processing request latency=${Math.round(seconds * 1000)} ms status=${labels.status}`,
+          `request{method=${labels.method} route=${labels.route} uri=${span.attributes["http.target"]} client=${labels.client}}: ` +
+            `finished processing request latency=${Math.round(seconds * 1000)} ms ` +
+            `backend=${Math.round(backendMillis)} ms status=${labels.status}`,
         );
       },
       forceFlush: () => Promise.resolve(),
@@ -464,9 +558,14 @@ function watchNode(telemetry: Telemetry, metricsServer: Server | undefined) {
   // A socket serves one request after another, so a response's bytes are what it adds.
   const written = new WeakMap<ServerResponse, number>();
   subscribe("http.server.request.start", (message) => {
-    const { response, socket, server } = message as ServerMessage;
+    const { request, response, socket, server } = message as ServerMessage;
     if (server === metricsServer) return;
     written.set(response, socket.bytesWritten);
+    // For the rest of reading this request, Next.js's handler included, and all it goes on to do.
+    requests.enterWith({
+      client: clientOf(request.headers["user-agent"]),
+      backendCalls: [],
+    });
   });
   subscribe("http.server.response.finish", (message) => {
     const { request, response, socket } = message as ServerMessage;
@@ -482,16 +581,30 @@ function watchNode(telemetry: Telemetry, metricsServer: Server | undefined) {
 
   const calls = new WeakMap<
     UndiciRequest,
-    { start: number; headers?: number }
+    { start: number; headers?: number; call?: { start: number; end?: number } }
   >();
+  const ended = (request: UndiciRequest) => {
+    const call = calls.get(request)?.call;
+    if (call !== undefined) call.end = performance.now();
+  };
   const label = (request: UndiciRequest) => ({
     method: request.method,
     path: request.path.split("?")[0],
   });
   subscribe("undici:request:create", (message) => {
+    const start = performance.now();
+    // The page's request this call is made for, when it's made while answering one.
+    const call = { start };
+    requests.getStore()?.backendCalls.push(call);
     calls.set((message as { request: UndiciRequest }).request, {
-      start: performance.now(),
+      start,
+      call,
     });
+  });
+  subscribe("undici:request:error", (message) => {
+    const { request } = message as { request: UndiciRequest };
+    ended(request);
+    calls.delete(request);
   });
   subscribe("undici:request:headers", (message) => {
     const { request } = message as { request: UndiciRequest };
@@ -517,6 +630,7 @@ function watchNode(telemetry: Telemetry, metricsServer: Server | undefined) {
       "download",
       (performance.now() - call.headers) / 1000,
     );
+    ended(request);
     calls.delete(request);
   });
 

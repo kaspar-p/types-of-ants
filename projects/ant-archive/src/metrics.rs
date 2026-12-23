@@ -1,5 +1,5 @@
-use ant_library::metrics::{Counter, Family, Histogram};
-use prometheus_client::{encoding::EncodeLabelSet, metrics::histogram::exponential_buckets};
+use ant_library::metrics::{Counter, Family, Histogram, seconds_histogram};
+use prometheus_client::encoding::EncodeLabelSet;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 pub struct NodeLabels {
@@ -8,8 +8,8 @@ pub struct NodeLabels {
 }
 
 fn shard_put_buckets() -> Histogram {
-    // 10ms to about 80s: a LAN node's small shard to a slow off-site node's 4MB one.
-    Histogram::new(exponential_buckets(0.01, 2.0, 14))
+    // 10ms to 80s: a LAN node's small shard to a slow off-site node's 4MB one.
+    seconds_histogram(0.01, 80.0)
 }
 
 ant_library::metrics! {
