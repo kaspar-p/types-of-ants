@@ -1,5 +1,6 @@
 "use client";
 
+import { Link } from "@/components/Link";
 import { useTimedText } from "@/components/useTimedText";
 import { addEmail, addPhoneNumber, verificationAttempt } from "@/server/posts";
 import { useRouter } from "next/navigation";
@@ -127,6 +128,16 @@ export const TwoFactorVerificationBox = () => {
             {keyValidationMsg || keySuccessMsg || ""}
           </span>
         </div>
+
+        {option === "phone" && (
+          <p className="text-xs text-gray-500 mt-1">
+            by providing your phone number, you agree to receive sms messages
+            from typesofants.org for authentication purposes. message and data
+            rates may apply. message frequency varies. reply stop to opt out.{" "}
+            <Link href="/terms/privacy-policy/">privacy policy</Link> |{" "}
+            <Link href="/terms/terms-of-service/sms/">sms terms</Link>
+          </p>
+        )}
 
         <div className="flex flex-row w-8/12">
           <input

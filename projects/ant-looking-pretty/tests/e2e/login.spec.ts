@@ -92,3 +92,30 @@ test("login with two-factor by email ends logged in", async ({ page }) => {
   await expect(page).toHaveURL("http://127.0.0.1:3299/");
   await expect(page.getByRole("button", { name: "profile" })).toBeVisible();
 });
+
+/** Twilio's 10DLC review wants the SMS disclosure on the form that takes the phone number. */
+test("two-factor by phone says what texts to expect, by email doesn't", async ({
+  page,
+}) => {
+  await page.goto("/login/two-factor/");
+  const disclosure = page.getByText("by providing your phone number");
+  await expect(page.locator('select[name="method"]')).toHaveValue("email");
+  await expect(disclosure).toHaveCount(0);
+
+  await page.selectOption('select[name="method"]', "phone");
+  await expect(disclosure).toContainText(
+    "you agree to receive sms messages from typesofants.org for authentication purposes.",
+  );
+  await expect(disclosure).toContainText("message and data rates may apply.");
+  await expect(disclosure).toContainText("message frequency varies.");
+  await expect(disclosure).toContainText("reply stop to opt out.");
+  await expect(
+    disclosure.getByRole("link", { name: "privacy policy" }),
+  ).toHaveAttribute("href", "/terms/privacy-policy/");
+  await expect(
+    disclosure.getByRole("link", { name: "sms terms" }),
+  ).toHaveAttribute("href", "/terms/terms-of-service/sms/");
+
+  await page.selectOption('select[name="method"]', "email");
+  await expect(disclosure).toHaveCount(0);
+});
