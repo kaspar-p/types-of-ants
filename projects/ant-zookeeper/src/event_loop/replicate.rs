@@ -291,8 +291,8 @@ pub async fn replicate_artifact_step(
         .await?
         .unwrap();
 
-    let service_instance = state
-        .services
+    let services = state.services.read()?;
+    let service_instance = services
         .service_instance(project, host)
         .ok_or(anyhow::Error::msg(format!(
             "cannot deploy to a [{host}] that doesn't have service [{project}] defined in services.json!"

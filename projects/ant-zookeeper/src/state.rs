@@ -3,7 +3,6 @@ use std::{path::PathBuf, sync::Arc};
 use acme_lib::DirectoryUrl;
 use ant_gateway_config::client::AntGatewayConfigClientFactory;
 use ant_host_agent::client::AntHostAgentClientFactory;
-use ant_library::services::Services;
 use ant_zookeeper_db::AntZooStorageClient;
 use tokio::sync::Mutex;
 
@@ -11,6 +10,7 @@ use crate::consul::ConsulKv;
 use crate::dns::Dns;
 use crate::pipeline_engine::engine::PipelineEngine;
 use crate::secrets::SecretStore;
+use crate::services::ServicesFile;
 
 #[derive(Clone)]
 pub struct AntZookeeperState {
@@ -19,7 +19,7 @@ pub struct AntZookeeperState {
     /// Every environment's secrets, in secrets-db under `root_dir`.
     pub secrets: SecretStore,
 
-    pub services: Arc<Services>,
+    pub services: ServicesFile,
 
     pub db: AntZooStorageClient,
     pub engine: Arc<PipelineEngine>,

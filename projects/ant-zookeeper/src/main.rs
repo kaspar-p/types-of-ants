@@ -4,12 +4,13 @@ use ant_host_agent::client::RemoteAntHostAgentClientFactory;
 use ant_library::{
     db::{DatabaseConfig, TypesOfAntsDatabase},
     find_up::find_up,
-    services::{host_address, Services},
+    services::host_address,
 };
 use ant_zookeeper::{
     consul::ConsulKv,
     dns::CloudFlareDns,
     secrets::{Keychain, SecretStore},
+    services::ServicesFile,
     state::AntZookeeperState,
 };
 use ant_zookeeper_db::AntZooStorageClient;
@@ -17,7 +18,7 @@ use anyhow::Context;
 use rsa::rand_core::OsRng;
 use tokio::{signal, sync::Mutex};
 use tokio_cron_scheduler::{Job, JobScheduler};
-use tracing::debug;
+use tracing::{debug, error};
 
 #[tokio::main]
 async fn main() -> Result<(), anyhow::Error> {
@@ -31,7 +32,9 @@ async fn main() -> Result<(), anyhow::Error> {
     let root_dir = PathBuf::from(persist_dir).join(root_path);
     create_dir_all(&root_dir)?;
 
-    let services = Services::from_path(&find_up("services.json"))?;
+    // Read again whenever it's needed: only ant-matchmaker's hosts, the Consul agents, are read once.
+    let services = ServicesFile::new(find_up("services.json"));
+    let matchmakers = services.read()?;
 
     let db = AntZooStorageClient::connect(&DatabaseConfig {
         port: std::env::var("ANT_ZOOKEEPER_DB_PORT")
@@ -52,7 +55,7 @@ async fn main() -> Result<(), anyhow::Error> {
     // Every host's agent, any one of them reaches the cluster. ant-matchmaker's anthill.json has
     // its HTTP port.
     let consul = ConsulKv::new(
-        services
+        matchmakers
             .list_hosts_with_service("ant-matchmaker")
             .into_iter()
             .map(|(host, _)| format!("http://{}:3245", host_address(host)))
@@ -65,7 +68,7 @@ async fn main() -> Result<(), anyhow::Error> {
         root_dir,
         secrets,
 
-        services: Arc::new(services),
+        services,
 
         db,
         engine: Arc::new(engine),
@@ -102,6 +105,13 @@ async fn main() -> Result<(), anyhow::Error> {
                 let secrets = renewal_secrets.clone();
                 let services = renewal_services.clone();
                 Box::pin(async move {
+                    let services = match services.read() {
+                        Ok(services) => services,
+                        Err(e) => {
+                            error!("ANT-ERR-199: Can't renew the gateway's certificate: {e:#}");
+                            return;
+                        }
+                    };
                     ant_zookeeper::routes::cert::renew_gateway_certificate_if_due(
                         &secrets, &services, port,
                     )

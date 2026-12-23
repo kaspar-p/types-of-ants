@@ -21,6 +21,7 @@ pub mod pipeline;
 pub mod pipeline_engine;
 pub mod routes;
 pub mod secrets;
+pub mod services;
 pub mod state;
 
 /// The origin ant-zookeeper-fe is served from, the only browser caller.

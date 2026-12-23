@@ -15,18 +15,19 @@ use crate::{
 };
 
 /// The hosts in `environment` that run `project`, by services.json.
-pub(crate) fn hosts_running<'a>(
-    state: &'a AntZookeeperState,
+pub(crate) fn hosts_running(
+    state: &AntZookeeperState,
     project: &str,
     environment: &str,
-) -> Vec<&'a str> {
-    state
+) -> Result<Vec<String>, anyhow::Error> {
+    Ok(state
         .services
+        .read()?
         .list_hosts_with_service(project)
         .into_iter()
         .filter(|(_, instance)| instance.env.to_string() == environment)
-        .map(|(host, _)| host)
-        .collect()
+        .map(|(host, _)| host.to_string())
+        .collect())
 }
 
 /// The hosts running `project`, part of the gateway, with the environment each runs it in. There's
@@ -74,10 +75,10 @@ pub(crate) async fn declared_routes(
         .as_ref()
         .and_then(|p| p.primary)
         .with_context(|| format!("{project} has routes but no primary port"))?;
-    let upstreams: Vec<Upstream> = hosts_running(state, project, environment)
+    let upstreams: Vec<Upstream> = hosts_running(state, project, environment)?
         .into_iter()
         .map(|host| Upstream {
-            host: host_address(host),
+            host: host_address(&host),
             port,
         })
         .collect();
@@ -126,7 +127,8 @@ pub async fn push_routes_step(
         None => vec![],
     };
 
-    let gateways = gateway_hosts(&state.services, "ant-gateway-config");
+    let services = state.services.read()?;
+    let gateways = gateway_hosts(&services, "ant-gateway-config");
     if gateways.is_empty() && !declared.is_empty() {
         anyhow::bail!("no ant-gateway-config to send {project}'s routes in {environment} to");
     }

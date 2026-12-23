@@ -336,6 +336,36 @@ async fn deployment_deployments_returns_200_no_deployments() {
 
 #[tokio::test]
 #[traced_test]
+async fn deployment_deployments_returns_200_services_json_edited_while_running() {
+    let fixture = Fixture::new(function_name!()).await;
+    let mut services: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&fixture.services_path).unwrap()).unwrap();
+    services["hosts"]["antworker001"]["services"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({ "env": "prod", "project": "ant-worker-ebpf-exporter" }));
+    fs::write(&fixture.services_path, services.to_string()).unwrap();
+
+    let body = list_deployments(&fixture).await;
+
+    let service_ids: Vec<&str> = body
+        .services
+        .iter()
+        .map(|s| s.service_id.as_str())
+        .collect();
+    assert_eq!(
+        service_ids,
+        vec![
+            "ant-gateway",
+            "ant-gateway-config",
+            "ant-host-agent",
+            "ant-worker-ebpf-exporter"
+        ]
+    );
+}
+
+#[tokio::test]
+#[traced_test]
 async fn deployment_deployments_returns_200_active_deployment() {
     let fixture = Fixture::new(function_name!()).await;
     setup_gateway_secrets(&fixture);

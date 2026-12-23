@@ -121,7 +121,8 @@ fn validate_secret_exists(
     service_id: &str,
     secret: &AnthillSecret,
 ) -> Result<(), AntZookeeperError> {
-    let hosts = state.services.list_hosts_with_service(service_id);
+    let services = state.services.read()?;
+    let hosts = services.list_hosts_with_service(service_id);
     let environments = hosts
         .iter()
         .map(|(_, s)| s.env.to_string())
@@ -364,7 +365,8 @@ async fn register_artifact(
 
     // Determine if the revision (with this new artifact) is now activated/immutable
     {
-        let required_service_arches = state.services.list_architectures_for_service(project_id);
+        let services = state.services.read()?;
+        let required_service_arches = services.list_architectures_for_service(project_id);
 
         let registered_global_arches: HashSet<HostArchitecture> = state
             .db
@@ -388,7 +390,7 @@ async fn register_artifact(
 
         let should_revision_activate = all_on_same_version && all_architectures_present;
         if should_revision_activate {
-            let hosts = state.services.list_hosts_with_service(project_id);
+            let hosts = services.list_hosts_with_service(project_id);
             let beta_hosts: Vec<String> = hosts
                 .iter()
                 .filter(|(_, s)| matches!(s.env, ant_library::services::ServiceEnv::Beta))
@@ -403,8 +405,7 @@ async fn register_artifact(
             // It stays open, so the same build deploys once a host runs the project.
             if beta_hosts.is_empty() && prod_hosts.is_empty() {
                 return Err(AntZookeeperError::validation_msg(&format!(
-                    "no host in services.json runs {project_id}, so it would deploy nowhere. \
-                     ant-zookeeper reads services.json when it starts."
+                    "no host in services.json runs {project_id}, so it would deploy nowhere"
                 )));
             }
 

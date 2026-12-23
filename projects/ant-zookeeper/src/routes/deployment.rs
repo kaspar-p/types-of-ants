@@ -113,7 +113,8 @@ async fn to_deployment(
 async fn list_deployments(
     State(state): State<AntZookeeperState>,
 ) -> Result<(StatusCode, Json<ListDeploymentsResponse>), AntZookeeperError> {
-    let mut service_ids = state.services.list_service_ids();
+    let services_json = state.services.read()?;
+    let mut service_ids = services_json.list_service_ids();
     service_ids.sort();
 
     let mut services = vec![];

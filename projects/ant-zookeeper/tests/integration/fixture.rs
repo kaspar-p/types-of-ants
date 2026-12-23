@@ -28,6 +28,7 @@ use ant_zookeeper::{
     dns::{Dns, DnsRecord, RecordContent, TxtRecord},
     make_routes,
     secrets::{IdentityStore, SecretId, SecretStore},
+    services::ServicesFile,
     state::AntZookeeperState,
 };
 use ant_zookeeper_db::AntZooStorageClient;
@@ -164,6 +165,8 @@ pub struct Fixture {
     pub ant_host_agent_state: AntHostAgentState,
     /// The ant-gateway-config every host's client reaches, nginx stubbed out.
     pub ant_gateway_config_state: AntGatewayConfigState,
+    /// The test's own copy of tests/integration/services.json, which it can edit while running.
+    pub services_path: PathBuf,
 
     _guard: TestDatabase,
     _consul: ConsulFixture,
@@ -442,13 +445,16 @@ impl Fixture {
             }
         }
 
-        let services = Services::from_path(
-            &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        let services_path = root_dir.join("services.json");
+        std::fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tests")
                 .join("integration")
                 .join("services.json"),
+            &services_path,
         )
-        .expect("bad test services.json");
+        .unwrap();
+        let services = Services::from_path(&services_path).expect("bad test services.json");
         let ant_host_agent_factory =
             TestAntHostAgentService::new(ant_host_agent_service, &services)
                 .await
@@ -486,7 +492,7 @@ impl Fixture {
             secrets: SecretStore::new(root_dir.clone(), Arc::new(identities)),
             dns: Arc::new(Mutex::new(TestDns::new())),
             rng: OsRng,
-            services: Arc::new(services),
+            services: ServicesFile::new(services_path.clone()),
             acme_url: acme_lib::DirectoryUrl::LetsEncryptStaging,
             acme_contact_email: "integ-test@typesofants.org".to_string(),
             root_dir,
@@ -509,6 +515,7 @@ impl Fixture {
             state,
             ant_host_agent_state,
             ant_gateway_config_state,
+            services_path,
             _consul: consul,
             _guard,
         }

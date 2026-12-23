@@ -105,7 +105,8 @@ pub async fn push_route_dns_step(
         .any(|r| r.visibility == Visibility::Internal);
     // Every environment's internal names point at the one gateway, named for the environment it
     // runs in.
-    let (gateway_host, gateway_env) = match gateway_hosts(&state.services, "ant-gateway")
+    let services = state.services.read()?;
+    let (gateway_host, gateway_env) = match gateway_hosts(&services, "ant-gateway")
         .into_iter()
         .next()
     {

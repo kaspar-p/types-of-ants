@@ -292,7 +292,7 @@ pub(crate) async fn migrate_step(
     project: &str,
     environment: &str,
 ) -> Result<(), anyhow::Error> {
-    let hosts = hosts_running(state, project, environment);
+    let hosts = hosts_running(state, project, environment)?;
     let [host] = hosts.as_slice() else {
         anyhow::bail!("{project} runs on {hosts:?} in {environment}, a database runs on one host");
     };
