@@ -6,4 +6,4 @@ set -euo pipefail
 # connection first instead of sending a request down one Node closed after its default 5s.
 export KEEP_ALIVE_TIMEOUT=65000
 
-exec /home/ant/.nvm/versions/node/current ./server.js
+exec "${NODE_BIN:-/home/ant/.nvm/versions/node/current}" ./server.js

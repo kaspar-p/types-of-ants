@@ -10,7 +10,14 @@ if ! command -v psql &>/dev/null; then
   export PATH="$repository_root/build/pgtmp/18.3.0/bin:$PATH"
 fi
 
-cargo build --bin ant-archive
+# `ah dev --release` builds what's deployed; cargo calls its default profile dev and its directory
+# debug.
+build_mode="${BUILD_MODE:-debug}"
+profile=dev
+if [[ "$build_mode" == release ]]; then
+  profile=release
+fi
+cargo build --profile "$profile" --bin ant-archive
 
 # Seed the dev database with a KEK, client, buckets, and storage node.
 # Idempotent — safe to re-run.
@@ -48,5 +55,5 @@ SQL
 
 echo "Dev database seeded. Bearer token: $DEV_BEARER_TOKEN"
 
-export BIN="$repository_root/target/debug/ant-archive"
+export BIN="$repository_root/target/$build_mode/ant-archive"
 exec "$repository_root/projects/ant-archive/.anthill/run.sh"

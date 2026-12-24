@@ -50,6 +50,14 @@ for more.
 Most environment variables are the same, just the secrets are in the Git
 repository root `secrets/dev/` directory, so should be added there.
 
+`ah dev <service> --release` runs the build that's deployed instead, still with
+dev's secrets, ports and Consul: `ah dev` passes `BUILD_MODE=release` (else
+`debug`), the same mode its Makefile's targets name, and `dev.sh` builds that
+way, like `cargo build --profile release` or a Next.js production build. It's
+for measuring what the hosts run, like a page's time, on a laptop. A service
+whose dev run is already its release build, like Consul, runs as it would
+without.
+
 ## Production Runtime
 
 The production runtime is `systemd` on Linux. It _requires_ that there be a
