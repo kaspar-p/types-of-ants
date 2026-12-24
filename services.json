@@ -449,6 +449,7 @@
       ]
     },
     "antworker008": {
+      "inactive": true,
       "auto_deployable": true,
       "architecture": "x86",
       "services": [
@@ -490,6 +491,7 @@
       ]
     },
     "antworker009": {
+      "inactive": true,
       "auto_deployable": true,
       "architecture": "x86",
       "services": [
