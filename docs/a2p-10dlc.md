@@ -1,4 +1,4 @@
-# A10P SMS Messaging answers
+# A2P 10DLC SMS messaging answers
 
 ## Campaign purpose
 
