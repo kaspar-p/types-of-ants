@@ -19,6 +19,7 @@ use tower_http::{
 use tracing::debug;
 
 mod clients;
+pub mod released_ants;
 mod routes;
 pub mod state;
 mod throttle;

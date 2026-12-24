@@ -9,12 +9,16 @@ use crate::{
 use ant_data_farm::users::UserId;
 use ant_library::routes::Routes;
 use axum::{
+    body::Bytes,
     extract::{Query, State},
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json,
 };
 use chrono::{DateTime, Utc};
+use http::header::CONTENT_TYPE;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 use super::lib::auth::{optional_authenticate, AuthClaims};
 
@@ -130,40 +134,43 @@ pub struct ReleasedAntsResponse {
     pub has_next_page: bool,
 }
 /// Every released ant at once: the site shows all of them, and a page cost the same query as all.
+/// They're from memory; a logged-in visitor's favorites are read for them.
 async fn released_ants(
     auth: Option<AuthClaims>,
-    State(InnerApiState { dao, .. }): ApiState,
-) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
+    State(InnerApiState { dao, released, .. }): ApiState,
+) -> Result<Response, AntOnTheWebError> {
     let user = optional_strict_authenticate(auth.as_ref(), &dao).await?;
+    let answers = released.get().await?;
 
-    let ants = dao
+    let Some(user) = user else {
+        return Ok(json(answers.released.clone()));
+    };
+    let favorites: HashMap<AntId, DateTime<Utc>> = dao
         .ants
-        .get_released(user.as_ref().map(|u| &u.user_id))
+        .get_favorites(&user.user_id)
         .await?
         .into_iter()
-        .filter_map(|ant| match ant.status {
-            AntStatus::Released(release) => Some(ReleasedAnt {
-                ant_id: ant.ant_id,
-                ant_name: ant.ant_name,
-                created_at: ant.created_at,
-                created_by: ant.created_by,
-                created_by_username: ant.created_by_username,
-
-                hash: ant.hash,
-                release: release,
-
-                favorited_at: ant.favorited_at,
-            }),
-            _ => None,
+        .collect();
+    let ants = answers
+        .ants
+        .iter()
+        .map(|ant| ReleasedAnt {
+            favorited_at: favorites.get(&ant.ant_id).copied(),
+            ..ant.clone()
         })
-        .collect::<Vec<ReleasedAnt>>();
-
-    return Ok(AntOnTheWebResponse::ReleasedAntsResponse(
-        ReleasedAntsResponse {
+        .collect();
+    Ok(
+        AntOnTheWebResponse::ReleasedAntsResponse(ReleasedAntsResponse {
             ants,
             has_next_page: false,
-        },
-    ));
+        })
+        .into_response(),
+    )
+}
+
+/// An answer already JSON, like the ones from memory.
+fn json(body: Bytes) -> Response {
+    ([(CONTENT_TYPE, "application/json")], body).into_response()
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -228,7 +235,7 @@ pub struct CreateReleaseResponse {
 
 async fn create_release(
     auth: AuthClaims,
-    State(InnerApiState { dao, .. }): ApiState,
+    State(InnerApiState { dao, released, .. }): ApiState,
     Json(req): Json<CreateReleaseRequest>,
 ) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
     let user = authenticate_admin(&auth, &dao).await?;
@@ -296,6 +303,7 @@ async fn create_release(
         .releases
         .make_release(&user.user_id, req.label, req.ants)
         .await?;
+    released.forget();
 
     Ok(AntOnTheWebResponse::CreateReleaseResponse(
         CreateReleaseResponse { release },
@@ -308,11 +316,9 @@ pub struct TotalResponse {
     pub total: i64,
 }
 async fn total(
-    State(InnerApiState { dao, .. }): ApiState,
-) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
-    let total = dao.ants.get_num_released().await?;
-
-    Ok(AntOnTheWebResponse::TotalResponse(TotalResponse { total }))
+    State(InnerApiState { released, .. }): ApiState,
+) -> Result<Response, AntOnTheWebError> {
+    Ok(json(released.get().await?.total.clone()))
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -324,21 +330,12 @@ pub struct LatestAntsResponse {
     pub ants: Vec<Ant>,
 }
 async fn latest_ants(
-    State(InnerApiState { dao, .. }): ApiState,
-) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
-    let (latest_release, current_release_ants) = dao
-        .ants
-        .get_latest_released()
-        .await?
-        .ok_or(AntOnTheWebError::NoSuchResource)?;
-
-    Ok(AntOnTheWebResponse::LatestAntsResponse(
-        LatestAntsResponse {
-            date: latest_release.created_at,
-            release: latest_release.release_number,
-            ants: current_release_ants,
-        },
-    ))
+    State(InnerApiState { released, .. }): ApiState,
+) -> Result<Response, AntOnTheWebError> {
+    match &released.get().await?.latest {
+        Some(latest) => Ok(json(latest.clone())),
+        None => Err(AntOnTheWebError::NoSuchResource),
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug)]

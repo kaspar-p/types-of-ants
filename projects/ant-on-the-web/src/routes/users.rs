@@ -122,7 +122,7 @@ pub struct ChangeUsernameRequest {
 }
 async fn change_username(
     auth: AuthClaims,
-    State(InnerApiState { dao, .. }): ApiState,
+    State(InnerApiState { dao, released, .. }): ApiState,
     Json(req): Json<ChangeUsernameRequest>,
 ) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
     let user = authenticate(&auth, &dao).await?;
@@ -152,6 +152,8 @@ async fn change_username(
             dao.users
                 .change_username(&user.user_id, &req.username)
                 .await?;
+            // Released ants say who suggested them by name.
+            released.forget();
 
             Ok(AntOnTheWebResponse::ChangeUsernameResponse)
         }

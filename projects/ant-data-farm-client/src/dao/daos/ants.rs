@@ -413,6 +413,24 @@ impl AntsDao {
         Ok(rows.first().map(row_to_ant))
     }
 
+    /// The ants `user` favorited, each with when.
+    pub async fn get_favorites(&self, user: &UserId) -> Result<Vec<(AntId, DateTime<Utc>)>> {
+        let rows = self
+            .pool
+            .get()
+            .await?
+            .query(
+                "select ant_id, favorited_at from favorite where user_id = $1",
+                &[&user.0],
+            )
+            .await?;
+
+        Ok(rows
+            .iter()
+            .map(|row| (AntId(row.get("ant_id")), row.get("favorited_at")))
+            .collect())
+    }
+
     pub async fn is_favorite_ant(
         &self,
         user: &UserId,

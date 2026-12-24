@@ -7,22 +7,23 @@ use ant_on_the_web::{
     ants::{
         CreateReleaseRequest, CreateReleaseResponse, DeclineAntRequest, DeclinedAntsRequest,
         DeclinedAntsResponse, FavoriteAntRequest, FavoriteAntResponse, GetReleaseRequest,
-        GetReleaseResponse, LatestAntsResponse, LatestReleaseResponse, ReleasedAntsResponse,
-        SuggestionRequest, SuggestionResponse, TotalResponse, UnfavoriteAntRequest,
-        UnreleasedAntsResponse,
+        GetReleaseResponse, LatestAntsResponse, LatestReleaseResponse, ReleasedAnt,
+        ReleasedAntsResponse, SuggestionRequest, SuggestionResponse, TotalResponse,
+        UnfavoriteAntRequest, UnreleasedAntsResponse,
     },
     err::ValidationError,
+    users::ChangeUsernameRequest,
 };
 use http::StatusCode;
 use tracing_test::traced_test;
 use uuid::Uuid;
 
-/// A request waits on the count alone: its x-ant name is from memory, an anonymous visitor is the
-/// "nobody" user read once, and the page visit is written after the response. However many users
-/// there are, that's the count and the visit.
+/// The count is from memory, like the x-ant name, an anonymous visitor is the "nobody" user read
+/// once, and the page visit is written after the response. However many users there are, the
+/// visit is all it takes.
 #[tokio::test]
 #[traced_test]
-async fn ants_total_returns_200_taking_two_database_connections() {
+async fn ants_total_returns_200_taking_one_database_connection() {
     let fixture = TestFixture::new(FixtureOptions::new()).await;
     for n in 0..10 {
         fixture
@@ -46,15 +47,150 @@ async fn ants_total_returns_200_taking_two_database_connections() {
     assert_eq!(res.status(), StatusCode::OK);
     fixture.settled().await;
 
-    assert_eq!(fixture.checkouts() - before, 2);
+    assert_eq!(fixture.checkouts() - before, 1);
+}
+
+/// The released ants change only with a release, so an anonymous visitor's are from memory: the
+/// page visit is the request's only connection.
+#[tokio::test]
+#[traced_test]
+async fn ants_released_ants_returns_200_from_memory() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+    let first: serde_json::Value = fixture
+        .client
+        .get("/api/ants/released-ants")
+        .send()
+        .await
+        .json()
+        .await;
+    fixture.settled().await;
+
+    let before = fixture.checkouts();
+    let res = fixture.client.get("/api/ants/released-ants").send().await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let second: serde_json::Value = res.json().await;
+    fixture.settled().await;
+
+    assert_eq!(fixture.checkouts() - before, 1);
+    assert_eq!(first, second);
+}
+
+/// What's in memory is forgotten with a release: the ants it releases are on the next page.
+#[tokio::test]
+#[traced_test]
+async fn ants_released_ants_returns_200_a_new_release_at_once() {
+    let (fixture, cookie) = TestFixture::with_admin_auth(FixtureOptions::new()).await;
+    let before = released(&fixture).await;
+    let total_before = total(&fixture).await;
+
+    let suggested: SuggestionResponse = fixture
+        .client
+        .post("/api/ants/suggest")
+        .header("Cookie", &cookie)
+        .json(&SuggestionRequest {
+            suggestion_content: "an ant released just now".to_string(),
+        })
+        .send()
+        .await
+        .json()
+        .await;
+    let res = fixture
+        .client
+        .post("/api/ants/release")
+        .header("Cookie", &cookie)
+        .json(&CreateReleaseRequest {
+            label: "now".to_string(),
+            ants: vec![AntReleaseRequest {
+                ant_id: suggested.ant.ant_id,
+                overwrite_content: None,
+            }],
+        })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let after = released(&fixture).await;
+    assert_eq!(after.len(), before.len() + 1);
+    assert!(after
+        .iter()
+        .any(|ant| ant.ant_name == "an ant released just now"));
+    assert_eq!(total(&fixture).await, total_before + 1);
+}
+
+/// A released ant shows who suggested it by their name now, not the one they had.
+#[tokio::test]
+#[traced_test]
+async fn ants_released_ants_returns_200_a_changed_username_at_once() {
+    let (fixture, cookie) = TestFixture::with_admin_auth(FixtureOptions::new()).await;
+    let suggested: SuggestionResponse = fixture
+        .client
+        .post("/api/ants/suggest")
+        .header("Cookie", &cookie)
+        .json(&SuggestionRequest {
+            suggestion_content: "an ant whose suggester renames".to_string(),
+        })
+        .send()
+        .await
+        .json()
+        .await;
+    let res = fixture
+        .client
+        .post("/api/ants/release")
+        .header("Cookie", &cookie)
+        .json(&CreateReleaseRequest {
+            label: "renamed".to_string(),
+            ants: vec![AntReleaseRequest {
+                ant_id: suggested.ant.ant_id,
+                overwrite_content: None,
+            }],
+        })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let by = |ants: Vec<ReleasedAnt>| {
+        ants.into_iter()
+            .find(|ant| ant.ant_id == suggested.ant.ant_id)
+            .unwrap()
+            .created_by_username
+    };
+    let before = by(released(&fixture).await);
+
+    let res = fixture
+        .client
+        .post("/api/users/username")
+        .header("Cookie", &cookie)
+        .json(&ChangeUsernameRequest {
+            username: "renamedadmin".to_string(),
+        })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    assert_ne!(before, "renamedadmin");
+    assert_eq!(by(released(&fixture).await), "renamedadmin");
+}
+
+/// Every released ant, as an anonymous visitor sees them.
+async fn released(fixture: &TestFixture) -> Vec<ReleasedAnt> {
+    let res = fixture.client.get("/api/ants/released-ants").send().await;
+    assert_eq!(res.status(), StatusCode::OK);
+    res.json::<ReleasedAntsResponse>().await.ants
+}
+
+/// How many ants are released, as /api/ants/total says.
+async fn total(fixture: &TestFixture) -> i64 {
+    let res = fixture.client.get("/api/ants/total").send().await;
+    assert_eq!(res.status(), StatusCode::OK);
+    res.json::<TotalResponse>().await.total
 }
 
 /// A logged-in visitor is looked up once, for the ants they favorited and for their page visit
-/// alike: the user, the ants and the visit.
+/// alike: the user, their favorites and the visit. The ants are from memory.
 #[tokio::test]
 #[traced_test]
 async fn ants_released_ants_returns_200_looking_up_the_user_once() {
     let (fixture, cookie) = TestFixture::with_auth(FixtureOptions::new()).await;
+    fixture.client.get("/api/ants/released-ants").send().await;
     fixture.settled().await;
 
     let before = fixture.checkouts();
@@ -1240,13 +1376,13 @@ async fn ants_declined_ants_returns_404_negative_page() {
     }
 }
 
-/// The home page waits on this: the latest release and its ants are one query, and the page visit
-/// is written after the response.
+/// The home page waits on this: the latest release and its ants are from memory, and the page
+/// visit is written after the response.
 #[tokio::test]
 #[traced_test]
-async fn ants_latest_ants_returns_200_taking_two_database_connections() {
+async fn ants_latest_ants_returns_200_taking_one_database_connection() {
     let fixture = TestFixture::new(FixtureOptions::new()).await;
-    // The first visit reads the "nobody" user, every later one knows it.
+    // The first visit reads the "nobody" user and the released ants, every later one knows them.
     fixture.client.get("/api/ants/latest-ants").send().await;
     fixture.settled().await;
 
@@ -1255,7 +1391,7 @@ async fn ants_latest_ants_returns_200_taking_two_database_connections() {
     assert_eq!(res.status(), StatusCode::OK);
     fixture.settled().await;
 
-    assert_eq!(fixture.checkouts() - before, 2);
+    assert_eq!(fixture.checkouts() - before, 1);
     let body: LatestAntsResponse = res.json().await;
     assert!(!body.ants.is_empty());
     assert!(body.ants.iter().all(|a| matches!(

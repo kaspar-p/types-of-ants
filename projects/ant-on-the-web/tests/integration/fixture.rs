@@ -13,6 +13,7 @@ use ant_library_test::{
 };
 use ant_on_the_web::{
     make_routes,
+    released_ants::ReleasedAnts,
     sms::{SmsError, SmsSender},
     state::InnerApiState,
     users::{
@@ -164,6 +165,7 @@ impl TestFixture {
                     .await
                     .unwrap(),
             ),
+            released: Arc::new(ReleasedAnts::new(dao.clone())),
             dao,
             sms: Arc::new(sms),
             email: Arc::new(TestEmailSender::new()),

@@ -3,6 +3,7 @@ use ant_library::{clock::WallClock, rng::SystemRng};
 use ant_library::{get_mode, sd::reader::ServiceDiscovery};
 use ant_on_the_web::{
     email::MailjetEmailSender,
+    released_ants::ReleasedAnts,
     sms::Sms,
     state::InnerApiState,
     x_ant::{XAntNames, X_ANT_NAMES},
@@ -40,6 +41,7 @@ async fn main() {
         version: ant_library::manifest_file::read_local_manifest_file(None).commit_number,
 
         sd: Arc::new(sd),
+        released: Arc::new(ReleasedAnts::new(dao.clone())),
         dao,
         x_ant: Arc::new(x_ant),
 

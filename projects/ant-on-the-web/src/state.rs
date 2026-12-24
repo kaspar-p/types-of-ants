@@ -10,6 +10,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use crate::{
     clients::{email::EmailSender, sms::SmsSender},
+    released_ants::ReleasedAnts,
     x_ant::XAntNames,
 };
 
@@ -25,6 +26,8 @@ pub struct InnerApiState {
     pub dao: Arc<AntDataFarmClient>,
     /// Where each response's x-ant header comes from.
     pub x_ant: Arc<XAntNames>,
+    /// The released ants, their count and the latest release's, from memory.
+    pub released: Arc<ReleasedAnts>,
     pub sms: Arc<dyn SmsSender>,
     pub email: Arc<dyn EmailSender>,
 
