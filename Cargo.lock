@@ -749,6 +749,7 @@ dependencies = [
  "anyhow",
  "async-compression",
  "async-tempfile",
+ "axum",
  "base64ct",
  "bollard",
  "chrono",

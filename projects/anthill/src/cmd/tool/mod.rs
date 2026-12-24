@@ -1,5 +1,5 @@
 //! Tools for operating the typesofants fleet: its logs, its metrics, its dashboards, its
-//! deployments, its tailnet and its secrets.
+//! deployments, its tailnet, its secrets and Twilio, which sends its texts.
 
 pub mod ant_monitor;
 pub mod cluster;
@@ -9,6 +9,7 @@ pub mod metrics;
 pub mod secret;
 mod series;
 pub mod tailnet;
+pub mod twilio;
 mod window;
 
 use std::{path::PathBuf, sync::Arc};
@@ -34,6 +35,7 @@ enum Tool {
     Cluster(cluster::ClusterCmd),
     Tailnet(tailnet::TailnetCmd),
     Secret(secret::SecretCmd),
+    Twilio(twilio::TwilioCmd),
 }
 
 pub async fn tool(cmd: ToolCmd) -> Result<(), anyhow::Error> {
@@ -45,6 +47,7 @@ pub async fn tool(cmd: ToolCmd) -> Result<(), anyhow::Error> {
         Tool::Cluster(cmd) => cluster::cluster(cmd).await,
         Tool::Tailnet(cmd) => tailnet::tailnet(cmd).await,
         Tool::Secret(cmd) => secret::secret(cmd).await,
+        Tool::Twilio(cmd) => twilio::twilio(cmd).await,
     }
 }
 

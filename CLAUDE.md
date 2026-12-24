@@ -131,6 +131,14 @@ so its stdout can be piped.
   gone; `rotate-api-key` replaces its own API key. Without a working key,
   ant-switchboard's `api-key.sh` makes one on its host
   (`docs/design/2026-12-21-headscale.md`, Operations).
+- `ah tool twilio` reads Twilio, which sends the site's texts, with the auth
+  token from prod's secrets, and changes nothing. `messages` is the message log
+  oldest first, `--since 1h` by default with the logs' time flags, each text's
+  direction, status, error code like 30034, numbers and body; texts Twilio
+  answers itself, like HELP, show only here, never at the webhook. `webhooks`
+  says where incoming texts and status callbacks go, for each messaging service,
+  each number and Conversations; `campaign` the 10DLC campaign's status, why it
+  was refused, and its keyword replies; `keys` each API key's permissions.
 - `ah tool secret create <env> <name> [--host <host>]` encrypts a secret read
   from stdin into ant-zookeeper's secrets-db, to the age identity in the macOS
   Keychain; `ah tool secret read` prints one decrypted. Every prod and beta
