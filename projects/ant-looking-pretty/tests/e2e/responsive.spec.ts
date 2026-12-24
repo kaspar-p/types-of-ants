@@ -64,6 +64,42 @@ function brokenControls(page: Page): Promise<string[]> {
   );
 }
 
+/**
+ * Each link on screen that can be clicked past what it shows, like "add?" stretched across its
+ * column: a click in the blank to its right shouldn't add anything. What a link shows is its
+ * text, and the boxes of what it holds that can be seen, like a button or an icon.
+ */
+function oversizedLinks(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll("a"))
+      .filter((link) => {
+        const box = link.getBoundingClientRect();
+        if (box.width === 0 || box.height === 0) return false;
+
+        const shown: DOMRect[] = [];
+        const walker = document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          shown.push(...Array.from(range.getClientRects()));
+        }
+        link
+          .querySelectorAll("button, img, svg, input")
+          .forEach((e) => shown.push(e.getBoundingClientRect()));
+        const seen = shown.filter((r) => r.width > 0 && r.height > 0);
+        if (seen.length === 0) return false;
+
+        const left = Math.min(...seen.map((r) => r.left));
+        const right = Math.max(...seen.map((r) => r.right));
+        const top = Math.min(...seen.map((r) => r.top));
+        const bottom = Math.max(...seen.map((r) => r.bottom));
+        // A line of text is a few pixels taller than its glyphs; anything past that is blank.
+        return box.width > right - left + 2 || box.height > bottom - top + 8;
+      })
+      .map((link) => link.textContent!.trim()),
+  );
+}
+
 for (const screen of SCREENS) {
   test.describe(`on ${screen.name}`, () => {
     test.use({ viewport: { width: screen.width, height: screen.height } });
@@ -78,6 +114,7 @@ for (const screen of SCREENS) {
 
           expect(await overflow(page)).toBe(0);
           expect(await brokenControls(page)).toEqual([]);
+          expect(await oversizedLinks(page)).toEqual([]);
         });
       }
     }
@@ -119,6 +156,7 @@ for (const screen of SCREENS) {
 
         expect(await overflow(page)).toBe(0);
         expect(await brokenControls(page)).toEqual([]);
+        expect(await oversizedLinks(page)).toEqual([]);
       });
     }
   });

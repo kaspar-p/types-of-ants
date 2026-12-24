@@ -32,7 +32,8 @@ function ActionLink(props: { label: string; onClick: () => void }) {
   return (
     <a
       href="javascript:void"
-      className="min-w-min"
+      // As wide as its text: in a column, it would stretch across it, and clicks beside it count.
+      className="w-fit"
       onClick={(e) => {
         e.preventDefault();
         props.onClick();
