@@ -224,8 +224,20 @@ impl SecretStore {
             ),
             Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
         };
+        self.decrypt(&ciphertext, &path)
+    }
+
+    /// `value` encrypted to the identity, armored.
+    pub fn encrypt(&self, value: &[u8], path: &Path) -> Result<String, anyhow::Error> {
         let identity = self.identity()?;
-        age::decrypt(&identity, &ciphertext).with_context(|| format!("decrypt {}", path.display()))
+        age::encrypt_and_armor(&identity.to_public(), value)
+            .with_context(|| format!("encrypt {}", path.display()))
+    }
+
+    /// `ciphertext`, read from `path`, decrypted with the identity.
+    pub fn decrypt(&self, ciphertext: &[u8], path: &Path) -> Result<Vec<u8>, anyhow::Error> {
+        let identity = self.identity()?;
+        age::decrypt(&identity, ciphertext).with_context(|| format!("decrypt {}", path.display()))
     }
 
     /// Whether the secret exists.
@@ -236,27 +248,8 @@ impl SecretStore {
     /// Write the secret encrypted, replacing it. Returns where it's written.
     pub fn write(&self, id: SecretId, value: &[u8]) -> Result<PathBuf, anyhow::Error> {
         let path = self.encrypted_path(id)?;
-        let identity = self.identity()?;
-        let ciphertext = age::encrypt_and_armor(&identity.to_public(), value)
-            .with_context(|| format!("encrypt {}", path.display()))?;
-
-        let dir = path.parent().expect("a secret is in a directory");
-        std::fs::create_dir_all(dir)?;
-        // A reader never sees a half-written secret.
-        let tmp = dir.join(format!(".{}.tmp", encrypted_file_name(id.name)));
-        {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&tmp)
-                .with_context(|| format!("open {}", tmp.display()))?;
-            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-            file.write_all(ciphertext.as_bytes())?;
-            file.sync_all()?;
-        }
-        std::fs::rename(&tmp, &path)?;
+        let ciphertext = self.encrypt(value, &path)?;
+        write_private(&path, ciphertext.as_bytes())?;
         Ok(path)
     }
 
@@ -302,6 +295,29 @@ impl SecretStore {
         }
         self.identities.put(&Identity::generate())
     }
+}
+
+/// Write `content` to `path`, replacing it, readable only by this user. A reader never sees it
+/// half-written.
+pub fn write_private(path: &Path, content: &[u8]) -> Result<(), anyhow::Error> {
+    let dir = path.parent().context("a file is in a directory")?;
+    let name = path.file_name().context("a file has a name")?;
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(".{}.tmp", name.to_string_lossy()));
+    {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)
+            .with_context(|| format!("open {}", tmp.display()))?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        file.write_all(content)?;
+        file.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
 }
 
 fn encrypted_file_name(name: &str) -> String {

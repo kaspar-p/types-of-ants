@@ -5,18 +5,19 @@ use std::{
 
 use chrono::{DateTime, Utc};
 
-use acme_lib::{persist::FilePersist, Directory};
+use acme_lib::Directory;
 use ant_library::routes::Routes;
 use axum::{extract::State, response::IntoResponse, routing::post, Json};
 use http::StatusCode;
 use rsa::{pkcs1::EncodeRsaPrivateKey, RsaPrivateKey};
 use serde::{Deserialize, Serialize};
-use tokio::{fs::create_dir_all, time::sleep};
+use tokio::time::sleep;
 use tracing::{debug, info, warn};
 
 use ant_library::services::Services;
 
 use crate::{
+    certs::{certs_dir, CertStore},
     err::AntZookeeperError,
     event_loop::routes::gateway_hosts,
     secrets::{SecretId, SecretStore},
@@ -240,7 +241,7 @@ async fn provision_certificate(
             "A certificate is already being issued.".to_string(),
         ));
     };
-    let certs_dir = state.root_dir.join("certs-db");
+    let certs_dir = certs_dir(&state.root_dir);
     let now = Utc::now();
     if let Err(next) = attempt_allowed(read_last_attempt(&certs_dir)?, now) {
         return Ok((
@@ -254,10 +255,7 @@ async fn provision_certificate(
     // Recorded before issuing, so a failed attempt counts too.
     record_attempt(&certs_dir, now)?;
 
-    let persist_dir = state.root_dir.join("certs-db");
-    create_dir_all(&persist_dir).await?;
-    let persist = FilePersist::new(persist_dir);
-
+    let persist = CertStore::new(&state.root_dir, state.secrets.clone());
     let dir = Directory::from_url(persist, state.acme_url.clone())?;
 
     let acc = dir.account(&state.acme_contact_email)?;

@@ -21,7 +21,9 @@ ant-zookeeper answers the DNS challenge through Cloudflare, then writes the
 certificate and key, encrypted, to `secrets-db/{env}/tls_cert.secret.age` and
 `tls_key.secret.age` for each environment. Its hourly renewal does the same for
 the environments `services.json` runs ant-gateway in. acme-lib also keeps its
-own copy in `certs-db/`.
+own copy, and the ACME account's key, in `certs-db/`, each file encrypted to the
+same identity as `{name}.age` (`src/certs.rs`). Plaintext files from before
+that are encrypted by `projects/ant-zookeeper/scripts/encrypt-certs-db.sh`.
 
 Then install it the regular way, the deploy pushes the new secrets and restarts
 the gateway with them:
