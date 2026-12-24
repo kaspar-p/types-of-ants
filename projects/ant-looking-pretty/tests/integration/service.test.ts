@@ -60,6 +60,30 @@ const LOGGED_IN = {
   joined: 1700000000,
 };
 
+/**
+ * Released ants' bodies by their count, each made once. The fake backend shares the tests'
+ * event loop: making 30000 ants' body anew held up its other answers ~40ms, where
+ * ant-on-the-web answers from memory.
+ */
+const releasedBodies = new Map<number, string>();
+function releasedBody(count: number): string {
+  let body = releasedBodies.get(count);
+  if (body === undefined) {
+    body = JSON.stringify({
+      ants: Array.from({ length: count }, (_, n) => ({
+        ...ant(n % 10),
+        antId: `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`,
+        antName: `ant number ${n}`,
+        // Like ant-on-the-web's: without it the frontend hashes each name, awaiting each.
+        hash: n,
+      })),
+      hasNextPage: false,
+    });
+    releasedBodies.set(count, body);
+  }
+  return body;
+}
+
 /** Answers what the pages ask ant-on-the-web for, as an anonymous visitor or LOGGED_IN. */
 function fakeBackend(): Promise<Server> {
   const server = createServer(async (req, res) => {
@@ -89,16 +113,9 @@ function fakeBackend(): Promise<Server> {
           res.end("{ not json");
           return;
         }
-        return json(200, {
-          ants: Array.from({ length: releasedAnts }, (_, n) => ({
-            ...ant(n % 10),
-            antId: `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`,
-            antName: `ant number ${n}`,
-            // Like ant-on-the-web's: without it the frontend hashes each name, awaiting each.
-            hash: n,
-          })),
-          hasNextPage: false,
-        });
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(releasedBody(releasedAnts));
+        return;
       case "/api/users/user":
         return /typesofants_auth=/.test(req.headers.cookie ?? "")
           ? json(200, { user: LOGGED_IN })
@@ -862,6 +879,7 @@ test("page_returns_200_backend_wait_behind_rendering_counted_as_loop_busy", asyn
 
   // Released ants come back at once and take long to render, the version comes back meanwhile.
   releasedAnts = 30000;
+  releasedBody(releasedAnts);
   pathDelays["/api/version"] = 20;
   try {
     const res = await fetch(`${site}/`);

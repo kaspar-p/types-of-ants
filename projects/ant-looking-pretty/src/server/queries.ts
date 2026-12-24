@@ -1,7 +1,7 @@
 import { cache } from "react";
 import * as z from "zod/mini";
 import { getEndpoint, getFetchOptions } from "./lib";
-import { backendFetch } from "./backend";
+import { backendFetch, type BackendResponse } from "./backend";
 
 const antSchema = z.object({
   antId: z.string(),
@@ -270,7 +270,7 @@ export const getLatestRelease = () => constructQuery(queries.getLatestRelease);
 async function constructQuery2<Q extends Query>(
   query: Q,
   inputData?: QueryParams<Q>,
-): Promise<Response> {
+): Promise<BackendResponse> {
   const endpoint = await getEndpoint(query.path);
   if ("queryParams" in query && inputData !== undefined) {
     for (const param of query.queryParams) {

@@ -86,3 +86,8 @@ system. Facts go in `DESIGN.md` instead.
       Noise and DERP keys)? ant-backing-it-up only dumps Postgres, through a
       database's hand. Lost, every node registers again: hosts with
       `tailscale up --force-reauth` and a new key, the laptop by logging in.
+- [ ] Why did `page_returns_200_reusing_backend_connections_seconds_later` take
+      66 s and open a new backend connection once, on 2026-12-23, with the
+      frontend calling ant-on-the-web over node:http? Not seen again in 11 runs
+      of the suite. A connection dropped mid-answer rejects at once, so it isn't
+      that.

@@ -303,3 +303,28 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **`head` and `curl` weren't on the shell's PATH** partway through the
       session; `/usr/bin/curl` worked. Check a failing command exists before
       reading its silence as an answer.
+- [ ] **A CPU profile's line and column numbers are 0-based.** Reading the
+      minified runtime at a frame's `lineNumber:columnNumber` as 1-based lines
+      printed empty text for most frames, which looked like the wrong file.
+- [ ] **Copying a deployed service's `current` copies a symlink.** `cp -r`
+      of `/home/ant/service/<svc>/current` kept the link, and a `chmod` on the
+      copy aimed at the live deploy (refused, nothing changed). `cp -rL` follows
+      it.
+- [ ] **/tmp on the hosts is private to each ssh session.** A file written to
+      /tmp in one `ssh` wasn't there in the next; experiments live in
+      /home/ant/exp.
+- [ ] **`rsync --exclude build` drops `node_modules/next/dist/build`.** An
+      unanchored exclude matches at every depth; `--exclude /build` is the
+      top-level one.
+- [ ] **A bench run during a deploy to the same host is noise.** One round on
+      antworker002 ran while beta's ant-looking-pretty installed: a 27 s
+      request and a p90 of 1049 ms.
+- [ ] **`keepConnectionsAlive` said it kept Consul's connections open.** Its
+      undici agent only ever served fetch; Consul's client (papi) is node:http.
+- [ ] **The integration tests' fake backend shares the tests' event loop.**
+      Making 30000 ants' body on each call held up its other answers ~40 ms,
+      which the behind-rendering test read as the frontend idle; it showed only
+      once the frontend read its answers faster.
+- [ ] **A cpuprofile window that's too wide reads start-up.** Profiling a
+      faster build with the slower one's 26 s window took in JIT warm-up, and
+      its CPU per page looked 22 ms higher than the build it beat by 26 ms.

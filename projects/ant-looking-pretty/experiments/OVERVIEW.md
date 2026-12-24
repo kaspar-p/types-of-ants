@@ -24,3 +24,7 @@ times are lower: it compares ranks, which a GC pause's long tail doesn't skew.
   269 ms, p < 0.0001 (n=240 and 120). ant-on-the-web planned and ran the
   released ants' five-table join and serialized ~380 KB on every call, 72-87 ms
   the page waited on idle; it answers from memory now.
+- node-http: Improvement, p50 205 -> 176 ms (-14%), p90 271 -> 234 ms,
+  p < 0.0001 (n=120 each). fetch spent ~50 ms of CPU per page on undici's
+  WebAssembly parser, web streams and Next.js's teed bodies; the server calls
+  ant-on-the-web over node:http now.

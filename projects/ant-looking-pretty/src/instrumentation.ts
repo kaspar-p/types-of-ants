@@ -6,8 +6,8 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { startTelemetry } = await import("./server/telemetry");
     startTelemetry();
-    const { keepConnectionsAlive } = await import("./server/connections");
-    keepConnectionsAlive();
+    const { callBackendOverHttp } = await import("./server/connections");
+    callBackendOverHttp();
   }
 }
 

@@ -21,8 +21,11 @@ quantile from.
 - A histogram's quantile is interpolated within the bucket it falls in. Buckets
   that double, like 320, 640 and 1280 ms, put a 680 ms page in 640-1280 ms and
   read its p50 as about 0.88 s.
-- Backend calls are timed by undici's diagnostics channels, apart from the
-  page that made them.
+- Backend calls are timed by Node.js's `http.client` diagnostics channels,
+  apart from the page that made them. On the server, backend.ts calls
+  ant-on-the-web over node:http (connections.ts), whose keep-alive agent holds
+  an idle connection 60s; the browser's calls are fetch. Consul's client
+  (papi) is node:http too, so service discovery's calls are counted with them.
 
 ## Plan
 
@@ -44,11 +47,12 @@ carry it as `client`, and the request's log line says `client=`.
 
 As Node.js's server reads a request (`http.server.request.start`), telemetry
 enters a record of it into an `AsyncLocalStorage`. Next.js's handler and every
-fetch it makes run inside that context, so each backend call
-(`undici:request:create` to `trailers` or `error`) is added to the request it
-was made for. When the request's response closes,
-`http_request_outside_backend_seconds` observes its duration less the time one
-or more backend calls covered, overlapping calls counted once. The log line
+call it makes run inside that context, so each backend call
+(`http.client.request.created` to its response's `end`, or
+`http.client.request.error`) is added to the request it was made for. When the
+request's response closes, `http_request_outside_backend_seconds` observes its
+duration less the time one or more backend calls covered, overlapping calls
+counted once. The log line
 says `backend=` ms.
 
 ### 4. A backend call's parts
@@ -63,11 +67,12 @@ done running the JavaScript in front of it.
   answers each with `Server-Timing: handler;dur=<ms>`, the duration it
   recorded.
 - ant-looking-pretty's `backend_request_phase_seconds` splits each call into
-  phases one after another, which add up to the call: `queued` from undici
-  creating the request (`undici:request:create`) to writing it
-  (`undici:client:sendHeaders`), `waiting` from then until its headers are
-  read (`undici:request:headers`), and `download` until its body is
-  (`undici:request:trailers`).
+  phases one after another, which add up to the call: `queued` from Node.js
+  creating the request (`http.client.request.created`) to writing it (the
+  request's `finish`), `waiting` from then until its headers are read
+  (`http.client.response.finish`), and `download` until its body is (the
+  response's `end`). A new connection's time, from its socket
+  (`net.client.socket`) to its `connect`, is `backend_connect_seconds`.
 - `backend_request_waiting_seconds` splits `waiting` by what the event loop did
   meanwhile, from `performance.eventLoopUtilization()` at the write and at the
   headers: `loop="busy"` running JavaScript, and `loop="idle"`, the rest, when

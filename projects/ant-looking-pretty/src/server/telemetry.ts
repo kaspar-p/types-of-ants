@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { subscribe } from "node:diagnostics_channel";
 import { readFileSync } from "node:fs";
 import {
+  type ClientRequest,
   createServer,
   type IncomingMessage,
   Server,
@@ -565,12 +566,10 @@ type ServerMessage = {
   socket: Socket;
   server: Server;
 };
-type UndiciRequest = { method: string; origin: string; path: string };
-type UndiciResponse = { statusCode: number; headers: (Buffer | string)[] };
 type EventLoopUtilization = ReturnType<typeof performance.eventLoopUtilization>;
 
 /** One backend call's moments, by performance.now(), and what's known of it so far. */
-type UndiciCall = {
+type BackendCall = {
   start: number;
   /** The event loop's use when its request was written, to tell what it did while waiting. */
   sent?: { at: number; loop: EventLoopUtilization };
@@ -586,13 +585,16 @@ type UndiciCall = {
 };
 
 /** The milliseconds `handler;dur=` says in a response's Server-Timing, like ant_library sends. */
-function handlerMillis(headers: (Buffer | string)[]): number | undefined {
-  for (let i = 0; i + 1 < headers.length; i += 2) {
-    if (String(headers[i]).toLowerCase() !== "server-timing") continue;
-    const dur = /(?:^|,)\s*handler;dur=([\d.]+)/.exec(String(headers[i + 1]));
-    if (dur !== null) return Number(dur[1]);
-  }
-  return undefined;
+function handlerMillis(response: IncomingMessage): number | undefined {
+  const timing = response.headers["server-timing"];
+  if (timing === undefined) return undefined;
+  const dur = /(?:^|,)\s*handler;dur=([\d.]+)/.exec(String(timing));
+  return dur === null ? undefined : Number(dur[1]);
+}
+
+/** Where a call went, like `http://127.0.0.1:3231`. */
+function originOf(request: ClientRequest): string {
+  return `${request.protocol}//${request.getHeader("host")}`;
 }
 
 /** A backend call's milliseconds in its log line, or `-` when it never got that far. */
@@ -602,15 +604,15 @@ function callMillis(ms: number | undefined): string {
 
 /** One line for each backend call, split into its parts, which add up to its latency. */
 function logCall(
-  request: UndiciRequest,
-  call: UndiciCall,
+  request: ClientRequest,
+  call: BackendCall,
   end: number,
   outcome: string,
 ) {
   const waitingFrom = call.sent?.at ?? call.start;
   log.info(
     "ant_looking_pretty::backend",
-    `${request.method} ${request.origin}${request.path} ${outcome} ` +
+    `${request.method} ${originOf(request)}${request.path} ${outcome} ` +
       `latency=${callMillis(end - call.start)} ms ` +
       `queued=${callMillis(call.sent && call.sent.at - call.start)} ` +
       `waiting=${callMillis(call.headers && call.headers - waitingFrom)} ` +
@@ -620,11 +622,9 @@ function logCall(
   );
 }
 
-type UndiciConnect = { connectParams: { hostname: string; port: string } };
-
 /**
- * Node.js publishes its HTTP server's and fetch's (undici's) progress on diagnostics channels:
- * every response's size, static files too, and each backend call's parts.
+ * Node.js publishes its HTTP server's and client's progress on diagnostics channels: every
+ * response's size, static files too, and each backend call's parts.
  */
 function watchNode(telemetry: Telemetry, metricsServer: Server | undefined) {
   // A socket serves one request after another, so a response's bytes are what it adds.
@@ -666,43 +666,42 @@ function watchNode(telemetry: Telemetry, metricsServer: Server | undefined) {
     );
   });
 
-  const calls = new WeakMap<UndiciRequest, UndiciCall>();
-  const ended = (request: UndiciRequest, at: number) => {
+  const calls = new WeakMap<ClientRequest, BackendCall>();
+  const ended = (request: ClientRequest, at: number) => {
     const call = calls.get(request)?.call;
     if (call !== undefined) call.end = at;
+    calls.delete(request);
   };
-  const label = (request: UndiciRequest) => ({
+  const label = (request: ClientRequest) => ({
     method: request.method,
     path: request.path.split("?")[0],
   });
-  subscribe("undici:request:create", (message) => {
+  subscribe("http.client.request.created", (message) => {
+    const { request } = message as { request: ClientRequest };
     const start = performance.now();
     const call = { start };
     requests.getStore()?.backendCalls.push(call);
-    calls.set((message as { request: UndiciRequest }).request, {
-      start,
-      call,
+    calls.set(request, { start, call });
+    // Written to its socket: before then the call waited on a connection, or on the event loop.
+    request.once("finish", () => {
+      const known = calls.get(request);
+      if (known === undefined) return;
+      known.sent = {
+        at: performance.now(),
+        loop: performance.eventLoopUtilization(),
+      };
+      const { method, path } = label(request);
+      telemetry.recordBackendPhase(
+        method,
+        path,
+        "queued",
+        (known.sent.at - known.start) / 1000,
+      );
     });
   });
-  subscribe("undici:client:sendHeaders", (message) => {
-    const { request } = message as { request: UndiciRequest };
-    const call = calls.get(request);
-    if (call === undefined) return;
-    call.sent = {
-      at: performance.now(),
-      loop: performance.eventLoopUtilization(),
-    };
-    const { method, path } = label(request);
-    telemetry.recordBackendPhase(
-      method,
-      path,
-      "queued",
-      (call.sent.at - call.start) / 1000,
-    );
-  });
-  subscribe("undici:request:error", (message) => {
+  subscribe("http.client.request.error", (message) => {
     const { request, error } = message as {
-      request: UndiciRequest;
+      request: ClientRequest;
       error: Error;
     };
     const call = calls.get(request);
@@ -716,12 +715,11 @@ function watchNode(telemetry: Telemetry, metricsServer: Server | undefined) {
       );
     }
     ended(request, at);
-    calls.delete(request);
   });
-  subscribe("undici:request:headers", (message) => {
+  subscribe("http.client.response.finish", (message) => {
     const { request, response } = message as {
-      request: UndiciRequest;
-      response: UndiciResponse;
+      request: ClientRequest;
+      response: IncomingMessage;
     };
     const call = calls.get(request);
     if (call === undefined) return;
@@ -738,48 +736,30 @@ function watchNode(telemetry: Telemetry, metricsServer: Server | undefined) {
       telemetry.recordBackendWaiting(method, path, "busy", call.busy / 1000);
       telemetry.recordBackendWaiting(method, path, "idle", call.idle / 1000);
     }
-    call.handler = handlerMillis(response.headers);
+    call.handler = handlerMillis(response);
     if (call.handler !== undefined) {
       telemetry.recordBackendHandler(method, path, call.handler / 1000);
     }
-  });
-  subscribe("undici:request:trailers", (message) => {
-    const { request } = message as { request: UndiciRequest };
-    const call = calls.get(request);
-    if (call?.headers === undefined) return;
-    const at = performance.now();
-    const { method, path } = label(request);
-    telemetry.recordBackendPhase(
-      method,
-      path,
-      "download",
-      (at - call.headers) / 1000,
-    );
-    logCall(request, call, at, `status=${call.status}`);
-    ended(request, at);
-    calls.delete(request);
+    response.once("end", () => {
+      const at = performance.now();
+      telemetry.recordBackendPhase(
+        method,
+        path,
+        "download",
+        (at - (call.headers ?? at)) / 1000,
+      );
+      logCall(request, call, at, `status=${call.status}`);
+      ended(request, at);
+    });
   });
 
-  // undici publishes a new connectParams to each, so connections are matched by where they go,
-  // oldest first.
-  const connecting = new Map<string, number[]>();
-  const destination = ({ connectParams }: UndiciConnect) =>
-    `${connectParams.hostname}:${connectParams.port}`;
-  subscribe("undici:client:beforeConnect", (message) => {
-    const key = destination(message as UndiciConnect);
-    connecting.set(key, [...(connecting.get(key) ?? []), performance.now()]);
-  });
-  subscribe("undici:client:connected", (message) => {
-    const key = destination(message as UndiciConnect);
-    const [start, ...rest] = connecting.get(key) ?? [];
-    connecting.set(key, rest);
-    if (start !== undefined) {
-      telemetry.recordBackendConnect((performance.now() - start) / 1000);
-    }
-  });
-  subscribe("undici:client:connectError", (message) => {
-    const key = destination(message as UndiciConnect);
-    connecting.set(key, (connecting.get(key) ?? []).slice(1));
+  // A new connection's socket is published as it starts connecting.
+  subscribe("net.client.socket", (message) => {
+    const { socket } = message as { socket: Socket };
+    const start = performance.now();
+    socket.once("connect", () =>
+      telemetry.recordBackendConnect((performance.now() - start) / 1000),
+    );
   });
 }
 
