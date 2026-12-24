@@ -1,7 +1,7 @@
 {
   "project": "ant-backing-it-up",
   "description": "the typesofants backup processor",
-  "dependencies": ["ant-matchmaker", "ant-archive", "ant-fs"],
+  "dependencies": ["ant-matchmaker", "ant-archive"],
   "build": "makefile",
   "archetype": "webservice",
   "ports": {
@@ -9,11 +9,6 @@
     "metrics": 3264
   },
   "secrets": [
-    "ant_backing_it_up_db_db",
-    "ant_backing_it_up_db_user",
-    "ant_backing_it_up_db_password",
-    "ant_backing_it_up_key",
-    "ant_fs_client_creds",
     "ant_archive_token",
     "ant_db_hand_token"
   ],

@@ -33,23 +33,23 @@ flowchart LR
 - Services find each other through Consul (`ant-matchmaker`). Storage nodes
   outside the home network are registered by hand, see
   [docs/adding-remote-ant-archive-storage.md](docs/adding-remote-ant-archive-storage.md).
-- `ant-fs` (antworker004, hisbaan01, greg01) and `ant-backing-it-up-db` are
-  retired. They hold backups from before the move to ant-archive, which the
-  `fetch-backup` binary can still restore.
+- `ant-fs` (antworker004, hisbaan01, greg01) is retired. It holds the encrypted
+  backups from before the move to ant-archive, which nothing can restore: their
+  paths and nonces were in `ant-backing-it-up-db`, which is removed.
 
 ## Hosts
 
 From `services.json`. Only the services relevant here:
 
-| Host         | Owner  | Runs                                                         |
-| ------------ | ------ | ------------------------------------------------------------ |
-| antworker001 | home   | ant-gateway, ant-on-the-web                                  |
-| antworker003 | home   | ant-backing-it-up, ant-backing-it-up-db, ant-archive-storage |
-| antworker004 | home   | ant-archive, ant-fs                                          |
-| antworker005 | home   | ant-archive-storage                                          |
-| antworker006 | home   | ant-data-farm, ant-archive-db                                |
-| hisbaan01    | friend | ant-archive-storage, ant-fs                                  |
-| greg01       | friend | ant-fs, nextcloud-webdav                                     |
+| Host         | Owner  | Runs                                   |
+| ------------ | ------ | -------------------------------------- |
+| antworker001 | home   | ant-gateway, ant-on-the-web            |
+| antworker003 | home   | ant-backing-it-up, ant-archive-storage |
+| antworker004 | home   | ant-archive, ant-fs                    |
+| antworker005 | home   | ant-archive-storage                    |
+| antworker006 | home   | ant-data-farm, ant-archive-db          |
+| hisbaan01    | friend | ant-archive-storage, ant-fs            |
+| greg01       | friend | ant-fs, nextcloud-webdav               |
 
 Every home host also runs ant-host-agent and an ant-matchmaker agent.
 

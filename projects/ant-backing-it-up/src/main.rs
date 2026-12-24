@@ -2,10 +2,8 @@ use std::{fs::create_dir_all, net::SocketAddr, path::PathBuf, sync::Arc, time::D
 
 use ant_archive_client::AntArchiveClient;
 use ant_backing_it_up::{
-    metrics::Metrics, record_latest_backups, state::AntBackingItUpState,
-    storage_client::AntBackingItUpStorageClient, BackupRequest,
+    metrics::Metrics, record_latest_backups, state::AntBackingItUpState, BackupRequest,
 };
-use ant_fs_client::{AntFsClient, AntFsHostPorts};
 use ant_library::sd::reader::ServiceDiscovery;
 use anyhow::Context;
 use stdext::prelude::DurationExt;
@@ -33,37 +31,6 @@ async fn main() {
         ant_library::sd::Role::from_env().expect("role from TYPESOFANTS_ENV"),
     ));
 
-    let db = AntBackingItUpStorageClient::connect_discovered(&sd)
-        .await
-        .expect("db connection failed");
-
-    let ant_fs_host_ports = serde_json::from_str::<AntFsHostPorts>(
-        &dotenv::var("ANT_FS_HOST_PORTS").expect("no ANT_FS_HOST_PORTS variable"),
-    )
-    .expect("malformed ANT_FS_HOST_PORTS");
-
-    let ant_fs = AntFsClient::new(
-        ant_fs_host_ports[0].url.split(":").collect::<Vec<&str>>()[0],
-        ant_fs_host_ports[0].url.split(":").collect::<Vec<&str>>()[1]
-            .parse::<u16>()
-            .unwrap(),
-        ant_library::secret::load_secret("ant_fs_client_creds")
-            .unwrap()
-            .split("\n")
-            .collect::<Vec<&str>>()[0]
-            .split(":")
-            .collect::<Vec<&str>>()[0]
-            .to_string(),
-        ant_library::secret::load_secret("ant_fs_client_creds")
-            .unwrap()
-            .split("\n")
-            .collect::<Vec<&str>>()[0]
-            .split(":")
-            .collect::<Vec<&str>>()[1]
-            .to_string(),
-        ant_fs_host_ports[0].tls,
-    );
-
     let token = ant_library::secret::load_secret("ant_archive_token")
         .context("no ant_archive_token found")
         .unwrap();
@@ -85,8 +52,6 @@ async fn main() {
     let state = AntBackingItUpState {
         sd: sd.clone(),
         root_dir,
-        db,
-        ant_fs,
         ant_archive,
         metrics,
         http: reqwest::Client::new(),

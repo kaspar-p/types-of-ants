@@ -117,29 +117,6 @@ services:
   #   ports:
   #     - 3238:3238
 
-  ant-backing-it-up-db:
-    image: ant-backing-it-up-db:{{VERSION}}
-    container_name: ant-backing-it-up-db
-    build:
-      context: ./projects/ant-backing-it-up-db
-      dockerfile: Dockerfile
-    restart: always
-    ports:
-      - "{{ANT_BACKING_IT_UP_DB_PORT}}:5432"
-    environment:
-      VERSION: "{{VERSION}}"
-      POSTGRES_DB_FILE: /run/secrets/ant_backing_it_up_db_db
-      POSTGRES_USER_FILE: /run/secrets/ant_backing_it_up_db_user
-      POSTGRES_PASSWORD_FILE: /run/secrets/ant_backing_it_up_db_password
-      PGDATA: /var/lib/postgresql/data/
-    volumes:
-      - "{{PERSIST_DIR}}/database-files/:/var/lib/postgresql/data"
-    secrets:
-      - ant_backing_it_up_db_db
-      - ant_backing_it_up_db_user
-      - ant_backing_it_up_db_password
-      - ant_db_monitoring_password
-
   ant-zookeeper-db:
     image: ant-zookeeper-db:{{VERSION}}
     container_name: ant-zookeeper-db
@@ -294,13 +271,6 @@ secrets:
     file: "{{SECRETS_DIR}}/ant_zookeeper_db_user.secret"
   ant_zookeeper_db_password:
     file: "{{SECRETS_DIR}}/ant_zookeeper_db_password.secret"
-
-  ant_backing_it_up_db_db:
-    file: "{{SECRETS_DIR}}/ant_backing_it_up_db_db.secret"
-  ant_backing_it_up_db_user:
-    file: "{{SECRETS_DIR}}/ant_backing_it_up_db_user.secret"
-  ant_backing_it_up_db_password:
-    file: "{{SECRETS_DIR}}/ant_backing_it_up_db_password.secret"
 
   ant_data_farm_db:
     file: "{{SECRETS_DIR}}/ant_data_farm_db.secret"

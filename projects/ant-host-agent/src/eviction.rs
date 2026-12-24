@@ -163,7 +163,7 @@ pub fn remove_service(
         Err(e) => return Err(e).with_context(|| format!("remove {}", service_dir.display())),
     }
 
-    // The trailing dot keeps "ant-backing-it-up" from matching "ant-backing-it-up-db".
+    // The trailing dot keeps "ant-archive" from matching "ant-archive-db".
     let prefix = format!("deployment.{service_id}.");
     let archives = match std::fs::read_dir(archive_root) {
         Ok(archives) => archives,
@@ -434,7 +434,7 @@ mod test {
     fn remove_service_removes_every_installation_and_tarball() {
         let install_root = TempDir::new().unwrap();
         let archive_root = TempDir::new().unwrap();
-        for service in ["ant-backing-it-up", "ant-backing-it-up-db"] {
+        for service in ["ant-archive", "ant-archive-db"] {
             std::fs::create_dir_all(install_root.path().join(service).join("1.1").join("logs"))
                 .unwrap();
             for version in ["1", "2"] {
@@ -448,23 +448,18 @@ mod test {
             }
         }
 
-        remove_service(
-            install_root.path(),
-            archive_root.path(),
-            "ant-backing-it-up",
-        )
-        .unwrap();
+        remove_service(install_root.path(), archive_root.path(), "ant-archive").unwrap();
 
-        assert!(!install_root.path().join("ant-backing-it-up").exists());
+        assert!(!install_root.path().join("ant-archive").exists());
         assert!(!archive_root
             .path()
-            .join("deployment.ant-backing-it-up.1.tar.gz")
+            .join("deployment.ant-archive.1.tar.gz")
             .exists());
         // A service whose name starts with the removed one keeps everything.
-        assert!(install_root.path().join("ant-backing-it-up-db").exists());
+        assert!(install_root.path().join("ant-archive-db").exists());
         assert!(archive_root
             .path()
-            .join("deployment.ant-backing-it-up-db.2.tar.gz")
+            .join("deployment.ant-archive-db.2.tar.gz")
             .exists());
     }
 

@@ -467,9 +467,6 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       ant-data-farm, with a podman dev.sh, until 2026-12-24: "every database is
       built from ant-base-db" (docs/design/2026-12-13-database-hands.md) wasn't
       true of it.
-- [ ] **services.json lists `ant-backing-it-up-db`** on antworker002 and 003,
-      and the shared Compose file has its service, but there's no
-      `projects/ant-backing-it-up-db`: nothing builds or deploys it.
 - [ ] **A database's test `TestDatabase::new(project)` doesn't apply its
       migrations**; whoever connects does (ant-library-db's clients), and
       ant-zookeeper's tests apply them with `apply_pending`.
@@ -485,3 +482,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **`ConsulFixture::new` panics "No ports free"** when several crates'
       suites run back to back: ant-host-agent's `secret_returns_200_deleted`
       failed so on 2026-12-24 and passed alone right after.
+- [ ] **`ah curl ant-matchmaker:infra/...` can't work.** It looks up ant-matchmaker in Consul, but ant-matchmaker isn't registered there as a service. Even with `ah dev ant-matchmaker client` joined, it reports "service 'ant-matchmaker' not found". Without the client, `2>/dev/null` hides that and it prints nothing. Reading Consul's catalog took a raw `curl localhost:9990/v1/catalog/...` against the local agent.
+- [ ] **ant-data-farm has no docker-compose.yml of its own.** `ah build` packages `projects/ant-zookeeper/dev-fs/dev-fs/envs/docker-compose.yml`, one file listing every Docker project's services, into every Docker artifact. So adding a database there (95e88d3, ant-data-silo) without its ports in beta.build.cfg and prod.build.cfg failed every Docker project's artifact_replication, ant-data-farm's and ant-archive-db's included, not only the new one's. I went looking for the compose file in ant-data-farm, then ant-base-db, before finding it in ant-zookeeper's dev-fs.
+- [ ] **`dev-fs/processes/ant-matchmaker.json` isn't necessarily the `ah dev` you started.** It's named after the project, not the run, so it held the PID of an `ah dev ant-matchmaker` started hours earlier, not that of the `ah dev ant-matchmaker client` I'd started. I stopped the wrong one. Check a PID's start time and command before `kill -INT -<pid>`.
+- [ ] **`ah` doesn't run while the working tree doesn't compile.** `bin/ah` rebuilds anthill before every command, so another session's half-finished change (`SecretError` in `ant_data_farm.rs`) stopped `ah curl`, `ah tool cluster` and `ah dev ant-matchmaker client`, whose run.sh calls `ah tool secret read`. That held up an operation that had nothing to do with the change. I got around it with a shim earlier on PATH that runs the last good `target/debug/anthill`.
+- [ ] **`ah curl` prints the response body as a DEBUG log line on stderr** (`[ant-host-agent stdout] {...}`), not on its own stdout. `2>/dev/null` hides the answer, and `-s -w '%{http_code}'` prints nothing.

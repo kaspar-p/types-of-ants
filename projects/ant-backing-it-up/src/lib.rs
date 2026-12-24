@@ -13,14 +13,12 @@ use tracing::{debug, error, info, warn};
 use crate::{metrics::Metrics, rotation::RotationError, state::AntBackingItUpState};
 
 pub mod backup_file;
-pub mod crypto;
 pub mod hand;
 pub mod metrics;
 mod rotation;
 pub use rotation::backup_key_prefix;
 mod slots;
 pub mod state;
-pub mod storage_client;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -38,11 +38,6 @@
           "env": "prod",
           "project": "ant-who-tweets",
           "inactive-replaced-by": "antworker005"
-        },
-        {
-          "env": "prod",
-          "project": "ant-backing-it-up-db",
-          "inactive-replaced-by": "antworker003"
         }
       ]
     },
@@ -152,10 +147,6 @@
         },
         {
           "env": "beta",
-          "project": "ant-backing-it-up-db"
-        },
-        {
-          "env": "beta",
           "project": "ant-backing-it-up"
         },
         {
@@ -222,10 +213,6 @@
           "additional_vars": {
             "ANT_MATCHMAKER_SERVER_FLAGS": "-server -bootstrap-expect=3"
           }
-        },
-        {
-          "env": "prod",
-          "project": "ant-backing-it-up-db"
         },
         {
           "env": "prod",

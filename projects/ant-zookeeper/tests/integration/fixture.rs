@@ -431,8 +431,7 @@ impl Fixture {
                             "TYPESOFANTS_ENV={environment}\n\
                              ANT_NAMING_DOMAINS_FQDN=\"{environment}.typesofants.org\"\n\
                              ANT_DATA_FARM_PORT=\"7000\"\n\
-                             ANT_ZOOKEEPER_DB_PORT=\"3234\"\n\
-                             ANT_BACKING_IT_UP_DB_PORT=\"3239\"\n"
+                             ANT_ZOOKEEPER_DB_PORT=\"3234\"\n"
                         )
                         .as_bytes(),
                     )

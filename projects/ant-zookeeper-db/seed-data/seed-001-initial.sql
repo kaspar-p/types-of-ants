@@ -39,7 +39,6 @@ values
   ('ant-looking-pretty', true),
   ('ant-on-the-web', true),
   ('ant-backing-it-up', true),
-  ('ant-backing-it-up-db', true),
   ('ant-host-agent', true),
   ('ant-naming-domains', true),
   ('ant-who-tweets', true),
@@ -68,7 +67,6 @@ values
 --   ('ant-host-agent', 'antworker000', 'prod', 'live'),
 --   ('ant-data-farm', 'antworker000', 'prod', 'live'),
 --   ('ant-who-tweets', 'antworker000', 'prod', 'live'),
---   ('ant-backing-it-up-db', 'antworker000', 'prod', 'live'),
   
 --   -- PROD 001
 --   ('ant-host-agent', 'antworker001', 'prod', 'live'),
@@ -80,7 +78,6 @@ values
   
 --   -- PROD 003
 --   ('ant-host-agent', 'antworker003', 'prod', 'live'),
---   ('ant-backing-it-up-db', 'antworker003', 'prod', 'live'),
   
 --   -- PROD 004
 --   ('ant-host-agent', 'antworker004', 'prod', 'live'),
@@ -92,7 +89,6 @@ values
 
 --   -- BETA
 --   ('ant-host-agent', 'antworker002', 'beta', 'live'),
---   ('ant-backing-it-up-db', 'antworker002', 'beta', 'live'),
 --   ('ant-backing-it-up', 'antworker002', 'beta', 'live'),
 --   ('ant-looking-pretty', 'antworker002', 'beta', 'live'),
 --   ('ant-on-the-web', 'antworker002', 'beta', 'live'),

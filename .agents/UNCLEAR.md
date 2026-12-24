@@ -77,8 +77,6 @@ system. Facts go in `DESIGN.md` instead.
       first rotation run would delete everything outside the retention set.
 - [ ] How many objects do ant-archive buckets hold? This decides whether
       `list_objects` needs pagination.
-- [ ] Are there still backups in `ant-fs`, and in the `ant-backing-it-up-db`
-      table, that aren't in ant-archive?
 - [ ] Free and used capacity on each ant-archive storage node.
 
 ## Usage

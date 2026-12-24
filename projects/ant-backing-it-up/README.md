@@ -57,9 +57,9 @@ own.
 Deleting a backup only marks it deleted in ant-archive. The space comes back
 when the ant-archive vacuum purges it.
 
-## Retired: ant-fs and ant-backing-it-up-db
+## Retired: ant-fs
 
 Backups used to be zipped, encrypted, sent to an `ant-fs` instance, and
-recorded in the `ant-backing-it-up-db` database. That path is retired. The
-`fetch-backup` binary still reads from it, to restore backups taken before the
-move to ant-archive.
+recorded in the `ant-backing-it-up-db` database. That path is retired and the
+database is removed, with the paths and nonces those backups need, so
+`fetch-backup` restores only from ant-archive.
