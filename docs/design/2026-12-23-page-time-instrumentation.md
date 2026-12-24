@@ -1,7 +1,11 @@
 # Where a page's time goes
 
-ant-looking-pretty times each request from the span Next.js opens around it
-(`BaseServer.handleRequest`), into `ant_looking_pretty_http_request_duration_seconds`.
+ant-looking-pretty times each request from when Node.js's server reads it
+(`http.server.request.start`) to when its response closes, into
+`ant_looking_pretty_http_request_duration_seconds`, by the route its path is in
+the build's routes manifest. It registers no OpenTelemetry tracer: with one,
+Next.js opens spans throughout every render, ~5 ms of a home page's p50 on the
+hosts (`projects/ant-looking-pretty/experiments/no-otel`).
 Three things kept that number from saying why a page is slow: every request
 counted the same, probes and visitors alike; nothing split the server's own work
 from its wait on ant-on-the-web; and the buckets were too far apart to read a
@@ -39,10 +43,10 @@ carry it as `client`, and the request's log line says `client=`.
 ### 3. The server's own time
 
 As Node.js's server reads a request (`http.server.request.start`), telemetry
-enters a record of it into an `AsyncLocalStorage`. Next.js's handler, its span
-and every fetch it makes run inside that context, so each backend call
+enters a record of it into an `AsyncLocalStorage`. Next.js's handler and every
+fetch it makes run inside that context, so each backend call
 (`undici:request:create` to `trailers` or `error`) is added to the request it
-was made for. When the request's span ends,
+was made for. When the request's response closes,
 `http_request_outside_backend_seconds` observes its duration less the time one
 or more backend calls covered, overlapping calls counted once. The log line
 says `backend=` ms.

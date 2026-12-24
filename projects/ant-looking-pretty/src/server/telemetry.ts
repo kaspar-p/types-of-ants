@@ -11,13 +11,6 @@ import type { Socket } from "node:net";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import {
-  AlwaysOnSampler,
-  NodeTracerProvider,
-  type ReadableSpan,
-  type Span,
-  type SpanProcessor,
-} from "@opentelemetry/sdk-trace-node";
-import {
   collectDefaultMetrics,
   Counter,
   exponentialBuckets,
@@ -34,9 +27,6 @@ import { log } from "./log";
  * named the same as every Rust service's, so one query covers all of them.
  */
 const PREFIX = "ant_looking_pretty_";
-
-/** The span Next.js opens around each request it answers, see next/dist/server/base-server. */
-const REQUEST_SPAN = "BaseServer.handleRequest";
 
 /**
  * 5ms to 10s, each bucket sqrt(2) above the last, like ant_library's seconds_histogram. A quantile
@@ -80,9 +70,9 @@ type RequestRecord = {
 };
 
 /**
- * The request a span or backend call belongs to. Node.js reads a request, publishes it, and calls
+ * The request a backend call belongs to. Node.js reads a request, publishes it, and calls
  * Next.js's handler all in one go, so a record entered then is the one everything that request
- * does sees, its spans and fetches too.
+ * does sees, its fetches too.
  */
 const requests = new AsyncLocalStorage<RequestRecord>();
 
@@ -442,10 +432,7 @@ export class Telemetry implements BackendRecorder {
 
   /** A response the server sent, static files too, by the route its path is. */
   recordResponse(method: string, url: string, status: number, bytes: number) {
-    const pathname = url.split("?")[0];
-    const route = pathname.startsWith("/_next/static/")
-      ? "/_next/static"
-      : routeOf(pathname, this.routes);
+    const route = this.routeOf(url);
     this.responseSize.observe({ method, route, status: String(status) }, bytes);
   }
 
@@ -506,63 +493,50 @@ export class Telemetry implements BackendRecorder {
   }
 
   /**
-   * Counts, times and logs every request Next.js answers, from the span it opens around it, and
-   * how much of that time wasn't spent waiting on ant-on-the-web.
+   * Counts, times and logs a request the server answered, from when Node.js read it to when its
+   * response closed, and how much of that time wasn't spent waiting on ant-on-the-web.
    */
-  spanProcessor(): SpanProcessor {
-    const isRequest = (span: Span | ReadableSpan) =>
-      span.attributes["next.span_type"] === REQUEST_SPAN;
-    // A span's request, and when it started by performance.now(), which backend calls are timed by.
-    const started = new WeakMap<
-      object,
-      { record?: RequestRecord; at: number }
-    >();
-    return {
-      onStart: (span) => {
-        if (!isRequest(span)) return;
-        started.set(span, {
-          record: requests.getStore(),
-          at: performance.now(),
-        });
-        this.inFlight.inc({ method: method(span) });
-      },
-      onEnd: (span) => {
-        if (!isRequest(span)) return;
-        const start = started.get(span);
-        const labels = {
-          method: method(span),
-          // Next.js sets it to the matched app route, like "/im/[profile]", never the path.
-          route: String(span.attributes["http.route"] ?? "unmatched"),
-          status: String(span.attributes["http.status_code"] ?? 0),
-          // Every request Node.js's server read has a record, see watchNode.
-          client: start?.record?.client ?? "unknown",
-        };
-        const seconds = span.duration[0] + span.duration[1] / 1e9;
-        const backendMillis =
-          start?.record === undefined
-            ? 0
-            : coveredMillis(
-                start.record.backendCalls,
-                start.at,
-                start.at + seconds * 1000,
-              );
-        this.inFlight.dec({ method: labels.method });
-        this.requests.inc(labels);
-        this.duration.observe(labels, seconds);
-        this.outsideBackend.observe(
-          labels,
-          Math.max(0, seconds - backendMillis / 1000),
-        );
-        log.info(
-          "ant_looking_pretty",
-          `request{method=${labels.method} route=${labels.route} uri=${span.attributes["http.target"]} client=${labels.client}}: ` +
-            `finished processing request latency=${Math.round(seconds * 1000)} ms ` +
-            `backend=${Math.round(backendMillis)} ms status=${labels.status}`,
-        );
-      },
-      forceFlush: () => Promise.resolve(),
-      shutdown: () => Promise.resolve(),
+  recordRequest(
+    record: RequestRecord,
+    method: string,
+    url: string,
+    status: number,
+    start: number,
+    end: number,
+  ) {
+    const labels = {
+      method,
+      route: this.routeOf(url),
+      status: String(status),
+      client: record.client,
     };
+    const seconds = (end - start) / 1000;
+    const backendMillis = coveredMillis(record.backendCalls, start, end);
+    this.inFlight.dec({ method });
+    this.requests.inc(labels);
+    this.duration.observe(labels, seconds);
+    this.outsideBackend.observe(
+      labels,
+      Math.max(0, seconds - backendMillis / 1000),
+    );
+    log.info(
+      "ant_looking_pretty",
+      `request{method=${labels.method} route=${labels.route} uri=${oneLine(url)} client=${labels.client}}: ` +
+        `finished processing request latency=${Math.round(seconds * 1000)} ms ` +
+        `backend=${Math.round(backendMillis)} ms status=${labels.status}`,
+    );
+  }
+
+  recordRequestStart(method: string) {
+    this.inFlight.inc({ method });
+  }
+
+  /** The route a request's path is, static files as one. */
+  private routeOf(url: string): string {
+    const pathname = url.split("?")[0];
+    return pathname.startsWith("/_next/static/")
+      ? "/_next/static"
+      : routeOf(pathname, this.routes);
   }
 
   /** `GET /metrics` on its own port: the gateway only routes to the primary port. */
@@ -583,10 +557,6 @@ export class Telemetry implements BackendRecorder {
     );
     return server;
   }
-}
-
-function method(span: Span | ReadableSpan): string {
-  return String(span.attributes["http.method"] ?? "UNKNOWN");
 }
 
 type ServerMessage = {
@@ -663,11 +633,26 @@ function watchNode(telemetry: Telemetry, metricsServer: Server | undefined) {
     const { request, response, socket, server } = message as ServerMessage;
     if (server === metricsServer) return;
     written.set(response, socket.bytesWritten);
-    // For the rest of reading this request, Next.js's handler included, and all it goes on to do.
-    requests.enterWith({
+    const start = performance.now();
+    const method = request.method ?? "UNKNOWN";
+    const record: RequestRecord = {
       client: clientOf(request.headers["user-agent"]),
       backendCalls: [],
-    });
+    };
+    // For the rest of reading this request, Next.js's handler included, and all it goes on to do.
+    requests.enterWith(record);
+    telemetry.recordRequestStart(method);
+    // Closed once its last byte is sent, or when the visitor left before.
+    response.once("close", () =>
+      telemetry.recordRequest(
+        record,
+        method,
+        request.url ?? "",
+        response.statusCode,
+        start,
+        performance.now(),
+      ),
+    );
   });
   subscribe("http.server.response.finish", (message) => {
     const { request, response, socket } = message as ServerMessage;
@@ -812,15 +797,12 @@ export function telemetry(): Telemetry {
 }
 
 /**
- * Has Next.js's spans and Node.js's channels reach the telemetry, and serves it. Every span is
- * sampled: a visitor's traceparent header saying otherwise would hide their request.
+ * Has Node.js's channels reach the telemetry, and serves it. No OpenTelemetry tracer is
+ * registered: with one, Next.js opens spans throughout every render, ~20 ms of a home page on
+ * the hosts, and Node.js's own channels time a request as well.
  */
 export function startTelemetry() {
   const instance = telemetry();
-  new NodeTracerProvider({
-    sampler: new AlwaysOnSampler(),
-    spanProcessors: [instance.spanProcessor()],
-  }).register();
 
   const port = Number(process.env.METRICS_PORT);
   let metricsServer: Server | undefined;

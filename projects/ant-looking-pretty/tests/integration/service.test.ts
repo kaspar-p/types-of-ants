@@ -94,6 +94,8 @@ function fakeBackend(): Promise<Server> {
             ...ant(n % 10),
             antId: `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`,
             antName: `ant number ${n}`,
+            // Like ant-on-the-web's: without it the frontend hashes each name, awaiting each.
+            hash: n,
           })),
           hasNextPage: false,
         });
@@ -871,12 +873,10 @@ test("page_returns_200_backend_wait_behind_rendering_counted_as_loop_busy", asyn
   }
 
   const text = await metrics();
-  // React renders the list in pieces, so the version is read after one of them, not all.
   const took = busy.sum(text) - busy.sum(before);
-  assert.ok(
-    took >= 0.02,
-    `busy ${took}s, longer than the 20ms ant-on-the-web took`,
-  );
+  // React renders in pieces of ~20ms and reads what's arrived between them, so the version waits
+  // out whichever piece it arrived during.
+  assert.ok(took >= 0.005, `busy ${took}s`);
 });
 
 test("page_returns_200_backend_calls_timed_as_the_backend_says", async () => {
