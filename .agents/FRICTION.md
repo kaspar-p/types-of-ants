@@ -292,3 +292,14 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       name. Use `'.+'`.
 - [ ] **zsh doesn't split `$M` either**, with `M="ah tool metrics query"`.
       Write a function, `q(){ ah tool metrics query "$1"; }`.
+
+- [ ] **zsh copies a redirected stream to every target.** `cmd 2>&1 >/dev/null`
+      meant to keep only stderr also sent stdout down the pipe, so a secret
+      `ah tool secret read` printed reached the session's output. Never redirect
+      a secret read's streams to inspect it; print only its length or a hash.
+- [ ] **zsh doesn't split an unquoted variable into words.** `set -- $pair` put
+      the whole string in `$1`, so a loop read an empty secret and Twilio said
+      401. Use `${=pair}` or an array.
+- [ ] **`head` and `curl` weren't on the shell's PATH** partway through the
+      session; `/usr/bin/curl` worked. Check a failing command exists before
+      reading its silence as an answer.

@@ -15,7 +15,10 @@ pub struct Sms {
     /// Twilio's API, like https://api.twilio.com, or a stand-in for it in tests.
     twilio_url: String,
     account_id: String,
-    auth_token: String,
+    /// A restricted API key that can only send messages, so sending never uses the account's auth
+    /// token, which can do anything to the account. Only checking Twilio's webhooks needs that.
+    api_key_sid: String,
+    api_key_secret: String,
     source_phone: String,
 
     client: reqwest::Client,
@@ -37,7 +40,10 @@ impl Sms {
         Sms {
             twilio_url: twilio_url.to_string(),
             account_id: ant_library::secret::load_secret("twilio_account_id").unwrap(),
-            auth_token: ant_library::secret::load_secret("twilio_auth_token").unwrap(),
+            api_key_sid: ant_library::secret::load_secret("twilio_sms_messages_api_key_sid")
+                .unwrap(),
+            api_key_secret: ant_library::secret::load_secret("twilio_sms_messages_api_key")
+                .unwrap(),
             source_phone: ant_library::secret::load_secret("twilio_phone_number").unwrap(),
             client: reqwest::Client::new(),
         }
@@ -52,7 +58,7 @@ impl Sms {
         let res = self
             .client
             .post(url)
-            .basic_auth(&self.account_id, Some(&self.auth_token))
+            .basic_auth(&self.api_key_sid, Some(&self.api_key_secret))
             .form(&[
                 ("To", to_phone),
                 ("From", self.source_phone.as_str()),

@@ -31,6 +31,8 @@
     "twilio_phone_number",
     "twilio_account_id",
     "twilio_auth_token",
+    "twilio_sms_messages_api_key",
+    "twilio_sms_messages_api_key_sid",
     "jwt",
     "ant_data_farm_db",
     "ant_data_farm_user",

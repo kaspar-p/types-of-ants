@@ -346,3 +346,177 @@ async fn stripe_webhook_returns_200_unknown_event() {
 
     assert_eq!(res.status(), StatusCode::OK);
 }
+
+/// Twilio's `X-Twilio-Signature`: HMAC-SHA1, keyed with the account's auth token, over the URL it
+/// called followed by each form field's name and value, sorted by name, in base64.
+fn make_twilio_signature(url: &str, params: &[(&str, &str)], auth_token: &str) -> String {
+    use base64::Engine;
+    use hmac::{Hmac, Mac};
+
+    let mut sorted = params.to_vec();
+    sorted.sort();
+    let mut signed = url.to_string();
+    for (name, value) in sorted {
+        signed.push_str(name);
+        signed.push_str(value);
+    }
+
+    let mut mac = Hmac::<sha1::Sha1>::new_from_slice(auth_token.as_bytes()).unwrap();
+    mac.update(signed.as_bytes());
+    base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes())
+}
+
+/// What Twilio sends when someone texts the number, with Advanced Opt-Out naming the keyword.
+const TWILIO_INBOUND: [(&str, &str); 7] = [
+    ("MessageSid", "SM00000000000000000000000000000001"),
+    ("AccountSid", "AC00000000000000000000000000000001"),
+    ("MessagingServiceSid", "MG00000000000000000000000000000001"),
+    ("From", "+15555550123"),
+    ("To", "+15555550100"),
+    ("Body", "HELP"),
+    ("OptOutType", "HELP"),
+];
+
+/// The URL Twilio is told to call, as the gateway hands its host on.
+const TWILIO_HOST: &str = "www.typesofants.org";
+const TWILIO_URL: &str = "https://www.typesofants.org/api/webhooks/twilio";
+
+/// Every saved webhook's payload, oldest first.
+async fn saved_twilio_webhooks(fixture: &TestFixture) -> Vec<serde_json::Value> {
+    fixture
+        .state
+        .dao
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query(
+            "select payload from twilio_webhook order by created_at",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get("payload"))
+        .collect()
+}
+
+async fn post_twilio(
+    fixture: &TestFixture,
+    host: &str,
+    params: &[(&str, &str)],
+    signature: Option<&str>,
+) -> StatusCode {
+    let mut req = fixture
+        .client
+        .post("/api/webhooks/twilio")
+        .header("host", host)
+        .form(params);
+    if let Some(signature) = signature {
+        req = req.header("x-twilio-signature", signature);
+    }
+    req.send().await.status()
+}
+
+#[tokio::test]
+async fn twilio_webhook_returns_200_saves_payload() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+    let token = ant_library::secret::load_secret("twilio_auth_token").unwrap();
+    let sig = make_twilio_signature(TWILIO_URL, &TWILIO_INBOUND, &token);
+
+    let res = fixture
+        .client
+        .post("/api/webhooks/twilio")
+        .header("host", TWILIO_HOST)
+        .header("x-twilio-signature", &sig)
+        .form(&TWILIO_INBOUND)
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["content-type"], "text/xml");
+    // An empty TwiML response, so Twilio sends no reply of its own.
+    assert_eq!(
+        res.text().await,
+        r#"<?xml version="1.0" encoding="UTF-8"?><Response></Response>"#
+    );
+    assert_eq!(
+        saved_twilio_webhooks(&fixture).await,
+        vec![json!({
+            "MessageSid": "SM00000000000000000000000000000001",
+            "AccountSid": "AC00000000000000000000000000000001",
+            "MessagingServiceSid": "MG00000000000000000000000000000001",
+            "From": "+15555550123",
+            "To": "+15555550100",
+            "Body": "HELP",
+            "OptOutType": "HELP",
+        })]
+    );
+}
+
+#[tokio::test]
+async fn twilio_webhook_returns_400_missing_signature() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+
+    let status = post_twilio(&fixture, TWILIO_HOST, &TWILIO_INBOUND, None).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        saved_twilio_webhooks(&fixture).await,
+        Vec::<serde_json::Value>::new()
+    );
+}
+
+#[tokio::test]
+async fn twilio_webhook_returns_400_wrong_auth_token() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+    let sig = make_twilio_signature(TWILIO_URL, &TWILIO_INBOUND, "the-wrong-token");
+
+    let status = post_twilio(&fixture, TWILIO_HOST, &TWILIO_INBOUND, Some(&sig)).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        saved_twilio_webhooks(&fixture).await,
+        Vec::<serde_json::Value>::new()
+    );
+}
+
+// Signed over one body, another sent: the signature covers every field, not just its presence.
+#[tokio::test]
+async fn twilio_webhook_returns_400_tampered_body() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+    let token = ant_library::secret::load_secret("twilio_auth_token").unwrap();
+    let sig = make_twilio_signature(TWILIO_URL, &TWILIO_INBOUND, &token);
+    let mut tampered = TWILIO_INBOUND;
+    tampered[5] = ("Body", "STOP");
+
+    let status = post_twilio(&fixture, TWILIO_HOST, &tampered, Some(&sig)).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        saved_twilio_webhooks(&fixture).await,
+        Vec::<serde_json::Value>::new()
+    );
+}
+
+// Signed for www, sent to beta: the signature covers the URL Twilio called.
+#[tokio::test]
+async fn twilio_webhook_returns_400_signed_for_another_host() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+    let token = ant_library::secret::load_secret("twilio_auth_token").unwrap();
+    let sig = make_twilio_signature(TWILIO_URL, &TWILIO_INBOUND, &token);
+
+    let status = post_twilio(
+        &fixture,
+        "beta.typesofants.org",
+        &TWILIO_INBOUND,
+        Some(&sig),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        saved_twilio_webhooks(&fixture).await,
+        Vec::<serde_json::Value>::new()
+    );
+}

@@ -84,7 +84,8 @@ pub enum AntOnTheWebError {
     },
     NoSuchResource,
     /// A webhook request's signature is missing, malformed, or fails
-    /// verification. Stripe expects a 400 in this case so it retries delivery.
+    /// verification, Stripe's or Twilio's. Stripe expects a 400 in this case so it retries
+    /// delivery.
     WebhookSignatureError,
 }
 

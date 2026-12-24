@@ -10,6 +10,7 @@ use axum::{
     routing::post,
     Form, Json, Router,
 };
+use base64::Engine;
 use http::{HeaderMap, StatusCode};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -98,7 +99,15 @@ async fn twilio_messages_returns_201_sends_to_and_body() {
     assert_eq!(received.len(), 1);
     let msg = &received[0];
     assert_eq!(msg.account, "AC00000000000000000000000000000000");
-    assert!(msg.authorization.starts_with("Basic "));
+    // The restricted API key, not the account's auth token, which can do anything to the account.
+    assert_eq!(
+        msg.authorization,
+        format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD
+                .encode("SK00000000000000000000000000000000:test-twilio-api-key-secret")
+        )
+    );
     assert_eq!(msg.form.get("To").unwrap(), "+11112223333");
     assert_eq!(msg.form.get("From").unwrap(), "+15550000000");
     assert_eq!(
