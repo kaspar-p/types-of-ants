@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// The query of `POST /secret/secret`. The body is the secret's raw bytes: it may be text or key
-/// material, the application reads it with `load_secret` or `load_secret_binary`.
+/// material, the application reads it with `load_secret` and parses it as its format.
 #[derive(Serialize, Deserialize)]
 pub struct PutSecretRequest {
     pub service_id: String,
@@ -59,7 +59,7 @@ fn secret_path(
     Ok(state
         .credstore_dir
         .join(service_id)
-        .join(format!("{name}.secret")))
+        .join(ant_library::secret::file_name(name)))
 }
 
 /// Write a secret readable only by root, replacing any existing one. The value is written to a

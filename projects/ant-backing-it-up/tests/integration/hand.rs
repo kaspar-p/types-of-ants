@@ -78,7 +78,10 @@ async fn dump_from_fails_on_an_error_status() {
     )
     .await;
 
-    assert!(matches!(res, Err(HandError::Status(StatusCode::UNAUTHORIZED))), "{res:?}");
+    assert!(
+        matches!(res, Err(HandError::Status(StatusCode::UNAUTHORIZED))),
+        "{res:?}"
+    );
     assert!(!file.exists());
 }
 

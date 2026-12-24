@@ -1,0 +1,7 @@
+[
+  {
+    "client": "ant-archive",
+    "secret": "ant_archive_storage_client_auths",
+    "namespaces": ["main"]
+  }
+]

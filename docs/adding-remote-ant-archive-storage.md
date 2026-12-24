@@ -62,6 +62,27 @@ nodes of the service"
 ah curl ant-matchmaker:prod/v1/catalog/services
 ```
 
+## Step: Give it its users
+
+The node lets in the users its `ant_archive_storage_auth` secret lists, one
+`user:base64(sha256(password))` line each. The passwords are the clients' own,
+like ant-archive's line for the node in `ant_archive_storage_client_auths`, so
+the node's file is derived from them, for each client
+`projects/ant-archive-storage/clients.json` lists:
+
+```bash
+# A password for the node in ant-archive's secret, if it has none yet
+ah tool ant-archive rotate-node-password node-display-name-here --client ant-archive
+
+# The node's file, kept in secrets-db with the others
+ah tool ant-archive derive-node-auth node-display-name-here \
+  | ah tool secret create prod ant_archive_storage_auth --host node-display-name-here --format user_hash
+```
+
+Send its owner `ah tool secret read prod ant_archive_storage_auth --host node-display-name-here`
+out of band, installed as the node's `ant_archive_storage_auth.secret`. It holds
+only hashes. Then deploy ant-archive, which logs in with the new password.
+
 ## Step: Enable in `ant-archive-db`
 
 The dynamic set of nodes is not useful for the persistence layer, where we have

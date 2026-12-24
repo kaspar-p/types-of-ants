@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ant_library::secret::{load_secret_in, SecretError};
+use ant_library::secret::{format::Text, load_secret_in, SecretError};
 use ant_zookeeper::event_loop::migrate::{
     apply_one, apply_pending, postgres_target, MigrationTarget,
 };
@@ -94,11 +94,9 @@ fn dev_target(root: &Path, project: &str) -> Result<MigrationTarget, anyhow::Err
 
     postgres_target(&manifest, host, |name| {
         match load_secret_in(&secrets, name) {
-            Ok(value) => Ok(Some(value)),
-            Err(e) if matches!(e.downcast_ref(), Some(SecretError::SecretNotFound { .. })) => {
-                Ok(None)
-            }
-            Err(e) => Err(e),
+            Ok(secret) => Ok(Some(secret.parse::<Text>()?.0)),
+            Err(SecretError::SecretNotFound { .. }) => Ok(None),
+            Err(e) => Err(e.into()),
         }
     })
 }

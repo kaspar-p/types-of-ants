@@ -257,7 +257,7 @@ unix socket, which only root on antworker007 can open. ant-switchboard ships
 
 ```
 ssh antworker007 sudo /home/ant/service/ant-switchboard/current/api-key.sh \
-  | ah tool secret create prod ant_switchboard_api_key
+  | ah tool secret create prod ant_switchboard_api_key --format text
 ```
 
 It makes a key, prints it alone on stdout, and only then expires every other

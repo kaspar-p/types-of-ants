@@ -1,4 +1,5 @@
 use crate::fixture::{FixtureOptions, TestFixture};
+use ant_library::secret::{format::Text, load_secret};
 use http::StatusCode;
 use serde_json::json;
 
@@ -421,7 +422,11 @@ async fn post_twilio(
 #[tokio::test]
 async fn twilio_webhook_returns_200_saves_payload() {
     let fixture = TestFixture::new(FixtureOptions::new()).await;
-    let token = ant_library::secret::load_secret("twilio_auth_token").unwrap();
+    let token = load_secret("twilio_auth_token")
+        .unwrap()
+        .parse::<Text>()
+        .unwrap()
+        .0;
     let sig = make_twilio_signature(TWILIO_URL, &TWILIO_INBOUND, &token);
 
     let res = fixture
@@ -485,7 +490,11 @@ async fn twilio_webhook_returns_400_wrong_auth_token() {
 #[tokio::test]
 async fn twilio_webhook_returns_400_tampered_body() {
     let fixture = TestFixture::new(FixtureOptions::new()).await;
-    let token = ant_library::secret::load_secret("twilio_auth_token").unwrap();
+    let token = load_secret("twilio_auth_token")
+        .unwrap()
+        .parse::<Text>()
+        .unwrap()
+        .0;
     let sig = make_twilio_signature(TWILIO_URL, &TWILIO_INBOUND, &token);
     let mut tampered = TWILIO_INBOUND;
     tampered[5] = ("Body", "STOP");
@@ -503,7 +512,11 @@ async fn twilio_webhook_returns_400_tampered_body() {
 #[tokio::test]
 async fn twilio_webhook_returns_400_signed_for_another_host() {
     let fixture = TestFixture::new(FixtureOptions::new()).await;
-    let token = ant_library::secret::load_secret("twilio_auth_token").unwrap();
+    let token = load_secret("twilio_auth_token")
+        .unwrap()
+        .parse::<Text>()
+        .unwrap()
+        .0;
     let sig = make_twilio_signature(TWILIO_URL, &TWILIO_INBOUND, &token);
 
     let status = post_twilio(

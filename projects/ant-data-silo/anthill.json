@@ -17,11 +17,11 @@
     "metrics": 3281
   },
   "secrets": [
-    "ant_data_silo_db",
-    "ant_data_silo_user",
-    "ant_data_silo_password",
-    "ant_db_monitoring_password",
-    "ant_db_hand_clients"
+    { "name": "ant_data_silo_db", "format": "text" },
+    { "name": "ant_data_silo_user", "format": "text" },
+    { "name": "ant_data_silo_password", "format": "text" },
+    { "name": "ant_db_monitoring_password", "format": "text" },
+    { "name": "ant_db_hand_clients", "format": "user_hash" }
   ],
   "observability": {
     "alerts": "alerts.yaml"

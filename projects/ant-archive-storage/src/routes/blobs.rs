@@ -6,7 +6,14 @@ use aes_gcm::{
     aead::{Aead, KeyInit},
     Aes256Gcm, Key, Nonce,
 };
-use ant_library::{metrics::Telemetry, routes::Routes};
+use ant_library::{
+    metrics::Telemetry,
+    routes::Routes,
+    secret::{
+        format::{UserHashes, MAIN},
+        load_secret,
+    },
+};
 use anyhow::Context;
 use axum::{
     body::Body,
@@ -20,7 +27,6 @@ use axum_extra::{
     headers::{authorization::Basic, Authorization},
     TypedHeader,
 };
-use base64ct::{Base64, Encoding};
 use chrono::{DateTime, Utc};
 use http::request::Parts;
 use http::{header, StatusCode};
@@ -29,7 +35,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::ErrorKind;
 use std::{path::Path as FsPath, path::PathBuf};
-use subtle::ConstantTimeEq;
 use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
 use tower::ServiceBuilder;
@@ -159,30 +164,16 @@ impl<S: Send + Sync> FromRequestParts<S> for BasicAuth {
 }
 
 fn authenticate(auth: &Authorization<Basic>) -> Result<(), AntArchiveStorageError> {
-    let tokens = ant_library::secret::load_secret("ant_archive_storage_auth")
+    let users = load_secret("ant_archive_storage_auth")
+        .and_then(|secret| secret.parse::<UserHashes>())
         .context("Failed to read auth secret")?;
 
-    let attempt_hash = Sha256::digest(auth.0.password().as_bytes());
-    let attempt_b64 = Base64::encode_string(&attempt_hash);
-
-    let authorized = tokens
-        .trim()
-        .split('\n')
-        .filter(|t| !t.is_empty())
-        .any(|t| {
-            let mut parts = t.splitn(2, ':');
-            let stored_user = parts.next().unwrap_or("");
-            let stored_hash = parts.next().unwrap_or("");
-
-            stored_user == auth.0.username()
-                && bool::from(stored_hash.as_bytes().ct_eq(attempt_b64.as_bytes()))
-        });
-
-    if !authorized {
-        return Err(AntArchiveStorageError::AccessDenied);
+    // Every blob is in `main` until a request names another namespace: a user granted only
+    // others is refused like an unknown one.
+    match users.find(auth.0.username(), auth.0.password()) {
+        Some(user) if user.grants(MAIN) => Ok(()),
+        _ => Err(AntArchiveStorageError::AccessDenied),
     }
-
-    Ok(())
 }
 
 /// Parse an HTTP Range header value (bytes=start-end, bytes=start-, bytes=-suffix)

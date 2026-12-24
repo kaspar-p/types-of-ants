@@ -14,14 +14,19 @@ can be fixed in one place.
 
 Two files in `.agents/` grow as you work, in the same session you hit them:
 
-- `.agents/UNCLEAR.md`: what the repository can't tell you, like production
-  data and open questions about the system. Verified facts go in design docs
-  instead.
-- `.agents/FRICTION.md`: every stumble, however small. Terms used for two
-  things, names that say something other than what the thing is, things that
-  weren't what they looked like at first glance, commands that failed the first
-  time, wrong conclusions you had to take back. Write each one down when it
-  happens, not at the end.
+- `.agents/UNCLEAR.md`: what the existing tools can't tell you, open questions
+  about the system. Verified facts go in design docs instead.
+- `.agents/FRICTION.md`: every stumble, however small, categorized by:
+  - `env` (outside of your control),
+  - `bug` (something wrong),
+  - `data` (couldn't see something),
+  - `name` (misleading name or label),
+  - `knowledge` (a fact you learned by being true).
+
+Terms used for two things, names that say something other than what the thing
+is, things that weren't what they looked like at first glance, commands that
+failed the first time, wrong conclusions you had to take back. Write each one
+down when it happens, not at the end.
 
 ## Style: always follow pre-existing patterns
 
@@ -83,18 +88,18 @@ Never use `#[allow(...)]`. Fix the underlying issue instead.
   process group, so Ctrl+C stops only `<project>`. Its output goes to
   `dev-fs/processes/<project>.log`, and `ah dev` waits until it listens on its
   port.
-- `dev-fs/processes/<run>.json` records each `ah dev` that's running. A
-  project already running isn't started again: either it's recorded there, or
-  its port is taken, like by a database container. Stop a started one with
+- `dev-fs/processes/<run>.json` records each `ah dev` that's running. A project
+  already running isn't started again: either it's recorded there, or its port
+  is taken, like by a database container. Stop a started one with
   `kill -INT -<pid>`, the command it printed.
 - `ah tool ant-data-farm apply-scenario <name>` applies the dev database's
   pending migrations, then `projects/ant-data-farm/scenarios/<name>.sql`. A
   scenario puts users in a state worth looking at, and applying it again puts
   them back. Each file's header names its users and their `typesofants_auth`
   cookies, `<username>:<token>`, a full login.
-- To see a page, use the browser tools from the repository's `.mcp.json`,
-  Chrome DevTools MCP running a headless Chrome with a fresh profile. Log in as
-  a scenario user by setting `document.cookie` with `evaluate_script`, then use
+- To see a page, use the browser tools from the repository's `.mcp.json`, Chrome
+  DevTools MCP running a headless Chrome with a fresh profile. Log in as a
+  scenario user by setting `document.cookie` with `evaluate_script`, then use
   `navigate_page` and `take_screenshot`. Headless Chrome's window is never
   narrower than 500px, so see a phone with `emulate`, like
   `viewport: "375x667x1,mobile,touch"` for an iPhone SE, the smallest in use.
@@ -164,15 +169,27 @@ so its stdout can be piped.
   each number and Conversations; `campaign` the 10DLC campaign's status, why it
   was refused, and its keyword replies; `keys` each API key's permissions.
 - `ah tool query '<sql>'` reads ant-data-silo, read-only: every database's
-  tables as `<source>.<table>`, like `ant_data_farm.registered_user`, and
-  every change to them, with its commit time, as `<source>_changes.<table>`.
-  Columns a migration marks `sensitive` aren't there. `--env beta`,
-  `--format csv|json` to pipe.
-- `ah tool secret create <env> <name> [--host <host>]` encrypts a secret read
-  from stdin into ant-zookeeper's secrets-db, to the age identity in the macOS
-  Keychain; `ah tool secret read` prints one decrypted. Every prod and beta
-  secret is a `.secret.age`, and ant-zookeeper, `ah run` and `ah tool` read only
-  those.
+  tables as `<source>.<table>`, like `ant_data_farm.registered_user`, and every
+  change to them, with its commit time, as `<source>_changes.<table>`. Columns a
+  migration marks `sensitive` aren't there. `--env beta`, `--format csv|json` to
+  pipe.
+- `ah tool secret create <env> <name> --format <format> [--host <host>]`
+  encrypts a secret read from stdin into ant-zookeeper's secrets-db, to the age
+  identity in the macOS Keychain; `ah tool secret read` prints one decrypted. It
+  refuses a value that isn't `<format>`, or a format an anthill.json declares
+  otherwise for the secret. Every prod and beta secret is a `.secret.age`, and
+  ant-zookeeper, `ah run` and `ah tool` read only those.
+- Every secret has a format, an anthill.json's `{ "name", "format" }`, one of
+  ant-library's `secret::format` types: `text`, `bytes_32`, `user_hash`,
+  `user_password`, `host_user_password`, `alias_key`, `pem_certificate`,
+  `pem_private_key` and `consul_config`. Code reads one only as its format,
+  `load_secret("<name>")?.parse::<format::Text>()?`.
+- `ah tool ant-archive derive-node-auth <node>` prints a storage node's
+  `ant_archive_storage_auth`, each client's login for it hashed, as
+  `projects/ant-archive-storage/clients.json` lists the clients; it's what a
+  node outside the fleet, like hisbaan01 or alex01, gets from its owner, out of
+  band. `rotate-node-password <node> --client <client>` gives a client a new
+  password for one node.
 - Log dashboards are `log/<service>` for prod and `log/beta/<service>` for beta,
   in the `beta` folder, each filtered by `role` and a `host` selector, and
   `log/host` for hosts' own lines. ant-gateway-config's logs are a panel in

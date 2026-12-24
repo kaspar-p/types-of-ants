@@ -10,7 +10,7 @@
 # encrypted:
 #
 #   ssh antworker007 sudo /home/ant/service/ant-switchboard/current/api-key.sh \
-#     | ah tool secret create prod ant_switchboard_api_key
+#     | ah tool secret create prod ant_switchboard_api_key --format text
 #
 # Then `ah tool tailnet list` answers. antworker007 is where services.json runs
 # ant-switchboard today; if it moves, ssh to its new host instead.

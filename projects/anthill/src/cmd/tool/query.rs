@@ -4,6 +4,7 @@
 //! with ah's token from the environment's secrets.
 
 use ant_base_db::query::Answer;
+use ant_library::secret::format::Text;
 use ant_library::services::{host_address, Services};
 use ant_zookeeper::{event_loop::analytics::SILO_PROJECT, secrets::SecretId};
 use anthill_manifest::AnthillManifest;
@@ -42,15 +43,14 @@ const TOKEN_SECRET: &str = "ant_db_hand_ah_token";
 pub async fn query(cmd: QueryCmd) -> Result<(), anyhow::Error> {
     let hand = silo_hand(&cmd.env)?;
     let token = {
-        let value = zookeeper_secrets()?.read(SecretId {
-            environment: &cmd.env,
-            name: TOKEN_SECRET,
-            host: None,
-        })?;
-        String::from_utf8(value)
-            .with_context(|| format!("{TOKEN_SECRET} isn't text"))?
-            .trim()
-            .to_string()
+        zookeeper_secrets()?
+            .load(SecretId {
+                environment: &cmd.env,
+                name: TOKEN_SECRET,
+                host: None,
+            })?
+            .parse::<Text>()?
+            .0
     };
 
     let answer = ask(&hand, &token, &cmd.sql).await?;
@@ -196,12 +196,12 @@ mod test {
     use std::{path::PathBuf, sync::Arc};
 
     use ant_base_db::{
-        auth::Clients,
         make_routes,
         metrics::Metrics,
         query::{Answer, QueryRole},
         state::{Database, Hand},
     };
+    use ant_library::secret::format::{Lines, UserHash, MAIN};
     use ant_library_test::{axum_test_client::TestClient, db::TestDatabase};
     use ant_zookeeper::event_loop::migrate::{apply_one, apply_pending, MigrationTarget};
 
@@ -243,13 +243,11 @@ mod test {
                 user: target.user,
                 password: target.password,
             }),
-            clients: Arc::new(
-                Clients::parse(&format!(
-                    "ah:{}",
-                    ant_library::crypto::make_token_hash("ah-token")
-                ))
-                .unwrap(),
-            ),
+            clients: Arc::new(Lines(vec![UserHash::new(
+                "ah",
+                "ah-token",
+                vec![MAIN.to_string()],
+            )])),
             pg_dump: db.binary_dir().join("pg_dump"),
             metrics: Metrics::register(&mut ant_library::metrics::Registry::default()),
             query: Some(Arc::new(QueryRole::new("ant_data_silo_query"))),

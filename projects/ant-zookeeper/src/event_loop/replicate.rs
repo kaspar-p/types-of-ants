@@ -75,20 +75,20 @@ pub async fn push_secrets_step(
         let value = {
             let secrets = state.secrets.clone();
             let environment = environment.to_string();
-            let name = secret.name().to_string();
-            let host = secret.is_host_specific().then(|| host.to_string());
+            let name = secret.name.clone();
+            let host = secret.host_specific.then(|| host.to_string());
             tokio::task::spawn_blocking(move || {
                 secrets.read(SecretId::new(&environment, &name, host.as_deref()))
             })
             .await??
         };
 
-        info!("Pushing secret [{}] to [{host}]", secret.name());
+        info!("Pushing secret [{}] to [{host}]", secret.name);
         ant_host_agent
             .put_secret(
                 PutSecretRequest {
                     service_id: project.to_string(),
-                    name: secret.name().to_string(),
+                    name: secret.name.clone(),
                 },
                 value,
             )

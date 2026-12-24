@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use ant_library::secret::format::Text;
 use anyhow::Context;
 use serde_json::Value;
 
@@ -131,16 +132,14 @@ impl Grafana {
     /// token ant-zookeeper keeps with prod's secrets.
     fn new() -> Result<Self, anyhow::Error> {
         let token = zookeeper_secrets()?
-            .read(SecretId::new(
+            .load(SecretId::new(
                 "prod",
                 "ant_monitor_fe_agentic_auth_token",
                 None,
             ))
-            .context("no token for ant-monitor-fe")?;
-        let token = String::from_utf8(token)
-            .context("the token isn't text")?
-            .trim()
-            .to_string();
+            .context("no token for ant-monitor-fe")?
+            .parse::<Text>()?
+            .0;
         Ok(Self {
             base: prod_url("ant-monitor-fe")?,
             token,

@@ -7,5 +7,5 @@
     "primary": 3244,
     "metrics": 3244
   },
-  "secrets": ["ant_db_monitoring_password"]
+  "secrets": [{ "name": "ant_db_monitoring_password", "format": "text" }]
 }

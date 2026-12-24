@@ -9,6 +9,7 @@ path = "src/bin/token_hash.rs"
 
 
 [dependencies]
+anthill-manifest = { version = "0.1.0", path = "../anthill-manifest" }
 anyhow = "1.0.98"
 chrono = { version = "0.4", features = ["serde"] }
 argon2 = "0.5.3"
@@ -46,6 +47,7 @@ serde = "1.0.219"
 serde_json = "1.0.140"
 serde_with = "3.18.0"
 sha2 = "0.11.0"
+subtle = "2.6"
 thiserror = "2.0.18"
 tokio = { version = "1.45.0", features = ["macros", "net", "signal"] }
 tokio-postgres = "0.7.15"

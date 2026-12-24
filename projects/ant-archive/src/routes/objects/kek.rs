@@ -2,49 +2,24 @@ use aes_gcm::{
     Aes256Gcm, KeyInit, Nonce,
     aead::{Aead, Generate},
 };
-use base64ct::{Base64, Encoding};
+use ant_library::secret::{format::AliasKeys, load_secret};
 
 use crate::AntArchiveError;
 
 pub(super) fn load_kek(kek_id: &str, kek_alias: Option<&str>) -> Result<[u8; 32], AntArchiveError> {
-    // ant_archive_kek contains one entry per line: "{kek_alias}:{base64(32 bytes)}"
-    let content = ant_library::secret::load_secret("ant_archive_kek")?;
-    for line in content.lines() {
-        let Some((id, b64)) = line.split_once(':') else {
-            continue;
-        };
-
-        match kek_alias {
-            Some(kek_alias) if id != kek_id && id != kek_alias => {
-                continue;
-            }
-            _ => {}
-        }
-
-        let bytes = Base64::decode_vec(b64).map_err(|e| {
+    let keks = load_secret("ant_archive_kek")?.parse::<AliasKeys>()?;
+    keks.0
+        .into_iter()
+        .find(|k| kek_alias.is_none() || k.alias == kek_id || Some(k.alias.as_str()) == kek_alias)
+        .map(|k| k.key)
+        .ok_or_else(|| {
             AntArchiveError::InternalServerError(
-                "ANT-ERR-091",
+                "ANT-ERR-093",
                 Some(anyhow::anyhow!(
-                    "ant_archive_kek entry for '{kek_alias:?}' or '{kek_id}' is not valid base64: {e}"
+                    "ant_archive_kek has no entry for kek_id '{kek_alias:?}' or '{kek_id}'"
                 )),
             )
-        })?;
-        let len = bytes.len();
-        return bytes.try_into().map_err(|_| {
-            AntArchiveError::InternalServerError(
-                "ANT-ERR-092",
-                Some(anyhow::anyhow!(
-                    "ant_archive_kek entry for '{kek_alias:?}' or '{kek_id}' must be exactly 32 bytes, got {len}"
-                )),
-            )
-        });
-    }
-    Err(AntArchiveError::InternalServerError(
-        "ANT-ERR-093",
-        Some(anyhow::anyhow!(
-            "ant_archive_kek has no entry for kek_id '{kek_alias:?}' or '{kek_id}'"
-        )),
-    ))
+        })
 }
 
 pub(super) struct EncryptedDek {

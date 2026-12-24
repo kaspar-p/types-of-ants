@@ -1,17 +1,11 @@
+use ant_library::secret::{format::Bytes32, load_secret};
 use hkdf::Hkdf;
 use sha2::Sha256;
 
 use crate::AntArchiveError;
 
 pub(super) fn load_tek_master() -> Result<[u8; 32], AntArchiveError> {
-    let bytes = ant_library::secret::load_secret_binary("ant_archive_tek")?;
-    let len = bytes.len();
-    bytes.try_into().map_err(|_| {
-        AntArchiveError::InternalServerError(
-            "ANT-ERR-094",
-            Some(anyhow::anyhow!("tek must be exactly 32 bytes, got {len}")),
-        )
-    })
+    Ok(load_secret("ant_archive_tek")?.parse::<Bytes32>()?.0)
 }
 
 pub(super) fn derive_tek(tek_derivation_key: &[u8]) -> Result<[u8; 32], AntArchiveError> {

@@ -75,12 +75,10 @@ fn systemd_unit_file_content(
     let credentials: String = secrets
         .iter()
         .map(|name| {
+            let file = ant_library::secret::file_name(name);
             format!(
-                "LoadCredential={name}.secret:{}\n",
-                credstore_dir
-                    .join(service_id)
-                    .join(format!("{name}.secret"))
-                    .display()
+                "LoadCredential={file}:{}\n",
+                credstore_dir.join(service_id).join(&file).display()
             )
         })
         .collect();
@@ -220,7 +218,7 @@ async fn ensure_systemd(
     }
 
     let unit_path = unit_path(unit_dir, service_id);
-    let secrets: Vec<&str> = manifest.secrets.iter().map(|s| s.name()).collect();
+    let secrets: Vec<&str> = manifest.secrets.iter().map(|s| s.name.as_str()).collect();
     let content = systemd_unit_file_content(
         service_id,
         manifest.is_webservice(),

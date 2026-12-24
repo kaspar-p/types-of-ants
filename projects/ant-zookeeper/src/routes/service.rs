@@ -131,18 +131,18 @@ fn validate_secret_exists(
         .collect::<HashSet<_>>();
 
     for environment in &environments {
-        let hosts: Vec<Option<&str>> = if secret.is_host_specific() {
+        let hosts: Vec<Option<&str>> = if secret.host_specific {
             hosts.iter().map(|(host_id, _)| Some(*host_id)).collect()
         } else {
             vec![None]
         };
         for host in hosts {
-            let id = SecretId::new(environment, secret.name(), host);
+            let id = SecretId::new(environment, &secret.name, host);
             if !state.secrets.exists(id)? {
                 let at = host.map(|h| format!(" for '{h}'")).unwrap_or_default();
                 return Err(AntZookeeperError::validation_msg(&format!(
                     "Secret '{}' is not present in '{environment}'{at} at: {}",
-                    secret.name(),
+                    secret.name,
                     state.secrets.encrypted_path(id)?.display()
                 )));
             }

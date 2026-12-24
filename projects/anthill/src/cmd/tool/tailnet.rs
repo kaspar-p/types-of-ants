@@ -133,9 +133,7 @@ async fn join_laptop(
     let key = headscale.preauth_key(Some(&user_id), &[]).await?;
     let path = projects
         .join("../secrets/dev")
-        .join(ant_zookeeper::fs::secret_file_name(&tunneler_secret(
-            projects,
-        )?));
+        .join(ant_library::secret::file_name(&tunneler_secret(projects)?));
     std::fs::write(&path, key_string(&key)?)
         .with_context(|| format!("writing {}", path.display()))?;
     println!(
@@ -153,10 +151,9 @@ fn tunneler_secret(projects: &Path) -> Result<String, anyhow::Error> {
             .context("reading ant-tunneler's anthill.json")?
             .secrets
             .into_iter()
-            .find(|s| s.is_host_specific())
+            .find(|s| s.host_specific)
             .context("ant-tunneler's anthill.json names no host-specific secret")?
-            .name()
-            .to_string(),
+            .name,
     )
 }
 

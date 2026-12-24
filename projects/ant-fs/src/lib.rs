@@ -1,4 +1,5 @@
 use ant_library::routes::Routes;
+use ant_library::secret::{format::UserHashes, load_secret};
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Path, State},
@@ -11,7 +12,6 @@ use axum_extra::{
     headers::{authorization::Basic, Authorization},
     TypedHeader,
 };
-use base64ct::{Base64, Encoding};
 use futures::StreamExt;
 use http::{header, Method};
 use sha2::{Digest, Sha256};
@@ -23,24 +23,17 @@ use tower_http::{catch_panic::CatchPanicLayer, cors::CorsLayer, limit::RequestBo
 use tracing::{debug, error, info};
 
 fn bearer_authorization(auth: &Authorization<Basic>) -> Result<(), (StatusCode, String)> {
-    let tokens = ant_library::secret::load_secret("ant_fs_users").map_err(|e| {
-        error!("ANT-ERR-018: Failed to read authorized users: {e:#}");
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal server error, please retry.".to_string(),
-        )
-    })?;
+    let users = load_secret("ant_fs_users")
+        .and_then(|secret| secret.parse::<UserHashes>())
+        .map_err(|e| {
+            error!("ANT-ERR-018: Failed to read authorized users: {e:#}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal server error, please retry.".to_string(),
+            )
+        })?;
 
-    if !tokens.trim().split("\n").filter(|&t| t != "").any(|t| {
-        let segments: Vec<&str> = t.split(":").collect();
-        let user = segments[0];
-        let pass = segments[1];
-
-        let pass_attempt_hash = Sha256::digest(&auth.0.password());
-        let pass_attempt = Base64::encode_string(&pass_attempt_hash);
-
-        return user == auth.0.username() && pass == pass_attempt;
-    }) {
+    if users.find(auth.0.username(), auth.0.password()).is_none() {
         return Err((StatusCode::UNAUTHORIZED, "Access denied.".to_string()));
     }
 

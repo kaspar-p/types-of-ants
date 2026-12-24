@@ -5,6 +5,7 @@ use ant_library::db::{
     DatabaseCredentialsConfig, TypesOfAntsDatabase,
 };
 use ant_library::sd::{pg::PoolError, reader::ServiceDiscovery};
+use ant_library::secret::{format::Text, load_secret};
 use anyhow::Context;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -113,9 +114,9 @@ impl AntArchiveDb {
             sd,
             "ant-archive-db",
             &DatabaseCredentialsConfig {
-                database_name: ant_library::secret::load_secret("ant_archive_db_db")?,
-                database_user: ant_library::secret::load_secret("ant_archive_db_user")?,
-                database_password: ant_library::secret::load_secret("ant_archive_db_password")?,
+                database_name: load_secret("ant_archive_db_db")?.parse::<Text>()?.0,
+                database_user: load_secret("ant_archive_db_user")?.parse::<Text>()?.0,
+                database_password: load_secret("ant_archive_db_password")?.parse::<Text>()?.0,
                 migration_dirs: vec![],
             },
         )

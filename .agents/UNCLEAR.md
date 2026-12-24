@@ -131,8 +131,30 @@ system. Facts go in `DESIGN.md` instead.
       (antworker006) and 21 MB on beta, on 2026-12-24
       (`pg_database_size_bytes`)? Which tables hold it, and is it live rows or
       bloat? It sizes any copy for analytics (CDC) and its initial snapshot.
+- [ ] Does the SendGrid account behind kasparpoland.com's
+      `/api/ant-newsletter` (kaspar-p/personal-website) still exist, and did
+      its contact list get signups after the 2023-12-31 export in
+      `projects/ant-using-email/data/emails.csv`? The static site posted
+      signups there until it went offline on 2026-02-28, and none of the
+      export's 26 addresses are in ant-data-farm (migrations, or the prod dumps
+      of 2025-10-19 and 2026-03-19). The dashboard says the free trial has
+      ended, its API key in personal-website's `.env.local` gets 401, and the v2
+      API is gone (404).
 - [ ] Does ant-data-silo fit on antworker003? Over the day before 2026-12-24
       its available memory never went below 586 MiB of 1947 (node exporter),
       and `/` had 95 GiB free. The silo adds a Postgres and its hand, holding
       a mirror of every prod database; how much it uses under prod's load is
       unknown until it runs.
+- [ ] Where are the hosts physically? ant-archive-db runs only on
+      antworker006 and ant-archive-storage on three hosts. If they share a
+      building, nothing in the fleet survives losing that site.
+- [ ] Is ant-zookeeper's secrets-db, which holds `ant_archive_kek`, kept
+      somewhere ant-archive doesn't depend on? `secrets/` has a plaintext
+      export of 2026-12-22. How it's kept and refreshed isn't in the repo.
+- [ ] Why did ant-data-farm's backups stop between 2026-12-16 and 2026-12-21?
+      `ant_backing_it_up_last_backup_timestamp_seconds` stayed at 1797404944
+      the whole time, and ant-archive-db's size stayed flat at 106895027 bytes.
+- [ ] Why does prod's secrets-db hold no `hosts/antworker005/ant_archive_storage_auth`
+      when antworker005 runs prod ant-archive-storage, while antworker000, 001,
+      004, 006 and 007, which don't, each hold one? (ant-zookeeper's
+      `dev-fs/dev-fs/secrets-db/prod/hosts/`, file names only, 2026-12-24.)

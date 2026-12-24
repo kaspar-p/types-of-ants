@@ -9,13 +9,14 @@
     "metrics": 3256
   },
   "secrets": [
-    "ant_archive_kek",
-    "ant_archive_tek",
-    "ant_archive_db_db",
-    "ant_archive_db_user",
-    "ant_archive_db_password",
+    { "name": "ant_archive_kek", "format": "alias_key" },
+    { "name": "ant_archive_tek", "format": "bytes_32" },
+    { "name": "ant_archive_db_db", "format": "text" },
+    { "name": "ant_archive_db_user", "format": "text" },
+    { "name": "ant_archive_db_password", "format": "text" },
     {
-      "name": "ant_archive_storage_client_auths"
+      "name": "ant_archive_storage_client_auths",
+      "format": "host_user_password"
     }
   ]
 }

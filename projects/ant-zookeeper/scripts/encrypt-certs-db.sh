@@ -19,8 +19,12 @@ scratch_dir="$zookeeper_root/secrets-db/$scratch_env"
 for plaintext in "$certs_db"/*.crt "$certs_db"/*.key; do
   [ -e "$plaintext" ] || continue
   name="$(basename "$plaintext")"
+  case "$name" in
+    *.crt) format=pem_certificate ;;
+    *.key) format=pem_private_key ;;
+  esac
 
-  ah tool secret create "$scratch_env" "$name" < "$plaintext"
+  ah tool secret create "$scratch_env" "$name" --format "$format" < "$plaintext"
   mv "$scratch_dir/$name.secret.age" "$certs_db/$name.age"
   rm "$plaintext"
   echo "Encrypted $certs_db/$name.age"

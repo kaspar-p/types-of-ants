@@ -10,5 +10,8 @@
     "primary": 3272,
     "metrics": 3272
   },
-  "secrets": ["mailjet_api_key", "mailjet_secret_key"]
+  "secrets": [
+    { "name": "mailjet_api_key", "format": "text" },
+    { "name": "mailjet_secret_key", "format": "text" }
+  ]
 }

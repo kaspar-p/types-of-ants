@@ -6,6 +6,7 @@ use ant_backing_it_up::{
     backup_key_prefix, BACKUP_BUCKET,
 };
 use ant_library::sd::reader::ServiceDiscovery;
+use ant_library::secret::{format::Text, load_secret};
 use clap::Parser;
 use tracing::info;
 
@@ -75,7 +76,11 @@ async fn fetch_from_ant_archive(project: &str) {
     ));
     let ant_archive = AntArchiveClient::new(
         sd,
-        ant_library::secret::load_secret("ant_archive_token").expect("no ant_archive_token"),
+        load_secret("ant_archive_token")
+            .expect("no ant_archive_token")
+            .parse::<Text>()
+            .expect("no ant_archive_token")
+            .0,
     );
 
     let newest = ant_archive

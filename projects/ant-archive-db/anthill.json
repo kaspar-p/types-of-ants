@@ -14,9 +14,9 @@
     "primary": 3257
   },
   "secrets": [
-    "ant_archive_db_db",
-    "ant_archive_db_user",
-    "ant_archive_db_password",
-    "ant_db_monitoring_password"
+    { "name": "ant_archive_db_db", "format": "text" },
+    { "name": "ant_archive_db_user", "format": "text" },
+    { "name": "ant_archive_db_password", "format": "text" },
+    { "name": "ant_db_monitoring_password", "format": "text" }
   ]
 }

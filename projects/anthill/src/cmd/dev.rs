@@ -38,7 +38,7 @@ pub async fn dev(cmd: DevCmd) -> Result<(), anyhow::Error> {
     let missing: Vec<_> = manifest
         .secrets
         .iter()
-        .map(|s| secrets_dev_dir.join(format!("{}.secret", s.name())))
+        .map(|s| secrets_dev_dir.join(ant_library::secret::file_name(&s.name)))
         .filter(|p| !p.exists())
         .collect();
     if !missing.is_empty() {

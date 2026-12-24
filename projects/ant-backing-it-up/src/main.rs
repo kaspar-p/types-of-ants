@@ -5,6 +5,7 @@ use ant_backing_it_up::{
     metrics::Metrics, record_latest_backups, state::AntBackingItUpState, BackupRequest,
 };
 use ant_library::sd::reader::ServiceDiscovery;
+use ant_library::secret::format::Text;
 use anyhow::Context;
 use stdext::prelude::DurationExt;
 use tokio::time::sleep;
@@ -32,8 +33,10 @@ async fn main() {
     ));
 
     let token = ant_library::secret::load_secret("ant_archive_token")
+        .and_then(|secret| secret.parse::<Text>())
         .context("no ant_archive_token found")
-        .unwrap();
+        .unwrap()
+        .0;
     let ant_archive = AntArchiveClient::new(sd.clone(), token);
 
     let mut telemetry = ant_library::metrics::Telemetry::new("ant-backing-it-up");
@@ -46,8 +49,10 @@ async fn main() {
     }
 
     let hand_token = ant_library::secret::load_secret("ant_db_hand_token")
+        .and_then(|secret| secret.parse::<Text>())
         .context("no ant_db_hand_token found")
-        .unwrap();
+        .unwrap()
+        .0;
 
     let state = AntBackingItUpState {
         sd: sd.clone(),

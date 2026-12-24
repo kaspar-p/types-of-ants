@@ -199,6 +199,23 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **The frontend hardcodes `http://localhost:3235`.** It can't point at a
       backend on another port, so the throwaway backend had to take 3235.
       Want: an env var for the API base URL.
+- [ ] **No browser test ever sees a scrollbar.** Playwright launches headless
+      Chromium with `--hide-scrollbars`, so a scrolling page is as wide as one
+      that doesn't scroll. Removing the flag wasn't enough on the laptop:
+      macOS's headless Chrome draws overlay scrollbars, the trackpad kind that
+      take no width, and the first measurement had the title in one place on
+      every page. A page takes a scrollbar's width only with the flag removed
+      and either `::-webkit-scrollbar` styled (any OS) or
+      `-AppleShowScrollBars Always` after Chrome's arguments, through a
+      wrapper script, since Playwright refuses an argument without a dash.
+- [ ] **`node tests/e2e/site.ts` serves whatever `.next/standalone` holds.**
+      Only `npm run test:e2e` rebuilds it first; run alone, it served a build
+      older than the last change to `src`.
+- [ ] **`clientWidth` doesn't count the space `scrollbar-gutter: stable`
+      keeps.** With `stable` on `<html>`, `<body>`'s `overflow-x: hidden` and
+      a page that doesn't scroll, `document.documentElement.clientWidth`
+      read the whole window (400) while the footer stopped at 385. Measure the
+      kept space from an element's box, not from `clientWidth`.
 
 ## Finding things
 
@@ -429,19 +446,21 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **ant-data-farm in dev is a Docker container started outside `ah dev`.**
       Nothing records it, so `ah dev` tells it's running by its port, 3236, and
       not by a process.
-- [ ] **Headless Chrome's window is never narrower than 500px.** `resize_page`
-      to 375 gave 500px screenshots that looked like a phone's and weren't. A
-      phone's width needs `emulate` with `viewport: "375x667x1,mobile,touch"`.
-- [ ] **A button inside a link counted as a second line of text.** Counting
-      a control's lines from a range over the whole link took the button's box
-      as a line of its own; only the text nodes' rects are its lines. And a
-      link within a sentence, like the terms' "Privacy Policy", wraps with the
-      sentence, which isn't the bug "a control broken in two" is.
-- [ ] **`npx prettier --write src` reformats files nobody touched.** It added
-      trailing commas to `useTimedText.tsx`; prettier only the files changed.
+- [ ] **`dev-fs` holds prod's only copies.** ant-zookeeper's
+      `dev-fs/dev-fs/` reads like scratch space for dev, but its `secrets-db/`
+      is every prod and beta secret and its `certs-db/` the ACME account key
+      and the certificates' keys, unencrypted. Its `tmp/` beside them is 83 GB
+      of real scratch.
+- [ ] **`*.secret.env` and projects' `.env` look live and aren't.** Their
+      names (`DB_PG_*`, `HOST_AGENT_PORT`, `TWITTER_API_*`, `MAILJET_*`) are
+      from before build.cfg's `ANT_*` and one-file-per-secret; no code reads
+      them, and some of their passwords no longer match.
 - [ ] **A host's RAM in `images/hosts.describe.json` is
       `hardware.memory_mib`**, not under a `memory` object; a search for
       `mem_total`/`memory.total` finds nothing and reads like it isn't probed.
+- [ ] **`tar` is aliased to `tar --disable-copyfile` in the shell.** Extracting
+      fails with "Must specify one of -c, -r, -t, -u, -x" or "Option
+      --no-mac-metadata is not permitted in mode -t". Call `/usr/bin/tar`.
 - [ ] **`pg_replication_lag_seconds` isn't any replication's lag.** It's
       postgres_exporter's `replication` collector, a standby's time behind its
       primary; on every primary it reads 0, with or without anything
@@ -452,11 +471,38 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       `typesofants`** (`postgres_exporter.yml`'s `dbname`), for every database
       it probes. A Postgres without one would fail its probe, and per-table
       metrics only cover that one database.
+- [ ] **Headless Chrome's window is never narrower than 500px.** `resize_page`
+      to 375 gave 500px screenshots that looked like a phone's and weren't. A
+      phone's width needs `emulate` with `viewport: "375x667x1,mobile,touch"`.
+- [ ] **A button inside a link counted as a second line of text.** Counting
+      a control's lines from a range over the whole link took the button's box
+      as a line of its own; only the text nodes' rects are its lines. And a
+      link within a sentence, like the terms' "Privacy Policy", wraps with the
+      sentence, which isn't the bug "a control broken in two" is.
+- [ ] **`npx prettier --write src` reformats files nobody touched.** It added
+      trailing commas to `useTimedText.tsx`; prettier only the files changed.
 - [ ] **ant-zookeeper's steps are named for a subject, not what they do.**
       `observability_log_metrics` publishes a project's log-metric rules to
       Consul for ant-lumberjack; `observability_alerts` publishes its alert
       rules for ant-monitor. Read as nouns, neither says it writes anything.
       Steps should be verbs, like `observability_upsert_log_rules`.
+- [ ] **"dev" secrets aren't all dev.** `secrets/dev` holds prod's own
+      Cloudflare token, Mailjet keys and Twilio account SID, auth token and
+      number, byte for byte, and beta's Twilio SMS key. `ah dev ant-zookeeper`
+      is the prod control plane and reads its Cloudflare token from
+      `secrets/dev`, so there "dev" means "runs on the laptop", not "isn't
+      prod".
+- [ ] **A database_migration step "finished" without applying anything.**
+      ant-zookeeper's `apply_pending` takes every file numbered above
+      `max(migration_seq)` as pending, but `migration_seq` is a serial: a
+      failed insert spends a value, so beta's reached 49 at migration 044 and
+      045 to 047 were never applied there, each deploy reporting success. Prod
+      matched only because its sequence never skipped.
+- [ ] **`ah` stops working while anyone's ant-zookeeper edit doesn't
+      compile.** `bin/ah` rebuilds anthill, which depends on ant-zookeeper,
+      before every call; mid-deploy every `ah` call failed on someone else's
+      unfinished `AnalyticsSyncSchema`. `target/debug/anthill` is the last
+      build and still runs.
 - [ ] **ANT-ERR numbers have no registry.** I picked ANT-ERR-189 as "next" from
       a grep that missed ant-base-db's `dump.rs`, which has it. The next free
       number is only `git grep -hoE 'ANT-ERR-[0-9]+' | sort -t- -k3 -n | tail`.
@@ -482,8 +528,41 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **`ConsulFixture::new` panics "No ports free"** when several crates'
       suites run back to back: ant-host-agent's `secret_returns_200_deleted`
       failed so on 2026-12-24 and passed alone right after.
+- [ ] **ant-data-silo's mirror of ant-archive-db looks like a replica, but
+      isn't one to restore from**: migration 012 marks
+      `archive_object.encrypted_dek` and `tek_derivation_key` sensitive, so
+      they never stream, and without them no object can be decrypted.
+- [ ] **`pg_stat_user_tables_n_live_tup` for ant-archive-db isn't its row
+      count**: it equals `n_tup_ins` (archive_shard: 3423 of each), counted
+      since the statistics were reset. That's probably the Postgres 18 upgrade,
+      since pg_upgrade doesn't carry statistics over. Dividing table size by it
+      gave ~7 KB per 150-byte row, which looked like bloat when it's actually
+      soft-deleted rows that never go away.
+- [ ] **`ah tool query` failed the first time** with "no secret at
+      .../secrets-db/prod/ant_db_hand_ah_token.secret.age". It reads the silo
+      through a database hand's token, which this laptop's secrets-db doesn't
+      have yet.
+- [ ] **alex01 is a storage node that `services.json` doesn't list.** It's
+      registered from `projects/ant-archive-storage/external-services/alex01.json`,
+      and DESIGN.md's diagram and host table leave it out. Counting storage
+      nodes from `services.json` gave 3 when Consul has 4 (`ah tool cluster
+      services ant-archive-storage`).
+
 - [ ] **`ah curl ant-matchmaker:infra/...` can't work.** It looks up ant-matchmaker in Consul, but ant-matchmaker isn't registered there as a service. Even with `ah dev ant-matchmaker client` joined, it reports "service 'ant-matchmaker' not found". Without the client, `2>/dev/null` hides that and it prints nothing. Reading Consul's catalog took a raw `curl localhost:9990/v1/catalog/...` against the local agent.
 - [ ] **ant-data-farm has no docker-compose.yml of its own.** `ah build` packages `projects/ant-zookeeper/dev-fs/dev-fs/envs/docker-compose.yml`, one file listing every Docker project's services, into every Docker artifact. So adding a database there (95e88d3, ant-data-silo) without its ports in beta.build.cfg and prod.build.cfg failed every Docker project's artifact_replication, ant-data-farm's and ant-archive-db's included, not only the new one's. I went looking for the compose file in ant-data-farm, then ant-base-db, before finding it in ant-zookeeper's dev-fs.
 - [ ] **`dev-fs/processes/ant-matchmaker.json` isn't necessarily the `ah dev` you started.** It's named after the project, not the run, so it held the PID of an `ah dev ant-matchmaker` started hours earlier, not that of the `ah dev ant-matchmaker client` I'd started. I stopped the wrong one. Check a PID's start time and command before `kill -INT -<pid>`.
+- [ ] **serde's `rename_all = "snake_case"` writes `Bytes32` as `bytes32`**, not
+      `bytes_32`: a digit doesn't start a new word. `AnthillSecretFormat::Bytes32`
+      needs its own `#[serde(rename = "bytes_32")]`.
+- [ ] **`cargo test --test '*' put_blob_returns` once ran without two tests just
+      added to `tests/integration/main.rs`** (46 tests, 6 matched). The same
+      command with another filter right after compiled them. Check that a new
+      test shows up in the run before trusting a pass.
 - [ ] **`ah` doesn't run while the working tree doesn't compile.** `bin/ah` rebuilds anthill before every command, so another session's half-finished change (`SecretError` in `ant_data_farm.rs`) stopped `ah curl`, `ah tool cluster` and `ah dev ant-matchmaker client`, whose run.sh calls `ah tool secret read`. That held up an operation that had nothing to do with the change. I got around it with a shim earlier on PATH that runs the last good `target/debug/anthill`.
 - [ ] **`ah curl` prints the response body as a DEBUG log line on stderr** (`[ant-host-agent stdout] {...}`), not on its own stdout. `2>/dev/null` hides the answer, and `-s -w '%{http_code}'` prints nothing.
+- [ ] **`cargo fmt -p <crate>` formats every file in the crate**, not the ones
+      changed: it rewrapped an `ensure!` in ant-base-db's untouched `health.rs`.
+      Run `rustfmt <file>` on the files you edit instead.
+- [ ] **`rg` is a zsh function here, not a binary**: Python's
+      `subprocess.run(["rg", ...])` fails with FileNotFoundError. Scripts use
+      `grep -r`.

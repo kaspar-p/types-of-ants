@@ -9,8 +9,8 @@
     "metrics": 3264
   },
   "secrets": [
-    "ant_archive_token",
-    "ant_db_hand_token"
+    { "name": "ant_archive_token", "format": "text" },
+    { "name": "ant_db_hand_token", "format": "text" }
   ],
   "observability": {
     "alerts": "alerts.yaml"

@@ -1,3 +1,4 @@
+use ant_library::secret::format::Text;
 use anyhow::Context;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
@@ -151,11 +152,7 @@ impl Twilio {
     fn prod() -> Result<Self, anyhow::Error> {
         let secrets = zookeeper_secrets()?;
         let read = |id: SecretId| -> Result<String, anyhow::Error> {
-            let value = secrets.read(id)?;
-            Ok(String::from_utf8(value)
-                .with_context(|| format!("{} isn't text", id.name))?
-                .trim()
-                .to_string())
+            Ok(secrets.load(id)?.parse::<Text>()?.0)
         };
         Ok(Self::new(
             Hosts::twilio(),

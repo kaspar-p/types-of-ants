@@ -11,6 +11,7 @@ pub use crate::dao::daos::twilio_webhooks;
 pub use crate::dao::daos::users;
 pub use crate::dao::daos::verifications;
 pub use crate::dao::daos::web_actions;
+use ant_library::secret::{format::Text, load_secret};
 
 use crate::dao::daos::{
     ants::AntsDao, hosts::HostsDao, newsletter::NewsletterDao, releases::ReleasesDao,
@@ -59,9 +60,9 @@ impl AntDataFarmClient {
         let cfg = DatabaseConfig {
             port: dotenv::var("ANT_DATA_FARM_PORT")?.parse()?,
             host: dotenv::var("ANT_DATA_FARM_HOST")?,
-            database_name: ant_library::secret::load_secret("ant_data_farm_db")?,
-            database_user: ant_library::secret::load_secret("ant_data_farm_user")?,
-            database_password: ant_library::secret::load_secret("ant_data_farm_password")?,
+            database_name: load_secret("ant_data_farm_db")?.parse::<Text>()?.0,
+            database_user: load_secret("ant_data_farm_user")?.parse::<Text>()?.0,
+            database_password: load_secret("ant_data_farm_password")?.parse::<Text>()?.0,
             migration_dirs,
         };
 
@@ -75,9 +76,9 @@ impl AntDataFarmClient {
         migration_dirs: Vec<PathBuf>,
     ) -> Result<AntDataFarmClient, anyhow::Error> {
         let creds = DatabaseCredentialsConfig {
-            database_name: ant_library::secret::load_secret("ant_data_farm_db")?,
-            database_user: ant_library::secret::load_secret("ant_data_farm_user")?,
-            database_password: ant_library::secret::load_secret("ant_data_farm_password")?,
+            database_name: load_secret("ant_data_farm_db")?.parse::<Text>()?.0,
+            database_user: load_secret("ant_data_farm_user")?.parse::<Text>()?.0,
+            database_password: load_secret("ant_data_farm_password")?.parse::<Text>()?.0,
             migration_dirs,
         };
 

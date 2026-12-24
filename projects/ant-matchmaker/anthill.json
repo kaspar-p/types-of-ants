@@ -9,5 +9,7 @@
       "path": "/v1/agent/metrics"
     }
   },
-  "secrets": ["consul_gossip_encryption_key"]
+  "secrets": [
+    { "name": "consul_gossip_encryption_key", "format": "consul_config" }
+  ]
 }

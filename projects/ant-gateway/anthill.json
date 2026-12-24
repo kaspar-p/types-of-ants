@@ -3,8 +3,8 @@
   "description": "the typesofants reverse proxy",
   "build": "docker",
   "secrets": [
-    "tls_cert",
-    "tls_key"
+    { "name": "tls_cert", "format": "pem_certificate" },
+    { "name": "tls_key", "format": "pem_private_key" }
   ],
   "observability": {
     "log_metrics": "log-metrics.yaml"

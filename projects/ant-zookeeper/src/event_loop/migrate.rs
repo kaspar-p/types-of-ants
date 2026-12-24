@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use ant_library::secret::format::Text;
 use ant_library::services::host_address;
 use anthill_manifest::{AnthillArchetype, AnthillManifest};
 use anyhow::Context;
@@ -17,7 +18,7 @@ use tracing::{info, warn};
 
 use crate::{
     event_loop::{replicate::artifact_manifest, routes::hosts_running},
-    fs::{artifact_persist_dir, secret_file_name},
+    fs::artifact_persist_dir,
     secrets::{SecretId, SecretStore},
     state::AntZookeeperState,
 };
@@ -246,7 +247,7 @@ async fn apply_file(
 async fn run_shell(target: &MigrationTarget, path: &Path) -> Result<(), anyhow::Error> {
     let files = tempfile::tempdir()?;
     let file = |name: &str, value: Option<&str>| -> Result<PathBuf, anyhow::Error> {
-        let path = files.path().join(secret_file_name(name));
+        let path = files.path().join(ant_library::secret::file_name(name));
         if let Some(value) = value {
             std::fs::write(&path, value)?;
         }
@@ -331,7 +332,7 @@ fn secret_id<'a>(
     let host_specific = manifest
         .secrets
         .iter()
-        .any(|s| s.name() == name && s.is_host_specific());
+        .any(|s| s.name == name && s.host_specific);
     SecretId::new(environment, name, host_specific.then_some(host))
 }
 
@@ -348,10 +349,7 @@ pub(crate) fn migration_target(
         if !secrets.exists(id)? {
             return Ok(None);
         }
-        let value = secrets.read(id)?;
-        Ok(Some(
-            String::from_utf8(value).with_context(|| format!("{name} isn't text"))?,
-        ))
+        Ok(Some(secrets.load(id)?.parse::<Text>()?.0))
     })
 }
 
@@ -599,10 +597,10 @@ mod test {
               } },
               "ports": { "primary": 7000 },
               "secrets": [
-                "ant_data_farm_db",
-                "ant_data_farm_user",
-                { "name": "ant_data_farm_password", "host_specific": true },
-                "ant_db_monitoring_password"
+                { "name": "ant_data_farm_db", "format": "text" },
+                { "name": "ant_data_farm_user", "format": "text" },
+                { "name": "ant_data_farm_password", "host_specific": true, "format": "text" },
+                { "name": "ant_db_monitoring_password", "format": "text" }
               ]
             }"#,
         )

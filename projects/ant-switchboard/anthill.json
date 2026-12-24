@@ -6,5 +6,8 @@
     "primary": 3267,
     "metrics": 3276
   },
-  "secrets": ["tls_cert", "tls_key"]
+  "secrets": [
+    { "name": "tls_cert", "format": "pem_certificate" },
+    { "name": "tls_key", "format": "pem_private_key" }
+  ]
 }

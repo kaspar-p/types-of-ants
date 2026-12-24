@@ -37,12 +37,12 @@ pub async fn run(cmd: RunCmd) -> Result<(), anyhow::Error> {
     );
 
     // Decrypted only while the project runs, gone when it stops.
-    let names: Vec<&str> = manifest.secrets.iter().map(|s| s.name()).collect();
+    let names: Vec<&str> = manifest.secrets.iter().map(|s| s.name.as_str()).collect();
     let secrets_dir = zookeeper_secrets()?
         .decrypted_dir("prod", &names)
         .with_context(|| {
             format!(
-                "{} requires prod secrets, `ah tool secret create prod <name>` makes one",
+                "{} requires prod secrets, `ah tool secret create prod <name> --format <format>` makes one",
                 cmd.project
             )
         })?;

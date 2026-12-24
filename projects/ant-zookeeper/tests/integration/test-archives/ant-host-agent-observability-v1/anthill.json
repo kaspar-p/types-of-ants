@@ -4,9 +4,7 @@
   "ports": {
     "primary": 3232
   },
-  "secrets": [
-    "jwt"
-  ],
+  "secrets": [{ "name": "jwt", "format": "text" }],
   "observability": {
     "log_metrics": "log-metrics.yaml",
     "alerts": "alerts.yaml"

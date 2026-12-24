@@ -2,5 +2,7 @@
   "project": "ant-tunneler",
   "description": "puts a typesofants host on the tailnet, tailscaled",
   "build": "makefile",
-  "secrets": [{ "name": "headscale_preauth_key", "host_specific": true }]
+  "secrets": [
+    { "name": "headscale_preauth_key", "host_specific": true, "format": "text" }
+  ]
 }

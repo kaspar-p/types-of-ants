@@ -2,6 +2,7 @@
 //! deployments, its tailnet, its secrets, Twilio, which sends its texts, ant-data-farm's dev
 //! database's scenarios, and SQL against every database's copy in ant-data-silo.
 
+pub mod ant_archive;
 pub mod ant_data_farm;
 pub mod ant_monitor;
 pub mod cluster;
@@ -31,6 +32,7 @@ pub struct ToolCmd {
 
 #[derive(clap::Subcommand)]
 enum Tool {
+    AntArchive(ant_archive::AntArchiveCmd),
     Logs(logs::LogsCmd),
     Metrics(metrics::MetricsCmd),
     AntMonitor(ant_monitor::AntMonitorCmd),
@@ -45,6 +47,7 @@ enum Tool {
 
 pub async fn tool(cmd: ToolCmd) -> Result<(), anyhow::Error> {
     match cmd.tool {
+        Tool::AntArchive(cmd) => ant_archive::ant_archive(cmd).await,
         Tool::Logs(cmd) => logs::logs(cmd).await,
         Tool::Metrics(cmd) => metrics::metrics(cmd).await,
         Tool::AntMonitor(cmd) => ant_monitor::ant_monitor(cmd).await,

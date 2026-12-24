@@ -13,9 +13,8 @@ use std::{
 
 use age::{pq::Identity, secrecy::ExposeSecret};
 use ant_library::path_component::is_path_component;
+use ant_library::secret::{file_name, Secret};
 use anyhow::Context;
-
-use crate::fs::secret_file_name;
 
 /// Where secrets-db's age identity is kept.
 pub trait IdentityStore: Send + Sync {
@@ -227,6 +226,12 @@ impl SecretStore {
         self.decrypt(&ciphertext, &path)
     }
 
+    /// A secret to parse as the format its caller reads it as, where [`Self::read`] gives its
+    /// bytes to pass on unread.
+    pub fn load(&self, id: SecretId) -> Result<Secret, anyhow::Error> {
+        Ok(Secret::new(id.name, self.read(id)?))
+    }
+
     /// `value` encrypted to the identity, armored.
     pub fn encrypt(&self, value: &[u8], path: &Path) -> Result<String, anyhow::Error> {
         let identity = self.identity()?;
@@ -271,7 +276,7 @@ impl SecretStore {
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
-                .open(dir.path().join(secret_file_name(name)))?;
+                .open(dir.path().join(file_name(name)))?;
             file.write_all(&value)?;
         }
         Ok(dir)
@@ -321,7 +326,7 @@ pub fn write_private(path: &Path, content: &[u8]) -> Result<(), anyhow::Error> {
 }
 
 fn encrypted_file_name(name: &str) -> String {
-    format!("{}.age", secret_file_name(name))
+    format!("{}.age", file_name(name))
 }
 
 /// Every encrypted secret under `dir`.

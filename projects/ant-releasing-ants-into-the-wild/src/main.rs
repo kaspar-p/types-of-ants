@@ -5,6 +5,7 @@ use std::{
     path::PathBuf,
 };
 
+use ant_library::secret::{format::Text, load_secret};
 use ant_on_the_web::ants::{
     Ant, AntId, AntReleaseRequest, CreateReleaseRequest, CreateReleaseResponse, DeclineAntRequest,
     DeclineAntResponse, UnreleasedAntsResponse,
@@ -200,8 +201,11 @@ fn decide_ants_loop(unreleased_ants: Vec<Ant>, history: &mut History) {
 fn main() {
     let args = Args::parse();
 
-    let api_token =
-        ant_library::secret::load_secret("typesofants_kaspar_api_token").expect("load api token");
+    let api_token = load_secret("typesofants_kaspar_api_token")
+        .expect("load api token")
+        .parse::<Text>()
+        .expect("load api token")
+        .0;
     let cookie = format!("typesofants_auth=kaspar:{api_token}");
 
     let now = Local::now();

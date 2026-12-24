@@ -6,9 +6,9 @@
     "primary": 3234
   },
   "secrets": [
-    "ant_db_monitoring_password",
-    "ant_zookeeper_db_db",
-    "ant_zookeeper_db_user",
-    "ant_zookeeper_db_password"
+    { "name": "ant_db_monitoring_password", "format": "text" },
+    { "name": "ant_zookeeper_db_db", "format": "text" },
+    { "name": "ant_zookeeper_db_user", "format": "text" },
+    { "name": "ant_zookeeper_db_password", "format": "text" }
   ]
 }

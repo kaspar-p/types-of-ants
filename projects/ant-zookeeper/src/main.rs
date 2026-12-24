@@ -1,6 +1,7 @@
 use std::{fs::create_dir_all, net::SocketAddr, path::PathBuf, sync::Arc};
 
 use ant_host_agent::client::RemoteAntHostAgentClientFactory;
+use ant_library::secret::{format::Text, load_secret};
 use ant_library::{
     db::{DatabaseConfig, TypesOfAntsDatabase},
     find_up::find_up,
@@ -40,9 +41,9 @@ async fn main() -> Result<(), anyhow::Error> {
         port: std::env::var("ANT_ZOOKEEPER_DB_PORT")
             .context("ANT_ZOOKEEPER_DB_PORT")?
             .parse()?,
-        database_name: ant_library::secret::load_secret("ant_zookeeper_db_db")?,
-        database_password: ant_library::secret::load_secret("ant_zookeeper_db_password")?,
-        database_user: ant_library::secret::load_secret("ant_zookeeper_db_user")?,
+        database_name: load_secret("ant_zookeeper_db_db")?.parse::<Text>()?.0,
+        database_password: load_secret("ant_zookeeper_db_password")?.parse::<Text>()?.0,
+        database_user: load_secret("ant_zookeeper_db_user")?.parse::<Text>()?.0,
         host: std::env::var("ANT_ZOOKEEPER_DB_HOST")
             .context("ANT_ZOOKEEPER_DB_HOST")?
             .parse()?,
@@ -76,8 +77,8 @@ async fn main() -> Result<(), anyhow::Error> {
         rng: OsRng,
 
         dns: Arc::new(Mutex::new(CloudFlareDns::new(
-            ant_library::secret::load_secret("cloudflare")?,
-            ant_library::secret::load_secret("cloudflare_zone_id")?,
+            load_secret("cloudflare")?.parse::<Text>()?.0,
+            load_secret("cloudflare_zone_id")?.parse::<Text>()?.0,
         ))),
         acme_url: acme_lib::DirectoryUrl::LetsEncrypt,
         acme_contact_email: std::env::var("ANT_ZOOKEEPER_ACME_CONTACT_EMAIL")

@@ -25,12 +25,10 @@ http-body-util = "0.1"
 tokio-util = { version = "0.7.16", features = ["io"] }
 aes-gcm = "0.11.0"
 sha2 = "0.10.9"
-base64ct = { version = "1.8.0", features = ["alloc"] }
 base16ct = { version = "0.3.0", features = ["alloc"] }
 async-trait = "0.1"
 num_enum = "0.7"
 tempfile = "3"
-subtle = "2.6"
 std-ext = "0.4.0"
 serde = { version = "1.0.219", features = ["derive"] }
 chrono = { version = "0.4.42", features = ["serde"] }

@@ -1,45 +1,11 @@
-use std::{
-    collections::{HashMap, HashSet},
-    hash::Hash,
-};
+use std::{collections::HashSet, hash::Hash};
 
 use ant_archive_storage_client::AntArchiveStorageNodeClient;
+use ant_library::secret::{format::HostUserPasswords, load_secret};
 use hashring::HashRing;
 use tracing::{debug, error, info, warn};
 
 use crate::{AntArchiveError, AntArchiveState};
-
-/// Expects a file that's newline delimited lines that look like:
-///     {hostname}:{username}:{password}
-/// where each are templated, for example:
-///     myhost:user1:pass1
-///
-/// Returns a hashmap mapping from hostname to (username, password)
-fn get_client_credentials() -> Result<HashMap<String, (String, String)>, anyhow::Error> {
-    let content = ant_library::secret::load_secret("ant_archive_storage_client_auths")?;
-
-    let mut map = HashMap::new();
-    for (i, line) in content.split("\n").enumerate() {
-        let mut line_content = line.split(":");
-
-        let hostname = line_content
-            .next()
-            .ok_or(anyhow::Error::msg(format!("Line {i} had no hostname")))?;
-        let username = line_content
-            .next()
-            .ok_or(anyhow::Error::msg(format!("Line {i} had no username")))?;
-        let password = line_content
-            .next()
-            .ok_or(anyhow::Error::msg(format!("Line {i} had no password")))?;
-
-        map.insert(
-            hostname.to_string(),
-            (username.to_string(), password.to_string()),
-        );
-    }
-
-    Ok(map)
-}
 
 #[derive(Debug, Clone)]
 pub struct HashRingNode {
@@ -76,13 +42,13 @@ pub async fn resolve_storage_nodes(
 pub async fn resolve_storage_node_clients(
     state: &AntArchiveState,
 ) -> Result<Vec<HashRingNode>, AntArchiveError> {
-    let creds = get_client_credentials()?;
+    let logins = load_secret("ant_archive_storage_client_auths")?.parse::<HostUserPasswords>()?;
     let endpoints = state.sd.resolve_all("ant-archive-storage").await;
 
     let mut nodes = vec![];
 
     for ep in &endpoints {
-        let (username, password) = creds.get(&ep.node).ok_or(anyhow::Error::msg(format!(
+        let login = logins.for_host(&ep.node).ok_or(anyhow::Error::msg(format!(
             "No credentials for node: {}",
             ep.node
         )))?;
@@ -98,8 +64,8 @@ pub async fn resolve_storage_node_clients(
                     node_id.clone(),
                     ep.node.clone(),
                     format!("{protocol}://{}:{}", ep.address, ep.port),
-                    username,
-                    password,
+                    &login.user,
+                    &login.password,
                 ),
             });
         } else {

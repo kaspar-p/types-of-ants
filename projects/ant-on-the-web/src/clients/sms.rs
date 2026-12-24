@@ -1,5 +1,6 @@
 use std::any::Any;
 
+use ant_library::secret::{format::Text, load_secret};
 use serde::Deserialize;
 use tracing::{debug, error, info};
 
@@ -39,12 +40,26 @@ impl Sms {
     pub fn new(twilio_url: &str) -> Self {
         Sms {
             twilio_url: twilio_url.to_string(),
-            account_id: ant_library::secret::load_secret("twilio_account_id").unwrap(),
-            api_key_sid: ant_library::secret::load_secret("twilio_sms_messages_api_key_sid")
-                .unwrap(),
-            api_key_secret: ant_library::secret::load_secret("twilio_sms_messages_api_key")
-                .unwrap(),
-            source_phone: ant_library::secret::load_secret("twilio_phone_number").unwrap(),
+            account_id: load_secret("twilio_account_id")
+                .unwrap()
+                .parse::<Text>()
+                .unwrap()
+                .0,
+            api_key_sid: load_secret("twilio_sms_messages_api_key_sid")
+                .unwrap()
+                .parse::<Text>()
+                .unwrap()
+                .0,
+            api_key_secret: load_secret("twilio_sms_messages_api_key")
+                .unwrap()
+                .parse::<Text>()
+                .unwrap()
+                .0,
+            source_phone: load_secret("twilio_phone_number")
+                .unwrap()
+                .parse::<Text>()
+                .unwrap()
+                .0,
             client: reqwest::Client::new(),
         }
     }

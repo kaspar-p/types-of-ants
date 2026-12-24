@@ -527,6 +527,16 @@
         }
       ]
     },
+    "alex01": {
+      "auto_deployable": false,
+      "architecture": "x86",
+      "services": [
+        {
+          "env": "prod",
+          "project": "ant-archive-storage"
+        }
+      ]
+    },
     "hisbaan01": {
       "auto_deployable": false,
       "architecture": "x86",

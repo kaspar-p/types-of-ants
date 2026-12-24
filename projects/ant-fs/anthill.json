@@ -6,7 +6,5 @@
   "ports": {
     "primary": 3237
   },
-  "secrets": [
-    "ant_fs_users"
-  ]
+  "secrets": [{ "name": "ant_fs_users", "format": "user_hash" }]
 }

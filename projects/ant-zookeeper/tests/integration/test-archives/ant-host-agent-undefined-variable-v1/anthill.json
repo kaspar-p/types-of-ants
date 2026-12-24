@@ -4,7 +4,5 @@
   "ports": {
     "primary": 3232
   },
-  "secrets": [
-    "jwt"
-  ]
+  "secrets": [{ "name": "jwt", "format": "text" }]
 }

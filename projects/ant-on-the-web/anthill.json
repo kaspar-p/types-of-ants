@@ -7,17 +7,13 @@
   "routing": [
     {
       "domain": "typesofants.org",
-      "paths": [
-        "/api"
-      ],
+      "paths": ["/api"],
       "visibility": "public",
       "dns": "external"
     },
     {
       "domain": "www.typesofants.org",
-      "paths": [
-        "/api"
-      ],
+      "paths": ["/api"],
       "visibility": "public",
       "dns": "external"
     }
@@ -27,17 +23,17 @@
     "metrics": 3262
   },
   "secrets": [
-    "mailjet_api_key",
-    "mailjet_secret_key",
-    "twilio_phone_number",
-    "twilio_account_id",
-    "twilio_auth_token",
-    "twilio_sms_messages_api_key",
-    "twilio_sms_messages_api_key_sid",
-    "jwt",
-    "ant_data_farm_db",
-    "ant_data_farm_user",
-    "ant_data_farm_password"
+    { "name": "mailjet_api_key", "format": "text" },
+    { "name": "mailjet_secret_key", "format": "text" },
+    { "name": "twilio_phone_number", "format": "text" },
+    { "name": "twilio_account_id", "format": "text" },
+    { "name": "twilio_auth_token", "format": "text" },
+    { "name": "twilio_sms_messages_api_key", "format": "text" },
+    { "name": "twilio_sms_messages_api_key_sid", "format": "text" },
+    { "name": "jwt", "format": "text" },
+    { "name": "ant_data_farm_db", "format": "text" },
+    { "name": "ant_data_farm_user", "format": "text" },
+    { "name": "ant_data_farm_password", "format": "text" }
   ],
   "observability": {
     "alerts": "alerts.yaml"

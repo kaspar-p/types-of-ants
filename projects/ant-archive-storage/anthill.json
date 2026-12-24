@@ -10,7 +10,8 @@
   "secrets": [
     {
       "name": "ant_archive_storage_auth",
-      "host_specific": true
+      "host_specific": true,
+      "format": "user_hash"
     }
   ]
 }

@@ -1,5 +1,6 @@
 use std::any::Any;
 
+use ant_library::secret::{format::Text, load_secret};
 use tracing::{error, info};
 
 pub enum EmailError {
@@ -25,8 +26,16 @@ pub struct MailjetEmailSender {
 
 impl MailjetEmailSender {
     pub fn new() -> Self {
-        let public_key = ant_library::secret::load_secret("mailjet_api_key").unwrap();
-        let private_key = ant_library::secret::load_secret("mailjet_secret_key").unwrap();
+        let public_key = load_secret("mailjet_api_key")
+            .unwrap()
+            .parse::<Text>()
+            .unwrap()
+            .0;
+        let private_key = load_secret("mailjet_secret_key")
+            .unwrap()
+            .parse::<Text>()
+            .unwrap()
+            .0;
 
         let sender_email = dotenv::var("ANT_ON_THE_WEB_MAILJET_SENDER_EMAIL")
             .expect("No ANT_ON_THE_WEB_MAILJET_SENDER_EMAIL.");

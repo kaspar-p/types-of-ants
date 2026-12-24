@@ -3,8 +3,6 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::AnthillSecret::{Expanded, Simple};
-
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct AnthillManifest {
     pub project: String,
@@ -49,11 +47,11 @@ pub struct AnthillManifest {
     /// may only have the config port, or only have a metrics port.
     pub ports: Option<Ports>,
 
-    /// The secrets that will be exposed to this project at deploy-time, by name.
+    /// The secrets that will be exposed to this project at deploy-time, each with its format.
     /// The project can expect that {installation-dir}/secrets/{name}.secret will exist
     /// if configured as:
     /// ```json
-    /// { "secrets": ["name"] }
+    /// { "secrets": [{ "name": "name", "format": "text" }] }
     /// ```
     #[serde(default)]
     pub secrets: Vec<AnthillSecret>,
@@ -103,29 +101,42 @@ impl Default for AnthillCluster {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub enum AnthillSecret {
-    Simple(String),
-    Expanded {
-        name: String,
-        host_specific: Option<bool>,
-    },
+#[serde(deny_unknown_fields)]
+pub struct AnthillSecret {
+    /// The secret's file name, without `.secret`.
+    pub name: String,
+    /// Each host gets a value of its own, in secrets-db's `hosts/<host>/`.
+    #[serde(default)]
+    pub host_specific: bool,
+    /// What the value holds. `ah tool secret create` refuses a value that isn't this format, and
+    /// ant-library's `secret::load` reads it as its type.
+    pub format: AnthillSecretFormat,
 }
 
-impl AnthillSecret {
-    pub fn name(&self) -> &str {
-        match self {
-            Simple(name) => name,
-            Expanded { name, .. } => name,
-        }
-    }
-
-    pub fn is_host_specific(&self) -> bool {
-        match self {
-            Simple(_) => false,
-            Expanded { host_specific, .. } => host_specific.unwrap_or(false),
-        }
-    }
+/// What a secret holds. Each is a type in ant-library's `secret::format`, the only place it's
+/// parsed or written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AnthillSecretFormat {
+    /// One value, like a password or a token.
+    Text,
+    /// Exactly 32 bytes, as they are, like an AES-256 key.
+    #[serde(rename = "bytes_32")]
+    Bytes32,
+    /// `user:base64(sha256(password))[:namespace,...]` lines: who a server lets in.
+    UserHash,
+    /// `user:password`: how a client logs in.
+    UserPassword,
+    /// `host:user:password` lines: how a client logs in to each host.
+    HostUserPassword,
+    /// `alias:base64(32 bytes)` lines: keys by name.
+    AliasKey,
+    /// A PEM certificate chain.
+    PemCertificate,
+    /// A PEM private key.
+    PemPrivateKey,
+    /// A Consul agent's HCL config.
+    ConsulConfig,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -563,11 +574,52 @@ impl AnthillManifest {
 mod test {
     use std::{collections::HashMap, path::PathBuf};
 
-    use crate::{AnthillArchetype, AnthillManifest, Route, RouteVisibility};
+    use crate::{
+        AnthillArchetype, AnthillManifest, AnthillSecret, AnthillSecretFormat, Route,
+        RouteVisibility,
+    };
 
     fn route(domain: &str) -> Route {
         serde_json::from_value(serde_json::json!({ "domain": domain, "visibility": "public" }))
             .unwrap()
+    }
+
+    /// Every secret says what's in it, so `ah tool secret create` can refuse a malformed one.
+    #[test]
+    fn secret_without_format_is_invalid() {
+        let secret: Result<AnthillSecret, _> =
+            serde_json::from_value(serde_json::json!({ "name": "jwt" }));
+
+        assert!(secret.is_err());
+    }
+
+    #[test]
+    fn secret_as_a_bare_name_is_invalid() {
+        let secret: Result<AnthillSecret, _> = serde_json::from_value(serde_json::json!("jwt"));
+
+        assert!(secret.is_err());
+    }
+
+    #[test]
+    fn secret_format_is_read() {
+        let secret: AnthillSecret = serde_json::from_value(serde_json::json!({
+            "name": "ant_archive_storage_auth",
+            "host_specific": true,
+            "format": "user_hash"
+        }))
+        .unwrap();
+
+        assert_eq!(secret.name, "ant_archive_storage_auth");
+        assert!(secret.host_specific);
+        assert_eq!(secret.format, AnthillSecretFormat::UserHash);
+    }
+
+    #[test]
+    fn secret_is_not_host_specific_unless_it_says_so() {
+        let secret: AnthillSecret =
+            serde_json::from_value(serde_json::json!({ "name": "jwt", "format": "text" })).unwrap();
+
+        assert!(!secret.host_specific);
     }
 
     /// Whether a route is on the internet has to be a decision, never a default.

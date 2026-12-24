@@ -1,5 +1,6 @@
 use ant_data_farm::{ants::Ant, ants::Tweeted, tweets::ScheduledTweet, AntDataFarmClient};
 use ant_library::db::{DatabaseConfig, TypesOfAntsDatabase};
+use ant_library::secret::{format::Text, load_secret};
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use rand::seq::IteratorRandom;
@@ -192,15 +193,17 @@ pub fn get_config() -> Result<Config, anyhow::Error> {
         twitter: TwitterCredentials {
             handle: dotenv::var("ANT_WHO_TWEETS_HANDLE")
                 .with_context(|| format!("Missing ANT_WHO_TWEETS_HANDLE"))?,
-            consumer_key: ant_library::secret::load_secret("twitter_consumer_key")?,
-            consumer_secret: ant_library::secret::load_secret("twitter_consumer_secret")?,
-            access_token: ant_library::secret::load_secret("twitter_access_token")?,
-            access_token_secret: ant_library::secret::load_secret("twitter_access_token_secret")?,
+            consumer_key: load_secret("twitter_consumer_key")?.parse::<Text>()?.0,
+            consumer_secret: load_secret("twitter_consumer_secret")?.parse::<Text>()?.0,
+            access_token: load_secret("twitter_access_token")?.parse::<Text>()?.0,
+            access_token_secret: load_secret("twitter_access_token_secret")?
+                .parse::<Text>()?
+                .0,
         },
         database: DatabaseConfig {
-            database_name: ant_library::secret::load_secret("ant_data_farm_db")?,
-            database_user: ant_library::secret::load_secret("ant_data_farm_user")?,
-            database_password: ant_library::secret::load_secret("ant_data_farm_password")?,
+            database_name: load_secret("ant_data_farm_db")?.parse::<Text>()?.0,
+            database_user: load_secret("ant_data_farm_user")?.parse::<Text>()?.0,
+            database_password: load_secret("ant_data_farm_password")?.parse::<Text>()?.0,
             host: dotenv::var("ANT_DATA_FARM_HOST")
                 .with_context(|| format!("Missing ANT_DATA_FARM_HOST"))?,
             port: dotenv::var("ANT_DATA_FARM_PORT")

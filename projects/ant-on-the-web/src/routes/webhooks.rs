@@ -1,4 +1,5 @@
 use ant_library::routes::Routes;
+use ant_library::secret::{format::Text, load_secret};
 use axum::{
     body::Bytes,
     extract::{OriginalUri, State},
@@ -36,7 +37,7 @@ pub fn routes() -> ApiRoutes {
 }
 
 async fn stripe_webhook(headers: HeaderMap, body: Bytes) -> Result<Response, AntOnTheWebError> {
-    let secret = ant_library::secret::load_secret("stripe-webhook")?;
+    let secret = load_secret("stripe-webhook")?.parse::<Text>()?.0;
 
     let sig = headers
         .get("stripe-signature")
@@ -108,7 +109,7 @@ async fn twilio_webhook(
     let url = format!("https://{host}{path}");
 
     let fields: Vec<(String, String)> = form_urlencoded::parse(&body).into_owned().collect();
-    let auth_token = ant_library::secret::load_secret("twilio_auth_token")?;
+    let auth_token = load_secret("twilio_auth_token")?.parse::<Text>()?.0;
     if !twilio_signature_valid(&auth_token, &url, &fields, signature) {
         return Err(AntOnTheWebError::WebhookSignatureError);
     }

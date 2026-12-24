@@ -187,6 +187,42 @@ async fn put_blob_returns_201_success() {
     assert_eq!(res.status(), StatusCode::CREATED);
 }
 
+/// A user granted only another namespace, like ant-backing-it-up's `.sys-bootstrap`, can't touch
+/// ant-archive's blobs in `main`.
+#[tokio::test]
+#[traced_test]
+async fn put_blob_returns_401_namespace_not_granted() {
+    let fixture = test_router_no_auth(function_name!()).await;
+
+    let (outer, tek) = fixture.make_outer_blob(b"hello world");
+    let res = fixture
+        .client
+        .put("/my-key")
+        .header("Authorization", "Basic c3lzLW9ubHk6c3lzLXBhc3N3b3Jk") // sys-only:sys-password
+        .header("X-Ant-Tek", &tek)
+        .body(outer)
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+#[traced_test]
+async fn put_blob_returns_201_namespaces_include_main() {
+    let fixture = test_router_no_auth(function_name!()).await;
+
+    let (outer, tek) = fixture.make_outer_blob(b"hello world");
+    let res = fixture
+        .client
+        .put("/my-key")
+        .header("Authorization", "Basic Ym90aDpzeXMtcGFzc3dvcmQ=") // both:sys-password
+        .header("X-Ant-Tek", &tek)
+        .body(outer)
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+}
+
 /// Each phase of a PUT is timed, so a node whose link or disk gets slower shows which.
 #[tokio::test]
 #[traced_test]

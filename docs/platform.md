@@ -27,13 +27,25 @@ secrets.
 ## Secrets
 
 Build-time has no understanding of secrets, a service requiring secrets will
-_declare_ them in the `anthill.json` `"secrets"` key. Each name listed there
-must be a unique secret identifier that the deployment service already has
-registered.
+_declare_ them in the `anthill.json` `"secrets"` key, each with the format it
+holds:
 
-Secrets will end up in the `$(installation-dir)/secrets/$(secret_name)`
-directory on the production host. The `ant_library` has methods for reading text
-and binary secrets back out.
+```json
+"secrets": [{ "name": "ant_archive_tek", "format": "bytes_32" }]
+```
+
+Each name listed there must be a unique secret identifier that the deployment
+service already has registered, created with
+`ah tool secret create <env> <name> --format <format>`, which refuses a value
+that isn't its format.
+
+Secrets will end up in the `$(installation-dir)/secrets/$(secret_name).secret`
+directory on the production host. A service reads one with `ant_library`, as its
+format's type from `secret::format`:
+
+```rs
+let tek = load_secret("ant_archive_tek")?.parse::<format::Bytes32>()?;
+```
 
 Secrets can be declared `host_specific`, which means that the secret deployed
 will _change_ based on each destination host. This raises the security

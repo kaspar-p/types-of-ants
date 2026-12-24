@@ -21,6 +21,7 @@ flowchart LR
     arc -- "PUT / GET / DELETE / list<br/>basic auth, TEK-wrapped" --> sn1[ant-archive-storage<br/>antworker003]
     arc --> sn2[ant-archive-storage<br/>antworker005]
     arc --> sn3[ant-archive-storage<br/>hisbaan01, friend-run]
+    arc --> sn4[ant-archive-storage<br/>alex01, friend-run]
 
     mm{{ant-matchmaker<br/>Consul, every host}}
     arc -. resolve .-> mm
@@ -49,6 +50,7 @@ From `services.json`. Only the services relevant here:
 | antworker005 | home   | ant-archive-storage                    |
 | antworker006 | home   | ant-data-farm, ant-archive-db          |
 | hisbaan01    | friend | ant-archive-storage, ant-fs            |
+| alex01       | friend | ant-archive-storage                    |
 | greg01       | friend | ant-fs, nextcloud-webdav               |
 
 Every home host also runs ant-host-agent and an ant-matchmaker agent.
@@ -88,8 +90,9 @@ flowchart LR
   unit.
 - Each project has its own pipeline, so ant-archive and ant-archive-storage
   deploy independently, in no fixed order.
-- Friend-run hosts (`hisbaan01`, `greg01`) are `auto_deployable: false`, so they
-  never get automatic deployments. Their services are updated by hand.
+- Friend-run hosts (`hisbaan01`, `alex01`, `greg01`) are
+  `auto_deployable: false`, so they never get automatic deployments. Their
+  services are updated by hand.
 - A database project (`archetype.postgres` in its anthill.json) gets a
   `database_migration` step per environment, after that environment's host
   deployment (`event_loop/migrate.rs`). `anthill build` packs the project's

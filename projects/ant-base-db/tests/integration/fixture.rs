@@ -5,13 +5,13 @@ use std::{
 };
 
 use ant_base_db::{
-    auth::Clients,
     make_routes,
     metrics::{DumpLabels, Metrics},
     query::QueryRole,
     state::{Database, Hand},
 };
 use ant_library::metrics::Registry;
+use ant_library::secret::format::{Format, UserHashes};
 use ant_library_test::{axum_test_client::TestClient, db::TestDatabase};
 use tempfile::TempDir;
 
@@ -36,13 +36,16 @@ pub enum PgDump {
     Script(&'static str),
 }
 
-pub fn clients() -> Clients {
-    Clients::parse(&format!(
-        "ant-backing-it-up:{}\nant-on-the-web:{}\nah:{}\n",
-        ant_library::crypto::make_token_hash(BACKUP_TOKEN),
-        ant_library::crypto::make_token_hash(OTHER_TOKEN),
-        ant_library::crypto::make_token_hash(AH_TOKEN),
-    ))
+pub fn clients() -> UserHashes {
+    UserHashes::parse(
+        format!(
+            "ant-backing-it-up:{}\nant-on-the-web:{}\nah:{}\n",
+            ant_library::crypto::make_token_hash(BACKUP_TOKEN),
+            ant_library::crypto::make_token_hash(OTHER_TOKEN),
+            ant_library::crypto::make_token_hash(AH_TOKEN),
+        )
+        .as_bytes(),
+    )
     .unwrap()
 }
 

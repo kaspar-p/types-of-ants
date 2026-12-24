@@ -3,6 +3,7 @@ use std::{
     time::Duration,
 };
 
+use ant_library::secret::format::PemCertificate;
 use chrono::{DateTime, Utc};
 
 use acme_lib::Directory;
@@ -110,8 +111,8 @@ pub(crate) fn certificate_days_left(
     if !secrets.exists(id)? {
         return Ok(None);
     }
-    let pem = secrets.read(id)?;
-    let certificate = openssl::x509::X509::from_pem(&pem)?;
+    let pem = secrets.load(id)?.parse::<PemCertificate>()?;
+    let certificate = openssl::x509::X509::from_pem(pem.0.as_bytes())?;
     let diff = openssl::asn1::Asn1Time::days_from_now(0)?.diff(certificate.not_after())?;
     Ok(Some(diff.days as i64))
 }

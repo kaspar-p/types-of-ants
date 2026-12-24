@@ -1,11 +1,17 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use ant_base_db::{
-    auth::Clients,
     make_routes,
     metrics::Metrics,
     query::QueryRole,
     state::{Database, Hand},
+};
+use ant_library::secret::{
+    format::{Text, UserHashes},
+    load_secret_file, Secret,
 };
 
 fn var(name: &str) -> String {
@@ -14,12 +20,9 @@ fn var(name: &str) -> String {
 
 /// A secret the container's Compose file mounts, named by a variable like the Postgres image's
 /// own POSTGRES_PASSWORD_FILE.
-fn secret(file_var: &str) -> String {
+fn secret(file_var: &str) -> Secret {
     let path = var(file_var);
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("reading {file_var} {path}: {e}"))
-        .trim()
-        .to_string()
+    load_secret_file(Path::new(&path)).unwrap_or_else(|e| panic!("reading {file_var} {path}: {e}"))
 }
 
 #[tokio::main]
@@ -47,12 +50,23 @@ async fn main() {
             port: var("DATABASE_PORT")
                 .parse()
                 .expect("DATABASE_PORT was not u16"),
-            name: secret("POSTGRES_DB_FILE"),
-            user: secret("POSTGRES_USER_FILE"),
-            password: secret("POSTGRES_PASSWORD_FILE"),
+            name: secret("POSTGRES_DB_FILE")
+                .parse::<Text>()
+                .expect("POSTGRES_DB_FILE")
+                .0,
+            user: secret("POSTGRES_USER_FILE")
+                .parse::<Text>()
+                .expect("POSTGRES_USER_FILE")
+                .0,
+            password: secret("POSTGRES_PASSWORD_FILE")
+                .parse::<Text>()
+                .expect("POSTGRES_PASSWORD_FILE")
+                .0,
         }),
         clients: Arc::new(
-            Clients::parse(&secret("HAND_CLIENTS_FILE")).expect("malformed HAND_CLIENTS_FILE"),
+            secret("HAND_CLIENTS_FILE")
+                .parse::<UserHashes>()
+                .expect("malformed HAND_CLIENTS_FILE"),
         ),
         // The image's own, on its PATH.
         pg_dump: PathBuf::from("pg_dump"),
