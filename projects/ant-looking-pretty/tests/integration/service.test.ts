@@ -28,6 +28,12 @@ let stdout = "";
 let brokenReleasedAnts = false;
 /** How long ant-on-the-web takes to answer anything, in milliseconds. */
 let backendDelay = 0;
+/** How long ant-on-the-web takes to answer one path, in milliseconds, over backendDelay. */
+const pathDelays: Record<string, number> = {};
+/** How many ants ant-on-the-web says are released. */
+let releasedAnts = 2;
+/** The handler's milliseconds ant-on-the-web says in Server-Timing, like ant_library does. */
+const HANDLER_MILLIS = 7.5;
 /** Every request ant-on-the-web got, its path and query. */
 const backendRequests: string[] = [];
 
@@ -58,10 +64,12 @@ const LOGGED_IN = {
 function fakeBackend(): Promise<Server> {
   const server = createServer(async (req, res) => {
     backendRequests.push(req.url ?? "");
-    if (backendDelay > 0) {
-      await new Promise((resolve) => setTimeout(resolve, backendDelay));
-    }
     const path = (req.url ?? "").split("?")[0];
+    const delay = backendDelay + (pathDelays[path] ?? 0);
+    if (delay > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+    res.setHeader("Server-Timing", `handler;dur=${HANDLER_MILLIS}`);
     const json = (status: number, body: unknown) => {
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(body));
@@ -81,7 +89,14 @@ function fakeBackend(): Promise<Server> {
           res.end("{ not json");
           return;
         }
-        return json(200, { ants: [ant(1), ant(2)], hasNextPage: false });
+        return json(200, {
+          ants: Array.from({ length: releasedAnts }, (_, n) => ({
+            ...ant(n % 10),
+            antId: `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`,
+            antName: `ant number ${n}`,
+          })),
+          hasNextPage: false,
+        });
       case "/api/users/user":
         return /typesofants_auth=/.test(req.headers.cookie ?? "")
           ? json(200, { user: LOGGED_IN })
@@ -628,13 +643,13 @@ test("vitals_returns_204_browser_errors_counted_by_route_and_logged", async () =
   assert.match(line, /app\.js:1:200/);
 });
 
-test("page_returns_200_backend_calls_split_into_waiting_and_download", async () => {
+test("page_returns_200_backend_calls_split_into_queued_waiting_and_download", async () => {
   const res = await fetch(`${site}/`);
   assert.equal(res.status, 200);
   await res.text();
 
   const text = await metrics();
-  for (const phase of ["waiting", "download"]) {
+  for (const phase of ["queued", "waiting", "download"]) {
     const series = `ant_looking_pretty_backend_request_phase_seconds_count{method="GET",path="/api/ants/released-ants",phase="${phase}"}`;
     assert.ok((sample(text, series) ?? 0) >= 1, `${series} in:\n${text}`);
   }
@@ -787,4 +802,125 @@ test("build_has_no_server_actions_a_deploy_would_break", async () => {
   );
   assert.deepEqual(Object.keys(manifest.node), []);
   assert.deepEqual(Object.keys(manifest.edge), []);
+});
+
+/** A backend call's sums and counts, as the series of `name` for GET `path` with `labels`. */
+function callSeries(name: string, path: string, labels = "") {
+  const all = `{method="GET",path="${path}"${labels}}`;
+  return {
+    sum: (text: string) => sample(text, `${name}_sum${all}`) ?? 0,
+    count: (text: string) => sample(text, `${name}_count${all}`) ?? 0,
+  };
+}
+
+/**
+ * The event loop reads a response only when it's done with the JavaScript it's running: while
+ * it's busy, an answer that's arrived waits. Every moment of a call's wait is one or the other.
+ */
+test("page_returns_200_backend_wait_split_into_event_loop_busy_and_idle", async () => {
+  const name = `ant_looking_pretty_backend_request_waiting_seconds`;
+  const waiting = callSeries(
+    `ant_looking_pretty_backend_request_phase_seconds`,
+    "/api/version",
+    ',phase="waiting"',
+  );
+  const busy = callSeries(name, "/api/version", ',loop="busy"');
+  const idle = callSeries(name, "/api/version", ',loop="idle"');
+  const before = await metrics();
+
+  backendDelay = 400;
+  try {
+    const res = await fetch(`${site}/`);
+    assert.equal(res.status, 200);
+    await res.text();
+  } finally {
+    backendDelay = 0;
+  }
+
+  const text = await metrics();
+  const delta = (s: { sum: (t: string) => number }) =>
+    s.sum(text) - s.sum(before);
+  assert.equal(waiting.count(text) - waiting.count(before), 1, text);
+  assert.equal(busy.count(text) - busy.count(before), 1, text);
+  assert.ok(
+    Math.abs(delta(busy) + delta(idle) - delta(waiting)) < 1e-3,
+    `busy ${delta(busy)}s and idle ${delta(idle)}s of waiting ${delta(waiting)}s`,
+  );
+  // Nothing else was rendering: the loop sat idle, waiting on ant-on-the-web.
+  assert.ok(delta(idle) >= 0.38, `idle ${delta(idle)}s`);
+});
+
+test("page_returns_200_backend_wait_behind_rendering_counted_as_loop_busy", async () => {
+  const busy = callSeries(
+    `ant_looking_pretty_backend_request_waiting_seconds`,
+    "/api/version",
+    ',loop="busy"',
+  );
+  const before = await metrics();
+
+  // Released ants come back at once and take long to render, the version comes back meanwhile.
+  releasedAnts = 30000;
+  pathDelays["/api/version"] = 20;
+  try {
+    const res = await fetch(`${site}/`);
+    assert.equal(res.status, 200);
+    await res.text();
+  } finally {
+    releasedAnts = 2;
+    delete pathDelays["/api/version"];
+  }
+
+  const text = await metrics();
+  // React renders the list in pieces, so the version is read after one of them, not all.
+  const took = busy.sum(text) - busy.sum(before);
+  assert.ok(
+    took >= 0.02,
+    `busy ${took}s, longer than the 20ms ant-on-the-web took`,
+  );
+});
+
+test("page_returns_200_backend_calls_timed_as_the_backend_says", async () => {
+  const handler = callSeries(
+    `ant_looking_pretty_backend_request_handler_seconds`,
+    "/api/ants/total",
+  );
+  const before = await metrics();
+
+  const res = await fetch(`${site}/`);
+  assert.equal(res.status, 200);
+  await res.text();
+
+  const text = await metrics();
+  const calls = handler.count(text) - handler.count(before);
+  assert.equal(calls, 1, text);
+  assert.ok(
+    Math.abs(handler.sum(text) - handler.sum(before) - HANDLER_MILLIS / 1000) <
+      1e-9,
+    text,
+  );
+});
+
+test("page_returns_200_logs_each_backend_call_split_into_its_parts", async () => {
+  const res = await fetch(`${site}/?from=backend-log-test`);
+  assert.equal(res.status, 200);
+  await res.text();
+
+  const find = () =>
+    stdout
+      .split("\n")
+      .find(
+        (l) =>
+          l.includes("ant_looking_pretty::backend") &&
+          l.includes("/api/ants/latest-ants"),
+      );
+  await until(async () => find() !== undefined, "a backend call's log line");
+  const line = find() ?? "";
+  const ms = "\\d+\\.\\d";
+  assert.match(
+    line,
+    new RegExp(
+      `GET http://127\\.0\\.0\\.1:\\d+/api/ants/latest-ants status=200 latency=${ms} ms ` +
+        `queued=${ms} waiting=${ms} loop_busy=${ms} loop_idle=${ms} handler=7\\.5 download=${ms} ms$`,
+    ),
+  );
 });

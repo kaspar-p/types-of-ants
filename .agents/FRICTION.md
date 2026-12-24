@@ -283,3 +283,12 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       the Docker VM's binfmt handlers, so every amd64 container after it failed
       until Docker restarted. anthill's boot-unit test host masks it, and now
       so does ant-host-agent's.
+- [ ] **"45 ms for a LAN call" was neither LAN nor a NIC.** Prod's
+      ant-looking-pretty and ant-on-the-web both run on antworker001, as
+      `ah tool cluster services ant-on-the-web` and `*_build_info`'s `instance`
+      show. Look up where both ends run before blaming the network.
+- [ ] **`ah tool metrics names '.*'` is refused.** Prometheus says "match[]
+      must contain at least one non-empty matcher": `.*` matches the empty
+      name. Use `'.+'`.
+- [ ] **zsh doesn't split `$M` either**, with `M="ah tool metrics query"`.
+      Write a function, `q(){ ah tool metrics query "$1"; }`.

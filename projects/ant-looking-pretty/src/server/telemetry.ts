@@ -50,6 +50,16 @@ const REQUEST_BUCKETS = exponentialBuckets(
 );
 
 /**
+ * 0.5ms to 10s, sqrt(2) apart like REQUEST_BUCKETS, for the parts of a backend call: on one host
+ * a call's network and its handler can each take a few milliseconds, below REQUEST_BUCKETS' 5ms.
+ */
+const CALL_BUCKETS = exponentialBuckets(
+  0.0005,
+  Math.SQRT2,
+  Math.ceil(Math.log2(10 / 0.0005) * 2) + 1,
+);
+
+/**
  * The uptime probes, ant-just-checking-in's blackbox_exporter, which sends its default User-Agent,
  * "Blackbox-Exporter/<version>". They load the home page every few seconds, each time after the
  * server idled, so their pages are counted apart from visitors'.
@@ -285,9 +295,31 @@ export class Telemetry implements BackendRecorder {
   });
   private backendPhase = new Histogram({
     name: `${PREFIX}backend_request_phase_seconds`,
-    help: "Seconds of a call to ant-on-the-web, waiting for its headers or downloading its body, by method and path.",
+    help:
+      "Seconds of a call to ant-on-the-web, by method, path and phase, one after another: queued " +
+      "before its request is written, waiting from then until its headers are read, and " +
+      "downloading its body.",
     labelNames: ["method", "path", "phase"],
-    buckets: REQUEST_BUCKETS,
+    buckets: CALL_BUCKETS,
+    registers: [this.registry],
+  });
+  private backendWaiting = new Histogram({
+    name: `${PREFIX}backend_request_waiting_seconds`,
+    help:
+      "Seconds of a call to ant-on-the-web's waiting phase, by method, path and what the event " +
+      "loop did meanwhile: busy running JavaScript, when an answer that's arrived waits to be " +
+      "read, or idle, waiting on the network and ant-on-the-web.",
+    labelNames: ["method", "path", "loop"],
+    buckets: CALL_BUCKETS,
+    registers: [this.registry],
+  });
+  private backendHandler = new Histogram({
+    name: `${PREFIX}backend_request_handler_seconds`,
+    help:
+      "Seconds ant-on-the-web's handler took for a call, as its Server-Timing says, by method " +
+      "and path. The rest of the call's waiting is the network, the kernel and this event loop.",
+    labelNames: ["method", "path"],
+    buckets: CALL_BUCKETS,
     registers: [this.registry],
   });
   private backendConnect = new Histogram({
@@ -385,10 +417,23 @@ export class Telemetry implements BackendRecorder {
   recordBackendPhase(
     method: string,
     path: string,
-    phase: "waiting" | "download",
+    phase: "queued" | "waiting" | "download",
     seconds: number,
   ) {
     this.backendPhase.observe({ method, path, phase }, seconds);
+  }
+
+  recordBackendWaiting(
+    method: string,
+    path: string,
+    loop: "busy" | "idle",
+    seconds: number,
+  ) {
+    this.backendWaiting.observe({ method, path, loop }, seconds);
+  }
+
+  recordBackendHandler(method: string, path: string, seconds: number) {
+    this.backendHandler.observe({ method, path }, seconds);
   }
 
   recordBackendConnect(seconds: number) {
@@ -550,7 +595,61 @@ type ServerMessage = {
   socket: Socket;
   server: Server;
 };
-type UndiciRequest = { method: string; path: string };
+type UndiciRequest = { method: string; origin: string; path: string };
+type UndiciResponse = { statusCode: number; headers: (Buffer | string)[] };
+type EventLoopUtilization = ReturnType<typeof performance.eventLoopUtilization>;
+
+/** One backend call's moments, by performance.now(), and what's known of it so far. */
+type UndiciCall = {
+  start: number;
+  /** The event loop's use when its request was written, to tell what it did while waiting. */
+  sent?: { at: number; loop: EventLoopUtilization };
+  headers?: number;
+  status?: number;
+  /** The waiting phase, in milliseconds: the loop busy, and the rest idle. */
+  busy?: number;
+  idle?: number;
+  /** What ant-on-the-web's Server-Timing says its handler took, in milliseconds. */
+  handler?: number;
+  /** The page's request's record of this call, when it's made while answering one. */
+  call: { start: number; end?: number };
+};
+
+/** The milliseconds `handler;dur=` says in a response's Server-Timing, like ant_library sends. */
+function handlerMillis(headers: (Buffer | string)[]): number | undefined {
+  for (let i = 0; i + 1 < headers.length; i += 2) {
+    if (String(headers[i]).toLowerCase() !== "server-timing") continue;
+    const dur = /(?:^|,)\s*handler;dur=([\d.]+)/.exec(String(headers[i + 1]));
+    if (dur !== null) return Number(dur[1]);
+  }
+  return undefined;
+}
+
+/** A backend call's milliseconds in its log line, or `-` when it never got that far. */
+function callMillis(ms: number | undefined): string {
+  return ms === undefined ? "-" : ms.toFixed(1);
+}
+
+/** One line for each backend call, split into its parts, which add up to its latency. */
+function logCall(
+  request: UndiciRequest,
+  call: UndiciCall,
+  end: number,
+  outcome: string,
+) {
+  const waitingFrom = call.sent?.at ?? call.start;
+  log.info(
+    "ant_looking_pretty::backend",
+    `${request.method} ${request.origin}${request.path} ${outcome} ` +
+      `latency=${callMillis(end - call.start)} ms ` +
+      `queued=${callMillis(call.sent && call.sent.at - call.start)} ` +
+      `waiting=${callMillis(call.headers && call.headers - waitingFrom)} ` +
+      `loop_busy=${callMillis(call.busy)} loop_idle=${callMillis(call.idle)} ` +
+      `handler=${callMillis(call.handler)} ` +
+      `download=${callMillis(call.headers && end - call.headers)} ms`,
+  );
+}
+
 type UndiciConnect = { connectParams: { hostname: string; port: string } };
 
 /**
@@ -582,13 +681,10 @@ function watchNode(telemetry: Telemetry, metricsServer: Server | undefined) {
     );
   });
 
-  const calls = new WeakMap<
-    UndiciRequest,
-    { start: number; headers?: number; call?: { start: number; end?: number } }
-  >();
-  const ended = (request: UndiciRequest) => {
+  const calls = new WeakMap<UndiciRequest, UndiciCall>();
+  const ended = (request: UndiciRequest, at: number) => {
     const call = calls.get(request)?.call;
-    if (call !== undefined) call.end = performance.now();
+    if (call !== undefined) call.end = at;
   };
   const label = (request: UndiciRequest) => ({
     method: request.method,
@@ -596,7 +692,6 @@ function watchNode(telemetry: Telemetry, metricsServer: Server | undefined) {
   });
   subscribe("undici:request:create", (message) => {
     const start = performance.now();
-    // The page's request this call is made for, when it's made while answering one.
     const call = { start };
     requests.getStore()?.backendCalls.push(call);
     calls.set((message as { request: UndiciRequest }).request, {
@@ -604,36 +699,79 @@ function watchNode(telemetry: Telemetry, metricsServer: Server | undefined) {
       call,
     });
   });
-  subscribe("undici:request:error", (message) => {
-    const { request } = message as { request: UndiciRequest };
-    ended(request);
-    calls.delete(request);
-  });
-  subscribe("undici:request:headers", (message) => {
+  subscribe("undici:client:sendHeaders", (message) => {
     const { request } = message as { request: UndiciRequest };
     const call = calls.get(request);
     if (call === undefined) return;
-    call.headers = performance.now();
+    call.sent = {
+      at: performance.now(),
+      loop: performance.eventLoopUtilization(),
+    };
     const { method, path } = label(request);
     telemetry.recordBackendPhase(
       method,
       path,
-      "waiting",
-      (call.headers - call.start) / 1000,
+      "queued",
+      (call.sent.at - call.start) / 1000,
     );
+  });
+  subscribe("undici:request:error", (message) => {
+    const { request, error } = message as {
+      request: UndiciRequest;
+      error: Error;
+    };
+    const call = calls.get(request);
+    const at = performance.now();
+    if (call !== undefined) {
+      logCall(
+        request,
+        call,
+        at,
+        `status=error error=${oneLine(String(error))}`,
+      );
+    }
+    ended(request, at);
+    calls.delete(request);
+  });
+  subscribe("undici:request:headers", (message) => {
+    const { request, response } = message as {
+      request: UndiciRequest;
+      response: UndiciResponse;
+    };
+    const call = calls.get(request);
+    if (call === undefined) return;
+    call.headers = performance.now();
+    call.status = response.statusCode;
+    const { method, path } = label(request);
+    const waiting = call.headers - (call.sent?.at ?? call.start);
+    telemetry.recordBackendPhase(method, path, "waiting", waiting / 1000);
+    if (call.sent !== undefined) {
+      // The JavaScript run since it was sent, this callback's own up to now included.
+      const { active } = performance.eventLoopUtilization(call.sent.loop);
+      call.busy = Math.min(active, waiting);
+      call.idle = waiting - call.busy;
+      telemetry.recordBackendWaiting(method, path, "busy", call.busy / 1000);
+      telemetry.recordBackendWaiting(method, path, "idle", call.idle / 1000);
+    }
+    call.handler = handlerMillis(response.headers);
+    if (call.handler !== undefined) {
+      telemetry.recordBackendHandler(method, path, call.handler / 1000);
+    }
   });
   subscribe("undici:request:trailers", (message) => {
     const { request } = message as { request: UndiciRequest };
     const call = calls.get(request);
     if (call?.headers === undefined) return;
+    const at = performance.now();
     const { method, path } = label(request);
     telemetry.recordBackendPhase(
       method,
       path,
       "download",
-      (performance.now() - call.headers) / 1000,
+      (at - call.headers) / 1000,
     );
-    ended(request);
+    logCall(request, call, at, `status=${call.status}`);
+    ended(request, at);
     calls.delete(request);
   });
 

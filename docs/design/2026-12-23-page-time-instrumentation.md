@@ -47,14 +47,44 @@ was made for. When the request's span ends,
 or more backend calls covered, overlapping calls counted once. The log line
 says `backend=` ms.
 
-### 4. Ops
+### 4. A backend call's parts
+
+A call to ant-on-the-web is timed from outside, and both its ends are busy
+processes: the gap between what the frontend waited and what the backend says
+it took could be the network, either kernel, the backend's runtime, or the
+frontend's own event loop, which reads an answer that's arrived only when it's
+done running the JavaScript in front of it.
+
+- ant-library's `record_request`, which times every Rust service's requests,
+  answers each with `Server-Timing: handler;dur=<ms>`, the duration it
+  recorded.
+- ant-looking-pretty's `backend_request_phase_seconds` splits each call into
+  phases one after another, which add up to the call: `queued` from undici
+  creating the request (`undici:request:create`) to writing it
+  (`undici:client:sendHeaders`), `waiting` from then until its headers are
+  read (`undici:request:headers`), and `download` until its body is
+  (`undici:request:trailers`).
+- `backend_request_waiting_seconds` splits `waiting` by what the event loop did
+  meanwhile, from `performance.eventLoopUtilization()` at the write and at the
+  headers: `loop="busy"` running JavaScript, and `loop="idle"`, the rest, when
+  nothing had arrived to read.
+- `backend_request_handler_seconds` is the backend's own time, from its
+  `Server-Timing`. Idle time beyond it is the network, the kernels and the
+  backend's runtime.
+- Each call logs one line, target `ant_looking_pretty::backend`, with its
+  parts in milliseconds:
+  `GET http://antworker001:3231/api/version status=200 latency=34.1 ms queued=0.4 waiting=33.0 loop_busy=29.8 loop_idle=3.2 handler=2.5 download=0.7 ms`.
+  A part a call never reached, like the handler's for a service that sends no
+  `Server-Timing`, is `-`.
+
+### 5. Ops
 
 The Frontend row graphs visitors' page time, the server's own time and the
 probes' page time, each p50, p90 and p99 by route. The Hosts row graphs the
 busiest programs' CPU by host from ant-worker-process-exporter, scraped by the
 `services` job once it's deployed.
 
-### 5. The home page's weight
+### 6. The home page's weight
 
 The ant list is written once, in CSS columns (`.ant-columns`), not once per
 width. Each width's columns start at the ants `antListHtml` marks
@@ -75,6 +105,15 @@ scripts under 560 KB, uncompressed.
 - ant-library's `metrics_returns_200_request_duration_buckets_at_most_sqrt2_apart`,
   and `metrics_returns_200_db_pool_connection_held_seconds` checks the held
   time's buckets too.
+- ant-library's `route_returns_200_server_timing_the_time_it_was_recorded_as`.
+- ant-looking-pretty's
+  `page_returns_200_backend_calls_split_into_queued_waiting_and_download`;
+  `page_returns_200_backend_wait_split_into_event_loop_busy_and_idle`, whose
+  backend answers after 400 ms while nothing renders, so the loop idles;
+  `page_returns_200_backend_wait_behind_rendering_counted_as_loop_busy`, whose
+  version answers in 20 ms while 30000 released ants render;
+  `page_returns_200_backend_calls_timed_as_the_backend_says` and
+  `page_returns_200_logs_each_backend_call_split_into_its_parts`.
 - ant-looking-pretty's `page_returns_200_duration_buckets_at_most_sqrt2_apart`,
   `page_returns_200_probes_counted_apart_from_visitors` and
   `page_returns_200_time_outside_backend_calls_by_route`, whose backend answers

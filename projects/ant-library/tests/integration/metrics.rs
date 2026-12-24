@@ -73,6 +73,52 @@ async fn metrics_returns_200_request_duration_buckets_at_most_sqrt2_apart() {
     assert_quantiles_within_sqrt2(&text, "ant_on_the_web_http_request_duration_seconds");
 }
 
+/// A caller times a call from outside: the service's own time in `Server-Timing` tells it which
+/// part of that was the handler, and which was the network, the kernel and its own event loop.
+#[tokio::test]
+async fn route_returns_200_server_timing_the_time_it_was_recorded_as() {
+    let telemetry = Telemetry::new("ant-on-the-web");
+    let router = telemetry.instrument(axum::Router::new().route(
+        "/slow",
+        axum::routing::get(|| async {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            "ok"
+        }),
+    ));
+    let res = router
+        .oneshot(Request::get("/slow").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let timing = res
+        .headers()
+        .get("server-timing")
+        .expect("a Server-Timing header")
+        .to_str()
+        .unwrap()
+        .to_string();
+    axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+
+    let millis: f64 = timing
+        .strip_prefix("handler;dur=")
+        .unwrap_or_else(|| panic!("Server-Timing {timing}"))
+        .parse()
+        .unwrap();
+    let text = scrape(&telemetry).await;
+    let recorded = sample(
+        &text,
+        "ant_on_the_web_http_request_duration_seconds_sum{method=\"GET\",route=\"/slow\",status=\"200\"}",
+    )
+    .unwrap();
+    assert!(millis >= 30.0, "Server-Timing {timing}");
+    assert!(
+        (millis / 1000.0 - recorded).abs() < 1e-6,
+        "Server-Timing {timing}, recorded {recorded}s"
+    );
+}
+
 /// Every checkout is a query in the DAOs' style, so checkouts per request is queries per request.
 #[tokio::test]
 #[traced_test]

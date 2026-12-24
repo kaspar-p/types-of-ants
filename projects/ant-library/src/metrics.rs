@@ -26,7 +26,7 @@ use axum::{
     Router,
 };
 use futures_util::FutureExt;
-use http::{header::CONTENT_TYPE, StatusCode};
+use http::{header::CONTENT_TYPE, HeaderValue, StatusCode};
 use http_body::{Frame, SizeHint};
 use prometheus_client::{
     collector::Collector,
@@ -410,11 +410,10 @@ async fn record_request(State(http): State<HttpMetrics>, req: Request, next: Nex
             route,
             status: status.as_u16(),
         };
+        let seconds = start.elapsed().as_secs_f64();
         http.requests.get_or_create(&labels).inc();
-        http.duration
-            .get_or_create(&labels)
-            .observe(start.elapsed().as_secs_f64());
-        labels
+        http.duration.get_or_create(&labels).observe(seconds);
+        (labels, seconds)
     };
 
     // A panic becomes a 500 in the service's CatchPanicLayer, outside this layer, so it's
@@ -426,10 +425,15 @@ async fn record_request(State(http): State<HttpMetrics>, req: Request, next: Nex
             std::panic::resume_unwind(panic)
         }
     };
-    let labels = record(response.status());
+    let (labels, seconds) = record(response.status());
 
     let size = http.response_size.get_or_create(&labels).clone();
-    let (parts, body) = response.into_parts();
+    let (mut parts, body) = response.into_parts();
+    // The caller times the whole call, so it can tell this service's part from the network's,
+    // the kernels' and its own.
+    if let Ok(timing) = HeaderValue::from_str(&format!("handler;dur={:.3}", seconds * 1000.0)) {
+        parts.headers.insert("server-timing", timing);
+    }
     Response::from_parts(
         parts,
         Body::new(SizedBody {
