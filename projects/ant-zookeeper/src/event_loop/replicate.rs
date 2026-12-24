@@ -106,9 +106,31 @@ fn source_env_variables(
     version: &str,
     environment: &str,
 ) -> Result<HashMap<String, String>, anyhow::Error> {
+    let mut variables = env_variables(&state.root_dir, manifest, project, version, environment)?;
+
+    for (k, v) in service_instance
+        .additional_vars
+        .as_ref()
+        .unwrap_or(&HashMap::new())
+    {
+        variables.insert(k.clone(), v.clone());
+    }
+
+    Ok(variables)
+}
+
+/// The variables every instance of `project` gets in `environment`, before its services.json
+/// entry's own.
+fn env_variables(
+    root_dir: &PathBuf,
+    manifest: &AnthillManifest,
+    project: &str,
+    version: &str,
+    environment: &str,
+) -> Result<HashMap<String, String>, anyhow::Error> {
     let source_files = vec![
-        envs_persist_dir(&state.root_dir).join(global_envs_file_name(environment)),
-        envs_persist_dir(&state.root_dir).join(project_envs_file_name(project, environment)),
+        envs_persist_dir(root_dir).join(global_envs_file_name(environment)),
+        envs_persist_dir(root_dir).join(project_envs_file_name(project, environment)),
     ];
 
     let mut variables = HashMap::<String, String>::new();
@@ -129,14 +151,6 @@ fn source_env_variables(
     variables.insert("VERSION".to_string(), version.to_string());
 
     variables.extend(manifest.to_port_env_vars(project));
-
-    for (k, v) in service_instance
-        .additional_vars
-        .as_ref()
-        .unwrap_or(&HashMap::new())
-    {
-        variables.insert(k.clone(), v.clone());
-    }
 
     Ok(variables)
 }
@@ -413,4 +427,52 @@ pub async fn replicate_artifact_step(
         .await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod test {
+    use std::path::{Path, PathBuf};
+
+    use anthill_manifest::{AnthillBuild, AnthillManifest};
+
+    use super::{env_variables, undefined_variables};
+
+    /// Every Docker project ships the one docker-compose.yml, so each one's deploy renders every
+    /// project's services: prod's and beta's build.cfg must define every variable it names, or
+    /// artifact_replication refuses them all.
+    #[test]
+    fn every_docker_projects_compose_renders_in_beta_and_prod() {
+        let root_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dev-fs/dev-fs");
+        let compose = std::fs::read_to_string(root_dir.join("envs/docker-compose.yml")).unwrap();
+        let projects = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+
+        let mut docker_projects = Vec::new();
+        for entry in std::fs::read_dir(&projects).unwrap() {
+            let path = entry.unwrap().path().join("anthill.json");
+            if !path.exists() {
+                continue;
+            }
+            let manifest = AnthillManifest::from_file(&path).unwrap();
+            if matches!(manifest.build, AnthillBuild::Docker) {
+                docker_projects.push(manifest);
+            }
+        }
+        assert!(!docker_projects.is_empty());
+
+        for manifest in &docker_projects {
+            for environment in ["beta", "prod"] {
+                let variables =
+                    env_variables(&root_dir, manifest, &manifest.project, "v1", environment)
+                        .unwrap();
+
+                let undefined = undefined_variables(&compose, &variables);
+
+                assert!(
+                    undefined.is_empty(),
+                    "{} in {environment}: {undefined:?}",
+                    manifest.project
+                );
+            }
+        }
+    }
 }
