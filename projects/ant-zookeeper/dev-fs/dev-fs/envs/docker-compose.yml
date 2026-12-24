@@ -30,6 +30,10 @@ services:
     entrypoint: ["ant-db-hand"]
     working_dir: /var/lib/ant-db-hand
     restart: always
+    # The image's own health check, from the Postgres image, asks a Postgres in this container,
+    # which the hand's has none of: it asks the hand.
+    healthcheck:
+      test: ["CMD", "ant-db-hand", "health"]
     ports:
       - "{{ANT_DATA_FARM_HAND_PORT}}:{{ANT_DATA_FARM_HAND_PORT}}"
       - "{{ANT_DATA_FARM_METRICS_PORT}}:{{ANT_DATA_FARM_METRICS_PORT}}"

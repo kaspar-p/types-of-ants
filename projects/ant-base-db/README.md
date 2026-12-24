@@ -29,7 +29,12 @@ ant-data-farm's `.anthill/run.sh`.
   first bytes: a pg_dump that fails before them is a 500, one that fails after
   breaks the transfer, so a part of a dump never looks like all of it.
 
-Every route takes `Authorization: Bearer <token>`. The token is hashed with
+- **`GET /ping`** answers 200 while the hand serves, with no token.
+  `ant-db-hand health` asks it on `HAND_PORT` and exits 1 when it doesn't
+  answer: the hand's Compose service's health check, in place of the image's
+  own, which asks a Postgres in the same container, and the hand's has none.
+
+Every other route takes `Authorization: Bearer <token>`. The token is hashed with
 `ant_library::crypto::make_token_hash` and looked up in `HAND_CLIENTS_FILE`,
 one `client_id:token_hash` line per client, the `ant_db_hand_clients` secret.
 A missing or unknown token is a 401, a client the route doesn't serve a 403.

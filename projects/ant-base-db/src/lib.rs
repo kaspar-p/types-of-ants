@@ -11,6 +11,7 @@ use crate::{auth::Caller, state::Hand};
 
 pub mod auth;
 mod dump;
+pub mod health;
 pub mod metrics;
 pub mod state;
 
@@ -24,6 +25,7 @@ async fn get_dump(State(hand): State<Hand>, caller: Caller) -> Result<Response, 
 
 pub fn make_routes(hand: Hand) -> Router {
     Routes::new()
+        .get("/ping", get(ant_library::api_ping))
         .get("/dump", get(get_dump))
         .build()
         .with_state(hand)

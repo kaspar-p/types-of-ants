@@ -366,6 +366,7 @@ dependencies = [
  "futures",
  "http 1.4.0",
  "prometheus-client",
+ "reqwest 0.13.5",
  "tempfile",
  "tokio",
  "tokio-postgres",

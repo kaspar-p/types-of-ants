@@ -23,6 +23,16 @@ fn secret(file_var: &str) -> String {
 
 #[tokio::main]
 async fn main() {
+    // `ant-db-hand health`, the container's health check, asks the hand already serving.
+    if std::env::args().nth(1).as_deref() == Some("health") {
+        let port = var("HAND_PORT");
+        if let Err(e) = ant_base_db::health::check(&format!("http://127.0.0.1:{port}")).await {
+            eprintln!("{e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     // A database's hand is named after it, like ant-data-farm-hand.
     ant_library::set_global_logs("ant-db-hand");
 
