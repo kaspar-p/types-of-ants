@@ -191,7 +191,7 @@ enum Joining {
 }
 
 fn joining(services: &Services, users: &[String], name: &str) -> Result<Joining, anyhow::Error> {
-    let host = services.hosts.contains_key(name);
+    let host = services.hosts().any(|(id, _)| id == name);
     let user = users.iter().any(|u| u == name);
     match (host, user) {
         (true, true) => anyhow::bail!(
@@ -203,8 +203,7 @@ fn joining(services: &Services, users: &[String], name: &str) -> Result<Joining,
         }),
         (false, true) => Ok(Joining::Laptop),
         (false, false) => {
-            let mut hosts: Vec<&str> = services.hosts.keys().map(String::as_str).collect();
-            hosts.sort();
+            let hosts: Vec<&str> = services.hosts().map(|(id, _)| id).collect();
             anyhow::bail!(
                 "{name} is neither a host in services.json nor a user in ant-switchboard's \
                  policy. Hosts: {}. Users: {}",
@@ -218,9 +217,10 @@ fn joining(services: &Services, users: &[String], name: &str) -> Result<Joining,
 /// The tags `host`'s key carries: a host, and a router if its ant-tunneler advertises routes.
 fn host_tags(services: &Services, host: &str) -> Result<Vec<String>, anyhow::Error> {
     let tunneler = services
-        .hosts
-        .get(host)
+        .hosts()
+        .find(|(id, _)| *id == host)
         .with_context(|| format!("services.json has no host {host}"))?
+        .1
         .services
         .iter()
         .find(|s| s.project == "ant-tunneler")

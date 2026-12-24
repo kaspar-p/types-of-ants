@@ -29,14 +29,7 @@ pub(crate) fn hosts(root: &Path, named: &[String]) -> Result<Vec<String>, anyhow
 
 /// Every host ant-host-agent deploys to.
 pub(crate) fn fleet(services: &Services) -> Vec<String> {
-    let mut hosts: Vec<String> = services
-        .hosts
-        .iter()
-        .filter(|(_, host)| !host.ineligible_for_deployments())
-        .map(|(id, _)| id.clone())
-        .collect();
-    hosts.sort();
-    hosts
+    services.hosts().map(|(id, _)| id.to_string()).collect()
 }
 
 /// The ant user's sudo password, asked once: it's the same on every host.

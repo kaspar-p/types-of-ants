@@ -76,9 +76,8 @@ pub async fn build(cmd: BuildCmd) -> Vec<DeploymentFile> {
         // ]
         // .into()
         services
-            .hosts
-            .values()
-            .filter(|h| !h.ineligible_for_deployments())
+            .hosts()
+            .map(|(_, h)| h)
             .filter(|h| h.services.iter().any(|s| s.project == cmd.project))
             .map(|h| h.architecture.clone())
             .collect()

@@ -31,10 +31,8 @@ const DEPLOYED_ALONE: [&str; 1] = ["ant-matchmaker"];
 /// `projects/{project}/anthill.json` to build from. Sorted.
 fn deployable_projects(services: &Services, projects_dir: &Path) -> Vec<String> {
     services
-        .hosts
-        .values()
-        .filter(|host| !host.ineligible_for_deployments())
-        .flat_map(|host| host.services.iter().map(|s| s.project.as_str()))
+        .hosts()
+        .flat_map(|(_, host)| host.services.iter().map(|s| s.project.as_str()))
         .filter(|project| !DEPLOYED_ALONE.contains(project))
         .filter(|project| projects_dir.join(project).join("anthill.json").exists())
         .collect::<BTreeSet<_>>()

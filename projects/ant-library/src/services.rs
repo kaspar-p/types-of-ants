@@ -11,7 +11,8 @@ use crate::host_architecture::HostArchitecture;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Services {
-    pub hosts: HashMap<String, HostConfig>,
+    /// Every host, read through `hosts`, which skips those that take no deployments.
+    hosts: HashMap<String, HostConfig>,
 }
 
 /// The domain every host's name is under. A bare host ID only resolves on the LAN.
@@ -137,13 +138,13 @@ impl std::fmt::Display for ServiceEnv {
 
 impl Services {
     pub fn validate(&self) -> Result<(), anyhow::Error> {
-        for v in self.hosts.values() {
-            let seen_services = HashSet::<&str>::new();
-            for service in &v.services {
+        for (host_id, host) in &self.hosts {
+            let mut seen_services = HashSet::<&str>::new();
+            for service in &host.services {
                 let id = service.id();
-                if seen_services.contains(&id) {
+                if !seen_services.insert(id) {
                     return Err(anyhow::Error::msg(format!(
-                        "Cannot have more than 1 service with ID: {id}"
+                        "{host_id} cannot have more than 1 service with ID: {id}"
                     )));
                 }
             }
@@ -159,43 +160,35 @@ impl Services {
         Ok(content)
     }
 
+    /// The hosts that take deployments, active and auto-deployable, sorted by ID so deployment
+    /// waves always start from the same host.
+    pub fn hosts(&self) -> impl Iterator<Item = (&str, &HostConfig)> {
+        let mut hosts: Vec<(&str, &HostConfig)> = self
+            .hosts
+            .iter()
+            .filter(|(_, host)| !host.ineligible_for_deployments())
+            .map(|(id, host)| (id.as_str(), host))
+            .collect();
+        hosts.sort_by_key(|(id, _)| *id);
+        hosts.into_iter()
+    }
+
     pub fn list_service_ids(&self) -> Vec<&str> {
-        let mut service_ids = HashSet::<&str>::new();
-
-        for host in self.hosts.values() {
-            if host.ineligible_for_deployments() {
-                continue;
-            }
-
-            for svc in &host.services {
-                service_ids.insert(svc.id());
-            }
-        }
-
-        service_ids.into_iter().collect()
+        self.hosts()
+            .flat_map(|(_, host)| host.services.iter().map(|svc| svc.id()))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect()
     }
 
     pub fn list_hosts_with_project<'a>(
         &'a self,
         project: &str,
     ) -> Vec<(&'a str, &'a ServiceInstance)> {
-        let mut hosts = vec![];
-
-        for (host_id, host) in &self.hosts {
-            if host.ineligible_for_deployments() {
-                continue;
-            }
-
-            for host_service in &host.services {
-                if host_service.project == project {
-                    hosts.push((host_id.as_str(), host_service));
-                }
-            }
-        }
-
-        // Sorted, so deployment waves always start from the same host.
-        hosts.sort_by_key(|(host_id, _)| *host_id);
-        hosts
+        self.hosts()
+            .flat_map(|(host_id, host)| host.services.iter().map(move |svc| (host_id, svc)))
+            .filter(|(_, svc)| svc.project == project)
+            .collect()
     }
 
     pub fn service_instance<'a>(
@@ -203,58 +196,26 @@ impl Services {
         service_id: &str,
         host_id: &str,
     ) -> Option<&'a ServiceInstance> {
-        for (host, host_config) in &self.hosts {
-            if host != host_id || host_config.ineligible_for_deployments() {
-                continue;
-            }
-
-            for host_service in &host_config.services {
-                if host_service.id() == service_id {
-                    return Some(host_service);
-                }
-            }
-        }
-
-        None
+        self.hosts()
+            .find(|(id, _)| *id == host_id)
+            .and_then(|(_, host)| host.services.iter().find(|svc| svc.id() == service_id))
     }
 
     pub fn list_architectures_for_service(&self, service_id: &str) -> HashSet<HostArchitecture> {
-        let arches: HashSet<HostArchitecture> = self
-            .list_hosts_with_service(service_id)
-            .into_iter()
-            .map(|(h, _)| {
-                self.hosts
-                    .get(h)
-                    .unwrap_or_else(|| panic!("can't find host bloc for host {service_id}"))
-                    .architecture
-                    .clone()
-            })
-            .collect();
-
-        arches.into_iter().collect()
+        self.hosts()
+            .filter(|(_, host)| host.services.iter().any(|svc| svc.id() == service_id))
+            .map(|(_, host)| host.architecture.clone())
+            .collect()
     }
 
     pub fn list_hosts_with_service<'a>(
         &'a self,
         service_id: &str,
     ) -> Vec<(&'a str, &'a ServiceInstance)> {
-        let mut hosts = vec![];
-
-        for (host_id, host) in &self.hosts {
-            if host.ineligible_for_deployments() {
-                continue;
-            }
-
-            for host_service in &host.services {
-                if host_service.id() == service_id {
-                    hosts.push((host_id.as_str(), host_service));
-                }
-            }
-        }
-
-        // Sorted, so deployment waves always start from the same host.
-        hosts.sort_by_key(|(host_id, _)| *host_id);
-        hosts
+        self.hosts()
+            .flat_map(|(host_id, host)| host.services.iter().map(move |svc| (host_id, svc)))
+            .filter(|(_, svc)| svc.id() == service_id)
+            .collect()
     }
 }
 
@@ -348,5 +309,42 @@ mod test {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn validate_refuses_a_service_twice_on_one_host() {
+        let services: Services = serde_json::from_value(serde_json::json!({
+            "hosts": {
+                "antworker001": {
+                    "auto_deployable": true,
+                    "architecture": "arm",
+                    "services": [
+                        { "env": "prod", "project": "ant-host-agent" },
+                        { "env": "beta", "project": "ant-host-agent" }
+                    ]
+                }
+            }
+        }))
+        .unwrap();
+
+        assert!(services.validate().is_err());
+    }
+
+    #[test]
+    fn hosts_are_those_taking_deployments_sorted() {
+        let services: Services = serde_json::from_value(serde_json::json!({
+            "hosts": {
+                "antworker003": { "auto_deployable": true, "architecture": "arm", "services": [] },
+                "antworker000": {
+                    "inactive": true, "auto_deployable": true, "architecture": "raspbian", "services": []
+                },
+                "greg01": { "auto_deployable": false, "architecture": "x86", "services": [] },
+                "antworker001": { "auto_deployable": true, "architecture": "arm", "services": [] }
+            }
+        }))
+        .unwrap();
+
+        let hosts: Vec<&str> = services.hosts().map(|(id, _)| id).collect();
+        assert_eq!(hosts, ["antworker001", "antworker003"]);
     }
 }

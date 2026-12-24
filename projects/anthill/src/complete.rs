@@ -42,16 +42,17 @@ pub fn complete_boot_units() -> Vec<CompletionCandidate> {
         .collect()
 }
 
-/// Every host services.json knows, by its ID.
+/// Every host that takes deployments, by its ID.
 pub fn complete_hosts() -> Vec<CompletionCandidate> {
     let Some(services) =
         root().and_then(|root| Services::from_path(&root.join("services.json")).ok())
     else {
         return vec![];
     };
-    let mut hosts: Vec<String> = services.hosts.into_keys().collect();
-    hosts.sort();
-    hosts.into_iter().map(CompletionCandidate::new).collect()
+    services
+        .hosts()
+        .map(|(id, _)| CompletionCandidate::new(id))
+        .collect()
 }
 
 #[cfg(test)]
@@ -75,13 +76,11 @@ mod tests {
     fn hosts_starting(prefix: &str) -> Vec<String> {
         let root = git2::Repository::discover(".").unwrap();
         let services = Services::from_path(&root.workdir().unwrap().join("services.json")).unwrap();
-        let mut hosts: Vec<String> = services
-            .hosts
-            .into_keys()
+        services
+            .hosts()
+            .map(|(id, _)| id.to_string())
             .filter(|host| host.starts_with(prefix))
-            .collect();
-        hosts.sort();
-        hosts
+            .collect()
     }
 
     #[test]

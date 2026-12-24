@@ -212,9 +212,8 @@ impl TestAntGatewayConfigService {
         Self {
             endpoint,
             addresses: services
-                .hosts
-                .keys()
-                .map(|host| host_address(host))
+                .hosts()
+                .map(|(host, _)| host_address(host))
                 .collect(),
             unreachable,
             _handle: handle,
@@ -283,9 +282,8 @@ impl TestAntHostAgentService {
             _ant_host_agent_handle: Arc::new(handle),
             cfg,
             addresses: services
-                .hosts
-                .keys()
-                .map(|host| host_address(host))
+                .hosts()
+                .map(|(host, _)| host_address(host))
                 .collect(),
             unreachable,
         })
