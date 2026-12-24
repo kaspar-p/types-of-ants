@@ -20,12 +20,14 @@ if [[ "$reset" == true ]]; then
   rm -rf "$PERSIST_DIR"
 fi
 
-# Write rendered compose to repo root so relative build contexts (./projects/...) resolve correctly.
-cd "${repository_root}"
-mo "projects/ant-zookeeper/dev-fs/dev-fs/envs/docker-compose.yml" > compose.dev.ant-archive-db.yaml
+# ant-archive-db is built FROM ant-base-db, a local image.
+make -C "$repository_root/projects/ant-base-db" image
 
-podman compose \
-  --file compose.dev.ant-archive-db.yaml \
+mo "${repository_root}/projects/ant-zookeeper/dev-fs/dev-fs/envs/docker-compose.yml" > "/tmp/ant-archive-db.compose.yaml"
+
+docker-compose \
+  --project-directory "${repository_root}" \
+  --file /tmp/ant-archive-db.compose.yaml \
   up \
   --build \
   --force-recreate \
