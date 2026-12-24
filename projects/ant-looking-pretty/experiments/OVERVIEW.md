@@ -28,3 +28,8 @@ times are lower: it compares ranks, which a GC pause's long tail doesn't skew.
   p < 0.0001 (n=120 each). fetch spent ~50 ms of CPU per page on undici's
   WebAssembly parser, web streams and Next.js's teed bodies; the server calls
   ant-on-the-web over node:http now.
+- cache-components: Regression, reverted. A prerendered shell got `/blog`'s
+  first byte 19 ms sooner (p50 78 -> 59 ms, p < 0.0001), but the whole page
+  was 57 ms later and the home page 66 ms slower (p50 165 -> 231 ms, n=240
+  each): Next.js's `cacheComponents` renders every request in timer-started
+  stages through web streams, 24% of the CPU in `processTimers`.

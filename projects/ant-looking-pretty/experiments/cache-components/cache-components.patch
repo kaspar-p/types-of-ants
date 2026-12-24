@@ -1,0 +1,237 @@
+diff --git a/next.config.js b/next.config.js
+index c65bc51..c853a3b 100644
+--- a/next.config.js
++++ b/next.config.js
+@@ -8,6 +8,11 @@ const nextConfig = {
+ 
+   trailingSlash: true,
+ 
++  // Each page is prerendered into a shell without backend data, and what's read from
++  // ant-on-the-web or the visitor's cookies renders into it at request time, behind <Suspense>.
++  cacheComponents: true,
++  partialPrefetching: true,
++
+   // Loaded from node_modules instead of bundled: every route shares one prom-client.
+   serverExternalPackages: ["prom-client"],
+ 
+diff --git a/src/app/feed/page.tsx b/src/app/feed/page.tsx
+index 2f25055..225b2e6 100644
+--- a/src/app/feed/page.tsx
++++ b/src/app/feed/page.tsx
+@@ -6,6 +6,9 @@ import { RefreshButton } from "./RefreshButton";
+ import { Suspense } from "react";
+ import { Heading, Text } from "@/components/Text";
+ 
++// Renders as a whole at request time, until it has a shell of its own.
++export const instant = false;
++
+ export function formatDate(millis: string): string {
+   const months = [
+     "Jan",
+diff --git a/src/app/im/[profile]/page.tsx b/src/app/im/[profile]/page.tsx
+index b8686d8..0cad4b3 100644
+--- a/src/app/im/[profile]/page.tsx
++++ b/src/app/im/[profile]/page.tsx
+@@ -1,5 +1,8 @@
+ import { Heading, Text } from "@/components/Text";
+ 
++// Renders as a whole at request time, until it has a shell of its own.
++export const instant = false;
++
+ type ProfilePageProps = {
+   readonly params: Promise<{
+     readonly profile: string;
+diff --git a/src/app/layout.tsx b/src/app/layout.tsx
+index ce9be1a..3786673 100644
+--- a/src/app/layout.tsx
++++ b/src/app/layout.tsx
+@@ -7,8 +7,6 @@ import { Providers } from "@/app/providers";
+ import { getAuth } from "@/state/user";
+ import { WebVitals } from "@/app/WebVitals";
+ 
+-export const dynamic = "force-dynamic";
+-
+ export default function RootLayout({ children }: PropsWithChildren) {
+   const user = getAuth();
+ 
+diff --git a/src/app/login/layout.tsx b/src/app/login/layout.tsx
+new file mode 100644
+index 0000000..b1028d1
+--- /dev/null
++++ b/src/app/login/layout.tsx
+@@ -0,0 +1,8 @@
++import { PropsWithChildren } from "react";
++
++// Its pages read the visitor as they render, so they render as a whole at request time.
++export const instant = false;
++
++export default function Layout({ children }: PropsWithChildren) {
++  return children;
++}
+diff --git a/src/app/login/two-factor/page.tsx b/src/app/login/two-factor/page.tsx
+index 403cabd..106322a 100644
+--- a/src/app/login/two-factor/page.tsx
++++ b/src/app/login/two-factor/page.tsx
+@@ -1,6 +1,9 @@
+ import { TwoFactorMethod, TwoFactorVerificationBox } from "../two-factor";
+ import { Title } from "@/components/Text";
+ 
++// Renders as a whole at request time, until it has a shell of its own.
++export const instant = false;
++
+ type TwoFactorPageProps = {
+   readonly searchParams: Promise<{
+     readonly choice?: string | string[];
+diff --git a/src/app/page.tsx b/src/app/page.tsx
+index a2e3768..7d94660 100644
+--- a/src/app/page.tsx
++++ b/src/app/page.tsx
+@@ -5,6 +5,9 @@ import { InputBanner } from "@/components/InputBanner";
+ import { AntColumns } from "@/components/AntColumns";
+ import { getAuth } from "@/state/user";
+ 
++// Renders as a whole at request time, until it has a shell of its own.
++export const instant = false;
++
+ export default async function Home() {
+   // Together, and with the header's: the page waits for ant-on-the-web once.
+   const [released, latest, user] = await Promise.all([
+diff --git a/src/app/profile/layout.tsx b/src/app/profile/layout.tsx
+new file mode 100644
+index 0000000..b1028d1
+--- /dev/null
++++ b/src/app/profile/layout.tsx
+@@ -0,0 +1,8 @@
++import { PropsWithChildren } from "react";
++
++// Its pages read the visitor as they render, so they render as a whole at request time.
++export const instant = false;
++
++export default function Layout({ children }: PropsWithChildren) {
++  return children;
++}
+diff --git a/src/components/Header.tsx b/src/components/Header.tsx
+index 5c42f07..16ac152 100644
+--- a/src/components/Header.tsx
++++ b/src/components/Header.tsx
+@@ -1,4 +1,4 @@
+-import { getTotalAnts, getVersion } from "@/server/queries";
++import { Suspense } from "react";
+ import { Link } from "./Link";
+ import { Button } from "./Button";
+ import { LogoutButton } from "./LogoutButton";
+@@ -7,53 +7,36 @@ import { AntsDiscoveredToDate } from "./AntsDiscoveredToDate";
+ import { getAuth } from "@/state/user";
+ import { Heading, SiteTitle, Text } from "./Text";
+ 
+-export async function Header() {
+-  // Started together, and the version and total below share these requests.
+-  const [user] = await Promise.all([getAuth(), getTotalAnts(), getVersion()]);
+-
++/**
++ * The site's header. The page's shell holds it without anything from ant-on-the-web: the version,
++ * the count and which buttons the visitor gets each render into it at request time.
++ */
++export function Header() {
+   return (
+     <>
+       <div className="p-5">
+         <div className="flex flex-row align-center justify-center">
+           <SiteTitle className="mb-0 pb-5">
+-            types of ants <VersionNumber />
++            types of ants{" "}
++            <Suspense>
++              <VersionNumber />
++            </Suspense>
+           </SiteTitle>
+         </div>
+ 
+         <Heading className="text-center m-0">
+-          ants discovered to date: <AntsDiscoveredToDate />
++          ants discovered to date:{" "}
++          <Suspense>
++            <AntsDiscoveredToDate />
++          </Suspense>
+         </Heading>
+ 
+         <div className="flex flex-col gap-y-2 py-4 max-w-md mx-auto">
+           <div className="text-center flex flex-row gap-x-2 align-center justify-center">
+-            {!user.loggedIn && (
+-              <Button path="/login">
+-                <Text>log in / signup</Text>
+-              </Button>
+-            )}
+-            <Button path="/">
+-              <Text>home</Text>
+-            </Button>
+-            {user.loggedIn && (
+-              <>
+-                <Button path="/profile">
+-                  <Text>profile</Text>
+-                </Button>
+-                <Button path="/feed">
+-                  <Text>feed</Text>
+-                </Button>
+-              </>
+-            )}
+-
+-            <Button path="/blog">
+-              <Text>blog</Text>
+-            </Button>
+-
+-            {user.loggedIn && (
+-              <LogoutButton>
+-                <Text>logout</Text>
+-              </LogoutButton>
+-            )}
++            {/* Most visitors aren't logged in: theirs is the shell's. */}
++            <Suspense fallback={<Buttons loggedIn={false} />}>
++              <VisitorsButtons />
++            </Suspense>
+           </div>
+ 
+           <div className="text-center flex flex-row gap-x-2 align-center justify-center">
+@@ -73,3 +56,43 @@ export async function Header() {
+     </>
+   );
+ }
++
++async function VisitorsButtons() {
++  const user = await getAuth();
++  return <Buttons loggedIn={user.loggedIn} />;
++}
++
++function Buttons({ loggedIn }: { loggedIn: boolean }) {
++  return (
++    <>
++      {!loggedIn && (
++        <Button path="/login">
++          <Text>log in / signup</Text>
++        </Button>
++      )}
++      <Button path="/">
++        <Text>home</Text>
++      </Button>
++      {loggedIn && (
++        <>
++          <Button path="/profile">
++            <Text>profile</Text>
++          </Button>
++          <Button path="/feed">
++            <Text>feed</Text>
++          </Button>
++        </>
++      )}
++
++      <Button path="/blog">
++        <Text>blog</Text>
++      </Button>
++
++      {loggedIn && (
++        <LogoutButton>
++          <Text>logout</Text>
++        </LogoutButton>
++      )}
++    </>
++  );
++}

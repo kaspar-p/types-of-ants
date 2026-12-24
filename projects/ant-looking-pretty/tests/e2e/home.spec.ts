@@ -150,10 +150,26 @@ test("pressing an ant opens its details, and again closes them", async ({
   await page.goto("/");
   const red = ant(page, "red ant");
 
+  // As the browser shows times, in its own locale and zone.
+  const shown = (iso: string) =>
+    page.evaluate((at) => {
+      const d = new Date(at);
+      return d.toLocaleTimeString() + " " + d.toLocaleDateString();
+    }, iso);
+
   await red.locator(".ant-name").click();
   await expect(red).toHaveAttribute("data-open");
-  await expect(red).toContainText("suggested by an anonymous user at");
+  await expect(red).toContainText(
+    `suggested by an anonymous user at ${await shown("2026-01-01T00:00:00Z")}`,
+  );
+  await expect(red).toContainText(
+    `released at ${await shown("2026-02-01T00:00:00Z")} in discovery #1`,
+  );
   await expect(red).toContainText("login for more!");
+
+  const someones = ant(page, "red ant 1");
+  await someones.locator(".ant-name").click();
+  await expect(someones).toContainText("suggested by @someone at");
 
   await red.locator(".ant-name").click();
   await expect(red).not.toHaveAttribute("data-open");
