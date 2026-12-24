@@ -80,19 +80,71 @@ pub(crate) async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::
     }
 }
 
-/// The number of the last migration applied, 0 when the database has none yet.
-async fn highest_applied(client: &Client) -> Result<i64, anyhow::Error> {
-    match client
+/// How many migrations the database has applied, N, after checking that its records say so:
+/// numbered 1..N, and the next one recorded given N + 1. Any other numbering would make "the files
+/// above N" the wrong ones, like beta's when a failed insert had spent a value of the sequence: its
+/// 044 was recorded as 49, and every deploy after found nothing above 49 to apply. 0 when the
+/// database has no migrations yet.
+async fn applied(client: &Client) -> Result<i64, anyhow::Error> {
+    let row = match client
         .query_one(
-            "select coalesce(max(migration_seq), 0)::bigint from migration",
+            "select count(*)::bigint,
+                    count(distinct migration_seq)::bigint,
+                    coalesce(min(migration_seq), 1)::bigint,
+                    coalesce(max(migration_seq), 0)::bigint
+             from migration",
             &[],
         )
         .await
     {
-        Ok(row) => Ok(row.get(0)),
-        Err(e) if e.code() == Some(&SqlState::UNDEFINED_TABLE) => Ok(0),
-        Err(e) => Err(e).context("read the highest applied migration"),
+        Ok(row) => row,
+        Err(e) if e.code() == Some(&SqlState::UNDEFINED_TABLE) => return Ok(0),
+        Err(e) => return Err(e).context("read the applied migrations"),
+    };
+    let (count, distinct, min, max): (i64, i64, i64, i64) =
+        (row.get(0), row.get(1), row.get(2), row.get(3));
+    if distinct != count || min != 1 || max != count {
+        let out_of_place: Vec<i32> = client
+            .query(
+                "select migration_seq from migration
+                 where migration_seq < 1 or migration_seq > $1::bigint
+                    or migration_seq in (
+                      select migration_seq from migration
+                      group by migration_seq having count(*) > 1
+                    )
+                 order by migration_seq",
+                &[&count],
+            )
+            .await
+            .context("read the migrations out of place")?
+            .iter()
+            .map(|r| r.get(0))
+            .collect();
+        anyhow::bail!(
+            "the {count} migrations applied aren't numbered 1..{count}: {out_of_place:?} are out of \
+             place. Renumber them to the files they are, in table migration"
+        );
     }
+
+    // The sequence's next value, as nextval would give it, without spending one.
+    let next: i64 = client
+        .query_one(
+            "select case when is_called then last_value + 1 else last_value end
+             from migration_migration_seq_seq",
+            &[],
+        )
+        .await
+        .context("read migration's sequence")?
+        .get(0);
+    if next != count + 1 {
+        anyhow::bail!(
+            "migration's sequence would record the next migration as {next}, not {}: \
+             select setval('migration_migration_seq_seq', {count})",
+            count + 1
+        );
+    }
+
+    Ok(count)
 }
 
 /// A migration's number, from its file name: 044_reset.sh and 004-make.sql are 44 and 4.
@@ -100,15 +152,18 @@ fn number(name: &str) -> Option<i64> {
     name.split(['_', '-']).next()?.parse().ok()
 }
 
-/// Apply `migrations`' files numbered above the highest applied, in order, and return their names.
-/// The first that fails stops the rest.
+/// Apply `migrations`' files numbered above the N applied, in order, and return their names. They
+/// must be numbered N + 1 on without a gap, and leave the database recorded 1..M, M the last one's
+/// number. The first that fails stops the rest.
 pub async fn apply_pending(
     target: &MigrationTarget,
     migrations: &Path,
 ) -> Result<Vec<String>, anyhow::Error> {
     let client = connect(target).await?;
-    let highest = highest_applied(&client).await?;
-    info!("{}: highest applied migration {highest}", target.database);
+    let applied_before = applied(&client)
+        .await
+        .with_context(|| format!("{}'s migrations", target.database))?;
+    info!("{}: {applied_before} migrations applied", target.database);
 
     let mut files: Vec<(i64, String, PathBuf)> = std::fs::read_dir(migrations)
         .with_context(|| format!("read {}", migrations.display()))?
@@ -118,18 +173,40 @@ pub async fn apply_pending(
             let name = e.file_name().to_string_lossy().into_owned();
             number(&name).map(|n| (n, name, e.path()))
         })
-        .filter(|(n, _, _)| *n > highest)
+        .filter(|(n, _, _)| *n > applied_before)
         .collect();
     files.sort();
 
-    let mut applied = vec![];
-    for (_, name, path) in files {
-        info!("Applying migration {name}");
-        apply_file(&client, target, &path).await?;
-        applied.push(name);
+    for (expected, (n, name, _)) in (applied_before + 1..).zip(&files) {
+        if *n != expected {
+            anyhow::bail!(
+                "{name} would be applied as migration {expected}: the migrations after \
+                 {applied_before} aren't numbered {applied_before} + 1 on without a gap"
+            );
+        }
     }
 
-    Ok(applied)
+    let mut applied_files = vec![];
+    for (_, name, path) in &files {
+        info!("Applying migration {name}");
+        apply_file(&client, target, path).await?;
+        applied_files.push(name.clone());
+    }
+
+    if let Some((last, name, _)) = files.last() {
+        let applied_after = applied(&client)
+            .await
+            .with_context(|| format!("{}'s migrations, after {name}", target.database))?;
+        if applied_after != *last {
+            anyhow::bail!(
+                "{}: applying through {name} left {applied_after} migrations recorded, not {last}: \
+                 each migration records itself in table migration",
+                target.database
+            );
+        }
+    }
+
+    Ok(applied_files)
 }
 
 /// Apply one file to the database, the way a migration is applied, like a scenario of data to
