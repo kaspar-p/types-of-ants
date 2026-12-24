@@ -1,6 +1,7 @@
 {
   "project": "ant-archive",
   "description": "the typesofants archive router",
+  "dependencies": ["ant-matchmaker", "ant-archive-db", "ant-archive-storage"],
   "build": "makefile",
   "archetype": "webservice",
   "ports": {

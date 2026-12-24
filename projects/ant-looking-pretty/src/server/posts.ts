@@ -44,6 +44,16 @@ const posts = {
       username: z.string(),
     }),
   },
+  removeContact: {
+    responseType: "RemoveContactResponse",
+    path: "/api/users/remove-contact",
+    inputDataSchema: z.object({
+      method: z.union([
+        z.object({ email: z.string() }),
+        z.object({ phone: z.string() }),
+      ]),
+    }),
+  },
   addPhoneNumber: {
     responseType: "AddPhoneNumberResponse",
     path: "/api/users/phone-number",
@@ -209,6 +219,9 @@ export const login = async (
 export const changeUsername = async (
   inputData: z.infer<typeof posts.changeUsername.inputDataSchema>,
 ) => await constructPost(posts.changeUsername, inputData);
+export const removeContact = async (
+  inputData: z.infer<typeof posts.removeContact.inputDataSchema>,
+) => await constructPost(posts.removeContact, inputData);
 export const addPhoneNumber = async (
   inputData: z.infer<typeof posts.addPhoneNumber.inputDataSchema>,
 ) => await constructPost(posts.addPhoneNumber, inputData);

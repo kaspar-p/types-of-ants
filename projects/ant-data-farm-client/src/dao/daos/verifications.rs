@@ -21,9 +21,66 @@ pub enum VerificationResult {
     Failed { attempts: i32 },
 }
 
+/// Contacts a user sent a code to that aren't on their account yet. Each is pending for as long
+/// as its code is valid.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PendingContacts {
+    pub emails: Vec<String>,
+    pub phone_numbers: Vec<String>,
+}
+
 impl VerificationsDao {
     pub fn new(pool: Arc<ConnectionPool>) -> Self {
         VerificationsDao { pool }
+    }
+
+    /// The user's contacts with a code still out that aren't on their account.
+    pub async fn pending_contacts(
+        &self,
+        user_id: &UserId,
+    ) -> Result<PendingContacts, anyhow::Error> {
+        let rows = self
+            .pool
+            .get()
+            .await?
+            .query(
+                "
+        select distinct
+            verification_method, unique_key
+        from
+            verification_attempt v
+        where
+            v.user_id = $1::uuid and
+            v.is_cancelled = false and
+            v.is_verified = false and
+            now() <= v.created_at + (v.expiration_seconds * interval '1 second') and
+            not exists (
+                select 1 from registered_user_email e
+                where v.verification_method = 'email' and
+                    e.user_id = v.user_id and e.user_email = v.unique_key
+            ) and
+            not exists (
+                select 1 from registered_user_phone_number p
+                where v.verification_method = 'phone' and
+                    p.user_id = v.user_id and p.phone_number = v.unique_key
+            )
+        order by unique_key
+        ",
+                &[&user_id.0],
+            )
+            .await?;
+
+        let mut pending = PendingContacts::default();
+        for row in rows {
+            let contact: String = row.get("unique_key");
+            match row.get::<_, Option<&str>>("verification_method") {
+                Some("email") => pending.emails.push(contact),
+                Some("phone") => pending.phone_numbers.push(contact),
+                other => debug!("ignoring a pending {other:?} verification"),
+            }
+        }
+
+        Ok(pending)
     }
 
     pub async fn is_phone_number_verified(

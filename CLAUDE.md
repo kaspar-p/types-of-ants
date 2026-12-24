@@ -75,6 +75,30 @@ Don't use ligatures in comments, keep it ASCII.
 
 Never use `#[allow(...)]`. Fix the underlying issue instead.
 
+## Running locally
+
+- `ah dev <project>` first starts each project its anthill.json lists under
+  `dependencies`, through theirs, like Consul and ant-on-the-web for
+  ant-looking-pretty. Each one runs as an `ah dev` of its own, in its own
+  process group, so Ctrl+C stops only `<project>`. Its output goes to
+  `dev-fs/processes/<project>.log`, and `ah dev` waits until it listens on its
+  port.
+- `dev-fs/processes/<run>.json` records each `ah dev` that's running. A
+  project already running isn't started again: either it's recorded there, or
+  its port is taken, like by a database container. Stop a started one with
+  `kill -INT -<pid>`, the command it printed.
+- `ah tool ant-data-farm apply-scenario <name>` applies the dev database's
+  pending migrations, then `projects/ant-data-farm/scenarios/<name>.sql`. A
+  scenario puts users in a state worth looking at, and applying it again puts
+  them back. Each file's header names its users and their `typesofants_auth`
+  cookies, `<username>:<token>`, a full login.
+- To see a page, use the browser tools from the repository's `.mcp.json`,
+  Chrome DevTools MCP running a headless Chrome with a fresh profile. Log in as
+  a scenario user by setting `document.cookie` with `evaluate_script`, then use
+  `navigate_page` and `take_screenshot`. Headless Chrome's window is never
+  narrower than 500px, so see a phone with `emulate`, like
+  `viewport: "375x667x1,mobile,touch"` for an iPhone SE, the smallest in use.
+
 ## Operating the fleet
 
 Use `ah` instead of hand-written curls against the fleet. Its logs go to stderr,

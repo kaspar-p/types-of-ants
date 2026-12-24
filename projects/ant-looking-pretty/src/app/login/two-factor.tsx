@@ -1,14 +1,15 @@
 "use client";
 
-import { Link } from "@/components/Link";
+import { SmsConsent } from "@/components/SmsConsent";
 import { useTimedText } from "@/components/useTimedText";
-import { addEmail, addPhoneNumber, verificationAttempt } from "@/server/posts";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { useUser } from "../UserProvider";
 import { Option, Text } from "@/components/Text";
+import { ContactMethod, sendCode, submitCode } from "./contactCode";
+import { FormGrid } from "@/components/FormGrid";
 
-export type TwoFactorMethod = "email" | "phone";
+export type TwoFactorMethod = ContactMethod;
 
 export const TwoFactorVerificationBox = (props: {
   /** The method chosen when the form opens. */
@@ -27,72 +28,27 @@ export const TwoFactorVerificationBox = (props: {
   async function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    const res =
-      option === "phone"
-        ? await addPhoneNumber({ phoneNumber: key, forceSend: true })
-        : await addEmail({ email: key, forceSend: true });
-    switch (res.__status) {
-      case 500: {
-        setKeyValidationMsg("internal server error, please retry.");
-        break;
-      }
-      case 401: {
-        setKeyValidationMsg(
-          `unverified ${option === "email" ? "email" : "phone number"}`,
-        );
-        break;
-      }
-      case 400: {
-        setKeyValidationMsg(res.errors[0].msg);
-        break;
-      }
-      case 409: {
-        setKeyValidationMsg("already taken!");
-        break;
-      }
-      case 200: {
-        setKeySuccessMsg("sent!");
-        setSent(true);
-        break;
-      }
-      default: {
-        console.log("unknown", res);
-        break;
-      }
+    const outcome = await sendCode(option, key, true);
+    if (!outcome.ok) {
+      setKeyValidationMsg(outcome.msg);
+      return;
     }
+    setKeySuccessMsg("sent!");
+    setSent(true);
   }
 
   async function handleVerificationAttempt(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    const res = await verificationAttempt({
-      method:
-        option === "phone"
-          ? { phone: { phoneNumber: key, otp } }
-          : { email: { email: key, otp } },
-    });
-
-    switch (res.__status) {
-      case 500: {
-        setKeyValidationMsg(res.msg.toLocaleLowerCase());
-        break;
-      }
-      case 400: {
-        setKeyValidationMsg("invalid code!");
-        break;
-      }
-      case 200: {
-        setKey("");
-        // Refreshing before the push is lost to it, and home would render logged out.
-        push("/");
-        resetUser();
-        break;
-      }
-      default: {
-        console.log("unknown", res);
-        break;
-      }
+    const outcome = await submitCode(option, key, otp);
+    if (!outcome.ok) {
+      setKeyValidationMsg(outcome.msg);
+      return;
     }
+    setKey("");
+    // Refreshing before the push is lost to it, and home would render logged out.
+    push("/");
+    resetUser();
   }
 
   return (
@@ -104,7 +60,7 @@ export const TwoFactorVerificationBox = (props: {
         </Text>
       </div>
       <form autoComplete="off" onSubmit={(event) => handleSend(event)}>
-        <div className="grid grid-cols-3 gap-0">
+        <FormGrid>
           <select
             name="method"
             defaultValue={props.method}
@@ -133,21 +89,9 @@ export const TwoFactorVerificationBox = (props: {
               {keyValidationMsg || keySuccessMsg}
             </Text>
           </span>
-        </div>
+        </FormGrid>
 
-        {option === "phone" && (
-          <p className="mt-1">
-            <Text>
-              by providing your phone number, you agree to receive sms messages
-              from typesofants.org for authentication purposes. message and data
-              rates may apply. message frequency varies. reply stop to opt out.
-              <span className="ml-2 inline-flex gap-2">
-                <Link href="/terms/privacy-policy/">privacy policy</Link>
-                <Link href="/terms/terms-of-service/sms/">sms terms</Link>
-              </span>
-            </Text>
-          </p>
-        )}
+        {option === "phone" && <SmsConsent />}
 
         <div className="flex flex-row w-8/12">
           <input
@@ -163,7 +107,7 @@ export const TwoFactorVerificationBox = (props: {
           autoComplete="off"
           onSubmit={(event) => handleVerificationAttempt(event)}
         >
-          <div className="grid grid-cols-3 gap-0">
+          <FormGrid>
             <span className="flex flex-col justify-center">
               <Text>one-time code:</Text>
             </span>
@@ -178,7 +122,7 @@ export const TwoFactorVerificationBox = (props: {
                 setOtp(e.target.value);
               }}
             />
-          </div>
+          </FormGrid>
           <span className="flex flex-col justify-center m-1 content-center">
             <Text color="bad">{keyValidationMsg}</Text>
           </span>

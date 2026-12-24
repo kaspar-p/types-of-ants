@@ -49,3 +49,6 @@ compose.dev*.yaml
 
 # Written by ant-on-the-web's dev.sh; a package carries its own.
 projects/ant-on-the-web/manifest.json
+
+# ah dev's record of what it runs
+/dev-fs/

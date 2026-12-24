@@ -1,6 +1,7 @@
 {
   "project": "ant-zookeeper-fe",
   "description": "the typesofants deployment frontend",
+  "dependencies": ["ant-zookeeper"],
   "build": "makefile",
   "ports": {
     "primary": 3000

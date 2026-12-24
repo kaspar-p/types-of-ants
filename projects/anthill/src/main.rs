@@ -3,6 +3,7 @@ use clap::{CommandFactory, Parser};
 
 mod cmd;
 mod complete;
+mod dev_processes;
 mod git;
 mod procs;
 

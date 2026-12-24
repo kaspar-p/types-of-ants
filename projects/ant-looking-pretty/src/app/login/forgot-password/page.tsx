@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { useUser } from "../../UserProvider";
 import { Text, Title } from "@/components/Text";
+import { FormGrid } from "@/components/FormGrid";
 
 /** Text with an @ is an email, anything else a phone number. */
 function isEmail(contact: string): boolean {
@@ -98,7 +99,7 @@ export default function Page() {
 
   return (
     <div className="h-full w-full flex flex-col md:flex-row justify-center">
-      <div className="m-4 w-full md:w-8/12 xl:w-3/12">
+      <div className="m-4 md:w-8/12 xl:w-3/12">
         <Title>reset your password</Title>
         <div>
           <Text>
@@ -108,7 +109,7 @@ export default function Page() {
         </div>
 
         <form autoComplete="off" onSubmit={(e) => handleCodeRequest(e)}>
-          <div className="grid grid-cols-3 gap-0">
+          <FormGrid>
             <span className="flex flex-col justify-center">
               <Text>your email or phone number:</Text>
             </span>
@@ -127,7 +128,7 @@ export default function Page() {
             <span className="flex flex-col justify-center m-1 content-center">
               <Text color="bad">{contactValidationMsg}</Text>
             </span>
-          </div>
+          </FormGrid>
 
           <div className="w-8/12">
             <input type="submit" value="send one-time code" />
@@ -147,7 +148,7 @@ export default function Page() {
             </div>
 
             <form autoComplete="off" onSubmit={(e) => handleSecretRequest(e)}>
-              <div className="grid grid-cols-3 gap-0">
+              <FormGrid>
                 <span className="flex flex-col justify-center">
                   <Text>one-time code:</Text>
                 </span>
@@ -164,7 +165,7 @@ export default function Page() {
                   }}
                 />
                 <span className="flex flex-col justify-center m-1 content-center" />
-              </div>
+              </FormGrid>
               <div className="w-8/12">
                 <input type="submit" value="submit one-time code" />
                 <span className="flex flex-col justify-center m-1 content-center">

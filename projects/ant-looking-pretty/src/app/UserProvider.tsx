@@ -22,6 +22,9 @@ export type User = {
   username: string;
   phoneNumbers: string[];
   emails: string[];
+  /** Contacts sent a code that isn't entered yet, for as long as the code is valid. */
+  pendingEmails: string[];
+  pendingPhoneNumbers: string[];
   joined: Date;
 };
 

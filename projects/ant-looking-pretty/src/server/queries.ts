@@ -167,6 +167,8 @@ const queries = {
         joined: z.number(),
         phoneNumbers: z.array(z.string()),
       }),
+      pendingEmails: z.array(z.string()),
+      pendingPhoneNumbers: z.array(z.string()),
     }),
     transformer: (d: {
       user: {
@@ -176,6 +178,8 @@ const queries = {
         joined: number;
         username: string;
       };
+      pendingEmails: string[];
+      pendingPhoneNumbers: string[];
     }): {
       user: {
         userId: string;
@@ -183,10 +187,16 @@ const queries = {
         emails: string[];
         joined: Date;
         username: string;
+        pendingEmails: string[];
+        pendingPhoneNumbers: string[];
       };
     } => ({
-      ...d,
-      user: { ...d.user, joined: new Date(d.user.joined * 1000) },
+      user: {
+        ...d.user,
+        joined: new Date(d.user.joined * 1000),
+        pendingEmails: d.pendingEmails,
+        pendingPhoneNumbers: d.pendingPhoneNumbers,
+      },
     }),
   },
 } as const;

@@ -57,6 +57,14 @@ pub struct AnthillManifest {
     /// ```
     #[serde(default)]
     pub secrets: Vec<AnthillSecret>,
+
+    /// The projects `ah dev` starts before this one, each in its own process, if they aren't
+    /// running yet, by name:
+    /// ```json
+    /// { "dependencies": ["ant-matchmaker", "ant-data-farm"] }
+    /// ```
+    #[serde(default)]
+    pub dependencies: Vec<String>,
 }
 
 /// Files in the project, by their path in it, that `anthill build` packs into the artifact.

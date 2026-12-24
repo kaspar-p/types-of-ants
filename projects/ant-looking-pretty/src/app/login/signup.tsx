@@ -2,6 +2,7 @@ import { signup } from "@/server/posts";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { Text } from "@/components/Text";
+import { FormGrid } from "@/components/FormGrid";
 
 export type SignupBoxProps = {
   setWeakAuth: (weakAuth: boolean) => void;
@@ -93,7 +94,7 @@ export function SignupBox(props: SignupBoxProps) {
         <Text>if you don&apos;t have an account, signup:</Text>
       </div>
       <form autoComplete="off" onSubmit={(event) => handle(event)}>
-        <div className="grid grid-cols-3 gap-0">
+        <FormGrid>
           <span className="flex flex-col justify-center">
             <Text>your username: </Text>
           </span>
@@ -145,7 +146,7 @@ export function SignupBox(props: SignupBoxProps) {
             }}
           />
           <span className="flex flex-col justify-center m-1 content-center" />
-        </div>
+        </FormGrid>
 
         <div className="flex flex-row w-8/12">
           <input type="submit" className="w-full m-1" value="signup" />

@@ -25,7 +25,7 @@ export async function Header() {
         </Heading>
 
         <div className="flex flex-col gap-y-2 py-4 max-w-md mx-auto">
-          <div className="text-center flex flex-row gap-x-2 align-center justify-center">
+          <div className="text-center flex flex-row flex-wrap gap-2 align-center justify-center">
             {!user.loggedIn && (
               <Button path="/login">
                 <Text>log in / signup</Text>
@@ -56,7 +56,7 @@ export async function Header() {
             )}
           </div>
 
-          <div className="text-center flex flex-row gap-x-2 align-center justify-center">
+          <div className="text-center flex flex-row flex-wrap gap-2 align-center justify-center">
             <Link href="https://twitter.com/typesofants">
               <button className="cursor-pointer">
                 <Text>twitter @typesofants</Text>

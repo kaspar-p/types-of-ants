@@ -13,7 +13,7 @@ use crate::{
 };
 use ant_data_farm::{
     users::{User, UserId},
-    DaoTrait,
+    AntDataFarmClient, DaoTrait,
 };
 use ant_library::routes::Routes;
 use axum::{
@@ -29,7 +29,7 @@ use tracing::{debug, info};
 use super::lib::{
     auth::{
         authenticate, authenticate_or_weak_matching_method, authenticate_weak, cookie_defaults,
-        optional_authenticate, AuthClaims,
+        AuthClaims,
     },
     err::AntOnTheWebError,
     jwt::{decode_jwt_for_audience, encode_jwt},
@@ -40,15 +40,14 @@ use super::lib::{
 pub struct EmailRequest {
     pub email: String,
 }
+/// Subscribes an address to the newsletter, which belongs to no account: logged in or not, the
+/// account's emails don't change.
 async fn subscribe_email(
-    auth: Option<AuthClaims>,
     State(InnerApiState { dao, .. }): ApiState,
     Json(EmailRequest {
         email: unsafe_email,
     }): Json<EmailRequest>,
 ) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
-    let user = optional_authenticate(auth.as_ref(), &dao).await?;
-
     let canonical_email = match canonicalize_email(&unsafe_email) {
         Ok(e) => e,
         Err(e) => {
@@ -59,32 +58,21 @@ async fn subscribe_email(
         }
     };
 
-    {
-        if let Some(u) = dao.users.get_one_by_email(&canonical_email).await? {
-            if u != user {
-                return Err(AntOnTheWebError::ConflictError {
-                    msg: "Already subscribed!",
-                });
-            }
-        }
-    }
-
-    if user.emails.contains(&canonical_email) {
+    if !dao.newsletter.subscribe(&canonical_email).await? {
         return Err(AntOnTheWebError::ConflictError {
             msg: "Already subscribed!",
         });
     }
 
-    dao.users
-        .add_email_to_user(&user.user_id, &canonical_email)
-        .await?;
-
     return Ok(AntOnTheWebResponse::SubscribeNewsletterResponse);
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GetUserResponse {
     pub user: User,
+    pub pending_emails: Vec<String>,
+    pub pending_phone_numbers: Vec<String>,
 }
 async fn get_user_by_name(
     auth: AuthClaims,
@@ -95,9 +83,7 @@ async fn get_user_by_name(
     let user = authenticate(&auth, &dao).await?;
 
     if path.is_none() {
-        return Ok(AntOnTheWebResponse::GetUserResponse(GetUserResponse {
-            user,
-        }));
+        return user_response(&dao, user).await;
     }
 
     let user_name = path.unwrap().0;
@@ -111,9 +97,21 @@ async fn get_user_by_name(
     info!("Granted access to {}", user.user_id);
 
     let user = dao.users.get_one_by_user_name(&user_name).await?.unwrap();
-    return Ok(AntOnTheWebResponse::GetUserResponse(GetUserResponse {
+    return user_response(&dao, user).await;
+}
+
+/// The user, and the contacts they sent a code to that aren't on their account yet.
+async fn user_response(
+    dao: &AntDataFarmClient,
+    user: User,
+) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
+    let pending = dao.verifications.pending_contacts(&user.user_id).await?;
+
+    Ok(AntOnTheWebResponse::GetUserResponse(GetUserResponse {
         user,
-    }));
+        pending_emails: pending.emails,
+        pending_phone_numbers: pending.phone_numbers,
+    }))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -497,7 +495,7 @@ async fn add_phone_number(
             rng.as_ref(),
             &user.user_id,
             &canonical_phone_number,
-            CodePurpose::TwoFactor,
+            code_purpose(&auth, already_added),
         )
         .await?;
     }
@@ -510,6 +508,15 @@ async fn add_phone_number(
             },
         },
     ))
+}
+
+/// A logged-in user sending a code to a contact not on their account is adding it, from their
+/// profile. Every other code is two-factor: signing up, or logging in with a contact they have.
+fn code_purpose(auth: &AuthClaims, already_added: bool) -> CodePurpose {
+    match (auth.needs_2fa, already_added) {
+        (false, false) => CodePurpose::AddContact,
+        _ => CodePurpose::TwoFactor,
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -584,7 +591,7 @@ async fn add_email(
             rng.as_ref(),
             &user.user_id,
             &canonical_email,
-            CodePurpose::TwoFactor,
+            code_purpose(&auth, already_added),
         )
         .await?
     }
@@ -595,6 +602,52 @@ async fn add_email(
             false => AddResolution::Added,
         },
     }))
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RemoveContactRequest {
+    pub method: VerificationMethod,
+}
+
+/// Deletes an email or phone number from the user's account. The user keeps at least one verified
+/// contact: with none, a cookie from only their password could finish two-factor with any contact,
+/// see [`authenticate_or_weak_matching_method`].
+async fn remove_contact(
+    auth: AuthClaims,
+    State(InnerApiState { dao, .. }): ApiState,
+    Json(req): Json<RemoveContactRequest>,
+) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
+    let user = authenticate(&auth, &dao).await?;
+    let method = canonicalize_method(&req.method)?;
+
+    let on_account = match &method {
+        VerificationMethod::Email(e) => user.emails.contains(e),
+        VerificationMethod::Phone(p) => user.phone_numbers.contains(p),
+    };
+    if !on_account {
+        return Err(AntOnTheWebError::ValidationError(ValidationError::one(
+            ValidationMessage::msg("Not on your account."),
+        )));
+    }
+
+    let verifications = two_factor::user_is_two_factor_verified(&dao, &user).await?;
+    if !verifications.verified.iter().any(|v| *v != method) {
+        return Err(AntOnTheWebError::ValidationError(ValidationError::one(
+            ValidationMessage::msg("Can't remove your last verified contact."),
+        )));
+    }
+
+    match &method {
+        VerificationMethod::Email(e) => dao.users.remove_email_from_user(&user.user_id, e).await?,
+        VerificationMethod::Phone(p) => {
+            dao.users
+                .remove_phone_number_from_user(&user.user_id, p)
+                .await?
+        }
+    };
+    info!("removed {method:?} from user {}", user.user_id);
+
+    Ok(AntOnTheWebResponse::RemoveContactResponse)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1025,6 +1078,7 @@ pub fn routes() -> ApiRoutes {
         .post("/logout", post(logout))
         .get("/user", get(get_user_by_name))
         .post("/username", post(change_username))
+        .post("/remove-contact", post(remove_contact))
         .get("/user/{user_name}", get(get_user_by_name))
         .layer(log.clone());
 

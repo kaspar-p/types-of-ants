@@ -283,6 +283,45 @@ impl UsersDao {
         Ok(())
     }
 
+    /// Deletes an email from the user's account. False if it wasn't on it.
+    pub async fn remove_email_from_user(
+        &self,
+        user_id: &UserId,
+        email: &str,
+    ) -> Result<bool, anyhow::Error> {
+        let removed = self
+            .pool
+            .get()
+            .await?
+            .execute(
+                "delete from registered_user_email where user_id = $1::uuid and user_email = $2",
+                &[&user_id.0, &email],
+            )
+            .await?;
+
+        Ok(removed == 1)
+    }
+
+    /// Deletes a phone number from the user's account. False if it wasn't on it.
+    pub async fn remove_phone_number_from_user(
+        &self,
+        user_id: &UserId,
+        phone_number: &str,
+    ) -> Result<bool, anyhow::Error> {
+        let removed = self
+            .pool
+            .get()
+            .await?
+            .execute(
+                "delete from registered_user_phone_number
+                where user_id = $1::uuid and phone_number = $2",
+                &[&user_id.0, &phone_number],
+            )
+            .await?;
+
+        Ok(removed == 1)
+    }
+
     pub async fn get_one_by_email(&self, email: &str) -> Result<Option<User>, anyhow::Error> {
         let row = self
             .pool

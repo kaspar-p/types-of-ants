@@ -125,23 +125,41 @@ pub async fn apply_pending(
     let mut applied = vec![];
     for (_, name, path) in files {
         info!("Applying migration {name}");
-        match path.extension().and_then(|e| e.to_str()) {
-            Some("sql") => {
-                let sql = std::fs::read_to_string(&path)?;
-                client
-                    .batch_execute(&sql)
-                    .await
-                    .with_context(|| format!("migration {name}"))?;
-            }
-            Some("sh") => run_shell(target, &path)
-                .await
-                .with_context(|| format!("migration {name}"))?,
-            _ => anyhow::bail!("migration {name} is neither .sql nor .sh"),
-        }
+        apply_file(&client, target, &path).await?;
         applied.push(name);
     }
 
     Ok(applied)
+}
+
+/// Apply one file to the database, the way a migration is applied, like a scenario of data to
+/// look at in dev.
+pub async fn apply_one(target: &MigrationTarget, path: &Path) -> Result<(), anyhow::Error> {
+    let client = connect(target).await?;
+    apply_file(&client, target, path).await
+}
+
+/// Run a .sql file on the connection, or a .sh file with the database's secrets.
+async fn apply_file(
+    client: &Client,
+    target: &MigrationTarget,
+    path: &Path,
+) -> Result<(), anyhow::Error> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("sql") => {
+            let sql = std::fs::read_to_string(path)?;
+            client
+                .batch_execute(&sql)
+                .await
+                .with_context(|| format!("{name}"))?;
+        }
+        Some("sh") => run_shell(target, path)
+            .await
+            .with_context(|| format!("{name}"))?,
+        _ => anyhow::bail!("{name} is neither .sql nor .sh"),
+    }
+    Ok(())
 }
 
 /// Shell migrations take the secret files, host and port as arguments and the password in
@@ -248,6 +266,25 @@ pub(crate) fn migration_target(
     environment: &str,
     host: &str,
 ) -> Result<MigrationTarget, anyhow::Error> {
+    postgres_target(manifest, &host_address(host), |name| {
+        let id = secret_id(manifest, environment, host, name);
+        if !secrets.exists(id)? {
+            return Ok(None);
+        }
+        let value = secrets.read(id)?;
+        Ok(Some(
+            String::from_utf8(value).with_context(|| format!("{name} isn't text"))?,
+        ))
+    })
+}
+
+/// The database `manifest` describes, at `host` and its manifest's primary port, with each secret
+/// as `secret` reads it, None for one that doesn't exist.
+pub fn postgres_target(
+    manifest: &AnthillManifest,
+    host: &str,
+    secret: impl Fn(&str) -> Result<Option<String>, anyhow::Error>,
+) -> Result<MigrationTarget, anyhow::Error> {
     let Some(AnthillArchetype::Postgres {
         database_secret_name,
         username_secret_name,
@@ -262,25 +299,20 @@ pub(crate) fn migration_target(
         .as_ref()
         .and_then(|p| p.primary)
         .with_context(|| format!("{} has no primary port", manifest.project))?;
-    let read = |name: &str| -> Result<String, anyhow::Error> {
-        let value = secrets.read(secret_id(manifest, environment, host, name))?;
-        Ok(String::from_utf8(value)
-            .with_context(|| format!("{name} isn't text"))?
-            .trim_end()
-            .to_string())
+    let optional = |name: &str| -> Result<Option<String>, anyhow::Error> {
+        Ok(secret(name)?.map(|value| value.trim_end().to_string()))
     };
-    let monitoring = secret_id(manifest, environment, host, MONITORING_PASSWORD_SECRET);
+    let read = |name: &str| -> Result<String, anyhow::Error> {
+        optional(name)?.with_context(|| format!("no secret {name}"))
+    };
 
     Ok(MigrationTarget {
-        host: host_address(host),
+        host: host.to_string(),
         port,
         user: read(username_secret_name)?,
         database: read(database_secret_name)?,
         password: read(password_secret_name)?,
-        monitoring_password: match secrets.exists(monitoring)? {
-            true => Some(read(MONITORING_PASSWORD_SECRET)?),
-            false => None,
-        },
+        monitoring_password: optional(MONITORING_PASSWORD_SECRET)?,
     })
 }
 
@@ -317,8 +349,11 @@ pub(crate) async fn migrate_step(
     }
 
     let target = {
-        let (secrets, environment, host) =
-            (state.secrets.clone(), environment.to_string(), host.to_string());
+        let (secrets, environment, host) = (
+            state.secrets.clone(),
+            environment.to_string(),
+            host.to_string(),
+        );
         tokio::task::spawn_blocking(move || {
             migration_target(&secrets, &manifest, &environment, &host)
         })
@@ -423,7 +458,10 @@ mod test {
             .write(SecretId::new("prod", "ant_data_farm_user", None), b"ants\n")
             .unwrap();
         secrets
-            .write(SecretId::new("prod", "ant_data_farm_db", None), b"typesofants")
+            .write(
+                SecretId::new("prod", "ant_data_farm_db", None),
+                b"typesofants",
+            )
             .unwrap();
         secrets
             .write(
@@ -455,7 +493,9 @@ mod test {
         let root = TempDir::new().unwrap();
         let secrets = store_with_identity(root.path());
         for name in ["ant_data_farm_user", "ant_data_farm_db"] {
-            secrets.write(SecretId::new("prod", name, None), b"x").unwrap();
+            secrets
+                .write(SecretId::new("prod", name, None), b"x")
+                .unwrap();
         }
         secrets
             .write(

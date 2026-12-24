@@ -1119,49 +1119,6 @@ async fn users_verification_attempt_returns_200_email_verified_twice() {
     assert_eq!(res.status(), StatusCode::OK);
 }
 
-/// An email the newsletter added was never verified, so two-factor refuses it before sending
-/// anything, issue #3160.
-#[tokio::test]
-#[traced_test]
-async fn users_email_returns_401_email_never_verified() {
-    let (fixture, cookie) = TestFixture::with_auth(FixtureOptions::new()).await;
-
-    {
-        let res = fixture
-            .client
-            .post("/api/users/subscribe-newsletter")
-            .header("Cookie", &cookie)
-            .json(&json!({ "email": "newsletter@domain.com" }))
-            .send()
-            .await;
-
-        assert_eq!(res.status(), StatusCode::OK);
-    }
-
-    let weak_cookie = log_in(&fixture).await;
-    {
-        let req = AddEmailRequest {
-            email: "newsletter@domain.com".to_string(),
-            force_send: true,
-        };
-
-        let res = fixture
-            .client
-            .post("/api/users/email")
-            .header("Cookie", &weak_cookie)
-            .json(&req)
-            .send()
-            .await;
-
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-
-        let sender = fixture.state.email.as_ref() as &dyn Any;
-        let sender = sender.downcast_ref::<TestEmailSender>().unwrap();
-        let msgs = sender.all_msgs().await;
-        assert!(msgs.iter().all(|m| m.recipient != "newsletter@domain.com"));
-    }
-}
-
 /// Anyone who can read the logs could otherwise log in as the user.
 #[tokio::test]
 #[traced_test]

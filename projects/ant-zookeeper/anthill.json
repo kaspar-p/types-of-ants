@@ -1,6 +1,7 @@
 {
   "project": "ant-zookeeper",
   "description": "the typesofants deployment orchestrator",
+  "dependencies": ["ant-matchmaker", "ant-zookeeper-db"],
   "build": "makefile",
   "ports": {
     "primary": 3235

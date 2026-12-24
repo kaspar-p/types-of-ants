@@ -1,7 +1,4 @@
-use std::{
-    fs::exists,
-    path::Path,
-};
+use std::{fs::exists, path::Path};
 
 use ant_zookeeper::routes::service::{UpsertRevisionRequest, UpsertRevisionResponse};
 use assertables::assert_contains;

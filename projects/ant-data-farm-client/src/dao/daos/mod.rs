@@ -2,6 +2,7 @@ pub mod ants;
 pub mod api_tokens;
 pub mod hosts;
 pub mod lib;
+pub mod newsletter;
 pub mod releases;
 pub mod tweets;
 pub mod twilio_webhooks;

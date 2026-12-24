@@ -1,6 +1,7 @@
 {
   "project": "ant-monitor-fe",
   "description": "the typesofants monitoring frontend",
+  "dependencies": ["ant-monitor", "ant-sawmill"],
   "build": "docker",
   "routing": {
     "domain": "ant-monitor-fe.typesofants.org",

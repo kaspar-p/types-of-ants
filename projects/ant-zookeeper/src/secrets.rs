@@ -85,10 +85,9 @@ impl IdentityStore for Keychain {
             ),
         }
         let identity = String::from_utf8(output.stdout).context("the identity isn't text")?;
-        let identity = identity
-            .trim()
-            .parse::<Identity>()
-            .map_err(|e| anyhow::anyhow!("the Keychain's {} isn't an age identity: {e}", self.service))?;
+        let identity = identity.trim().parse::<Identity>().map_err(|e| {
+            anyhow::anyhow!("the Keychain's {} isn't an age identity: {e}", self.service)
+        })?;
         Ok(Some(identity))
     }
 
@@ -460,7 +459,10 @@ mod tests {
     fn read_of_a_missing_secret_names_where_it_looked() {
         let root = TempDir::new().unwrap();
 
-        let err = store_with_identity(&root).read(JWT).unwrap_err().to_string();
+        let err = store_with_identity(&root)
+            .read(JWT)
+            .unwrap_err()
+            .to_string();
 
         assert!(err.contains("beta/jwt.secret"), "{err}");
     }
@@ -497,7 +499,9 @@ mod tests {
             .write(SecretId::new("beta", "db_password", None), b"\x00\xff")
             .unwrap();
 
-        let dir = store.decrypted_dir("beta", &["jwt", "db_password"]).unwrap();
+        let dir = store
+            .decrypted_dir("beta", &["jwt", "db_password"])
+            .unwrap();
         let path = dir.path().to_path_buf();
 
         assert_eq!(std::fs::read(path.join("jwt.secret")).unwrap(), b"hunter2");
@@ -517,7 +521,10 @@ mod tests {
         let root = TempDir::new().unwrap();
         let store = store_with_identity(&root);
 
-        let err = store.decrypted_dir("beta", &["jwt"]).unwrap_err().to_string();
+        let err = store
+            .decrypted_dir("beta", &["jwt"])
+            .unwrap_err()
+            .to_string();
 
         assert!(err.contains("jwt.secret.age"), "{err}");
     }

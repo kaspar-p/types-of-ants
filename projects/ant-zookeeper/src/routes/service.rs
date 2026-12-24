@@ -26,7 +26,9 @@ use tempfile::tempdir_in;
 use tokio::fs::create_dir_all;
 use tracing::{info, warn};
 
-use crate::fs::{artifact_file_name, artifact_persist_dir, envs_persist_dir, project_envs_file_name};
+use crate::fs::{
+    artifact_file_name, artifact_persist_dir, envs_persist_dir, project_envs_file_name,
+};
 use crate::{err::AntZookeeperError, secrets::SecretId, state::AntZookeeperState};
 
 #[derive(Serialize, Deserialize)]

@@ -1,21 +1,8 @@
 import { expect, Page, test } from "@playwright/test";
-import { readdirSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { PAGES } from "./pages";
 
 /** The four colors text may be, see CLAUDE.md. */
 const COLORS = ["primary", "good", "bad", "info"];
-
-/** Every page the site has, from src/app, but those with a part of the path in brackets. */
-const APP = join(__dirname, "../../src/app");
-const PAGES = readdirSync(APP, { recursive: true, encoding: "utf8" })
-  .filter((f) => f.endsWith(`${sep}page.tsx`) || f === "page.tsx")
-  .map((f) =>
-    relative(APP, join(APP, f, ".."))
-      .split(sep)
-      .join("/"),
-  )
-  .filter((dir) => !dir.includes("["))
-  .map((dir) => (dir ? `/${dir}/` : "/"));
 
 /** Each color's computed value, as the browser writes colors, and links' own. */
 function colorValues(page: Page): Promise<Record<string, string>> {

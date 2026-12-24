@@ -1,6 +1,7 @@
 {
   "project": "ant-on-the-web",
   "description": "the typesofants web server",
+  "dependencies": ["ant-matchmaker", "ant-data-farm"],
   "build": "makefile",
   "archetype": "webservice",
   "routing": [

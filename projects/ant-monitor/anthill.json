@@ -1,6 +1,7 @@
 {
   "project": "ant-monitor",
   "description": "the typesofants monitoring aggregator and storage server",
+  "dependencies": ["ant-matchmaker"],
   "build": "makefile",
   "routing": {
     "domain": "ant-monitor.typesofants.org",

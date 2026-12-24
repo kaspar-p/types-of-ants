@@ -22,11 +22,11 @@ export default function LoginPage() {
   return (
     <div className="h-full w-full flex flex-col md:flex-row justify-center">
       <>
-        <div className="m-4 w-full md:w-8/12 xl:w-3/12">
+        <div className="m-4 md:w-8/12 xl:w-3/12">
           <Title>login</Title>
           <LoginBox setWeakAuth={setWeakAuth} />
         </div>
-        <div className="m-4 w-full md:w-8/12 xl:w-3/12">
+        <div className="m-4 md:w-8/12 xl:w-3/12">
           <Title>signup</Title>
           <SignupBox setWeakAuth={setWeakAuth} />
         </div>

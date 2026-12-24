@@ -26,8 +26,12 @@ export type AntOnTheWebResponse = { __status: 200 } & (
   | { __type: "LoginResponse" }
   | { __type: "LogoutResponse" }
   | { __type: "ChangeUsernameResponse" }
-  | { __type: "AddPhoneNumberResponse" }
-  | { __type: "AddEmailResponse" }
+  | { __type: "RemoveContactResponse" }
+  | {
+      __type: "AddPhoneNumberResponse";
+      resolution: "added" | "alreadyAdded";
+    }
+  | { __type: "AddEmailResponse"; resolution: "added" | "alreadyAdded" }
   | { __type: "VerificationAttemptResponse" }
   | { __type: "PasswordResetCodeResponse" }
   | { __type: "PasswordResetSecretResponse"; secret: string }
@@ -39,5 +43,4 @@ export type AntOnTheWebResponse = { __status: 200 } & (
 );
 
 export type QueryResponse<T extends AntOnTheWebResponse["__type"]> =
-  | (AntOnTheWebResponse & { __type: T })
-  | AntOnTheWebError;
+  (AntOnTheWebResponse & { __type: T }) | AntOnTheWebError;

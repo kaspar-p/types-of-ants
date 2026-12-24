@@ -1,5 +1,6 @@
 pub mod ants;
 pub mod api_tokens;
+pub mod contacts;
 pub mod fallback;
 pub mod files;
 pub mod fixture;

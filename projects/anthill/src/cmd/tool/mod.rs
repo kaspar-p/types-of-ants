@@ -1,6 +1,8 @@
 //! Tools for operating the typesofants fleet: its logs, its metrics, its dashboards, its
-//! deployments, its tailnet, its secrets and Twilio, which sends its texts.
+//! deployments, its tailnet, its secrets, Twilio, which sends its texts, and ant-data-farm's dev
+//! database's scenarios.
 
+pub mod ant_data_farm;
 pub mod ant_monitor;
 pub mod cluster;
 pub mod deployments;
@@ -31,6 +33,7 @@ enum Tool {
     Logs(logs::LogsCmd),
     Metrics(metrics::MetricsCmd),
     AntMonitor(ant_monitor::AntMonitorCmd),
+    AntDataFarm(ant_data_farm::AntDataFarmCmd),
     Deployments(deployments::DeploymentsCmd),
     Cluster(cluster::ClusterCmd),
     Tailnet(tailnet::TailnetCmd),
@@ -43,6 +46,7 @@ pub async fn tool(cmd: ToolCmd) -> Result<(), anyhow::Error> {
         Tool::Logs(cmd) => logs::logs(cmd).await,
         Tool::Metrics(cmd) => metrics::metrics(cmd).await,
         Tool::AntMonitor(cmd) => ant_monitor::ant_monitor(cmd).await,
+        Tool::AntDataFarm(cmd) => ant_data_farm::ant_data_farm(cmd).await,
         Tool::Deployments(cmd) => deployments::deployments(cmd).await,
         Tool::Cluster(cmd) => cluster::cluster(cmd).await,
         Tool::Tailnet(cmd) => tailnet::tailnet(cmd).await,

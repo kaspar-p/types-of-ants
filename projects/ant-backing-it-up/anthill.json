@@ -1,6 +1,7 @@
 {
   "project": "ant-backing-it-up",
   "description": "the typesofants backup processor",
+  "dependencies": ["ant-matchmaker", "ant-archive", "ant-fs"],
   "build": "makefile",
   "archetype": "webservice",
   "ports": {

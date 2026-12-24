@@ -4,6 +4,7 @@ pub use crate::dao::dao_trait::DaoTrait;
 pub use crate::dao::daos::ants;
 use crate::dao::daos::api_tokens::ApiTokensDao;
 pub use crate::dao::daos::hosts;
+pub use crate::dao::daos::newsletter;
 pub use crate::dao::daos::releases;
 pub use crate::dao::daos::tweets;
 pub use crate::dao::daos::twilio_webhooks;
@@ -12,9 +13,9 @@ pub use crate::dao::daos::verifications;
 pub use crate::dao::daos::web_actions;
 
 use crate::dao::daos::{
-    ants::AntsDao, hosts::HostsDao, releases::ReleasesDao, tweets::TweetsDao,
-    twilio_webhooks::TwilioWebhooksDao, users::UsersDao, verifications::VerificationsDao,
-    web_actions::WebActionsDao,
+    ants::AntsDao, hosts::HostsDao, newsletter::NewsletterDao, releases::ReleasesDao,
+    tweets::TweetsDao, twilio_webhooks::TwilioWebhooksDao, users::UsersDao,
+    verifications::VerificationsDao, web_actions::WebActionsDao,
 };
 use ant_library::db::{
     database_connection, database_connection_dynamic, ConnectionPool, DatabaseConfig,
@@ -37,6 +38,7 @@ pub struct AntDataFarmClient {
     pub hosts: HostsDao,
     pub web_actions: WebActionsDao,
     pub twilio_webhooks: TwilioWebhooksDao,
+    pub newsletter: NewsletterDao,
     // pub deployments: DeploymentsDao,
     // pub metrics: MetricsDao,
     // pub tests: TestsDao,
@@ -98,6 +100,7 @@ impl AntDataFarmClient {
             hosts: HostsDao::new(pool.clone()).await?,
             web_actions: WebActionsDao::new(pool.clone()).await?,
             twilio_webhooks: TwilioWebhooksDao::new(pool.clone()).await?,
+            newsletter: NewsletterDao::new(pool.clone()).await?,
         })
     }
 }

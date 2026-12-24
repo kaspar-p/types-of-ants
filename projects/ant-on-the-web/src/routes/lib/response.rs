@@ -24,6 +24,7 @@ pub enum AntOnTheWebResponse {
     SubscribeNewsletterResponse,
     GetUserResponse(GetUserResponse),
     ChangeUsernameResponse,
+    RemoveContactResponse,
     VerificationAttemptResponse(VerificationAttemptResponse),
     AddPhoneNumberResponse(AddPhoneNumberResponse),
     AddEmailResponse(AddEmailResponse),

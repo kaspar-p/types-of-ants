@@ -1,6 +1,7 @@
 {
   "project": "ant-host-agent",
   "description": "the typesofants host agent",
+  "dependencies": ["ant-matchmaker"],
   "build": "makefile",
   "cluster": "global_infrastructure",
   "archetype": "webservice",

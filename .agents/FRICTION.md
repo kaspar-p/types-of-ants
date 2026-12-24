@@ -278,6 +278,17 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **A scripted replace silently did nothing.** A Python heredoc's `\u00b7`
       became the real character, which didn't match the escape a bash heredoc
       had written to the file. Grep after a scripted edit.
+
+- [ ] **zsh copies a redirected stream to every target.** `cmd 2>&1 >/dev/null`
+      meant to keep only stderr also sent stdout down the pipe, so a secret
+      `ah tool secret read` printed reached the session's output. Never redirect
+      a secret read's streams to inspect it; print only its length or a hash.
+- [ ] **zsh doesn't split an unquoted variable into words.** `set -- $pair` put
+      the whole string in `$1`, so a loop read an empty secret and Twilio said
+      401. Use `${=pair}` or an array.
+- [ ] **`head` and `curl` weren't on the shell's PATH** partway through the
+      session; `/usr/bin/curl` worked. Check a failing command exists before
+      reading its silence as an answer.
 - [ ] **ant-host-agent's e2e image wiped Rosetta.** It booted systemd in a
       `--privileged` container without masking systemd-binfmt, which clears
       the Docker VM's binfmt handlers, so every amd64 container after it failed
@@ -292,17 +303,39 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       name. Use `'.+'`.
 - [ ] **zsh doesn't split `$M` either**, with `M="ah tool metrics query"`.
       Write a function, `q(){ ah tool metrics query "$1"; }`.
-
-- [ ] **zsh copies a redirected stream to every target.** `cmd 2>&1 >/dev/null`
-      meant to keep only stderr also sent stdout down the pipe, so a secret
-      `ah tool secret read` printed reached the session's output. Never redirect
-      a secret read's streams to inspect it; print only its length or a hash.
-- [ ] **zsh doesn't split an unquoted variable into words.** `set -- $pair` put
-      the whole string in `$1`, so a loop read an empty secret and Twilio said
-      401. Use `${=pair}` or an array.
-- [ ] **`head` and `curl` weren't on the shell's PATH** partway through the
-      session; `/usr/bin/curl` worked. Check a failing command exists before
-      reading its silence as an answer.
+- [ ] **"Worktrees blow up space" is really `target/` blowing up.** A
+      worktree's tracked files are ~17 MB; the root's `target/debug` was
+      205 GB, 185 GB of it 841k stale files in `deps/` that cargo never
+      deletes. A worktree only costs its own fresh `target/` (8.4 GB for one
+      agent worktree).
+- [ ] **`du --exclude` doesn't exist on macOS.** BSD `du` has no
+      `--exclude`; use `-I` or measure the subdirectories.
+- [ ] **`projects/ant-on-the-web/docs/api/users.md` describes an API that
+      isn't there.** It documents `/api/v1/user` with `/get-profile`,
+      `/submit-suggestion` and `/newsletter-signup`; the routes are
+      `/api/users/...` in `src/routes/users.rs`, `/user`, `/email`,
+      `/subscribe-newsletter` and more. Read the router, not the doc.
+- [ ] **`registered_user_phone_number.deleted_at` looks like soft delete and
+      isn't.** Migration 029 adds the column; no query sets or reads it, and
+      `registered_user_with_contacts` lists every row, so a row with
+      `deleted_at` set would still be a contact. `registered_user_email` has no
+      such column.
+- [ ] **A newsletter email isn't a newsletter row, it's the "nobody" user's
+      email.** `subscribe_email` without a strong cookie adds the address to
+      `registered_user_email` under the `nobody` user (`optional_authenticate`
+      falls back to it), so the address is then "taken" by an account:
+      `POST /api/users/email` answers 409 to a real user adding it.
+- [ ] **"Already added" in `POST /api/users/email` doesn't mean verified.**
+      `already_added` only checks the contact tables, which `subscribe_email`
+      fills without a code, so an address on the account may never have been
+      proved.
+- [ ] **ant-data-farm's `monitoring` user can't read a single app table.**
+      Migration 043 grants `select` on schema `public`, but prod's tables live
+      in schema `typesofants` (the app user's own, first on `search_path` as
+      `"$user"`), and `public` is empty. `connect_monitoring.sh prod` connects,
+      then `registered_user_email` "does not exist", even with
+      `search_path = typesofants`. Read-only queries went through
+      `connect.sh prod` with `set default_transaction_read_only = on` instead.
 - [ ] **A CPU profile's line and column numbers are 0-based.** Reading the
       minified runtime at a frame's `lineNumber:columnNumber` as 1-based lines
       printed empty text for most frames, which looked like the wrong file.
@@ -328,3 +361,81 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **A cpuprofile window that's too wide reads start-up.** Profiling a
       faster build with the slower one's 26 s window took in JIT warm-up, and
       its CPU per page looked 22 ms higher than the build it beat by 26 ms.
+- [ ] **`ah dev ant-on-the-web` panics without dev's Consul.** It finds
+      ant-data-farm only through service discovery, so with
+      `ah dev ant-matchmaker` not running it logs ANT-ERR-044 for 40 s, then
+      panics with "db connection failed: service not found: ant-data-farm",
+      though the database is up on its port.
+- [ ] **Eleven `run.sh` files weren't executable in git.** Packaging sets the
+      mode, so the hosts never noticed, but a `dev.sh` that `exec`s its
+      `run.sh`, like ant-fs's, ant-backing-it-up's and ant-looking-pretty's
+      release run, failed with "Permission denied".
+- [ ] **ant-looking-pretty's build fails without `commit_sha`.**
+      `next.config.js` returns it as the build id, and Next.js refuses an
+      undefined one ("generateBuildId did not return a string"); `ah build`
+      sets it, and `build:standalone` sets it to `test`.
+- [ ] **Grepping a cargo build's output for "error" matches crate names.** A
+      wait loop stopped at `Compiling thiserror`; `^error` is cargo's.
+- [ ] **ant-data-farm's migrations' history starts at 2025-08-04.** Commit
+      7dbded8 renamed every migration from `data/sql/` to `migrations/`, so
+      `git log --diff-filter=A -- <migration>` dates them all to the rename.
+      Find when one was written with `git log -S '<a line of it>'`.
+- [ ] **An empty commit from `git log --until` made `git show` read HEAD.**
+      `--until` filters on committer date and matched nothing, so
+      `git show $c:path` ran as `git show :path`, the index's copy, and
+      printed today's code as if it were May 2025's.
+- [ ] **A bench's gap between requests slows the laptop, not the page.** With
+      100 ms between requests the M-series cores idle down: a prerendered page
+      measured p50 6.5 ms with the gap and 1.7 ms without. The hosts run the
+      performance governor, so local runs should use `GAP=0`.
+- [ ] **A worktree with node_modules symlinked to another checkout won't
+      build.** Turbopack failed with "Could not find the Next.js package
+      (next/package.json)"; `npm ci` in the worktree did.
+- [ ] **`force-dynamic` in ant-looking-pretty's root layout isn't about
+      freshness.** Prerendering a page runs the layout's and Header's backend
+      calls at build time, where `lib.ts` points them at
+      `http://fake.local:1` and the build fails with "fetch failed: bad port";
+      it came in with "Simplify baseURI" (948fa45), no reason given.
+- [ ] **A tar `--exclude` pattern matches at any depth.** Shipping a local
+      standalone build to antworker002 with `--exclude 'log.*'`, to leave out
+      bench logs, also dropped `node_modules/next/dist/build/output/log.js`, and
+      every server died at start with "Cannot find module
+      '../build/output/log'". Ship the directory whole and delete the logs on
+      the far side.
+- [ ] **The "contact taken meanwhile" 500 in `verification-attempt` can't
+      happen one request at a time.** I put it in #3284 as a race to fix.
+      `resend_*_verification_code` cancels every outstanding code for the
+      contact, whoever started it, so a second user verifying the address has
+      already cancelled the first user's code: the first then gets 400
+      "Invalid token.", never the unique-constraint 500. Only truly concurrent
+      requests reach the constraint, which keeps the data right anyway.
+- [ ] **chrome-devtools-mcp answers nothing to tool calls sent before it's
+      ready.** Piping requests into it with `sleep`s between them got back
+      only `initialize`'s answer, and stdin closing ended the server before it
+      answered the rest. A client that waits for each answer before sending
+      the next worked. Every page tool also needs a `pageId`, from `new_page`
+      or `list_pages`.
+- [ ] **`npx playwright test` alone tests the last standalone build.** The
+      fake site serves `.next/standalone`, so a changed page tests as it was
+      until `npm run build:standalone` (or `npm run test:e2e`) runs. New tests
+      failed with the very numbers they had before the fix.
+- [ ] **A layout test passed because its address had no hyphen.** The browser
+      breaks a long email only at a hyphen, so `a.b.c@example.com` overflowed
+      on one line where the real `scenario-many.pending@...` wrapped. Test
+      data for wrapping needs a break opportunity.
+- [ ] **The profile's column was `md:w-12 xl:w-3/12`.** `w-12` is 3rem, not
+      a twelfth: between 768 and 1279px wide the whole profile was 48px
+      wide, and at xl a quarter of the page, which wrapped every address.
+- [ ] **ant-data-farm in dev is a Docker container started outside `ah dev`.**
+      Nothing records it, so `ah dev` tells it's running by its port, 3236, and
+      not by a process.
+- [ ] **Headless Chrome's window is never narrower than 500px.** `resize_page`
+      to 375 gave 500px screenshots that looked like a phone's and weren't. A
+      phone's width needs `emulate` with `viewport: "375x667x1,mobile,touch"`.
+- [ ] **A button inside a link counted as a second line of text.** Counting
+      a control's lines from a range over the whole link took the button's box
+      as a line of its own; only the text nodes' rects are its lines. And a
+      link within a sentence, like the terms' "Privacy Policy", wraps with the
+      sentence, which isn't the bug "a control broken in two" is.
+- [ ] **`npx prettier --write src` reformats files nobody touched.** It added
+      trailing commas to `useTimedText.tsx`; prettier only the files changed.

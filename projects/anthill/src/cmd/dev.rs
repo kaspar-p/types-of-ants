@@ -2,7 +2,10 @@ use anthill_manifest::AnthillManifest;
 use anyhow::Context;
 use clap_complete::engine::ArgValueCompleter;
 
+use std::{path::Path, path::PathBuf, time::Duration};
+
 use crate::complete::complete_projects;
+use crate::dev_processes::{DevProcess, DevProcesses};
 use crate::git::GitState;
 use crate::procs;
 
@@ -10,6 +13,15 @@ use crate::procs;
 pub struct DevCmd {
     #[arg(add = ArgValueCompleter::new(complete_projects))]
     project: String,
+
+    /// Runs the project's release build, the one it deploys, still with dev's secrets, ports and
+    /// Consul. A project whose dev run is already its release build runs as it would without.
+    #[arg(long)]
+    release: bool,
+
+    /// Where this run's output goes, given by the `ah dev` that started it for another project.
+    #[arg(long, hide = true)]
+    log: Option<PathBuf>,
 
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     args: Vec<String>,
@@ -58,10 +70,310 @@ pub async fn dev(cmd: DevCmd) -> Result<(), anyhow::Error> {
             .to_string_lossy()
             .into_owned(),
     );
+    // Each dev.sh builds the way its Makefile's target of the same name does.
+    env.insert(
+        "BUILD_MODE".to_string(),
+        if cmd.release { "release" } else { "debug" }.to_string(),
+    );
     env.insert(
         "PERSIST_DIR".to_string(),
         project_dir.join("dev-fs").to_string_lossy().into_owned(),
     );
 
+    let processes = DevProcesses::new(repo_root.join("dev-fs").join("processes"));
+    let key = DevProcesses::key(&cmd.project, &cmd.args);
+    if let Some(running) = processes.running(&key, &cmd.project) {
+        anyhow::bail!(
+            "{key} is already running, as pid {}{}. Stop it with `kill -INT -{}`.",
+            running.pid,
+            running
+                .log
+                .map(|log| format!(", its output in {}", log.display()))
+                .unwrap_or_default(),
+            running.pid
+        );
+    }
+
+    start_dependencies(&repo_root.join("projects"), &processes, &cmd.project, &env).await?;
+
+    let _claim = processes.claim(
+        &key,
+        &DevProcess {
+            pid: std::process::id(),
+            log: cmd.log,
+        },
+    )?;
     procs::spawn_and_wait(&project_dir, &manifest, &env, &cmd.args).await
+}
+
+/// How long a dependency has to listen on its port, from its first build on.
+const DEPENDENCY_START_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// Starts each project `project` depends on that isn't running yet, each as an `ah dev` of its
+/// own in a process group of its own, so the terminal's Ctrl+C stops `project` and leaves them
+/// running. Each is waited on until it listens on its primary port, if it has one.
+async fn start_dependencies(
+    projects_dir: &Path,
+    processes: &DevProcesses,
+    project: &str,
+    env: &std::collections::HashMap<String, String>,
+) -> Result<(), anyhow::Error> {
+    let manifest_of =
+        |p: &str| AnthillManifest::from_file(&projects_dir.join(p).join("anthill.json"));
+    let order = start_order(project, |p| Ok(manifest_of(p)?.dependencies))?;
+
+    for dependency in order {
+        let key = DevProcesses::key(&dependency, &[]);
+        if let Some(running) = processes.running(&key, &dependency) {
+            eprintln!("{dependency} is already running, as pid {}", running.pid);
+            continue;
+        }
+
+        let port = manifest_of(&dependency)?
+            .with_ports_from(&dependency, env)
+            .ports
+            .and_then(|p| p.primary);
+        if let Some(port) = port {
+            if listening(port).await {
+                eprintln!("{dependency} is already running outside of ah dev, on port {port}");
+                continue;
+            }
+        }
+
+        let log = processes.log_path(&key);
+        std::fs::create_dir_all(log.parent().expect("a log is in a directory"))?;
+        let out = std::fs::File::create(&log)
+            .with_context(|| format!("failed to create {}", log.display()))?;
+        let mut child = tokio::process::Command::new(std::env::current_exe()?)
+            .arg("dev")
+            .arg("--log")
+            .arg(&log)
+            .arg(&dependency)
+            .stdin(std::process::Stdio::null())
+            .stdout(out.try_clone()?)
+            .stderr(out)
+            .process_group(0)
+            .spawn()
+            .with_context(|| format!("failed to start {dependency}"))?;
+        let pid = child.id().unwrap_or_default();
+        eprintln!(
+            "started {dependency} as pid {pid}, its output in {}, stopped with `kill -INT -{pid}`",
+            log.display()
+        );
+
+        let Some(port) = port else {
+            continue;
+        };
+        eprintln!("waiting for {dependency} to listen on port {port}...");
+        let started = std::time::Instant::now();
+        while !listening(port).await {
+            if let Some(status) = child.try_wait()? {
+                anyhow::bail!(
+                    "{dependency} exited ({status}) before listening on port {port}, its output is in {}",
+                    log.display()
+                );
+            }
+            if started.elapsed() > DEPENDENCY_START_TIMEOUT {
+                anyhow::bail!(
+                    "{dependency} didn't listen on port {port} within {} minutes, its output is in {}",
+                    DEPENDENCY_START_TIMEOUT.as_secs() / 60,
+                    log.display()
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    Ok(())
+}
+
+async fn listening(port: u16) -> bool {
+    matches!(
+        tokio::time::timeout(
+            Duration::from_millis(200),
+            tokio::net::TcpStream::connect(("127.0.0.1", port))
+        )
+        .await,
+        Ok(Ok(_))
+    )
+}
+
+/// The projects to start before `project`, every one it depends on, through those it depends on,
+/// each once and after its own, as `dependencies_of` names each one's.
+pub fn start_order(
+    project: &str,
+    dependencies_of: impl Fn(&str) -> Result<Vec<String>, anyhow::Error>,
+) -> Result<Vec<String>, anyhow::Error> {
+    fn visit(
+        project: &str,
+        dependencies_of: &impl Fn(&str) -> Result<Vec<String>, anyhow::Error>,
+        path: &mut Vec<String>,
+        order: &mut Vec<String>,
+    ) -> Result<(), anyhow::Error> {
+        if path.iter().any(|p| p == project) {
+            anyhow::bail!(
+                "dependencies go in a cycle: {} -> {project}",
+                path.join(" -> ")
+            );
+        }
+        if order.iter().any(|p| p == project) {
+            return Ok(());
+        }
+
+        path.push(project.to_string());
+        for dependency in dependencies_of(project)
+            .with_context(|| format!("failed to read {project}'s dependencies"))?
+        {
+            visit(&dependency, dependencies_of, path, order)?;
+        }
+        path.pop();
+        order.push(project.to_string());
+        Ok(())
+    }
+
+    let mut order = Vec::new();
+    visit(project, &dependencies_of, &mut Vec::new(), &mut order)?;
+    // The last is the project itself, which isn't its own dependency.
+    order.pop();
+    Ok(order)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use clap::Parser;
+
+    use super::{start_order, DevCmd};
+
+    fn graph(edges: &[(&str, &[&str])]) -> impl Fn(&str) -> Result<Vec<String>, anyhow::Error> {
+        let edges: HashMap<String, Vec<String>> = edges
+            .iter()
+            .map(|(p, deps)| (p.to_string(), deps.iter().map(|d| d.to_string()).collect()))
+            .collect();
+        move |p| Ok(edges.get(p).cloned().unwrap_or_default())
+    }
+
+    #[test]
+    fn start_order_starts_dependencies_before_their_dependents() {
+        let order = start_order(
+            "ant-looking-pretty",
+            graph(&[
+                ("ant-looking-pretty", &["ant-matchmaker", "ant-on-the-web"]),
+                ("ant-on-the-web", &["ant-matchmaker", "ant-data-farm"]),
+            ]),
+        )
+        .unwrap();
+
+        assert_eq!(
+            order,
+            vec!["ant-matchmaker", "ant-data-farm", "ant-on-the-web"]
+        );
+    }
+
+    #[test]
+    fn start_order_is_empty_without_dependencies() {
+        let order = start_order("ant-matchmaker", graph(&[])).unwrap();
+
+        assert!(order.is_empty(), "{order:?}");
+    }
+
+    #[test]
+    fn start_order_refuses_a_cycle() {
+        let err = start_order(
+            "ant-a",
+            graph(&[
+                ("ant-a", &["ant-b"]),
+                ("ant-b", &["ant-c"]),
+                ("ant-c", &["ant-a"]),
+            ]),
+        )
+        .unwrap_err();
+
+        assert!(
+            err.to_string().contains("ant-a -> ant-b -> ant-c -> ant-a"),
+            "{err}"
+        );
+    }
+
+    /// Every project's dependencies are projects `ah dev` can run, none of them through a cycle.
+    #[test]
+    fn every_projects_dependencies_can_be_started() {
+        let root = crate::git::GitState::new().unwrap().root;
+        let projects = root.join("projects");
+        for entry in std::fs::read_dir(&projects).unwrap() {
+            let manifest_path = entry.unwrap().path().join("anthill.json");
+            if !manifest_path.exists() {
+                continue;
+            }
+            let manifest = anthill_manifest::AnthillManifest::from_file(&manifest_path).unwrap();
+
+            let order = start_order(&manifest.project, |p| {
+                let dir = projects.join(p);
+                anyhow::ensure!(
+                    p == manifest.project || dir.join(".anthill").join("dev.sh").exists(),
+                    "{p} has no .anthill/dev.sh"
+                );
+                Ok(
+                    anthill_manifest::AnthillManifest::from_file(&dir.join("anthill.json"))?
+                        .dependencies,
+                )
+            });
+
+            assert!(
+                order.is_ok(),
+                "{}: {:#}",
+                manifest.project,
+                order.unwrap_err()
+            );
+        }
+    }
+
+    fn parse(line: &[&str]) -> DevCmd {
+        match crate::Cli::try_parse_from(line).unwrap() {
+            crate::Cli::Dev(cmd) => cmd,
+            _ => panic!("not ah dev"),
+        }
+    }
+
+    #[test]
+    fn dev_release_after_the_project_runs_its_release_build() {
+        let cmd = parse(&["ah", "dev", "ant-on-the-web", "--release"]);
+
+        assert!(cmd.release);
+        assert!(cmd.args.is_empty(), "{:?}", cmd.args);
+    }
+
+    #[test]
+    fn dev_release_with_args_for_dev_sh() {
+        let cmd = parse(&["ah", "dev", "ant-matchmaker", "--release", "client"]);
+
+        assert!(cmd.release);
+        assert_eq!(cmd.args, vec!["client"]);
+    }
+
+    /// The `ah dev` that starts a dependency tells it where its output goes, ahead of the project.
+    #[test]
+    fn dev_log_is_read_before_the_project() {
+        let cmd = parse(&[
+            "ah",
+            "dev",
+            "--log",
+            "/tmp/ant-matchmaker.log",
+            "ant-matchmaker",
+        ]);
+
+        assert_eq!(cmd.project, "ant-matchmaker");
+        assert_eq!(cmd.log, Some("/tmp/ant-matchmaker.log".into()));
+        assert!(cmd.args.is_empty(), "{:?}", cmd.args);
+    }
+
+    /// A project's dev.sh reads its own flags, like ant-archive-db's --reset.
+    #[test]
+    fn dev_other_flags_reach_dev_sh() {
+        let cmd = parse(&["ah", "dev", "ant-archive-db", "--reset"]);
+
+        assert!(!cmd.release);
+        assert_eq!(cmd.args, vec!["--reset"]);
+    }
 }

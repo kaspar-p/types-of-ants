@@ -743,8 +743,10 @@ dependencies = [
 name = "anthill"
 version = "0.1.0"
 dependencies = [
+ "ant-data-farm",
  "ant-library",
  "ant-library-process",
+ "ant-library-test",
  "ant-zookeeper",
  "anthill-manifest",
  "anyhow",

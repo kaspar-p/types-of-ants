@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tracing::debug;
 
@@ -18,6 +18,17 @@ pub fn load_secret(secret_name: &str) -> Result<String, anyhow::Error> {
     Ok(String::from_utf8(load_secret_binary(secret_name)?)?
         .trim()
         .to_owned())
+}
+
+/// [`load_secret`] from `secret_dir` in place of TYPESOFANTS_SECRET_DIR, like `ah` reading
+/// secrets/dev.
+pub fn load_secret_in(secret_dir: &Path, secret_name: &str) -> Result<String, anyhow::Error> {
+    Ok(String::from_utf8(read_secret(find_secret(
+        secret_name,
+        Some(secret_dir.to_path_buf()),
+    ))?)?
+    .trim()
+    .to_owned())
 }
 
 /// Canonicalize the name of a secret
@@ -77,8 +88,11 @@ fn find_secret(secret: &str, secret_dir: Option<PathBuf>) -> Vec<PathBuf> {
 /// ```
 /// will read the file $TYPESOFANTS_SECRET_DIR/secret_key.secret
 pub fn load_secret_binary(secret: &str) -> Result<Vec<u8>, SecretError> {
-    let paths = find_secret(secret, None);
+    read_secret(find_secret(secret, None))
+}
 
+/// The first of `paths` that exists, read.
+fn read_secret(paths: Vec<PathBuf>) -> Result<Vec<u8>, SecretError> {
     for path in &paths {
         if !std::fs::exists(path)? {
             continue;

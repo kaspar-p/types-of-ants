@@ -31,7 +31,7 @@ type BlogListEntryProps = {
 function BlogListEntry(props: BlogListEntryProps) {
   return (
     <div>
-      <div className="pl-6 flex flex-row space-x-3">
+      <div className="pl-6 flex flex-row flex-wrap gap-x-3">
         <Link href={props.href}>
           <div>
             <Text size="xl">{props.title}</Text>

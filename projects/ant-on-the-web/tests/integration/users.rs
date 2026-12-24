@@ -1,5 +1,8 @@
+use std::any::Any;
+
 use crate::{
-    fixture::{get_auth_cookie, FixtureOptions, TestFixture},
+    fixture::{get_auth_cookie, FixtureOptions, TestFixture, TestSmsSender},
+    fixture_email::TestEmailSender,
     fixture_sms::first_otp,
 };
 use http::StatusCode;
@@ -158,14 +161,116 @@ async fn users_phone_number_returns_400_if_invalid() {
     assert_eq!(err.msg, "Field invalid.");
 }
 
+/// Signs up and logs in a second user, "other", returning their weak cookie.
+async fn other_user(fixture: &TestFixture) -> String {
+    let res = fixture
+        .client
+        .post("/api/users/signup")
+        .json(&SignupRequest {
+            username: "other".to_string(),
+            password: "my-ant-password".to_string(),
+            password2: "my-ant-password".to_string(),
+        })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let res = fixture
+        .client
+        .post("/api/users/login")
+        .json(&LoginRequest {
+            method: LoginMethod::Username("other".to_string()),
+            password: "my-ant-password".to_string(),
+        })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    get_auth_cookie(res.headers())
+}
+
+/// A second user, "other", who verified the phone number at signup.
+async fn other_user_with_phone_number(fixture: &TestFixture, phone_number: &str) {
+    let cookie = other_user(fixture).await;
+
+    let res = fixture
+        .client
+        .post("/api/users/phone-number")
+        .header("Cookie", &cookie)
+        .json(&AddPhoneNumberRequest {
+            phone_number: phone_number.to_string(),
+            force_send: true,
+        })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let sms = fixture.state.sms.as_ref() as &dyn Any;
+    let otp = sms
+        .downcast_ref::<TestSmsSender>()
+        .unwrap()
+        .last_otp()
+        .await;
+    let res = fixture
+        .client
+        .post("/api/users/verification-attempt")
+        .header("Cookie", &cookie)
+        .json(&VerificationAttemptRequest {
+            method: VerificationSubmission::Phone {
+                phone_number: phone_number.to_string(),
+                otp,
+            },
+        })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+/// A second user, "other", who verified the email at signup.
+async fn other_user_with_email(fixture: &TestFixture, email: &str) {
+    let cookie = other_user(fixture).await;
+
+    let res = fixture
+        .client
+        .post("/api/users/email")
+        .header("Cookie", &cookie)
+        .json(&AddEmailRequest {
+            email: email.to_string(),
+            force_send: true,
+        })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let emails = fixture.state.email.as_ref() as &dyn Any;
+    let otp = emails
+        .downcast_ref::<TestEmailSender>()
+        .unwrap()
+        .last_otp()
+        .await;
+    let res = fixture
+        .client
+        .post("/api/users/verification-attempt")
+        .header("Cookie", &cookie)
+        .json(&VerificationAttemptRequest {
+            method: VerificationSubmission::Email {
+                email: email.to_string(),
+                otp,
+            },
+        })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
 #[tokio::test]
 #[traced_test]
 async fn users_phone_number_returns_409_if_already_taken() {
     let (fixture, cookie) = TestFixture::with_auth(FixtureOptions::new()).await;
+    other_user_with_phone_number(&fixture, "+1 (222) 333-4444").await;
 
     {
         let req = AddPhoneNumberRequest {
-            phone_number: "+1 (222) 333-4444".to_string(), // The 'nobody' user phone number
+            phone_number: "+1 (222) 333-4444".to_string(),
             force_send: true,
         };
         let res = fixture
@@ -275,10 +380,11 @@ async fn users_email_returns_400_if_invalid() {
 #[traced_test]
 async fn users_email_returns_409_if_already_taken() {
     let (fixture, cookie) = TestFixture::with_auth(FixtureOptions::new()).await;
+    other_user_with_email(&fixture, "other@domain.com").await;
 
     {
         let req = AddEmailRequest {
-            email: "nobody@typesofants.org".to_string(), // the 'nobody' user email
+            email: "other@domain.com".to_string(),
             force_send: true,
         };
         let res = fixture
@@ -1289,7 +1395,7 @@ async fn users_subscribe_newsletter_returns_200_for_unauthenticated_calls() {
 
 #[tokio::test]
 #[traced_test]
-async fn users_subscribe_newsletter_returns_409_if_email_taken_by_another_user() {
+async fn users_subscribe_newsletter_returns_409_if_subscribed_while_logged_out() {
     let (fixture, cookie) = TestFixture::with_auth(FixtureOptions::new()).await;
 
     {

@@ -299,10 +299,9 @@ async fn revision_activates_once() {
     assert_eq!(res.status(), StatusCode::OK);
     let rev_id = res.json::<UpsertRevisionResponse>().await.revision;
 
-    let activations = futures::future::join_all(
-        (0..8).map(|_| fixture.state.db.activate_revision(&rev_id)),
-    )
-    .await;
+    let activations =
+        futures::future::join_all((0..8).map(|_| fixture.state.db.activate_revision(&rev_id)))
+            .await;
 
     let activated = activations
         .into_iter()

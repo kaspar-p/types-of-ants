@@ -4,6 +4,7 @@ import { useUser } from "@/app/UserProvider";
 import { changeUsername } from "@/server/posts";
 import { FormEvent, useState } from "react";
 import { Text, Title } from "@/components/Text";
+import { FormGrid } from "@/components/FormGrid";
 
 type ChangeUsernameBoxProps = {
   onSuccess: () => void | Promise<void>;
@@ -66,7 +67,7 @@ export default function ChangeUsernameBox(props: ChangeUsernameBoxProps) {
         <Text>change the username of your account</Text>
       </div>
       <form autoComplete="off" onSubmit={(e) => handleNewUsername(e)}>
-        <div className="grid grid-cols-3 gap-0">
+        <FormGrid>
           <span className="flex flex-col justify-center">
             <Text>username:</Text>
           </span>
@@ -83,7 +84,7 @@ export default function ChangeUsernameBox(props: ChangeUsernameBoxProps) {
             }}
           />
           <span className="flex flex-col justify-center m-1 content-center" />
-        </div>
+        </FormGrid>
         <div className="w-8/12">
           <input type="submit" value="change username" />
           <span className="flex flex-col justify-center m-1 content-center">

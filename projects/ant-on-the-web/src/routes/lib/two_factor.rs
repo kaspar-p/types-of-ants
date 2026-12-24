@@ -75,8 +75,10 @@ pub enum VerificationReceipt {
 /// What a one-time code is for, which its message tells the user.
 #[derive(Clone, Copy)]
 pub enum CodePurpose {
-    /// Signing up, logging in, or adding a contact.
+    /// Signing up or logging in.
     TwoFactor,
+    /// A logged-in user adding a contact to their account, from their profile.
+    AddContact,
     PasswordReset,
 }
 
@@ -92,6 +94,20 @@ a login or sign-in request generated a one-time code: {otp}
 
 if you did not generate this code, someone may be trying to access your account, please reset \
                      your password as soon as possible.
+
+with love,
+    the typesofants.org team"
+                ),
+            ),
+            CodePurpose::AddContact => (
+                "add this email to typesofants.org".to_string(),
+                format!(
+                    "hello,
+
+someone asked to add this email address to their typesofants.org account. the one-time code \
+                     is: {otp}
+
+if this wasn't you, you can ignore this email, the address will not be added.
 
 with love,
     the typesofants.org team"
@@ -116,6 +132,9 @@ with love,
     fn text(&self, otp: &str) -> String {
         match self {
             CodePurpose::TwoFactor => format!("[typesofants.org] your one-time code is: {otp}"),
+            CodePurpose::AddContact => {
+                format!("[typesofants.org] your code to add this phone number to your account is: {otp}")
+            }
             CodePurpose::PasswordReset => {
                 format!("[typesofants.org] your password reset code is: {otp}")
             }

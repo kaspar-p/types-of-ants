@@ -68,6 +68,16 @@ const ANTS = Array.from({ length: 1296 }, (_, i) => {
   };
 });
 
+/**
+ * Contacts the logged-in user sent a code to that aren't on the account yet. Tests run at once
+ * against this one site, so each adds and removes contacts of its own.
+ */
+const pendingEmails: string[] = [];
+const pendingPhoneNumbers: string[] = [];
+
+/** The one-time code this ant-on-the-web "sends" and accepts. */
+const OTP = "ant-abcde";
+
 /** Favorites of the logged-in user, by ant id: when, in Unix seconds. */
 const favorites = new Map<string, number>([[ANTS[0].antId, 1765000000]]);
 /** Suggestions waiting for a release, newest first, as the feed lists them. */
@@ -120,7 +130,7 @@ async function antOnTheWeb(req: IncomingMessage, res: ServerResponse) {
       return json(200, { ants: unreleased });
     case "GET /api/users/user":
       return loggedIn(req)
-        ? json(200, { user: USER })
+        ? json(200, { user: USER, pendingEmails, pendingPhoneNumbers })
         : json(401, { __type: "AccessDenied", msg: "access denied." });
     case "POST /api/ants/suggest": {
       const { suggestionContent } = await body(req);
@@ -159,12 +169,66 @@ async function antOnTheWeb(req: IncomingMessage, res: ServerResponse) {
         : (res.setHeader("Set-Cookie", AUTH_COOKIE),
           json(200, { __type: "LoginResponse" }));
     }
-    case "POST /api/users/email":
+    case "POST /api/users/email": {
+      const { email } = await body(req);
+      if (USER.emails.includes(String(email)))
+        return json(200, {
+          __type: "AddEmailResponse",
+          resolution: "alreadyAdded",
+        });
+      if (!pendingEmails.includes(String(email)))
+        pendingEmails.push(String(email));
       return json(200, { __type: "AddEmailResponse", resolution: "added" });
+    }
+    case "POST /api/users/phone-number": {
+      const { phoneNumber } = await body(req);
+      const canonical = String(phoneNumber).replace(/[^+\d]/g, "");
+      if (!pendingPhoneNumbers.includes(canonical))
+        pendingPhoneNumbers.push(canonical);
+      return json(200, {
+        __type: "AddPhoneNumberResponse",
+        resolution: "added",
+      });
+    }
+    case "POST /api/users/remove-contact": {
+      // The user keeps at least one contact, as ant-on-the-web's remove_contact requires.
+      const { method } = await body(req);
+      const { email, phone } = method as { email?: string; phone?: string };
+      const list = email !== undefined ? USER.emails : USER.phoneNumbers;
+      const contact = String(email ?? phone);
+      if (!list.includes(contact))
+        return json(400, {
+          __type: "ValidationError",
+          errors: [{ msg: "Not on your account." }],
+        });
+      if (USER.emails.length + USER.phoneNumbers.length <= 1)
+        return json(400, {
+          __type: "ValidationError",
+          errors: [{ msg: "Can't remove your last verified contact." }],
+        });
+      list.splice(list.indexOf(contact), 1);
+      return json(200, { __type: "RemoveContactResponse" });
+    }
     case "POST /api/users/verification-attempt": {
       const { method } = await body(req);
-      const submission = Object.values(method as object)[0] as { otp: string };
-      return submission.otp === "ant-abcde"
+      const { email, phone } = method as {
+        email?: { email: string; otp: string };
+        phone?: { phoneNumber: string; otp: string };
+      };
+      const submission = (email ?? phone) as { otp: string };
+      // A pending contact the code was right for joins the account.
+      if (submission.otp === OTP) {
+        if (email && pendingEmails.includes(email.email)) {
+          pendingEmails.splice(pendingEmails.indexOf(email.email), 1);
+          USER.emails.push(email.email);
+        }
+        const number = phone?.phoneNumber.replace(/[^+\d]/g, "");
+        if (number && pendingPhoneNumbers.includes(number)) {
+          pendingPhoneNumbers.splice(pendingPhoneNumbers.indexOf(number), 1);
+          USER.phoneNumbers.push(number);
+        }
+      }
+      return submission.otp === OTP
         ? (res.setHeader("Set-Cookie", AUTH_COOKIE),
           json(200, {
             __type: "VerificationAttemptResponse",
@@ -184,7 +248,7 @@ async function antOnTheWeb(req: IncomingMessage, res: ServerResponse) {
       // One code works, the one "sent" to whatever contact was typed.
       const { method } = await body(req);
       const submission = Object.values(method as object)[0] as { otp: string };
-      return submission.otp === "ant-abcde"
+      return submission.otp === OTP
         ? json(200, {
             __type: "PasswordResetSecretResponse",
             secret: "a-secret",

@@ -1,6 +1,7 @@
 import { password } from "@/server/posts";
 import { useState, FormEvent } from "react";
 import { Text, Title } from "@/components/Text";
+import { FormGrid } from "@/components/FormGrid";
 
 export type ChangePasswordsBoxProps = {
   secret: string;
@@ -47,7 +48,7 @@ export function ChangePasswordsBox(props: ChangePasswordsBoxProps) {
       </div>
 
       <form autoComplete="off" onSubmit={(e) => handleNewPasswords(e)}>
-        <div className="grid grid-cols-3 gap-0">
+        <FormGrid>
           <span className="flex flex-col justify-center">
             <Text>password:</Text>
           </span>
@@ -81,7 +82,7 @@ export function ChangePasswordsBox(props: ChangePasswordsBoxProps) {
             }}
           />
           <span className="flex flex-col justify-center m-1 content-center" />
-        </div>
+        </FormGrid>
         <div className="w-8/12">
           <input type="submit" value="change password" />
           <span className="flex flex-col justify-center m-1 content-center">

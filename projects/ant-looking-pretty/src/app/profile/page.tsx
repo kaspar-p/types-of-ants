@@ -1,13 +1,16 @@
 "use client";
 
+import AddContactBox from "@/components/AddContactBox";
 import { ChangePasswordsBox } from "@/components/ChangePasswordsBox";
 import ChangeUsernameBox from "@/components/ChangeUsernameBox";
 import { InputBanner } from "@/components/InputBanner";
 import { ErrorBoundary, LoadingBoundary } from "@/components/UnhappyPath";
 import Link from "next/link";
-import { useState } from "react";
+import { PropsWithChildren, useState } from "react";
 import { useUser } from "../UserProvider";
 import { Code, Heading, Text } from "@/components/Text";
+import { ContactMethod } from "../login/contactCode";
+import { removeContact } from "@/server/posts";
 
 const formatPhoneNumber = (p: string): string => {
   const r = /^\+(\d)(\d{3})(\d{3})(\d{4})$/;
@@ -16,11 +19,111 @@ const formatPhoneNumber = (p: string): string => {
   return `+${matches[1]} (${matches[2]}) ${matches[3]}-${matches[4]}`;
 };
 
+/**
+ * What a row of the profile is, beside it, or on a phone, too narrow for the two side by side,
+ * above it and apart from the row before.
+ */
+function Label(props: PropsWithChildren) {
+  return <span className="mt-2 first:mt-0 sm:mt-0">{props.children}</span>;
+}
+
+/** A link that runs `onClick` in place of going anywhere. */
+function ActionLink(props: { label: string; onClick: () => void }) {
+  return (
+    <a
+      href="javascript:void"
+      className="min-w-min"
+      onClick={(e) => {
+        e.preventDefault();
+        props.onClick();
+      }}
+    >
+      <Text>{props.label}</Text>
+    </a>
+  );
+}
+
+/**
+ * One kind of contact on the account: each one with a link to remove it, each pending one with a
+ * link to enter its code, and a link to add another. Its label and its contacts are two cells of
+ * the profile's grid, so every kind's contacts start where the others' do.
+ */
+function ContactList(props: {
+  method: ContactMethod;
+  contacts: string[];
+  pending: string[];
+  /** Whether a contact can be removed: the account keeps at least one. */
+  removable: boolean;
+  format: (contact: string) => string;
+  onAdd: (pending?: string) => void;
+}) {
+  const { resetUser } = useUser();
+  const [msg, setMsg] = useState<string>("");
+
+  const singular = props.method === "email" ? "email" : "phone number";
+  const plural = props.method === "email" ? "emails" : "phone numbers";
+  const count = props.contacts.length + props.pending.length;
+
+  async function remove(contact: string) {
+    const res = await removeContact({
+      method:
+        props.method === "email" ? { email: contact } : { phone: contact },
+    });
+    switch (res.__status) {
+      case 200: {
+        setMsg("");
+        resetUser();
+        break;
+      }
+      case 400: {
+        setMsg(res.errors[0].msg.toLocaleLowerCase());
+        break;
+      }
+      default: {
+        setMsg("something went wrong, please retry");
+        break;
+      }
+    }
+  }
+
+  return (
+    <>
+      <Label>
+        <Text>{`${count === 1 ? singular : plural}:`}</Text>
+      </Label>
+      <span className="flex flex-col gap-y-1">
+        {count === 0 && <Text>none!</Text>}
+        {props.contacts.map((c) => (
+          <span key={c} className="flex flex-row flex-wrap gap-x-2">
+            <Text>{props.format(c)}</Text>
+            {props.removable && (
+              <ActionLink label="remove" onClick={() => remove(c)} />
+            )}
+          </span>
+        ))}
+        {props.pending.map((c) => (
+          <span key={c} className="flex flex-row flex-wrap gap-x-2">
+            <Text>{props.format(c)}</Text>
+            <Text>(pending)</Text>
+            <ActionLink label="enter code" onClick={() => props.onAdd(c)} />
+          </span>
+        ))}
+        <ActionLink label="add?" onClick={() => props.onAdd()} />
+        {msg && <Text color="bad">{msg}</Text>}
+      </span>
+    </>
+  );
+}
+
 export default function ProfilePage() {
   const { user } = useUser();
 
   const [changingPassword, setChangingPassword] = useState<boolean>(false);
   const [changingUsername, setChangingUsername] = useState<boolean>(false);
+  const [adding, setAdding] = useState<{
+    method: ContactMethod;
+    pending?: string;
+  } | null>(null);
 
   return (
     <ErrorBoundary isError={false}>
@@ -35,67 +138,62 @@ export default function ProfilePage() {
                 <Link href={"/login"}>/login</Link>
               </Heading>
             ) : (
-              <div className="flex flex-col md:w-12 xl:w-3/12">
-                <div>
-                  <span className="min-w-min m-1">
-                    <Text>username: {user.user.username}</Text>
+              <div className="flex w-fit flex-col">
+                <div className="m-1 grid grid-cols-1 items-baseline gap-x-2 gap-y-1 sm:grid-cols-[max-content_auto] sm:gap-y-2">
+                  <Label>
+                    <Text>username:</Text>
+                  </Label>
+                  <span className="flex flex-row gap-x-2">
+                    <Text>{user.user.username}</Text>
+                    <ActionLink
+                      label="change?"
+                      onClick={() => setChangingUsername((s) => !s)}
+                    />
                   </span>
-                  <a
-                    href="javascript:void"
-                    className="min-w-min m-1 ml-1"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      setChangingUsername((s) => !s);
-                    }}
-                  >
-                    <Text>change?</Text>
-                  </a>
-                </div>
 
-                <span className="min-w-min m-1">
+                  <Label>
+                    <Text>id:</Text>
+                  </Label>
                   <Text>
-                    id: <Code>{user.user.userId}</Code>
+                    <Code>{user.user.userId}</Code>
                   </Text>
-                </span>
 
-                <span className="min-w-min m-1 flex flex-row gap-x-2">
-                  {user.user.emails.length > 0 ? (
-                    <>
-                      <Text>
-                        email{user.user.emails.length > 1 ? "s" : ""}:
-                      </Text>
-                      <span className="flex flex-col gap-y-1">
-                        {user.user.emails.map((email) => (
-                          <Text key={email}>{email}</Text>
-                        ))}
-                      </span>
-                    </>
-                  ) : (
-                    <Text>emails: none!</Text>
-                  )}
-                </span>
+                  {(["email", "phone"] as const).map((method) => (
+                    <ContactList
+                      key={method}
+                      method={method}
+                      contacts={
+                        method === "email"
+                          ? user.user.emails
+                          : user.user.phoneNumbers
+                      }
+                      pending={
+                        method === "email"
+                          ? user.user.pendingEmails
+                          : user.user.pendingPhoneNumbers
+                      }
+                      removable={
+                        user.user.emails.length +
+                          user.user.phoneNumbers.length >
+                        1
+                      }
+                      format={method === "email" ? (e) => e : formatPhoneNumber}
+                      onAdd={(pending) =>
+                        // The link that opened the box closes it, like "change?".
+                        setAdding((a) =>
+                          a?.method === method && a.pending === pending
+                            ? null
+                            : { method, pending },
+                        )
+                      }
+                    />
+                  ))}
 
-                <span className="min-w-min m-1 flex flex-row gap-x-2">
-                  {user.user.phoneNumbers.length > 0 ? (
-                    <>
-                      <Text>
-                        phone number
-                        {user.user.phoneNumbers.length > 1 ? "s" : ""}:
-                      </Text>
-                      <span className="flex flex-col gap-y-1">
-                        {user.user.phoneNumbers.map((p) => (
-                          <Text key={p}>{formatPhoneNumber(p)}</Text>
-                        ))}
-                      </span>
-                    </>
-                  ) : (
-                    <Text>phone numbers: none!</Text>
-                  )}
-                </span>
-
-                <span className="min-w-min m-1">
-                  <Text>created: {user.user.joined.toLocaleString()}</Text>
-                </span>
+                  <Label>
+                    <Text>created:</Text>
+                  </Label>
+                  <Text>{user.user.joined.toLocaleString()}</Text>
+                </div>
 
                 <button
                   className="min-w-min m-1"
@@ -103,11 +201,27 @@ export default function ProfilePage() {
                 >
                   <Text>change password?</Text>
                 </button>
+              </div>
+            )}
+            {/* Under the profile and apart from it: a box's text, like the sms terms, would
+                otherwise widen it to the page. */}
+            {user.loggedIn && (
+              <div className="flex max-w-sm flex-col">
                 {changingPassword && (
                   <ChangePasswordsBox
                     secret={""}
                     onValid={() => {
                       setTimeout(() => setChangingPassword(false), 3000);
+                    }}
+                  />
+                )}
+                {adding && (
+                  <AddContactBox
+                    key={`${adding.method}-${adding.pending ?? ""}`}
+                    method={adding.method}
+                    pending={adding.pending}
+                    onDone={() => {
+                      setTimeout(() => setAdding(null), 3000);
                     }}
                   />
                 )}

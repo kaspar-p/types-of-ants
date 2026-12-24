@@ -4,6 +4,7 @@ import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Text } from "@/components/Text";
+import { FormGrid } from "@/components/FormGrid";
 
 export type LoginBoxProps = {
   setWeakAuth: (weakAuth: boolean) => void;
@@ -58,7 +59,7 @@ export const LoginBox = (props: LoginBoxProps) => {
         <Text>if you already have an account, login:</Text>
       </div>
       <form autoComplete="off" onSubmit={(event) => handleLogin(event)}>
-        <div className="grid grid-cols-3 gap-0">
+        <FormGrid>
           <span className="flex flex-col justify-center">
             <Text>your username:</Text>
           </span>
@@ -94,7 +95,7 @@ export const LoginBox = (props: LoginBoxProps) => {
           <span className="flex flex-col justify-center m-1 content-center">
             <Text color="bad">{passwordAttemptValidationMsg}</Text>
           </span>
-        </div>
+        </FormGrid>
 
         <div className="flex flex-row justify-start w-8/12">
           <Link href="/login/forgot-password">
