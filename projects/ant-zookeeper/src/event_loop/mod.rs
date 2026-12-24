@@ -1,3 +1,4 @@
+pub mod analytics;
 pub(crate) mod deploy;
 pub mod migrate;
 pub mod observability;

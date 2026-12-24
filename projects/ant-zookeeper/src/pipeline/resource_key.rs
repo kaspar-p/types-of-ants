@@ -73,6 +73,9 @@ pub enum DeploymentResource {
     },
     /// A service's alert rules, in Consul.
     ObservabilityAlerts { service_id: Identifier },
+    /// ant-data-silo's schemas in an environment and its databases' publications: one sync at a
+    /// time, since ant-data-silo's own deploy syncs every database.
+    AnalyticsSchema { environment: Identifier },
 }
 
 impl Display for DeploymentResource {
@@ -98,6 +101,9 @@ impl Display for DeploymentResource {
             } => write!(f, "observability_log_metrics:{service_id}:{environment}"),
             DeploymentResource::ObservabilityAlerts { service_id } => {
                 write!(f, "observability_alerts:{service_id}")
+            }
+            DeploymentResource::AnalyticsSchema { environment } => {
+                write!(f, "analytics_schema:{environment}")
             }
         }
     }
@@ -158,6 +164,9 @@ impl FromStr for DeploymentResource {
             "observability_alerts" => Ok(DeploymentResource::ObservabilityAlerts {
                 service_id: Identifier::new(rest)?,
             }),
+            "analytics_schema" => Ok(DeploymentResource::AnalyticsSchema {
+                environment: Identifier::new(rest)?,
+            }),
             _ => anyhow::bail!("Unknown DeploymentResource variant: {variant}"),
         }
     }
@@ -194,6 +203,9 @@ mod tests {
             },
             DeploymentResource::ObservabilityAlerts {
                 service_id: id("ant-on-the-web"),
+            },
+            DeploymentResource::AnalyticsSchema {
+                environment: id("prod"),
             },
         ]
     }

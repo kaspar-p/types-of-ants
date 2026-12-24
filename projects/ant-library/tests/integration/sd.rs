@@ -29,7 +29,7 @@ async fn service_discovery_finds_service_if_writer_before_reader() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-matchmaker", 20012, Role::Prod, None, None, None)
+        .register_local_service("ant-matchmaker", 20012, Role::Prod, None, None, None, None)
         .await
         .unwrap();
 
@@ -57,7 +57,7 @@ async fn service_discovery_finds_if_reader_before_writer() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-matchmaker", 20013, Role::Prod, None, None, None)
+        .register_local_service("ant-matchmaker", 20013, Role::Prod, None, None, None, None)
         .await
         .unwrap();
 
@@ -86,7 +86,7 @@ async fn service_discovery_finds_nothing_when_removed() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-matchmaker", 20013, Role::Prod, None, None, None)
+        .register_local_service("ant-matchmaker", 20013, Role::Prod, None, None, None, None)
         .await
         .unwrap();
 
@@ -145,7 +145,7 @@ async fn register_local_service_sets_role_meta() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-on-the-web", 20014, Role::Beta, None, None, None)
+        .register_local_service("ant-on-the-web", 20014, Role::Beta, None, None, None, None)
         .await
         .unwrap();
 
@@ -167,6 +167,7 @@ async fn register_local_service_sets_archetype_meta() {
             20015,
             Role::Prod,
             Some("postgres"),
+            None,
             None,
             None,
         )
@@ -212,7 +213,7 @@ async fn list_local_services_skips_services_registered_by_hand() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-on-the-web", 20017, Role::Prod, None, None, None)
+        .register_local_service("ant-on-the-web", 20017, Role::Prod, None, None, None, None)
         .await
         .unwrap();
     // Like ant-fs-greg01 on the hosts: registered on the agent by hand, without the tag.
@@ -313,6 +314,7 @@ async fn register_local_service_sets_metrics_meta() {
             20018,
             Role::Prod,
             None,
+            None,
             Some(&MetricsEndpoint {
                 port: 20019,
                 path: None,
@@ -326,6 +328,7 @@ async fn register_local_service_sets_metrics_meta() {
             "ant-matchmaker",
             20020,
             Role::Prod,
+            None,
             None,
             Some(&MetricsEndpoint {
                 port: 20020,
@@ -367,6 +370,7 @@ async fn register_local_service_sets_hand_meta() {
             Role::Prod,
             Some("postgres"),
             None,
+            None,
             Some(20022),
         )
         .await
@@ -382,6 +386,40 @@ async fn register_local_service_sets_hand_meta() {
     );
 }
 
+/// ant-measuring-the-database probes a database through the one its anthill.json names, where it
+/// once assumed every database was called typesofants.
+#[test]
+#[traced_test]
+async fn register_local_service_sets_monitoring_database_meta() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+
+    sd_writer
+        .register_local_service(
+            "ant-data-silo",
+            20025,
+            Role::Prod,
+            Some("postgres"),
+            Some("ant_data_silo"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        service_meta(&consul, "ant-data-silo").await,
+        HashMap::from([
+            ("role".to_string(), "prod".to_string()),
+            ("archetype".to_string(), "postgres".to_string()),
+            (
+                "monitoring_database".to_string(),
+                "ant_data_silo".to_string()
+            ),
+        ])
+    );
+}
+
 #[test]
 #[traced_test]
 async fn service_discovery_finds_a_databases_hand() {
@@ -393,6 +431,7 @@ async fn service_discovery_finds_a_databases_hand() {
             20023,
             Role::Prod,
             Some("postgres"),
+            None,
             None,
             Some(20024),
         )
@@ -422,6 +461,7 @@ async fn service_discovery_finds_no_hand_for_a_database_without_one() {
             Some("postgres"),
             None,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -442,6 +482,7 @@ async fn service_discovery_finds_no_hand_in_another_role() {
             20026,
             Role::Beta,
             Some("postgres"),
+            None,
             None,
             Some(20027),
         )

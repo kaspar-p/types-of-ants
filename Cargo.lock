@@ -367,6 +367,8 @@ dependencies = [
  "http 1.4.0",
  "prometheus-client",
  "reqwest 0.13.5",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "tokio-postgres",
@@ -743,6 +745,7 @@ dependencies = [
 name = "anthill"
 version = "0.1.0"
 dependencies = [
+ "ant-base-db",
  "ant-data-farm",
  "ant-library",
  "ant-library-process",

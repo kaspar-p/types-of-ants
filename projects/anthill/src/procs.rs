@@ -115,6 +115,10 @@ pub async fn maybe_register(
             primary_port,
             role,
             manifest.archetype.as_ref().map(|a| a.name()),
+            manifest
+                .archetype
+                .as_ref()
+                .and_then(|a| a.monitoring_database()),
             metrics.as_ref(),
             manifest.ports.as_ref().and_then(|p| p.hand),
         )

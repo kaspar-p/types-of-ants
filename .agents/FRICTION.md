@@ -439,3 +439,49 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       sentence, which isn't the bug "a control broken in two" is.
 - [ ] **`npx prettier --write src` reformats files nobody touched.** It added
       trailing commas to `useTimedText.tsx`; prettier only the files changed.
+- [ ] **A host's RAM in `images/hosts.describe.json` is
+      `hardware.memory_mib`**, not under a `memory` object; a search for
+      `mem_total`/`memory.total` finds nothing and reads like it isn't probed.
+- [ ] **`pg_replication_lag_seconds` isn't any replication's lag.** It's
+      postgres_exporter's `replication` collector, a standby's time behind its
+      primary; on every primary it reads 0, with or without anything
+      replicating from it. A logical slot's lag is the `replication_slot`
+      collector's, `pg_replication_slot_*`, which has no series until a slot
+      exists.
+- [ ] **ant-measuring-the-database connects to a database named
+      `typesofants`** (`postgres_exporter.yml`'s `dbname`), for every database
+      it probes. A Postgres without one would fail its probe, and per-table
+      metrics only cover that one database.
+- [ ] **ant-zookeeper's steps are named for a subject, not what they do.**
+      `observability_log_metrics` publishes a project's log-metric rules to
+      Consul for ant-lumberjack; `observability_alerts` publishes its alert
+      rules for ant-monitor. Read as nouns, neither says it writes anything.
+      Steps should be verbs, like `observability_upsert_log_rules`.
+- [ ] **ANT-ERR numbers have no registry.** I picked ANT-ERR-189 as "next" from
+      a grep that missed ant-base-db's `dump.rs`, which has it. The next free
+      number is only `git grep -hoE 'ANT-ERR-[0-9]+' | sort -t- -k3 -n | tail`.
+- [ ] **The shell is zsh: `$VAR` holding several paths is one word.** `rustfmt
+      $FILES` and `psql` wrappers in a variable failed as one path; `set --`
+      and `"$@"` split them.
+- [ ] **ant-archive-db was `FROM postgres:17`**, not ant-base-db like
+      ant-data-farm, with a podman dev.sh, until 2026-12-24: "every database is
+      built from ant-base-db" (docs/design/2026-12-13-database-hands.md) wasn't
+      true of it.
+- [ ] **services.json lists `ant-backing-it-up-db`** on antworker002 and 003,
+      and the shared Compose file has its service, but there's no
+      `projects/ant-backing-it-up-db`: nothing builds or deploys it.
+- [ ] **A database's test `TestDatabase::new(project)` doesn't apply its
+      migrations**; whoever connects does (ant-library-db's clients), and
+      ant-zookeeper's tests apply them with `apply_pending`.
+- [ ] **ant-data-farm's tables aren't in `public`**: its 001 migration sets
+      the database's `search_path` to `typesofants` and makes every table
+      there, while ant-archive-db's are in `public`. A sync written for
+      `public` passed every test on hand-written sources and would have
+      streamed nothing of ant-data-farm; only applying the real migrations
+      showed it.
+- [ ] **ant-data-farm's `verification` table is gone**: migration 028 drops
+      it for `verification_attempt`, though 021 and 031 still read as if it
+      were there. Grepping for a column's `create table` found a dead table.
+- [ ] **`ConsulFixture::new` panics "No ports free"** when several crates'
+      suites run back to back: ant-host-agent's `secret_returns_200_deleted`
+      failed so on 2026-12-24 and passed alone right after.

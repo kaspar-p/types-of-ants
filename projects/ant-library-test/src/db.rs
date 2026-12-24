@@ -9,6 +9,13 @@ use ant_library_db::DatabaseConfig;
 /// passes them and breaks in production.
 const POSTGRES_VERSION: &str = "=18.7.0";
 
+/// The server settings every database runs with, from ant-base-db's CMD.
+const SERVER_SETTINGS: [(&str, &str); 3] = [
+    ("wal_level", "logical"),
+    ("max_slot_wal_keep_size", "2GB"),
+    ("track_commit_timestamp", "on"),
+];
+
 pub struct TestDatabase {
     db: PostgreSQL,
     pub config: DatabaseConfig,
@@ -32,6 +39,12 @@ impl TestDatabase {
         std::fs::create_dir_all(&pg_tmp_dir).unwrap();
 
         settings.version = VersionReq::parse(POSTGRES_VERSION).unwrap();
+        for (name, value) in SERVER_SETTINGS {
+            settings
+                .configuration
+                .entry(name.to_string())
+                .or_insert_with(|| value.to_string());
+        }
         settings.temporary = true;
         settings.installation_dir = pg_tmp_dir;
         let mut pg = PostgreSQL::new(settings);

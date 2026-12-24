@@ -6,7 +6,8 @@
     "postgres": {
       "database_secret_name": "ant_archive_db_db",
       "username_secret_name": "ant_archive_db_user",
-      "password_secret_name": "ant_archive_db_password"
+      "password_secret_name": "ant_archive_db_password",
+      "monitoring_database": "typesofants"
     }
   },
   "ports": {

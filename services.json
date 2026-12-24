@@ -112,6 +112,10 @@
       "architecture": "arm",
       "services": [
         {
+          "env": "beta",
+          "project": "ant-data-silo"
+        },
+        {
           "env": "prod",
           "project": "ant-host-agent"
         },
@@ -180,6 +184,10 @@
       "auto_deployable": true,
       "architecture": "arm",
       "services": [
+        {
+          "env": "prod",
+          "project": "ant-data-silo"
+        },
         {
           "env": "prod",
           "project": "ant-host-agent"

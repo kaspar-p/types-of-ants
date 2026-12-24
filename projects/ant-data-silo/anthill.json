@@ -1,0 +1,29 @@
+{
+  "$schema": "../../schemas/anthill_schema.json",
+  "project": "ant-data-silo",
+  "description": "every typesofants database's mirror and changelog, read-only for analytics",
+  "build": "docker",
+  "archetype": {
+    "postgres": {
+      "database_secret_name": "ant_data_silo_db",
+      "username_secret_name": "ant_data_silo_user",
+      "password_secret_name": "ant_data_silo_password",
+      "monitoring_database": "ant_data_silo"
+    }
+  },
+  "ports": {
+    "primary": 3279,
+    "hand": 3280,
+    "metrics": 3281
+  },
+  "secrets": [
+    "ant_data_silo_db",
+    "ant_data_silo_user",
+    "ant_data_silo_password",
+    "ant_db_monitoring_password",
+    "ant_db_hand_clients"
+  ],
+  "observability": {
+    "alerts": "alerts.yaml"
+  }
+}

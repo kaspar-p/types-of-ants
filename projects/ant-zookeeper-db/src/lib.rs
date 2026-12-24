@@ -404,6 +404,35 @@ impl AntZooStorageClient {
         Ok(row)
     }
 
+    /// The newest revision of `project` whose builds are all in, the one deploying or deployed;
+    /// none if no revision of it ever was.
+    pub async fn get_latest_activated_revision(
+        &self,
+        project: &str,
+    ) -> Result<Option<String>, anyhow::Error> {
+        let row = self
+            .db
+            .get()
+            .await?
+            .query_opt(
+                "
+            select revision_id
+            from revision
+            where
+                project_id = $1
+                and activated_at is not null
+            order by revision_seq desc
+            limit 1
+            ",
+                &[&project],
+            )
+            .await
+            .context(format!("{}: {}", function_name!(), project))?
+            .map(|r| r.get("revision_id"));
+
+        Ok(row)
+    }
+
     pub async fn get_revision(&self, revision_id: &str) -> Result<Option<Revision>, anyhow::Error> {
         let row = self
             .db

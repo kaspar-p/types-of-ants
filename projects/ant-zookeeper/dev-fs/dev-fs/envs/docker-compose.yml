@@ -53,6 +53,60 @@ services:
       - ant_data_farm_password
       - ant_db_hand_clients
 
+  # Every database's mirror and changelog, see docs/design/2026-12-24-data-silo.md.
+  ant-data-silo:
+    image: ant-data-silo:{{VERSION}}
+    container_name: ant-data-silo
+    build:
+      context: ./projects/ant-data-silo
+      dockerfile: Dockerfile
+    restart: always
+    ports:
+      - "{{ANT_DATA_SILO_PORT}}:5432"
+    environment:
+      VERSION: "{{VERSION}}"
+      POSTGRES_DB_FILE: /run/secrets/ant_data_silo_db
+      POSTGRES_USER_FILE: /run/secrets/ant_data_silo_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/ant_data_silo_password
+      PGDATA: /var/lib/postgresql/data/
+    volumes:
+      - "{{PERSIST_DIR}}/database-files/:/var/lib/postgresql/data"
+    secrets:
+      - ant_data_silo_db
+      - ant_data_silo_user
+      - ant_data_silo_password
+      - ant_db_monitoring_password
+
+  # ant-data-silo's hand, which also answers /query, as QUERY_ROLE: ant-data-silo's first migration
+  # makes the role, ant-zookeeper's analytics_sync_schema step grants it each source's schemas.
+  ant-data-silo-hand:
+    image: ant-data-silo:{{VERSION}}
+    container_name: ant-data-silo-hand
+    entrypoint: ["ant-db-hand"]
+    working_dir: /var/lib/ant-db-hand
+    restart: always
+    healthcheck:
+      test: ["CMD", "ant-db-hand", "health"]
+    ports:
+      - "{{ANT_DATA_SILO_HAND_PORT}}:{{ANT_DATA_SILO_HAND_PORT}}"
+      - "{{ANT_DATA_SILO_METRICS_PORT}}:{{ANT_DATA_SILO_METRICS_PORT}}"
+    environment:
+      VERSION: "{{VERSION}}"
+      HAND_PORT: "{{ANT_DATA_SILO_HAND_PORT}}"
+      METRICS_PORT: "{{ANT_DATA_SILO_METRICS_PORT}}"
+      DATABASE_HOST: ant-data-silo
+      DATABASE_PORT: "5432"
+      POSTGRES_DB_FILE: /run/secrets/ant_data_silo_db
+      POSTGRES_USER_FILE: /run/secrets/ant_data_silo_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/ant_data_silo_password
+      HAND_CLIENTS_FILE: /run/secrets/ant_db_hand_clients
+      QUERY_ROLE: ant_data_silo_query
+    secrets:
+      - ant_data_silo_db
+      - ant_data_silo_user
+      - ant_data_silo_password
+      - ant_db_hand_clients
+
   # ant-backing-it-up:
   #   image: typesofants/ant-backing-it-up:arm64-latest
   #   platform: linux/arm64
@@ -254,6 +308,13 @@ secrets:
     file: "{{SECRETS_DIR}}/ant_data_farm_user.secret"
   ant_data_farm_password:
     file: "{{SECRETS_DIR}}/ant_data_farm_password.secret"
+
+  ant_data_silo_db:
+    file: "{{SECRETS_DIR}}/ant_data_silo_db.secret"
+  ant_data_silo_user:
+    file: "{{SECRETS_DIR}}/ant_data_silo_user.secret"
+  ant_data_silo_password:
+    file: "{{SECRETS_DIR}}/ant_data_silo_password.secret"
 
   ant_archive_db_db:
     file: "{{SECRETS_DIR}}/ant_archive_db_db.secret"

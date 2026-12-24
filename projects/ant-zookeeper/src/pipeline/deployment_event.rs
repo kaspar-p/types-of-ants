@@ -50,6 +50,12 @@ pub enum DeploymentEvent {
         service_id: String,
         environment: String,
     },
+    /// Make the database stream to ant-data-silo and give the silo its schema as the migrations
+    /// left it, see event_loop::analytics. ant-data-silo's own does it for every database.
+    AnalyticsSyncSchema {
+        service_id: String,
+        environment: String,
+    },
     EnvironmentGate {
         from: String,
         to: String,

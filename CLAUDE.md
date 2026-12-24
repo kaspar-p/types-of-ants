@@ -163,6 +163,11 @@ so its stdout can be piped.
   says where incoming texts and status callbacks go, for each messaging service,
   each number and Conversations; `campaign` the 10DLC campaign's status, why it
   was refused, and its keyword replies; `keys` each API key's permissions.
+- `ah tool query '<sql>'` reads ant-data-silo, read-only: every database's
+  tables as `<source>.<table>`, like `ant_data_farm.registered_user`, and
+  every change to them, with its commit time, as `<source>_changes.<table>`.
+  Columns a migration marks `sensitive` aren't there. `--env beta`,
+  `--format csv|json` to pipe.
 - `ah tool secret create <env> <name> [--host <host>]` encrypts a secret read
   from stdin into ant-zookeeper's secrets-db, to the age identity in the macOS
   Keychain; `ah tool secret read` prints one decrypted. Every prod and beta

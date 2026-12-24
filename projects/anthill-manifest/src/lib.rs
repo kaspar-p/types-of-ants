@@ -345,6 +345,11 @@ pub enum AnthillArchetype {
         /// Password used to connect to the database.
         password_secret_name: String,
 
+        /// The database ant-measuring-the-database connects to, whose tables its per-table
+        /// metrics cover. The server-wide ones, like every database's size and the replication
+        /// slots, are the same through any.
+        monitoring_database: String,
+
         /// The directory containing migration .sql and .sh files, which ant-zookeeper applies to
         /// the database after each environment's deployment.
         /// Defaults to "migrations"
@@ -360,6 +365,17 @@ pub enum AnthillArchetype {
 }
 
 impl AnthillArchetype {
+    /// The database a postgres server is monitored through, none for any other archetype.
+    pub fn monitoring_database(&self) -> Option<&str> {
+        match self {
+            AnthillArchetype::Postgres {
+                monitoring_database,
+                ..
+            } => Some(monitoring_database),
+            AnthillArchetype::Webservice => None,
+        }
+    }
+
     /// The name as anthill.json spells it, e.g. for tagging services so tooling can find every
     /// postgres.
     pub fn name(&self) -> &'static str {

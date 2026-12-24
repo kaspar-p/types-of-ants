@@ -129,3 +129,12 @@ system. Facts go in `DESIGN.md` instead.
       frontend calling ant-on-the-web over node:http? Not seen again in 11 runs
       of the suite. A connection dropped mid-answer rejects at once, so it isn't
       that.
+- [ ] Why is ant-data-farm's `typesofants` database 1.0 GB on prod
+      (antworker006) and 21 MB on beta, on 2026-12-24
+      (`pg_database_size_bytes`)? Which tables hold it, and is it live rows or
+      bloat? It sizes any copy for analytics (CDC) and its initial snapshot.
+- [ ] Does ant-data-silo fit on antworker003? Over the day before 2026-12-24
+      its available memory never went below 586 MiB of 1947 (node exporter),
+      and `/` had 95 GiB free. The silo adds a Postgres and its hand, holding
+      a mirror of every prod database; how much it uses under prod's load is
+      unknown until it runs.

@@ -293,6 +293,30 @@ async fn build_env_dag(
         chain_tip = vec![n];
     }
 
+    // Once per environment, after its migrations: the silo's subscription waits on a column a
+    // migration added until the silo has it too.
+    if config.has_database {
+        let n = engine
+            .add_node(
+                pipeline_id,
+                node(
+                    DeploymentEvent::AnalyticsSyncSchema {
+                        service_id: config.project_id.clone(),
+                        environment: environment.to_string(),
+                    },
+                    Some(DeploymentResource::AnalyticsSchema {
+                        environment: id(&environment.to_string()),
+                    }),
+                    no_unwind(),
+                ),
+            )
+            .await?;
+        for prev in &chain_tip {
+            engine.add_edge(prev, &n).await?;
+        }
+        chain_tip = vec![n];
+    }
+
     // Once per environment, after its hosts run the new version: the rules are about its logs and
     // metrics. A single write reaches every host's ant-lumberjack.
     if config.has_log_metrics {
@@ -548,10 +572,19 @@ mod tests {
             &find("deployment_verification", "w2"),
             &beta_migration
         ));
-        assert!(edge(&beta_migration, &find("environment_gate", "")));
         assert!(edge(
             &find("deployment_verification", "w1"),
             &find("database_migration", "prod")
+        ));
+
+        // Each migration's schema reaches ant-data-silo before the environment is done: the
+        // silo's subscription waits on a new column until then.
+        let beta_sync = find("analytics_sync_schema", "beta");
+        assert!(edge(&beta_migration, &beta_sync));
+        assert!(edge(&beta_sync, &find("environment_gate", "")));
+        assert!(edge(
+            &find("database_migration", "prod"),
+            &find("analytics_sync_schema", "prod")
         ));
     }
 
@@ -577,12 +610,13 @@ mod tests {
         let nodes = f.engine.nodes(&pipeline_id).await.unwrap();
         let edges = f.engine.edges(&pipeline_id).await.unwrap();
 
-        // Per env: host steps → database_migration → observability_log_metrics
-        //   → observability_alerts (prod only) → route_proxy_update → route_dns_update
-        // Beta: 4 host + 1 migration + 1 log metrics + 2 route = 8
+        // Per env: host steps → database_migration → analytics_sync_schema
+        //   → observability_log_metrics → observability_alerts (prod only) → route_proxy_update
+        //   → route_dns_update
+        // Beta: 4 host + 1 migration + 1 sync + 1 log metrics + 2 route = 9
         // Gate: 1
-        // Prod: 4 host + 1 migration + 1 log metrics + 1 alerts + 2 route = 9
-        assert_eq!(nodes.len(), 18);
+        // Prod: 4 host + 1 migration + 1 sync + 1 log metrics + 1 alerts + 2 route = 10
+        assert_eq!(nodes.len(), 20);
 
         let find = |ty: &str, env: &str| {
             nodes
@@ -600,6 +634,7 @@ mod tests {
         // Once the hosts run the new version, whose logs and metrics the rules are about. Routes
         // go out last, and the gateway serves a name before DNS points at it.
         let beta_migration = find("database_migration", "beta");
+        let beta_sync = find("analytics_sync_schema", "beta");
         let beta_log_metrics = find("observability_log_metrics", "beta");
         let beta_proxy = find("route_proxy_update", "beta");
         let beta_dns = find("route_dns_update", "beta");
@@ -607,7 +642,8 @@ mod tests {
             &find("deployment_verification", "w2"),
             &beta_migration
         ));
-        assert!(edge(&beta_migration, &beta_log_metrics));
+        assert!(edge(&beta_migration, &beta_sync));
+        assert!(edge(&beta_sync, &beta_log_metrics));
         assert!(edge(&beta_log_metrics, &beta_proxy));
         assert!(edge(&beta_proxy, &beta_dns));
         assert!(edge(&beta_dns, &find("environment_gate", "")));

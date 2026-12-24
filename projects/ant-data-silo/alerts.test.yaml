@@ -1,0 +1,91 @@
+# Run with projects/ant-monitor/tests/run.sh.
+rule_files:
+  - alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a WAL segment behind for 10 minutes is lagging
+    interval: 1m
+    input_series:
+      - series: 'pg_replication_slots_pg_wal_lsn_diff{job="ant-data-farm", instance="antworker003", role="prod", slot_name="ant_data_farm"}'
+        values: "20000000x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ant-data-silo.replication.lagging
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: ant-data-silo.replication.lagging
+        exp_alerts:
+          - exp_labels: {severity: warning, job: ant-data-farm, instance: antworker003, role: prod, slot_name: ant_data_farm}
+            exp_annotations: {summary: "ant-data-farm's changes are 19.07MiB behind in ant-data-silo"}
+
+  # Each transaction's WAL waits on the silo for a moment, however small.
+  - name: a silo keeping up isn't lagging
+    interval: 1m
+    input_series:
+      - series: 'pg_replication_slots_pg_wal_lsn_diff{job="ant-data-farm", instance="antworker003", role="prod", slot_name="ant_data_farm"}'
+        values: "0 375720 0 4000000 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-data-silo.replication.lagging
+        exp_alerts: []
+
+  - name: a slot nobody reads for 10 minutes is disconnected
+    interval: 1m
+    input_series:
+      - series: 'pg_replication_slot_slot_is_active{job="ant-data-farm", instance="antworker003", role="prod", slot_name="ant_data_farm", slot_type="logical"}'
+        values: "1x5 0x15"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: ant-data-silo.replication.subscriber_disconnected
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: ant-data-silo.replication.subscriber_disconnected
+        exp_alerts:
+          - exp_labels: {severity: warning, job: ant-data-farm, instance: antworker003, role: prod, slot_name: ant_data_farm, slot_type: logical}
+            exp_annotations: {summary: "ant-data-silo hasn't read ant-data-farm's changes for 10 minutes"}
+
+  # max_slot_wal_keep_size is 2GB, ant-base-db's Dockerfile.
+  - name: under a quarter of the WAL kept for the silo left is near invalidation
+    interval: 1m
+    input_series:
+      - series: 'pg_replication_slot_safe_wal_size_bytes{job="ant-data-farm", instance="antworker003", role="prod", slot_name="ant_data_farm", slot_type="logical"}'
+        values: "429496729x10"
+      - series: 'pg_settings_max_slot_wal_keep_size_bytes{job="ant-data-farm", instance="antworker003", role="prod", server="127.0.0.1:3236"}'
+        values: "2147483648x10"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ant-data-silo.replication.slot_near_invalidation
+        exp_alerts:
+          - exp_labels: {severity: critical, job: ant-data-farm, instance: antworker003, role: prod, slot_name: ant_data_farm, slot_type: logical}
+            exp_annotations: {summary: "ant-data-farm drops ant-data-silo's changes after 20% more of the WAL it keeps for it"}
+
+  - name: most of the WAL kept for the silo left is fine
+    interval: 1m
+    input_series:
+      - series: 'pg_replication_slot_safe_wal_size_bytes{job="ant-data-farm", instance="antworker003", role="prod", slot_name="ant_data_farm", slot_type="logical"}'
+        values: "2100000000x10"
+      - series: 'pg_settings_max_slot_wal_keep_size_bytes{job="ant-data-farm", instance="antworker003", role="prod", server="127.0.0.1:3236"}'
+        values: "2147483648x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ant-data-silo.replication.slot_near_invalidation
+        exp_alerts: []
+
+  - name: a lost slot fires at once
+    interval: 1m
+    input_series:
+      - series: 'pg_replication_slot_wal_status{job="ant-data-farm", instance="antworker003", role="prod", slot_name="ant_data_farm", slot_type="logical", wal_status="reserved"}'
+        values: "1x2 0x3"
+      - series: 'pg_replication_slot_wal_status{job="ant-data-farm", instance="antworker003", role="prod", slot_name="ant_data_farm", slot_type="logical", wal_status="lost"}'
+        values: "0x2 1x3"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ant-data-silo.replication.slot_lost
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: ant-data-silo.replication.slot_lost
+        exp_alerts:
+          - exp_labels: {severity: critical, job: ant-data-farm, instance: antworker003, role: prod, slot_name: ant_data_farm, slot_type: logical, wal_status: lost}
+            exp_annotations: {summary: "ant-data-farm dropped WAL ant-data-silo hadn't read: its slot has to be made again"}

@@ -1,0 +1,47 @@
+# ant-data-silo's alerts, on each source database's replication slot, which ant-data-silo's
+# subscription reads from. The source's probe has them: job is the source, slot_name the silo's
+# database for it. Tested by alerts.test.yaml.
+groups:
+  - name: replication
+    rules:
+      # A source writes about one change every three seconds, so a WAL segment, 16 MiB, waiting
+      # on the silo for 10 minutes is a subscription that stopped applying, like one stalled on a
+      # column the silo doesn't have, or a migration far bigger than the source's usual writes.
+      - alert: ant-data-silo.replication.lagging
+        expr: pg_replication_slots_pg_wal_lsn_diff > 16 * 1024 * 1024
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }}'s changes are {{ $value | humanize1024 }}B behind in ant-data-silo"
+
+      # Longer than a deploy of either end: the silo is down or can't log in to the source, and
+      # the source keeps its WAL for the silo meanwhile.
+      - alert: ant-data-silo.replication.subscriber_disconnected
+        expr: pg_replication_slot_slot_is_active == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ant-data-silo hasn't read {{ $labels.job }}'s changes for 10 minutes"
+
+      # The source keeps at most max_slot_wal_keep_size of WAL for the silo, then removes it
+      # unread, and the silo has to copy every table again, without the changes it missed.
+      - alert: ant-data-silo.replication.slot_near_invalidation
+        expr: >
+          pg_replication_slot_safe_wal_size_bytes
+            / on(job, instance, role) group_left
+          pg_settings_max_slot_wal_keep_size_bytes
+          < 0.25
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} drops ant-data-silo's changes after {{ $value | humanizePercentage }} more of the WAL it keeps for it"
+
+      - alert: ant-data-silo.replication.slot_lost
+        expr: pg_replication_slot_wal_status{wal_status="lost"} == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} dropped WAL ant-data-silo hadn't read: its slot has to be made again"

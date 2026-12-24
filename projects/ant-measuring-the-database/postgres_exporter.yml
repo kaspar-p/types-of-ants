@@ -4,8 +4,7 @@ auth_modules:
     userpass:
       username: monitoring
       password: to-be-replaced
+    # The database is the probe's target's, postgres://<host>:<port>/<database>, from each
+    # database's anthill.json monitoring_database: see ant-monitor's prometheus.yml.ctmpl.
     options:
-      # Without a database, Postgres connects to the one named after the user: "monitoring",
-      # which doesn't exist. The monitoring user may connect to typesofants.
-      dbname: typesofants
       sslmode: disable

@@ -5,7 +5,8 @@
     "postgres": {
       "database_secret_name": "jwt",
       "username_secret_name": "jwt",
-      "password_secret_name": "jwt"
+      "password_secret_name": "jwt",
+      "monitoring_database": "jwt"
     }
   },
   "ports": {

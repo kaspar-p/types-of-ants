@@ -41,7 +41,7 @@ pub struct MigrationTarget {
 const CONNECT_ATTEMPTS: u32 = 30;
 const CONNECT_DELAY: Duration = Duration::from_secs(2);
 
-async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::Error> {
+pub(crate) async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::Error> {
     let mut config = tokio_postgres::Config::new();
     config
         .host(&target.host)
@@ -517,7 +517,8 @@ mod test {
               "archetype": { "postgres": {
                 "database_secret_name": "ant_data_farm_db",
                 "username_secret_name": "ant_data_farm_user",
-                "password_secret_name": "ant_data_farm_password"
+                "password_secret_name": "ant_data_farm_password",
+                "monitoring_database": "typesofants"
               } },
               "ports": { "primary": 7000 },
               "secrets": [

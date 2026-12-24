@@ -2,6 +2,7 @@ use tracing::info;
 
 use crate::{
     event_loop::{
+        analytics::sync_schema_step,
         deploy::{deploy_artifact, verify_deployment},
         migrate::migrate_step,
         observability::{push_alerts_step, push_log_metrics_step},
@@ -158,6 +159,17 @@ pub async fn dispatch(state: AntZookeeperState, d: Dispatch) -> Result<(), anyho
                 migrate_step(&state, &d.revision_id, &service_id, &environment).await
             }
             // Migrations only go forward, a rollback runs the previous version against them.
+            DispatchDirection::Unwind { .. } => Ok(()),
+        },
+
+        DeploymentEvent::AnalyticsSyncSchema {
+            service_id,
+            environment,
+        } => match &d.direction {
+            DispatchDirection::Deploy => {
+                sync_schema_step(&state, &d.revision_id, &service_id, &environment).await
+            }
+            // Like the migrations it follows, the silo's schema only grows.
             DispatchDirection::Unwind { .. } => Ok(()),
         },
 

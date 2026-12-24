@@ -4,6 +4,7 @@ use ant_base_db::{
     auth::Clients,
     make_routes,
     metrics::Metrics,
+    query::QueryRole,
     state::{Database, Hand},
 };
 
@@ -56,6 +57,10 @@ async fn main() {
         // The image's own, on its PATH.
         pg_dump: PathBuf::from("pg_dump"),
         metrics,
+        // ant-data-silo's hand answers /query as this role, see its Compose service.
+        query: std::env::var("QUERY_ROLE")
+            .ok()
+            .map(|role| Arc::new(QueryRole::new(&role))),
     };
 
     let app = telemetry.instrument(make_routes(hand));

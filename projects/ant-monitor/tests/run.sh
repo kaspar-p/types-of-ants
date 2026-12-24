@@ -38,6 +38,8 @@ until consul catalog nodes >/dev/null 2>&1; do sleep 0.2; done
 
 consul services register -name ant-archive-storage -tag typesofants:service -port 3253 \
   -meta role=prod -meta metrics_port=3254 >/dev/null
+consul services register -name ant-data-farm -tag typesofants:service -port 3236 \
+  -meta role=prod -meta archetype=postgres -meta monitoring_database=typesofants >/dev/null
 for registration in "$projects_dir"/ant-archive-storage/external-services/*.json; do
   curl -sf -X PUT --data @"$registration" "http://$CONSUL_HTTP_ADDR/v1/catalog/register" >/dev/null
 done
@@ -46,14 +48,14 @@ ANT_MATCHMAKER_HTTP_PORT="$consul_port" PERSIST_DIR="$work" consul-template -onc
   -consul-addr "$CONSUL_HTTP_ADDR" \
   -template "$monitor_dir/prometheus.yml.ctmpl:$work/prometheus.yml" >>/dev/stderr
 
-# Each target as Prometheus would scrape it, sorted: its URL and the labels it adds. Relabeling
-# drops a target by leaving it no labels.
+# Each target as Prometheus would scrape it, sorted: its URL, the target a /probe is asked about,
+# and the labels it adds. Relabeling drops a target by leaving it no labels.
 targets() {
   promtool check service-discovery --timeout 5s "$work/prometheus.yml" "$1" |
     jq -S '[.[] | .labels | select(length > 0) | {
       url: "\(.__scheme__)://\(.__address__)\(.__metrics_path__)",
       job, instance, role
-    }] | sort_by(.instance)'
+    } + if .__param_target then {probe: .__param_target} else {} end] | sort_by(.instance)'
 }
 
 # Expects job $1's targets to be $2.
@@ -66,6 +68,9 @@ expect_targets() {
 
 expect_targets "services" '[
   {"url": "http://127.0.0.1:3254/metrics", "job": "ant-archive-storage", "instance": "monitor-test", "role": "prod"}
+]'
+expect_targets "postgres" '[
+  {"url": "http://127.0.0.1:3244/probe", "job": "ant-data-farm", "instance": "monitor-test", "role": "prod", "probe": "postgres://127.0.0.1:3236/typesofants"}
 ]'
 expect_targets "external services" '[
   {"url": "https://ext-ant-archive-storage.alexycn.ca:3254/metrics", "job": "ant-archive-storage", "instance": "alex01", "role": "prod"},
