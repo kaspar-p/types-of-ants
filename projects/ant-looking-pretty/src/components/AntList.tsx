@@ -60,8 +60,23 @@ function AntDetails(props: {
   );
 }
 
+/** The last list read, kept: it's the same on every page until the next release. */
+let last:
+  | { json: string; canLike: boolean; ants: ListedAnt[]; html: string }
+  | undefined;
+
+/** The ants a list's JSON holds and their HTML, built once for each list. */
+function read(json: string, canLike: boolean) {
+  if (last?.json !== json || last.canLike !== canLike) {
+    const ants: ListedAnt[] = JSON.parse(json);
+    last = { json, canLike, ants, html: antListHtml(ants, canLike) };
+  }
+  return last;
+}
+
 /** The ant list's HTML, from the server, and what clicking it does. */
-export function AntList(props: { ants: ListedAnt[]; canLike: boolean }) {
+export function AntList(props: { ants: string; canLike: boolean }) {
+  const { ants, html } = read(props.ants, props.canLike);
   const list = useRef<HTMLDivElement>(null);
   const { push } = useRouter();
   /** Opened ants, by index, each with the element its details render into. */
@@ -73,15 +88,12 @@ export function AntList(props: { ants: ListedAnt[]; canLike: boolean }) {
 
   // The same object every render: React rewrites the HTML whenever this object changes, which
   // would close every opened ant.
-  const inner = useMemo(
-    () => ({ __html: antListHtml(props.ants, props.canLike) }),
-    [props.ants, props.canLike],
-  );
+  const inner = useMemo(() => ({ __html: html }), [html]);
 
   const favoritedAt = (index: number) =>
     favorites.has(index)
       ? (favorites.get(index) ?? null)
-      : props.ants[index].favoritedAt;
+      : ants[index].favoritedAt;
 
   // New HTML, like after logging out, starts with every ant closed: its elements are new.
   const [shownHtml, setShownHtml] = useState(inner);
@@ -114,7 +126,7 @@ export function AntList(props: { ants: ListedAnt[]; canLike: boolean }) {
     };
 
     const like = async (index: number) => {
-      const antId = props.ants[index].antId;
+      const antId = ants[index].antId;
       const res = favoritedAt(index)
         ? await unfavorite({ antId })
         : await favorite({ antId });
@@ -169,7 +181,7 @@ export function AntList(props: { ants: ListedAnt[]; canLike: boolean }) {
       {Array.from(opened).map(([index, slot]) =>
         createPortal(
           <AntDetails
-            ant={props.ants[index]}
+            ant={ants[index]}
             canLike={props.canLike}
             favoritedAt={favoritedAt(index)}
           />,

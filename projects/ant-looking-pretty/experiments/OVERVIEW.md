@@ -1,0 +1,18 @@
+# Experiments
+
+Each line is one experiment on the home page's time; its directory has how it
+was run, its numbers and notes. Experiments run on antworker002 (beta's host, a
+Cortex-A53 like prod's): `ship.sh` builds a checkout and copies it there,
+`variant.sh` runs it on port 3297 against beta's ant-on-the-web and times 60
+requests one after another, and `compare.py` compares a variant's samples to a
+baseline's. A variant counts when its p50 is at least 5% lower and
+Mann-Whitney's p < 0.05.
+
+- node-flags: No gain. `--max-semi-space-size=32` or `=64`, `UV_THREADPOOL_SIZE=8`
+  and `--no-opt` all measured p50 312-337 ms against the baseline's 318 ms
+  (n=30 each): garbage collection is ~20 ms of the ~300 ms the event loop is
+  busy per page, and nothing waits on the thread pool.
+- list-once: Improvement, p50 304 -> 261 ms (-14%), p90 402 -> 319 ms,
+  p < 0.0001 (n=120 each). Each page parsed, transformed and serialized the
+  same 1300 released ants again; now an unchanged answer is reused and the list
+  goes to the browser as one JSON string.

@@ -232,17 +232,29 @@ async function constructQuery<Q extends Query>(
     return { success: false, data: undefined, error: await res.text() };
   }
 
+  const text = await res.text();
+  const key = endpoint.toString();
+  const known = answers.get(key);
+  if (known?.text === text) {
+    return { success: true, data: known.data as QueryRet<Q>, error: undefined };
+  }
+
   const data: unknown =
-    "isJson" in query && !query.isJson ? await res.text() : await res.json();
+    "isJson" in query && !query.isJson ? text : JSON.parse(text);
 
   // Each query's transformer takes the shape its endpoint returns.
   const transform = query.transformer as (d: unknown) => QueryRet<Q>;
-  return {
-    success: true,
-    data: await transform(data),
-    error: undefined,
-  };
+  const transformed = await transform(data);
+  answers.set(key, { text, data: transformed });
+  return { success: true, data: transformed, error: undefined };
 }
+
+/**
+ * Each endpoint's last answer, its body and what it became. Released ants are the same on every
+ * page until the next release: comparing the body costs microseconds, parsing and transforming
+ * it again ~30ms on the hosts. Pages only read what they're given, so it's shared.
+ */
+const answers = new Map<string, { text: string; data: unknown }>();
 
 // Each is asked for once per request, however many components show it: React's cache.
 export const getVersion = cache(() => constructQuery(queries.getVersion));
