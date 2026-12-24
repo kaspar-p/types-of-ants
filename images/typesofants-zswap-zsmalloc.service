@@ -12,7 +12,7 @@
 # in z3fold stay there until they're read back or freed, and handles already left behind stay until
 # a reboot.
 #
-# Installed on every host, see docs/libre-notes.md, "zswap's pool".
+# Applied with `ah system apply-boot-unit` to every host, see docs/libre-notes.md, "zswap's pool".
 
 [Unit]
 Description=types-of-ants: zswap's compressed pages in zsmalloc, not z3fold

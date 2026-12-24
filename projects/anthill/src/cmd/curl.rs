@@ -1,9 +1,9 @@
 use ant_library::sd::reader::{ServiceDiscovery, ServiceEndpoint};
 use anyhow::Context;
-use clap_complete::engine::ArgValueCompleter;
+use clap_complete::engine::{ArgValueCandidates, ArgValueCompleter};
 use tracing::{debug, info};
 
-use crate::complete::complete_projects;
+use crate::complete::{complete_hosts, complete_projects};
 use crate::git::GitState;
 
 #[derive(clap::Args)]
@@ -18,7 +18,7 @@ pub struct CurlCmd {
 
     /// The host whose instance to reach, like antworker007, for a service on every host like
     /// ant-host-agent. Any instance without it.
-    #[arg(long)]
+    #[arg(long, add = ArgValueCandidates::new(complete_hosts))]
     host: Option<String>,
 
     /// Additional arguments forwarded verbatim to curl.

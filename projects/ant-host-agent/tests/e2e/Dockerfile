@@ -8,6 +8,10 @@ RUN apt-get update \
 
 RUN mkdir -p /home/ant/service /home/ant/persist /etc/credstore/typesofants
 
+# The container is privileged, and binfmt_misc isn't namespaced: its systemd-binfmt would clear the
+# Docker VM's handlers, Rosetta's included, and with them every amd64 container.
+RUN systemctl mask systemd-binfmt.service proc-sys-fs-binfmt_misc.mount proc-sys-fs-binfmt_misc.automount
+
 # systemd shuts down on SIGRTMIN+3, not docker's SIGTERM.
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]

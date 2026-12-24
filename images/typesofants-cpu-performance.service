@@ -5,8 +5,8 @@
 # with `burst_ms.after_idle_performance_governor`. It costs idle power and heat, which
 # `ah system probe --test health` shows as `health.thermal`.
 #
-# Installed by hand on the hosts that want it, see docs/libre-notes.md, "CPU frequency". Stopping it
-# hands the CPUs back to schedutil.
+# Applied with `ah system apply-boot-unit` to the hosts that want it, see docs/libre-notes.md, "CPU
+# frequency". Stopping it hands the CPUs back to schedutil.
 
 [Unit]
 Description=types-of-ants: every CPU at its top frequency (performance governor)

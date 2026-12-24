@@ -4,17 +4,17 @@
 use std::{
     collections::BTreeMap,
     io::ErrorKind,
-    process::Stdio,
     time::{Duration, Instant},
 };
 
-use ant_library::services::{host_address, host_id, Services};
+use ant_library::services::host_address;
 use anyhow::Context;
+use clap_complete::engine::ArgValueCandidates;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::io::AsyncWriteExt;
 
-use crate::git::GitState;
+use super::remote;
+use crate::{complete::complete_hosts, git::GitState};
 
 /// Learns what each host is: its hardware, OS, kernel, and which systemd, Docker and eBPF features
 /// work there, tried with throwaway units, with how fast it is and how healthy. Each host's facts
@@ -25,6 +25,7 @@ use crate::git::GitState;
 pub struct ProbeCmd {
     /// The hosts to probe, each as 008, antworker008 or antworker008.hosts.typesofants.org.
     /// Without any, every host ant-host-agent deploys to.
+    #[arg(add = ArgValueCandidates::new(complete_hosts))]
     hosts: Vec<String>,
 
     /// The tests to run, comma-separated, each named by the key it writes, like
@@ -42,12 +43,6 @@ const DESCRIBE_PATH: &str = "images/hosts.describe.json";
 
 /// Run on each host as root.
 const PROBE_SH: &str = include_str!("probe.sh");
-
-/// Run by the ant user's login shell. It reads the password's line, the tests' line, then the
-/// script, from stdin, and hands only the password to sudo: the script's own stdin is then empty,
-/// so nothing it runs can read the script, or the password. The tests are the script's arguments,
-/// names from its table that split on spaces.
-const REMOTE_COMMAND: &str = r#"IFS= read -r password; IFS= read -r tests; script="$(cat)"; printf '%s\n' "$password" | sudo -S -p '' bash -c "$script" probe-host $tests"#;
 
 /// The tests probe.sh runs, in order, as `(name, function)`: its `TESTS` table, each line
 /// `"<name> <function>"`.
@@ -94,18 +89,10 @@ pub(crate) fn selected_tests(asked: &[String]) -> Result<Vec<&'static str>, anyh
 
 pub async fn probe(cmd: ProbeCmd) -> Result<(), anyhow::Error> {
     let root = GitState::new().context("failed to find git root")?.root;
-    let mut hosts: Vec<String> = match cmd.hosts.is_empty() {
-        true => fleet(
-            &Services::from_path(&root.join("services.json")).context("reading services.json")?,
-        ),
-        false => cmd.hosts.iter().map(|host| host_id(host)).collect(),
-    };
-    hosts.sort();
-    hosts.dedup();
+    let hosts = remote::hosts(&root, &cmd.hosts)?;
     let tests = selected_tests(&cmd.test)?;
 
-    let password = rpassword::prompt_password("sudo password for ant: ")
-        .context("reading the sudo password")?;
+    let password = remote::sudo_password()?;
     tracing::info!("Probing {} host(s)...", hosts.len());
     let outcomes =
         futures::future::join_all(hosts.iter().map(|host| probe_host(host, &password, &tests)))
@@ -156,36 +143,8 @@ async fn probe_host(
 }
 
 async fn run_probe(host: &str, password: &str, tests: &[&str]) -> Result<Node, String> {
-    let home = std::env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
-    let mut child = tokio::process::Command::new("ssh")
-        // An unknown host key or a missing key fails, never prompts.
-        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-i"])
-        .arg(format!("{home}/.ssh/id_typesofants_ed25519"))
-        .arg(format!("ant@{}", host_address(host)))
-        .arg(REMOTE_COMMAND)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("running ssh: {e}"))?;
-    let mut stdin = child.stdin.take().expect("stdin is piped");
-    stdin
-        .write_all(format!("{password}\n{}\n{PROBE_SH}", tests.join(" ")).as_bytes())
-        .await
-        .map_err(|e| format!("writing to ssh: {e}"))?;
-    drop(stdin);
-
-    let output = child
-        .wait_with_output()
-        .await
-        .map_err(|e| format!("waiting on ssh: {e}"))?;
-    if !output.status.success() {
-        return Err(failure(
-            &String::from_utf8_lossy(&output.stderr),
-            output.status.code(),
-        ));
-    }
-    parse(&String::from_utf8_lossy(&output.stdout)).map_err(|e| format!("{e:#}"))
+    let output = remote::run_as_root(host, password, PROBE_SH, tests).await?;
+    parse(&output).map_err(|e| format!("{e:#}"))
 }
 
 /// One host's facts, as `probe.sh` reports them: every leaf a string, a key ending in `[]` a list.
@@ -208,18 +167,6 @@ pub(crate) struct Describe {
 pub(crate) enum Outcome {
     Probed(Duration),
     Failed(String),
-}
-
-/// The hosts probed when none is named: every host ant-host-agent deploys to.
-pub(crate) fn fleet(services: &Services) -> Vec<String> {
-    let mut hosts: Vec<String> = services
-        .hosts
-        .iter()
-        .filter(|(_, host)| !host.ineligible_for_deployments())
-        .map(|(id, _)| id.clone())
-        .collect();
-    hosts.sort();
-    hosts
 }
 
 /// `probe.sh`'s output, `key<TAB>value` lines, as one tree. A dot nests a key, and a key ending in
@@ -344,48 +291,18 @@ pub(crate) fn report_line(address: &str, outcome: &Outcome) -> String {
     }
 }
 
-/// Why a probe failed: the last thing ssh, sudo or the script said, or how it exited.
-pub(crate) fn failure(stderr: &str, status: Option<i32>) -> String {
-    match stderr.lines().map(str::trim).rfind(|line| !line.is_empty()) {
-        Some(line) => line.to_string(),
-        None => match status {
-            Some(code) => format!("exit {code}"),
-            None => "killed by a signal".to_string(),
-        },
-    }
-}
-
 #[cfg(test)]
 mod test {
     use std::{collections::BTreeMap, time::Duration};
 
-    use ant_library::services::Services;
     use serde_json::json;
 
     use super::{
-        failure, fleet, merge, parse, report_line, selected_tests, tests, Describe, Node, Outcome,
-        PROBE_SH,
+        merge, parse, report_line, selected_tests, tests, Describe, Node, Outcome, PROBE_SH,
     };
 
     fn leaf(value: &str) -> Node {
         Node::Leaf(value.to_string())
-    }
-
-    #[test]
-    fn fleet_is_every_active_deployable_host_in_order() {
-        let services: Services = serde_json::from_value(json!({
-            "hosts": {
-                "antworker002": { "auto_deployable": true, "architecture": "aarch64", "services": [] },
-                "antworker001": { "auto_deployable": true, "architecture": "aarch64", "services": [] },
-                "antworker000": {
-                    "inactive": true, "auto_deployable": true, "architecture": "aarch64", "services": []
-                },
-                "greg01": { "auto_deployable": false, "architecture": "x86_64", "services": [] }
-            }
-        }))
-        .unwrap();
-
-        assert_eq!(fleet(&services), vec!["antworker001", "antworker002"]);
     }
 
     #[test]
@@ -626,21 +543,5 @@ mod test {
             line,
             "antworker008.hosts.typesofants.org failed Connection timed out"
         );
-    }
-
-    #[test]
-    fn failure_is_the_last_line_said() {
-        let stderr = "[antworker001] hardware\nsudo: 1 incorrect password attempt\n\n";
-
-        assert_eq!(
-            failure(stderr, Some(1)),
-            "sudo: 1 incorrect password attempt"
-        );
-    }
-
-    #[test]
-    fn failure_without_a_word_is_how_it_exited() {
-        assert_eq!(failure("", Some(255)), "exit 255");
-        assert_eq!(failure("  \n", None), "killed by a signal");
     }
 }

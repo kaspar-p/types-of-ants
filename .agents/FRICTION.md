@@ -278,3 +278,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **A scripted replace silently did nothing.** A Python heredoc's `\u00b7`
       became the real character, which didn't match the escape a bash heredoc
       had written to the file. Grep after a scripted edit.
+- [ ] **ant-host-agent's e2e image wiped Rosetta.** It booted systemd in a
+      `--privileged` container without masking systemd-binfmt, which clears
+      the Docker VM's binfmt handlers, so every amd64 container after it failed
+      until Docker restarted. anthill's boot-unit test host masks it, and now
+      so does ant-host-agent's.

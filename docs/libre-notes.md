@@ -250,13 +250,9 @@ see `images/typesofants-cpu-performance.service`. From the repository's root,
 for a host like antworker006:
 
 ```bash
-scp images/typesofants-cpu-performance.service \
-  antworker006.hosts.typesofants.org:/tmp/
-ssh -t antworker006.hosts.typesofants.org \
-  'sudo install -m 0644 /tmp/typesofants-cpu-performance.service /etc/systemd/system/ &&
-   sudo systemctl daemon-reload &&
-   sudo systemctl enable --now typesofants-cpu-performance.service &&
-   cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor'
+ah system apply-boot-unit typesofants-cpu-performance 006
+ssh antworker006.hosts.typesofants.org \
+  'cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor'
 ```
 
 Every CPU then says `performance`, after a reboot too. To hand them back to
@@ -271,21 +267,23 @@ ssh -t antworker006.hosts.typesofants.org \
 
 Every host keeps zswap's compressed pages in zsmalloc, not z3fold, whose leaked
 handles fill the kernel's unreclaimable slab, see
-`images/typesofants-zswap-zsmalloc.service`. From the repository's root, for a
-host like antworker006:
+`images/typesofants-zswap-zsmalloc.service`. From the repository's root, for
+every host, or for a new one like antworker010:
 
 ```bash
-scp images/typesofants-zswap-zsmalloc.service \
-  antworker006.hosts.typesofants.org:/tmp/
-ssh -t antworker006.hosts.typesofants.org \
-  'sudo install -m 0644 /tmp/typesofants-zswap-zsmalloc.service /etc/systemd/system/ &&
-   sudo systemctl daemon-reload &&
-   sudo systemctl enable --now typesofants-zswap-zsmalloc.service &&
-   cat /sys/module/zswap/parameters/zpool'
+ah system apply-boot-unit typesofants-zswap-zsmalloc
+ah system apply-boot-unit typesofants-zswap-zsmalloc 010
+ssh antworker010.hosts.typesofants.org 'cat /sys/module/zswap/parameters/zpool'
 ```
 
 It then says `zsmalloc`, after a reboot too. The handles z3fold already left
 behind are only freed by a reboot.
+
+`ah system apply-boot-unit` applies any of `images/typesofants-*.service`: it
+installs the file as `images/` has it now, enables it for every boot, and starts
+it, or starts it again when it was already there. Without hosts it applies to
+every host `ant-host-agent` deploys to, and it asks once for the `ant` user's
+sudo password.
 
 ## Record in `services.jsonc`
 
