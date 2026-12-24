@@ -20,3 +20,7 @@ times are lower: it compares ranks, which a GC pause's long tail doesn't skew.
   p = 0.0016 (n=240 each). Registering an OpenTelemetry tracer only to time
   requests had Next.js open spans throughout every render; Node.js's own
   `http.server` channels time them now.
+- backend-from-memory: Improvement, p50 250 -> 205 ms (-18%), p90 309 ->
+  269 ms, p < 0.0001 (n=240 and 120). ant-on-the-web planned and ran the
+  released ants' five-table join and serialized ~380 KB on every call, 72-87 ms
+  the page waited on idle; it answers from memory now.
