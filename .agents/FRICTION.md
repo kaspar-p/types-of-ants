@@ -541,7 +541,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       since pg_upgrade doesn't carry statistics over. Dividing table size by it
       gave ~7 KB per 150-byte row, which looked like bloat when it's actually
       soft-deleted rows that never go away.
-- [ ] **`ah tool query` failed the first time** with "no secret at
+- [ ] **`ah tool db query` (then `ah tool query`) failed the first time** with "no secret at
       .../secrets-db/prod/ant_db_hand_ah_token.secret.age". It reads the silo
       through a database hand's token, which this laptop's secrets-db doesn't
       have yet.
@@ -605,7 +605,9 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       and reflowed in place. Check files where they are.
 - [ ] **Beta's ant-backing-it-up needs `ant_backing_it_up_storage_client_auths`
       though beta has no storage nodes**: ant-zookeeper pushes every secret an
-      anthill.json declares, and a missing one fails the deploy.
+      anthill.json declares, and a missing one fails the deploy. Known when
+      written, and still the first prod deploy was refused at artifact
+      registration, after its build. Seen 2026-12-24 1x, 2026-12-25 1x.
 - [ ] **`ah dev`'s record names a pid that isn't a process group** when `ah dev`
       runs under another process, like an agent's shell: `kill -INT -<pid>`
       answers "no such process", and `kill -INT <pid>` stops anthill and leaves
@@ -620,10 +622,6 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       several runs them into one line, which I first read as backups deleted.
 - [ ] **The Bash tool's shell is zsh**, so `source scripts/lib.sh` there fails
       on bash's `${!name}`; run `bash -c` to try a script's function.
-- [ ] `env` **`psql` isn't on PATH**: Homebrew's libpq is keg-only, so
-      ant-data-silo's `003_reset_monitoring_user_password.sh`, which
-      ant-zookeeper's analytics tests apply, failed with "psql: command not
-      found" (exit 127). `PATH=/opt/homebrew/opt/libpq/bin:$PATH cargo test`.
 - [ ] `knowledge` **postgres_fdw keeps a session's connection to the foreign
       server**, so a reader session opened before a password change still
       read; only a new session showed the mapping's password was wrong.
@@ -631,13 +629,9 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       waits on a lock**: the analytics sync's backend outlived the
       ant-zookeeper that opened it, its queued lock still holding up the
       subscription's apply worker, until `pg_terminate_backend`.
-- [ ] `data` **`ant` can't read a host's system journal** ("not seeing
-      messages from other users and the system"), so `journalctl -b -1`
-      showed only my own sessions, ending at my last logout, which I first
-      took for when the host died. Use `ah tool logs kernel:host systemd:host`.
 - [ ] `knowledge` **A copy into a mirror table takes hours, and every DDL on
       the table waits for it**: ant-data-farm's web_action, 5.1M rows, copies
-      at about 610 rows/s on antworker003's SD card, and a reboot during it
+      at about 140 rows/s on antworker003's SD card, and a reboot during it
       starts it again from zero.
 - [ ] `knowledge` **A deployed version older than the code a step relies on
       isn't visible from the code**: the storage nodes' `scheme` meta comes
@@ -648,4 +642,28 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] `env` **The Bash tool's shell keeps the PATH it started with**: after
       psql moved to /opt/homebrew/opt/libpq/bin in ~/.zshrc, three anthill
       tests failed "psql: command not found" until the test run got the new
-      PATH. Seen 2026-12-25 1x.
+      PATH; ant-zookeeper's analytics tests too, applying ant-data-silo's
+      003 .sh migration. Seen 2026-12-25 2x.
+- [ ] `knowledge` **A host's quiet night looks like a log outage**:
+      antworker003's host and ant-host-agent lines in Loki stopped from 02:20
+      to the 05:33 reboot, which I first took for the host hanging; the night
+      before was as quiet. Compare `--stats` with another night first.
+- [ ] `knowledge` **A gap in `ah tool metrics` output cut by `head` isn't a
+      gap**: a `--step 20m` query piped into `head -30` printed one series'
+      tail and another's head, and I read ant-data-silo's metrics as stopping
+      at 02:40; `pg_up` was 1 until 05:36.
+- [ ] `knowledge` **An RTC-less host's own boot time is wrong**: antworker003's
+      wtmp says it booted at 05:17:07 and its journal at 06:07:39, while
+      `node_boot_time_seconds` says 05:33:55, which matches the scrapes. Its
+      RTC (meson-vrtc) starts at 1970 until NTP steps the clock.
+- [ ] `knowledge` **One host's reboot was the whole site's**: antworker003's
+      "why did it reboot" was answered only by
+      `ah tool metrics query 'node_boot_time_seconds' --changes`, which showed
+      six hosts booting in the same 4 seconds.
+- [ ] `env` **`ah tool cluster events --since 1d --host antworker003` took
+      over 2 minutes**.
+- [ ] `knowledge` **The Postgres image answers before it's ready**: during
+      init it runs a temporary server, then restarts, so a `select 1` loop
+      passed and the roles I created after it were gone by the restore ("role
+      \"monitoring\" does not exist"). Wait for "PostgreSQL init process
+      complete" in its logs. Seen 2026-12-25 1x.

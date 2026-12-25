@@ -158,8 +158,11 @@ system. Facts go in `DESIGN.md` instead.
       when antworker005 runs prod ant-archive-storage, while antworker000, 001,
       004, 006 and 007, which don't, each hold one? (ant-zookeeper's
       `dev-fs/dev-fs/secrets-db/prod/hosts/`, file names only, 2026-12-24.)
-- [ ] Why did antworker003 reboot at 2026-12-25 05:33:56 UTC? Its log lines
-      in Loki stop around 03:20 and ant-data-silo's metrics after 02:40, while
-      node metrics went on until 05:30 with 1.1 GB available, load near 8 and
-      about 2.3 MB/s written (ant-data-silo copying web_action). Nothing
-      logged says why; the system journal isn't readable as `ant`.
+- [ ] What cut the power to antworker001, 002, 003, 004, 005 and 007 at
+      2026-12-25 05:33 UTC, while antworker006 stayed up? All six booted
+      within 4 seconds (`node_boot_time_seconds` 1798176834 to 1798176838,
+      05:33:54 to 05:33:58), with no shutdown record before it in
+      antworker003's wtmp (`last -x`) and btrfs replaying its tree log on
+      mount: a power loss or reset, not a crash of one host. Each had been
+      scraped normally every 15 seconds until 05:33. Do the six share a power
+      strip, USB hub or switch that antworker006 isn't on, and is there a UPS?

@@ -25,7 +25,7 @@ pub mod state;
 /// The clients allowed to take a dump.
 const DUMP_CLIENTS: [&str; 1] = ["ant-backing-it-up"];
 
-/// The clients allowed to query: `ah tool query`.
+/// The clients allowed to query: `ah tool db query`.
 const QUERY_CLIENTS: [&str; 1] = ["ah"];
 
 async fn get_dump(State(hand): State<Hand>, caller: Caller) -> Result<Response, StatusCode> {

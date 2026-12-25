@@ -1,4 +1,4 @@
-//! /query: one SQL query, read-only, for `ah tool query`. Only a hand given a query role answers it,
+//! /query: one SQL query, read-only, for `ah tool db query`. Only a hand given a query role answers it,
 //! ant-data-silo's, and it runs the query logged in as that role, which may only read: a query
 //! never runs as the database's owner.
 

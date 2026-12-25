@@ -1,15 +1,15 @@
 //! Tools for operating the typesofants fleet: its logs, its metrics, its dashboards, its
 //! deployments, its tailnet, its secrets, Twilio, which sends its texts, ant-data-farm's dev
-//! database's scenarios, and SQL against every database's copy in ant-data-silo.
+//! database's scenarios, and SQL against every database's copy in ant-data-silo, and its schema.
 
 pub mod ant_archive;
 pub mod ant_data_farm;
 pub mod ant_monitor;
 pub mod cluster;
+pub mod db;
 pub mod deployments;
 pub mod logs;
 pub mod metrics;
-pub mod query;
 pub mod secret;
 mod series;
 pub mod tailnet;
@@ -42,7 +42,7 @@ enum Tool {
     Tailnet(tailnet::TailnetCmd),
     Secret(secret::SecretCmd),
     Twilio(twilio::TwilioCmd),
-    Query(query::QueryCmd),
+    Db(db::DbCmd),
 }
 
 pub async fn tool(cmd: ToolCmd) -> Result<(), anyhow::Error> {
@@ -57,7 +57,7 @@ pub async fn tool(cmd: ToolCmd) -> Result<(), anyhow::Error> {
         Tool::Tailnet(cmd) => tailnet::tailnet(cmd).await,
         Tool::Secret(cmd) => secret::secret(cmd).await,
         Tool::Twilio(cmd) => twilio::twilio(cmd).await,
-        Tool::Query(cmd) => query::query(cmd).await,
+        Tool::Db(cmd) => db::db(cmd).await,
     }
 }
 

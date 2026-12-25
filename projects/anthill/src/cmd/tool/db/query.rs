@@ -11,7 +11,7 @@ use anthill_manifest::AnthillManifest;
 use anyhow::Context;
 use serde_json::{Map, Value};
 
-use super::zookeeper_secrets;
+use super::super::zookeeper_secrets;
 use crate::git::GitState;
 
 /// Ask ant-data-silo one read-only SQL query, like
@@ -21,6 +21,13 @@ pub struct QueryCmd {
     /// The query. Several statements print the last one's answer.
     sql: String,
 
+    #[command(flatten)]
+    silo: SiloArgs,
+}
+
+/// Which silo to ask, and how to print its answer.
+#[derive(clap::Args)]
+pub(crate) struct SiloArgs {
     /// The environment whose silo to ask.
     #[arg(long, default_value = "prod")]
     env: String,
@@ -41,11 +48,16 @@ enum Format {
 const TOKEN_SECRET: &str = "ant_db_hand_ah_token";
 
 pub async fn query(cmd: QueryCmd) -> Result<(), anyhow::Error> {
-    let hand = silo_hand(&cmd.env)?;
+    print(&cmd.silo, &cmd.sql).await
+}
+
+/// Ask `silo` `sql` and print its answer.
+pub(crate) async fn print(silo: &SiloArgs, sql: &str) -> Result<(), anyhow::Error> {
+    let hand = silo_hand(&silo.env)?;
     let token = {
         zookeeper_secrets()?
             .load(SecretId {
-                environment: &cmd.env,
+                environment: &silo.env,
                 name: TOKEN_SECRET,
                 host: None,
             })?
@@ -53,8 +65,8 @@ pub async fn query(cmd: QueryCmd) -> Result<(), anyhow::Error> {
             .0
     };
 
-    let answer = ask(&hand, &token, &cmd.sql).await?;
-    for line in render(&answer, cmd.format)? {
+    let answer = ask(&hand, &token, sql).await?;
+    for line in render(&answer, silo.format)? {
         println!("{line}");
     }
     Ok(())
@@ -192,7 +204,7 @@ fn csv_line<'a>(values: impl Iterator<Item = Option<&'a str>>) -> String {
 }
 
 #[cfg(test)]
-mod test {
+pub(crate) mod test {
     use std::{path::PathBuf, sync::Arc};
 
     use ant_base_db::{
@@ -209,7 +221,7 @@ mod test {
 
     /// ant-data-silo's hand, on a database with the silo's own migrations and one table its
     /// query role may read, like a source's after a sync.
-    async fn silo_hand() -> (TestDatabase, TestClient) {
+    pub(crate) async fn silo_hand() -> (TestDatabase, TestClient) {
         let db = TestDatabase::new("ant-data-silo").await;
         let target = MigrationTarget {
             host: db.config.host.clone(),
