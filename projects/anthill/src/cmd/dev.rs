@@ -376,4 +376,26 @@ mod tests {
         assert!(!cmd.release);
         assert_eq!(cmd.args, vec!["--reset"]);
     }
+
+    /// `ah dev` of any Docker project renders the whole shared Compose file, whose every service
+    /// Docker Compose reads: one port left empty, like `":"`, stops them all.
+    #[test]
+    fn dev_build_cfg_defines_every_port_the_shared_compose_names() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let compose = std::fs::read_to_string(
+            root.join("projects/ant-zookeeper/dev-fs/dev-fs/envs/docker-compose.yml"),
+        )
+        .unwrap();
+        let build_cfg =
+            ant_library::env::env_vars_to_map(&root.join("secrets/dev/build.cfg")).unwrap();
+
+        let undefined: std::collections::BTreeSet<&str> = compose
+            .split("{{")
+            .skip(1)
+            .filter_map(|rest| rest.split_once("}}").map(|(name, _)| name))
+            .filter(|name| name.ends_with("_PORT") && !build_cfg.contains_key(*name))
+            .collect();
+
+        assert!(undefined.is_empty(), "{undefined:?}");
+    }
 }

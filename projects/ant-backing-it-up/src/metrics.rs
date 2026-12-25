@@ -17,7 +17,7 @@ pub struct BackupResultLabels {
 
 ant_library::metrics! {
     pub struct Metrics {
-        /// When the newest backup of each source project was saved to ant-archive, as a Unix
+        /// When the newest backup of each source project was saved to its destination, as a Unix
         /// timestamp. Alert on its age, it stops moving when backups stop succeeding.
         last_backup_timestamp_seconds: Family<BackupLabels, Gauge>,
         /// Seconds the latest backup of each source project took, from starting its dump to it

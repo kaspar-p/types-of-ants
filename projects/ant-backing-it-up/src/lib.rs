@@ -93,7 +93,7 @@ async fn post_backup(
     result
 }
 
-/// Dumps the project's database and saves it to ant-archive, then rotates its older backups.
+/// Dumps the project's database and saves it to its destination, then rotates its older backups.
 async fn run_backup(
     AntBackingItUpState {
         sd,

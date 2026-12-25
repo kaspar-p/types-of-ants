@@ -36,6 +36,7 @@ if [[ ! -f "$backup_filepath" ]]; then
   echo "No such file: $backup_filepath" >> /dev/stderr
   exit 1
 fi
+check_psql_reads_dump "$backup_filepath"
 
 echo "STARTING RESTORE TO [$deploy_env] OF [$backup_filepath]" >> /dev/stderr
 
@@ -53,6 +54,7 @@ PGPASSWORD="$(read_secret "$deploy_env" ant_data_farm_password)" psql \
   --port "$ANT_DATA_FARM_PORT" \
   --username "$(read_secret "$deploy_env" ant_data_farm_user)" \
   --dbname template1 \
+  --set ON_ERROR_STOP=1 \
   --file "$backup_filepath" \
   --echo-all \
   | tee -a "$backup_filepath-restore.log" >> /dev/stderr 

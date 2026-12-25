@@ -583,3 +583,17 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **Beta's ant-backing-it-up needs `ant_backing_it_up_storage_client_auths`
       though beta has no storage nodes**: ant-zookeeper pushes every secret an
       anthill.json declares, and a missing one fails the deploy.
+- [ ] **`ah dev`'s record names a pid that isn't a process group** when `ah dev`
+      runs under another process, like an agent's shell: `kill -INT -<pid>`
+      answers "no such process", and `kill -INT <pid>` stops anthill and leaves
+      its docker-compose, and the containers, running. The group is the
+      parent's, `ps -o pgid -p <pid>`.
+- [ ] **`scripts/lib.sh` turns on `set -euo pipefail` for whatever sources
+      it**, so a grep finding nothing inside one of its functions exits the
+      script before the function's own message. End such a pipeline with
+      `|| true`.
+- [ ] **A storage node's `{hash}.key` file has no trailing newline**: `cat`ing
+      several runs them into one line, which I first read as backups deleted.
+- [ ] **The Bash tool's shell is zsh**, so `source scripts/lib.sh` there fails
+      on bash's `${!name}`; run `bash -c` to try a script's function.
+

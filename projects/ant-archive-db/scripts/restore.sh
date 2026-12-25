@@ -31,11 +31,10 @@ if [[ ! -f "$backup_filepath" ]]; then
   echo "No such file: $backup_filepath" >> /dev/stderr
   exit 1
 fi
+check_psql_reads_dump "$backup_filepath"
 
-# Found as connect.sh finds it, through `ah dev ant-matchmaker client`.
-consul_res="$(curl --silent --fail http://localhost:9990/v1/catalog/service/ant-archive-db)"
-ip="$(echo "$consul_res" | jq -r '.[0].Address')"
-port="$(echo "$consul_res" | jq -r '.[0].ServicePort')"
+address="$(consul_service_address "$deploy_env" ant-archive-db)"
+read -r ip port <<< "$address"
 
 echo "STARTING RESTORE TO [$deploy_env] ant-archive-db AT [$ip:$port] OF [$backup_filepath]" >> /dev/stderr
 echo "ant-archive must be stopped: the dump drops the database, which refuses while it's connected." >> /dev/stderr
@@ -55,6 +54,7 @@ PGPASSWORD="$(read_secret "$deploy_env" ant_archive_db_password)" psql \
   --port "$port" \
   --username "$(read_secret "$deploy_env" ant_archive_db_user)" \
   --dbname template1 \
+  --set ON_ERROR_STOP=1 \
   --file "$backup_filepath" \
   --echo-all \
   | tee -a "$backup_filepath-restore.log" >> /dev/stderr

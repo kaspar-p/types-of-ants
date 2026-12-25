@@ -247,7 +247,10 @@ From the laptop, with `ah dev ant-matchmaker client` running:
 2. `ah tool ant-archive fetch-db-backup > ant-archive-db.sql`: the newest
    backup, from the first node that has it, decrypted with the Keychain
    identity, decompressed. `--key` names another.
-3. `projects/ant-archive-db/scripts/restore.sh prod ant-archive-db.sql`.
+3. `projects/ant-archive-db/scripts/restore.sh prod ant-archive-db.sql`, with a
+   psql at least as new as the pg_dump that wrote the dump, the server's own,
+   which the script checks: an older one skips meta-commands it doesn't know,
+   like 18.7's `\restrict`. It stops at the first error.
 4. Start ant-archive.
 
 ## Observability

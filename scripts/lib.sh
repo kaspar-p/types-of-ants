@@ -120,6 +120,60 @@ function read_secret() {
   fi
 }
 
+# Print "<address> <port>" of the one instance of a service in the environment's role, from Consul:
+# dev's own for dev, the cluster through `ah dev ant-matchmaker client` for the others, as `ah curl`
+# finds them. The catalog holds every role's instances, so an unfiltered first one may be prod's.
+function consul_service_address() {
+  local deploy_env="$1"
+  local service="$2"
+
+  local port_variable=ANT_MATCHMAKER_CLIENT_HTTP_PORT
+  if [[ $deploy_env == "dev" ]]; then
+    port_variable=ANT_MATCHMAKER_HTTP_PORT
+  fi
+  local consul_port
+  consul_port="$(
+    # shellcheck disable=SC1091
+    source "$repository_root/secrets/dev/build.cfg"
+    echo "${!port_variable}"
+  )"
+
+  local instances
+  instances="$(curl --silent --fail --get "http://localhost:$consul_port/v1/catalog/service/$service" \
+    --data-urlencode "filter=ServiceMeta.role == \"$deploy_env\"")" || {
+    echo "No answer from Consul on $consul_port: is \`ah dev ant-matchmaker$([[ $deploy_env == dev ]] || echo ' client')\` running?" >> /dev/stderr
+    return 1
+  }
+
+  local count
+  count="$(jq 'length' <<< "$instances")"
+  if [[ $count != 1 ]]; then
+    echo "$count instances of $service in $deploy_env, not one" >> /dev/stderr
+    return 1
+  fi
+  jq -r '.[0] | "\(if .ServiceAddress == "" then .Address else .ServiceAddress end) \(.ServicePort)"' <<< "$instances"
+}
+
+# Refuse a psql older than the pg_dump that wrote the dump: a newer pg_dump writes meta-commands an
+# older psql doesn't know, like 18.7's \restrict, which psql 17.5 skips with an error.
+function check_psql_reads_dump() {
+  local dump="$1"
+
+  local dumped_by
+  dumped_by="$(grep -m1 -o 'Dumped by pg_dump version [0-9][0-9.]*' "$dump" | awk '{print $NF}' || true)"
+  if [[ -z $dumped_by ]]; then
+    echo "$dump names no pg_dump version: not a dump?" >> /dev/stderr
+    return 1
+  fi
+
+  local psql_version
+  psql_version="$(psql --version | awk '{print $3}')"
+  if [[ "$(printf '%s\n%s\n' "$dumped_by" "$psql_version" | sort -V | head -1)" != "$dumped_by" ]]; then
+    echo "psql $psql_version ($(command -v psql)) is older than pg_dump $dumped_by, which wrote $dump: put a psql of at least $dumped_by first on PATH" >> /dev/stderr
+    return 1
+  fi
+}
+
 function deploy_env_filepath() {
    local deploy_env="$1"
 

@@ -14,9 +14,8 @@ set +o allexport
 source "$(deploy_env_filepath "$deploy_env")"
 set -o allexport
 
-consul_res="$(curl http://localhost:9990/v1/catalog/service/ant-archive-db)"
-ip="$(echo "$consul_res" | jq -r '.[0].Address')"
-port="$(echo "$consul_res" | jq -r '.[0].ServicePort')"
+address="$(consul_service_address "$deploy_env" ant-archive-db)"
+read -r ip port <<< "$address"
 
 PGPASSWORD="$(read_secret "$deploy_env" ant_archive_db_password)" psql \
   --host "$ip" \
