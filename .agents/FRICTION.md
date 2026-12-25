@@ -97,6 +97,9 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Commands
 
+- [ ] `name` **anthill's binary is `anthill`, not `ah`.** `cargo test --bin ah`
+      failed "no bin target named `ah`"; `ah` is a wrapper script around it.
+      Seen 2026-12-25 1x.
 - [ ] **`ah` must run from the repository root.** Elsewhere it panicked
       "Malformed or missing .env".
 - [ ] **`ah tool logs --limit` stops at 5000.** Loki refuses more, so 20000 is
@@ -636,3 +639,13 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       the table waits for it**: ant-data-farm's web_action, 5.1M rows, copies
       at about 610 rows/s on antworker003's SD card, and a reboot during it
       starts it again from zero.
+- [ ] `knowledge` **A deployed version older than the code a step relies on
+      isn't visible from the code**: the storage nodes' `scheme` meta comes
+      from ant-library's sd writer, inside ant-host-agent, whose prod build
+      (803, c2b11ec) predates it, so antworker003 and antworker005 had no
+      `scheme` in the catalog; only `ah tool deployments list` against
+      `git log` showed it. Seen 2026-12-25 1x.
+- [ ] `env` **The Bash tool's shell keeps the PATH it started with**: after
+      psql moved to /opt/homebrew/opt/libpq/bin in ~/.zshrc, three anthill
+      tests failed "psql: command not found" until the test run got the new
+      PATH. Seen 2026-12-25 1x.

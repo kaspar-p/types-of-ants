@@ -192,6 +192,10 @@ so its stdout can be piped.
   password for one node. `fetch-db-backup [--key <key>]` writes ant-archive-db's
   newest backup, from the storage nodes, decrypted, as SQL to stdout, for
   `projects/ant-archive-db/scripts/restore.sh`.
+  `register-external-service <node>` puts a node outside the fleet in the
+  catalog, from its
+  `projects/ant-archive-storage/external-services/<node>.json`, again after the
+  file changes.
 - `ah tool secret print-recipient` prints the Keychain identity's public key,
   which secrets are encrypted to, and each environment's
   `ANT_BACKING_IT_UP_AGE_RECIPIENT`, which ant-archive-db's backups are.

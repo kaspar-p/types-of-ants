@@ -1,9 +1,14 @@
 //! ant-archive's storage nodes: the secret each node lets its clients in with,
 //! `ant_archive_storage_auth`, derived from the clients' own secrets, which hold the passwords.
 //! Nodes outside the fleet, like hisbaan01 and alex01, get it from their owners, out of band. And
-//! ant-archive-db's backups, which ant-backing-it-up keeps on the nodes themselves.
+//! ant-archive-db's backups, which ant-backing-it-up keeps on the nodes themselves. Nodes outside
+//! the fleet have no Consul agent to register them, so they're put in the catalog from their
+//! `projects/ant-archive-storage/external-services` files.
 
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use ant_backing_it_up::{
     backup_file::{self, Encoding as BackupEncoding},
@@ -13,6 +18,7 @@ use ant_backing_it_up::{
 };
 use ant_library::{
     rng::{Rng, SystemRng},
+    sd::writer::SCHEME_META,
     secret::format::{HostUserPassword, HostUserPasswords, Lines, UserHash, UserHashes},
 };
 use ant_zookeeper::secrets::{SecretId, SecretStore};
@@ -20,7 +26,7 @@ use anyhow::Context;
 use base64ct::{Base64UrlUnpadded, Encoding};
 use serde::Deserialize;
 
-use super::zookeeper_secrets;
+use super::{cluster::Consul, zookeeper_secrets};
 use crate::{cmd::curl::service_discovery, git::GitState};
 
 #[derive(clap::Args)]
@@ -58,6 +64,11 @@ enum Action {
         #[arg(long, default_value = "prod")]
         env: String,
     },
+    /// Puts a node outside the fleet, like alex01, in the cluster's catalog as its
+    /// external-services file describes it, through one of the servers' agents, and prints what
+    /// the catalog then holds for it. Registering again replaces it, like after a change to the
+    /// file.
+    RegisterExternalService { node: String },
 }
 
 /// The database whose backups are on the storage nodes.
@@ -118,7 +129,78 @@ pub async fn ant_archive(cmd: AntArchiveCmd) -> Result<(), anyhow::Error> {
             let client = find_client(&clients, BACKUP_CLIENT)?;
             fetch_db_backup(&secrets, &env, client, key).await?;
         }
+        Action::RegisterExternalService { node } => {
+            register_external_service(&node).await?;
+        }
     }
+    Ok(())
+}
+
+/// Where each node outside the fleet's catalog registration is, as `<node>.json`.
+pub(crate) fn external_services_dir() -> Result<PathBuf, anyhow::Error> {
+    Ok(GitState::new()
+        .context("failed to find git root")?
+        .root
+        .join("projects/ant-archive-storage/external-services"))
+}
+
+/// The node's catalog registration, from `<node>.json` in `dir`. Its `Node` is the node's name in
+/// the ring that places backups, and ant-backing-it-up refuses a node without a scheme, so a file
+/// that gets either wrong is refused here, before it's in the catalog.
+pub(crate) fn external_registration(
+    dir: &Path,
+    node: &str,
+) -> Result<serde_json::Value, anyhow::Error> {
+    let path = dir.join(format!("{node}.json"));
+    if !path.exists() {
+        let mut nodes: Vec<String> = std::fs::read_dir(dir)
+            .with_context(|| format!("reading {}", dir.display()))?
+            .filter_map(|e| {
+                e.ok()?
+                    .path()
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+            })
+            .collect();
+        nodes.sort();
+        anyhow::bail!(
+            "no {}: only {} have files",
+            path.display(),
+            nodes.join(", ")
+        );
+    }
+    let file = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    let registration: serde_json::Value =
+        serde_json::from_slice(&file).with_context(|| format!("parsing {}", path.display()))?;
+    let named = registration["Node"].as_str().unwrap_or_default();
+    anyhow::ensure!(
+        named == node,
+        "{} registers Node {named:?}, not {node:?}",
+        path.display()
+    );
+    anyhow::ensure!(
+        registration["Service"]["Meta"][SCHEME_META].is_string(),
+        "{} has no Service.Meta.{SCHEME_META}: ant-backing-it-up refuses a node without it",
+        path.display()
+    );
+    Ok(registration)
+}
+
+async fn register_external_service(node: &str) -> Result<(), anyhow::Error> {
+    let registration = external_registration(&external_services_dir()?, node)?;
+    let service = registration["Service"]["Service"]
+        .as_str()
+        .context("the registration names no Service.Service")?;
+    let consul = Consul::find(None).await?;
+    consul.put("/v1/catalog/register", &registration).await?;
+    eprintln!("Registered {service} on {node}");
+
+    let registered: Vec<serde_json::Value> = consul
+        .get(&format!(
+            "/v1/catalog/service/{service}?filter=Node%20%3D%3D%20%22{node}%22"
+        ))
+        .await?;
+    println!("{}", serde_json::to_string_pretty(&registered)?);
     Ok(())
 }
 
@@ -232,7 +314,64 @@ pub(crate) fn with_password(
 mod test {
     use ant_library::secret::format::{HostUserPassword, HostUserPasswords, Lines, UserHash, MAIN};
 
-    use super::{derive_node_auth, with_password, Client};
+    use super::{
+        derive_node_auth, external_registration, external_services_dir, with_password, Client,
+    };
+
+    #[test]
+    fn every_external_services_file_registers_its_node() {
+        let dir = external_services_dir().unwrap();
+        let nodes: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+            .map(|p| p.file_stem().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert!(!nodes.is_empty(), "no files in {}", dir.display());
+
+        for node in nodes {
+            let registration = external_registration(&dir, &node).unwrap();
+            assert_eq!(registration["Node"], node.as_str());
+        }
+    }
+
+    #[test]
+    fn a_node_without_a_file_is_refused_naming_the_nodes_that_have_one() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("alex01.json"), "{}").unwrap();
+
+        let err = external_registration(dir.path(), "antworker003").unwrap_err();
+
+        assert!(err.to_string().contains("alex01"), "{err}");
+    }
+
+    #[test]
+    fn a_file_whose_node_isnt_its_name_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("alex01.json"),
+            r#"{"Node": "hisbaan01", "Service": {"Meta": {"scheme": "https"}}}"#,
+        )
+        .unwrap();
+
+        let err = external_registration(dir.path(), "alex01").unwrap_err();
+
+        assert!(err.to_string().contains("hisbaan01"), "{err}");
+    }
+
+    #[test]
+    fn a_file_without_a_scheme_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("alex01.json"),
+            r#"{"Node": "alex01", "Service": {"Meta": {"role": "prod"}}}"#,
+        )
+        .unwrap();
+
+        let err = external_registration(dir.path(), "alex01").unwrap_err();
+
+        assert!(err.to_string().contains("scheme"), "{err}");
+    }
 
     fn client(name: &str, namespaces: &[&str]) -> Client {
         Client {

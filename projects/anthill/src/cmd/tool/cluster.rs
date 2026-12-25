@@ -106,7 +106,7 @@ pub async fn cluster(cmd: ClusterCmd) -> Result<(), anyhow::Error> {
 }
 
 /// A Consul agent's HTTP API.
-struct Consul {
+pub(crate) struct Consul {
     base: String,
     client: reqwest::Client,
 }
@@ -114,7 +114,7 @@ struct Consul {
 impl Consul {
     /// The agent on `host`, or the first of the servers the cluster's members join through that
     /// answers, from prod's build.cfg.
-    async fn find(host: Option<&str>) -> Result<Consul, anyhow::Error> {
+    pub(crate) async fn find(host: Option<&str>) -> Result<Consul, anyhow::Error> {
         let root = GitState::new().context("failed to find git root")?.root;
         let vars = ant_library::env::env_vars_to_map(
             &root.join("projects/ant-zookeeper/dev-fs/dev-fs/envs/prod.build.cfg"),
@@ -146,7 +146,10 @@ impl Consul {
         anyhow::bail!("no Consul agent answered on {}", hosts.join(", "))
     }
 
-    async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, anyhow::Error> {
+    pub(crate) async fn get<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+    ) -> Result<T, anyhow::Error> {
         let res = self
             .client
             .get(format!("{}{path}", self.base))
@@ -160,6 +163,28 @@ impl Consul {
             res.status()
         );
         Ok(res.json().await?)
+    }
+
+    pub(crate) async fn put(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<(), anyhow::Error> {
+        let res = self
+            .client
+            .put(format!("{}{path}", self.base))
+            .json(body)
+            .send()
+            .await
+            .with_context(|| format!("{}{path}", self.base))?;
+        let status = res.status();
+        anyhow::ensure!(
+            status.is_success(),
+            "{}{path}: {status}: {}",
+            self.base,
+            res.text().await.unwrap_or_default()
+        );
+        Ok(())
     }
 }
 

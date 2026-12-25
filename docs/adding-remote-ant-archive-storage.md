@@ -39,8 +39,8 @@ of its own. ant-backing-it-up reads it to put ant-archive-db's backups on the
 node, and refuses a node without it. ant-host-agent registers the fleet's own
 nodes with `http`, as every webservice.
 
-The `metrics_*` keys are where ant-monitor scrapes the node's `METRICS_PORT`,
-as its owner serves it: `metrics_address` only when it isn't `Address`, like a
+The `metrics_*` keys are where ant-monitor scrapes the node's `METRICS_PORT`, as
+its owner serves it: `metrics_address` only when it isn't `Address`, like a
 domain of its own, `metrics_port` and `metrics_scheme`. Without `metrics_port`
 the node isn't scraped. `projects/ant-archive-storage/external-services/` holds
 each node's file.
@@ -55,27 +55,26 @@ each node's file.
 >
 > So it's important that it's `"Node": "node"` or `"Node": "node2"`.
 
-Then, call Consul's Catalog Register Service API from local:
+Then put it in the cluster's catalog, through one of the servers' agents, no
+local Consul client needed:
 
 ```bash
-ah curl localhost:9990/v1/catalog/register -X PUT --data @file.json
+ah tool ant-archive register-external-service node-display-name-here
 ```
 
-This replicates the state everywhere. Ensure it works by re-querying for "all
-nodes of the service"
-
-```bash
-ah curl ant-matchmaker:prod/v1/catalog/services
-```
+It refuses a file whose `Node` isn't its name or that has no `Meta.scheme`, and
+prints what the catalog holds for the node once it's in. The catalog replicates
+it to every agent. Run it again after changing the file: registering replaces
+the node's entry.
 
 ## Step: Give it its users
 
 The node lets in the users its `ant_archive_storage_auth` secret lists, one
 `user:base64(sha256(password))` line each, followed by `:` and the namespaces
 the user may use, like ant-backing-it-up's `:.sys-bootstrap`, where a line
-without them means `main`. The passwords are the clients' own,
-like ant-archive's line for the node in `ant_archive_storage_client_auths`, so
-the node's file is derived from them, for each client
+without them means `main`. The passwords are the clients' own, like
+ant-archive's line for the node in `ant_archive_storage_client_auths`, so the
+node's file is derived from them, for each client
 `projects/ant-archive-storage/clients.json` lists:
 
 ```bash
@@ -88,7 +87,8 @@ ah tool ant-archive derive-node-auth node-display-name-here \
   | ah tool secret create prod ant_archive_storage_auth --host node-display-name-here --format user_hash
 ```
 
-Send its owner `ah tool secret read prod ant_archive_storage_auth --host node-display-name-here`
+Send its owner
+`ah tool secret read prod ant_archive_storage_auth --host node-display-name-here`
 out of band, installed as the node's `ant_archive_storage_auth.secret`. It holds
 only hashes. Then deploy ant-archive and ant-backing-it-up, which log in with
 the new passwords.
@@ -135,12 +135,12 @@ curl -X PUT "$ANT_ARCHIVE/o/$BUCKET/test-key" \
   --data 'hello'
 ```
 
-The forced node is used even when its capacity is 0, so this works before
-the node is opened up for general placement. Without the capability, the header
-is ignored.
+The forced node is used even when its capacity is 0, so this works before the
+node is opened up for general placement. Without the capability, the header is
+ignored.
 
 ## Step: Add it to `services.json`
 
-List the host with `"auto_deployable": false`, since the deployment system
-can't reach hosts outside typesofants infrastructure. Its services are updated
-by hand.
+List the host with `"auto_deployable": false`, since the deployment system can't
+reach hosts outside typesofants infrastructure. Its services are updated by
+hand.
