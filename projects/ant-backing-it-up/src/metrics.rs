@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use ant_library::metrics::{Family, Gauge};
+use ant_library::metrics::{Counter, Family, Gauge};
 use prometheus_client::encoding::EncodeLabelSet;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
@@ -23,6 +23,9 @@ ant_library::metrics! {
         /// Seconds the latest backup of each source project took, from starting its dump to it
         /// saved or failed. Backups run hourly: one nearing an hour runs into the next.
         backup_duration_seconds: Family<BackupResultLabels, Gauge>,
+        /// Backups of each source project, by how they ended: whether its dump and its upload
+        /// went through, which a request's status alone doesn't say for which database.
+        backups: Family<BackupResultLabels, Counter>,
         /// Bytes of the latest backup of each source project, compressed as it's uploaded,
         /// recorded whether or not it was saved.
         last_backup_size_bytes: Family<BackupLabels, Gauge>,
@@ -48,15 +51,17 @@ pub fn record_backup_size(metrics: &Metrics, source_project: &str, bytes: u64, l
         .set(limit as i64);
 }
 
-/// Records how long a backup of `source_project` took, and whether it was saved.
+/// Records how long a backup of `source_project` took, and counts it as saved or failed.
 pub fn record_backup(metrics: &Metrics, source_project: &str, saved: bool, took: Duration) {
+    let labels = BackupResultLabels {
+        source_project: source_project.to_string(),
+        result: if saved { "saved" } else { "failed" }.to_string(),
+    };
     metrics
         .backup_duration_seconds
-        .get_or_create(&BackupResultLabels {
-            source_project: source_project.to_string(),
-            result: if saved { "saved" } else { "failed" }.to_string(),
-        })
+        .get_or_create(&labels)
         .set(took.as_secs() as i64);
+    metrics.backups.get_or_create(&labels).inc();
 }
 
 #[cfg(test)]
@@ -93,6 +98,32 @@ mod test {
 
         assert_eq!(duration(&metrics, "saved"), 563);
         assert_eq!(duration(&metrics, "failed"), 140);
+    }
+
+    /// Each database's backups count by how they ended, so a dashboard shows every database's
+    /// hours of saved and failed backups.
+    #[test]
+    fn backups_count_by_project_and_result() {
+        let metrics = Metrics::register(&mut Registry::default());
+
+        record_backup(&metrics, "ant-data-farm", true, Duration::from_secs(1));
+        record_backup(&metrics, "ant-data-farm", true, Duration::from_secs(1));
+        record_backup(&metrics, "ant-data-farm", false, Duration::from_secs(1));
+        record_backup(&metrics, "ant-archive-db", true, Duration::from_secs(1));
+
+        let count = |project: &str, result: &str| {
+            metrics
+                .backups
+                .get_or_create(&BackupResultLabels {
+                    source_project: project.to_string(),
+                    result: result.to_string(),
+                })
+                .get()
+        };
+        assert_eq!(count("ant-data-farm", "saved"), 2);
+        assert_eq!(count("ant-data-farm", "failed"), 1);
+        assert_eq!(count("ant-archive-db", "saved"), 1);
+        assert_eq!(count("ant-archive-db", "failed"), 0);
     }
 
     /// A backup over its store's limit is refused, so the alert compares one to the other.
