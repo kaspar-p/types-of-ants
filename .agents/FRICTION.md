@@ -667,3 +667,11 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       passed and the roles I created after it were gone by the restore ("role
       \"monitoring\" does not exist"). Wait for "PostgreSQL init process
       complete" in its logs. Seen 2026-12-25 1x.
+- [ ] `bug` **`tailnet::test::rotate_api_key_leaves_only_the_new_key` fails
+      in a full `cargo test -p anthill` and passes alone**: it starts a
+      throwaway headscale, which seems not to come up in time beside the other
+      tests (panics at tailnet.rs:635 reading its first line).
+- [ ] `env` **Another session's half-made change to the ant-archive crates
+      stopped anthill building in the shared checkout** (ant-archive-client
+      couldn't find `ant_archive`), so my changes were tested in a git worktree
+      of HEAD with only my files copied in.

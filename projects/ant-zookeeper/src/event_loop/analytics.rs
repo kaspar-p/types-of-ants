@@ -32,6 +32,9 @@ pub const SILO_PROJECT: &str = "ant-data-silo";
 /// source's schemas.
 pub const QUERY_ROLE: &str = "ant_data_silo_query";
 
+/// What follows a source's name in the silo's schema of its changelog, `<source>_changes`.
+pub const CHANGELOG_SCHEMA_SUFFIX: &str = "_changes";
+
 /// On each source: the publication, and the role the silo's subscription logs in as.
 const PUBLICATION: &str = "ant_data_silo";
 const REPLICATION_ROLE: &str = "ant_data_silo";
@@ -524,7 +527,7 @@ async fn expose(
         .context("let the reader read the mirror")?;
 
     let port: String = silo.query_one("show port", &[]).await?.get(0);
-    let changes = format!("{name}_changes");
+    let changes = format!("{name}{CHANGELOG_SCHEMA_SUFFIX}");
     let imports = mirror_schemas
         .iter()
         .map(|mirror| {

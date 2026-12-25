@@ -177,9 +177,9 @@ so its stdout can be piped.
   query: each column of every table, its schema, table, type and whether it's
   nullable, from information_schema as the silo's query role sees it, so a
   `sensitive` column never shows. `ah tool db schema <table>`, like `web_action`
-  or `ant_data_farm.web_action`, prints only that table's;
-  `ant_data_farm_changes.web_action` its changelog, the table's columns after
-  `_committed_at`, `_seq`, `_op` and `_applied_at`.
+  or `ant_data_farm.web_action`, prints only that table's. Changelogs show only
+  with `--all`, or named, like `ant_data_farm_changes.web_action`: the table's
+  columns after `_committed_at`, `_seq`, `_op` and `_applied_at`.
 - `ah tool secret create <env> <name> --format <format> [--host <host>]`
   encrypts a secret read from stdin into ant-zookeeper's secrets-db, to the age
   identity in the macOS Keychain; `ah tool secret read` prints one decrypted. It

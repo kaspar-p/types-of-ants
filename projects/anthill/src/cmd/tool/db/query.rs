@@ -220,7 +220,7 @@ pub(crate) mod test {
     use super::{ask, render, Format};
 
     /// ant-data-silo's hand, on a database with the silo's own migrations and one table its
-    /// query role may read, like a source's after a sync.
+    /// query role may read, and its changelog, like a source's after a sync.
     pub(crate) async fn silo_hand() -> (TestDatabase, TestClient) {
         let db = TestDatabase::new("ant-data-silo").await;
         let target = MigrationTarget {
@@ -241,8 +241,11 @@ pub(crate) mod test {
             "create schema ant_data_farm;
              create table ant_data_farm.ant (ant_id int primary key, content text);
              insert into ant_data_farm.ant values (1, 'ant who asks');
-             grant usage on schema ant_data_farm to ant_data_silo_query;
-             grant select on all tables in schema ant_data_farm to ant_data_silo_query;",
+             create schema ant_data_farm_changes;
+             create table ant_data_farm_changes.ant (_seq bigint, ant_id int);
+             grant usage on schema ant_data_farm, ant_data_farm_changes to ant_data_silo_query;
+             grant select on all tables in schema ant_data_farm, ant_data_farm_changes
+               to ant_data_silo_query;",
         )
         .unwrap();
         apply_one(&target, grant.path()).await.unwrap();

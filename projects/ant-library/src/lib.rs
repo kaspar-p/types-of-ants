@@ -51,6 +51,9 @@ pub fn api_fallback(routes: &[&str]) -> (StatusCode, String) {
 
 pub fn set_global_logs(project: &str) {
     set_global_logs_to(project, std::io::stdout);
+    // A server's logs start with when it started; a command-line tool's stderr is read beside
+    // its output, so it says nothing it wasn't asked.
+    debug!("Logs initialized...");
 }
 
 /// For command-line tools: their logs go to stderr, so stdout is only their output, which can be
@@ -98,7 +101,6 @@ where
 
     tracing::subscriber::set_global_default(subscriber).unwrap();
 
-    debug!("Logs initialized...");
     if let Err(e) = dotenv {
         error!("Failed to load .env, some settings may be missing: {e}");
     }
