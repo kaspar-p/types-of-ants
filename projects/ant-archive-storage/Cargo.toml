@@ -4,6 +4,7 @@ version = "1.0.0"
 edition = "2021"
 
 [dependencies]
+ant-archive-storage-client = { version = "0.1.0", path = "../ant-archive-storage-client" }
 ant-library = { version = "1.0.0", path = "../ant-library" }
 anyhow = "1.0.99"
 axum = { version = "0.8.4", features = ["tracing", "macros"] }

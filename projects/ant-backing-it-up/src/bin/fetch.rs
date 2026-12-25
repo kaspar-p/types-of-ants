@@ -87,7 +87,6 @@ async fn fetch_from_ant_archive(project: &str) {
         .list_objects(BACKUP_BUCKET, &backup_key_prefix(project))
         .await
         .expect("list backups")
-        .objects
         .into_iter()
         .max_by_key(|o| o.created_at)
         .unwrap_or_else(|| panic!("Project has never had a backup!"));

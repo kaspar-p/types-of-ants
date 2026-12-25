@@ -1,3 +1,4 @@
+use ant_archive_client::objects::SELECT_STORAGE_NODE_HEADER;
 use axum::extract::{FromRef, FromRequestParts, OptionalFromRequestParts};
 use http::request::Parts;
 
@@ -30,7 +31,7 @@ where
 
         Ok(parts
             .headers
-            .get("x-ant-capability-can-select-storage-node")
+            .get(SELECT_STORAGE_NODE_HEADER)
             .and_then(|v| v.to_str().ok())
             .map(|s| SelectStorageNode(s.to_owned())))
     }

@@ -1,4 +1,4 @@
-use ant_archive_storage::ListBlobsResponse;
+use ant_archive_storage_client::ListBlobsResponse;
 use http::StatusCode;
 use stdext::function_name;
 use tracing_test::traced_test;

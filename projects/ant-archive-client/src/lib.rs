@@ -1,9 +1,21 @@
+//! ant-archive's client, and what its API sends and takes, which ant-archive serves. The wire stays
+//! backwards compatible: a field added to a response is read as its default from an ant-archive
+//! that doesn't send it yet, and a listing only pages for a caller that asks to.
+
 use std::sync::Arc;
 
-use ant_archive::routes::metadata::list_objects::ListObjectsResponse;
-pub use ant_archive::routes::objects::MAX_OBJECT_BYTES;
+pub mod buckets;
+pub mod metadata;
+pub mod objects;
+pub mod pages;
+pub mod vacuum;
+
+pub use objects::MAX_OBJECT_BYTES;
+
 use ant_library::sd::reader::ServiceDiscovery;
-use reqwest::{Client, StatusCode};
+use metadata::{ListObjectsResponse, ObjectMetadata};
+use pages::NEXT_TOKEN_HEADER;
+use reqwest::{Client, StatusCode, Url};
 
 #[derive(Clone)]
 pub struct AntArchiveClient {
@@ -19,6 +31,9 @@ pub enum AntArchiveClientError {
 
     #[error("Error: no endpoint for ant-archive found in service discovery.")]
     AntArchiveNotFound,
+
+    #[error("Error: ant-archive's endpoint {0} isn't a base URL.")]
+    BaseUrl(String),
 
     #[error("Error: reading what's uploaded: {0}")]
     File(#[from] std::io::Error),
@@ -42,14 +57,29 @@ impl AntArchiveClient {
         }
     }
 
-    async fn url(&self) -> Result<String, AntArchiveClientError> {
+    /// ant-archive's URL for `route` then `key`, each segment percent-encoded: a key's `?`, `#`
+    /// or `%` stay part of the key, its `/` still separate segments as ant-archive's `{*key}`
+    /// routes take them.
+    async fn url(&self, route: &[&str], key: &str) -> Result<Url, AntArchiveClientError> {
         let endpoint = self
             .sd
             .resolve("ant-archive")
             .await
             .ok_or(AntArchiveClientError::AntArchiveNotFound)?;
 
-        Ok(format!("http://{}:{}", endpoint.address, endpoint.port))
+        let base = format!("http://{}:{}", endpoint.address, endpoint.port);
+        let mut url =
+            Url::parse(&base).map_err(|_| AntArchiveClientError::BaseUrl(base.clone()))?;
+        {
+            let mut segments = url
+                .path_segments_mut()
+                .map_err(|_| AntArchiveClientError::BaseUrl(base.clone()))?;
+            segments.extend(route);
+            if !key.is_empty() {
+                segments.extend(key.split('/'));
+            }
+        }
+        Ok(url)
     }
 
     /// Stores an object as `body` yields it, `length` bytes in all. ant-archive places the
@@ -70,7 +100,7 @@ impl AntArchiveClient {
     {
         let res = self
             .client
-            .put(format!("{}/o/{}/{}", self.url().await?, bucket, key))
+            .put(self.url(&["o", bucket], key).await?)
             .bearer_auth(&self.token)
             .header(reqwest::header::CONTENT_LENGTH, length)
             .body(reqwest::Body::wrap_stream(body))
@@ -96,26 +126,40 @@ impl AntArchiveClient {
         }
     }
 
+    /// The bucket's current objects whose key starts with `key_prefix`, sorted by key, every page
+    /// of them.
     pub async fn list_objects(
         &self,
         bucket: &str,
         key_prefix: &str,
-    ) -> Result<ListObjectsResponse, AntArchiveClientError> {
-        let res = self
-            .client
-            .get(format!(
-                "{}/m/objects/{}/{}",
-                self.url().await?,
-                bucket,
-                key_prefix
-            ))
-            .bearer_auth(&self.token)
-            .send()
-            .await?
-            .error_for_status()?;
+    ) -> Result<Vec<ObjectMetadata>, AntArchiveClientError> {
+        let mut objects = vec![];
+        // Empty for the first page: without one, ant-archive answers everything at once.
+        let mut next_token = String::new();
+        loop {
+            let mut url = self.url(&["m", "objects", bucket], key_prefix).await?;
+            url.query_pairs_mut().append_pair("next_token", &next_token);
 
-        let body = res.json().await?;
-        Ok(body)
+            let res = self
+                .client
+                .get(url)
+                .bearer_auth(&self.token)
+                .send()
+                .await?
+                .error_for_status()?;
+            let next = res
+                .headers()
+                .get(NEXT_TOKEN_HEADER)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            let page: ListObjectsResponse = res.json().await?;
+            objects.extend(page.objects);
+
+            match next {
+                Some(token) => next_token = token,
+                None => return Ok(objects),
+            }
+        }
     }
 
     pub async fn get_object(
@@ -125,7 +169,7 @@ impl AntArchiveClient {
     ) -> Result<Option<Vec<u8>>, AntArchiveClientError> {
         let res = self
             .client
-            .get(format!("{}/o/{}/{}", self.url().await?, bucket, key))
+            .get(self.url(&["o", bucket], key).await?)
             .bearer_auth(&self.token)
             .send()
             .await?;
@@ -150,7 +194,7 @@ impl AntArchiveClient {
     pub async fn delete(&self, bucket: &str, key: &str) -> Result<bool, AntArchiveClientError> {
         let res = self
             .client
-            .delete(format!("{}/o/{}/{}", self.url().await?, bucket, key))
+            .delete(self.url(&["o", bucket], key).await?)
             .bearer_auth(&self.token)
             .send()
             .await?;

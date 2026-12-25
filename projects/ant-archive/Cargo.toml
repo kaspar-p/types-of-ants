@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 ant-library = { version = "1.0.0", path = "../ant-library" }
 ant-archive-db = { version = "1.0.0", path = "../ant-archive-db" }
+ant-archive-client = { version = "0.1.0", path = "../ant-archive-client" }
 anyhow = "1.0.99"
 prometheus-client = "0.26.0"
 serde = { version = "1", features = ["derive"] }
@@ -24,6 +25,8 @@ tracing = { version = "0.1.41", features = ["max_level_debug"] }
 dotenv = "0.15.0"
 reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
 base16ct = { version = "0.3.0", features = ["alloc"] }
+base64 = "0.22.1"
+serde_json = "1.0.150"
 aes-gcm = "0.11.0"
 hkdf = "0.12"
 rand = "0.8"

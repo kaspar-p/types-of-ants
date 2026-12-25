@@ -81,7 +81,8 @@ pub(super) async fn get_object(
     )?;
 
     let chunker: Box<dyn Chunker> = chunker::from_id(&state, &object.chunk_strategy)?;
-    let redundancy: Box<dyn RedundancyScheme> = redundancy::from_id(&object.redundancy_strategy)?;
+    let redundancy: Box<dyn RedundancyScheme> =
+        redundancy::from_id(&state, &object.redundancy_strategy)?;
 
     let ctx = ReadContext {
         state,

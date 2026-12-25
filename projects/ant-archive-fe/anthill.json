@@ -1,0 +1,14 @@
+{
+  "project": "ant-archive-fe",
+  "description": "the typesofants archive frontend",
+  "dependencies": ["ant-matchmaker", "ant-archive"],
+  "build": "makefile",
+  "routing": {
+    "domain": "ant-archive-fe.typesofants.org",
+    "visibility": "internal"
+  },
+  "ports": {
+    "primary": 3284
+  },
+  "secrets": [{ "name": "ant_archive_fe_token", "format": "text" }]
+}

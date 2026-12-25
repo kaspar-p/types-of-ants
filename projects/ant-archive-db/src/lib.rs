@@ -26,9 +26,11 @@ pub struct AntArchiveDb {
     pool: ConnectionPool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct ClientCapabilities {
     pub can_select_storage_node: bool,
+    /// Every bucket's listing and every object's chunks and placements, not only its own.
+    pub can_read_all_metadata: bool,
 }
 
 pub struct ArchiveBucket {
@@ -96,6 +98,153 @@ pub struct ObjectChunk {
     pub chunk_idx: i32,
 }
 
+/// A storage node, with what's placed on it.
+#[derive(Debug, Clone)]
+pub struct ArchiveStorageNode {
+    pub storage_node_id: String,
+    pub host_id: String,
+    pub protocol: String,
+    pub is_active: bool,
+    pub created_at: DateTime<Utc>,
+    pub deactivated_at: Option<DateTime<Utc>>,
+    pub capacity_bytes: i64,
+    /// Everything on the node until the vacuum purges it: deleted and overwritten objects, and
+    /// uploads in progress, as well as current objects. Counted in shard bytes, as the
+    /// redundancy scheme produced them.
+    pub used_bytes: i64,
+    pub placements: i64,
+}
+
+/// An object, its key and what its chunks add up to.
+#[derive(Debug, Clone)]
+pub struct ArchiveObjectMetadata {
+    pub object_id: String,
+    pub bucket_id: String,
+    pub key: String,
+    pub created_at: DateTime<Utc>,
+    pub size_bytes: i64,
+    pub chunks: i64,
+    pub complete_chunks: i64,
+    pub chunk_strategy: String,
+    pub redundancy_strategy: String,
+    pub kek_id: String,
+    pub kek_alias: Option<String>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+/// A chunk, its shards and where each is placed.
+#[derive(Debug, Clone)]
+pub struct ArchiveChunk {
+    pub chunk_id: String,
+    pub chunk_index: i32,
+    pub chunk_size_bytes: i32,
+    pub is_complete: bool,
+    pub created_at: DateTime<Utc>,
+    pub shards: Vec<ArchiveShard>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ArchiveShard {
+    pub shard_id: String,
+    pub shard_index: i32,
+    pub shard_size_bytes: i64,
+    pub shard_checksum: Vec<u8>,
+    pub placements: Vec<PlacementOnNode>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PlacementOnNode {
+    pub placement_id: String,
+    pub storage_node_id: String,
+    pub host_id: String,
+    pub storage_key: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Every storage node and what's placed on it, `filter` narrowing which: placement and listing
+/// count `used_bytes` the same way.
+fn storage_nodes_query(filter: &str) -> String {
+    format!(
+        "
+        select
+            n.storage_node_id,
+            n.host_id,
+            n.protocol,
+            n.is_active,
+            n.created_at,
+            n.deactivated_at,
+            n.capacity_bytes,
+            coalesce(sum(s.shard_size_bytes), 0)::bigint as used_bytes,
+            count(p.placement_id) as placements
+        from archive_storage_node n
+            left join archive_placement p on
+                p.storage_node_id = n.storage_node_id and
+                p.deleted_at is null
+            left join archive_shard s on s.shard_id = p.shard_id
+        where {filter}
+        group by n.storage_node_id
+        order by n.storage_node_id
+        "
+    )
+}
+
+fn storage_node(r: &tokio_postgres::Row) -> ArchiveStorageNode {
+    ArchiveStorageNode {
+        storage_node_id: r.get("storage_node_id"),
+        host_id: r.get("host_id"),
+        protocol: r.get("protocol"),
+        is_active: r.get("is_active"),
+        created_at: r.get("created_at"),
+        deactivated_at: r.get("deactivated_at"),
+        capacity_bytes: r.get("capacity_bytes"),
+        used_bytes: r.get("used_bytes"),
+        placements: r.get("placements"),
+    }
+}
+
+/// Objects with their key, KEK and chunks, `{from}` joining `archive_object o` to the key
+/// `archive_key k` it's listed under, then `{rest}` for its where, order and limit.
+fn objects_query(from: &str, rest: &str) -> String {
+    format!(
+        "
+        select
+            o.object_id,
+            coalesce(k.bucket_id, o.bucket_id) as bucket_id,
+            coalesce(k.key, o.key) as key,
+            o.created_at,
+            coalesce(sum(c.chunk_size_bytes), 0)::bigint as size_bytes,
+            count(c.chunk_id) as chunks,
+            count(c.chunk_id) filter (where c.is_complete) as complete_chunks,
+            o.chunk_strategy,
+            o.redundancy_strategy,
+            o.kek_id,
+            kek.alias as kek_alias,
+            o.deleted_at
+        from {from}
+            join archive_kek_version kek on kek.kek_id = o.kek_id
+            left join archive_chunk c on c.object_id = o.object_id
+        {rest}
+        "
+    )
+}
+
+fn object_metadata(r: &tokio_postgres::Row) -> ArchiveObjectMetadata {
+    ArchiveObjectMetadata {
+        object_id: r.get("object_id"),
+        bucket_id: r.get("bucket_id"),
+        key: r.get("key"),
+        created_at: r.get("created_at"),
+        size_bytes: r.get("size_bytes"),
+        chunks: r.get("chunks"),
+        complete_chunks: r.get("complete_chunks"),
+        chunk_strategy: r.get("chunk_strategy"),
+        redundancy_strategy: r.get("redundancy_strategy"),
+        kek_id: r.get("kek_id"),
+        kek_alias: r.get("kek_alias"),
+        deleted_at: r.get("deleted_at"),
+    }
+}
+
 #[async_trait]
 impl TypesOfAntsDatabase for AntArchiveDb {
     async fn connect(config: &DatabaseConfig) -> Result<Self, anyhow::Error> {
@@ -137,7 +286,7 @@ impl AntArchiveDb {
             .await?
             .query_opt(
                 "SELECT
-                client_id, capability_can_select_storage_node
+                client_id, capability_can_select_storage_node, capability_can_read_all_metadata
                 FROM archive_client WHERE token_hash = $1",
                 &[&hash],
             )
@@ -149,6 +298,7 @@ impl AntArchiveDb {
                 r.get("client_id"),
                 ClientCapabilities {
                     can_select_storage_node: r.get("capability_can_select_storage_node"),
+                    can_read_all_metadata: r.get("capability_can_read_all_metadata"),
                 },
             )
         }))
@@ -164,8 +314,18 @@ impl AntArchiveDb {
             .get()
             .await?
             .execute(
-                "UPDATE archive_client SET capability_can_select_storage_node = $2 WHERE client_id = $1",
-                &[&client_id, &capabilities.can_select_storage_node],
+                "
+                UPDATE archive_client
+                SET
+                    capability_can_select_storage_node = $2,
+                    capability_can_read_all_metadata = $3
+                WHERE client_id = $1
+                ",
+                &[
+                    &client_id,
+                    &capabilities.can_select_storage_node,
+                    &capabilities.can_read_all_metadata,
+                ],
             )
             .await
             .context(function_name!())?;
@@ -196,50 +356,47 @@ impl AntArchiveDb {
         }))
     }
 
-    /// Returns (host_id, capacity_bytes)
     #[instrument(skip(self))]
-    pub async fn describe_storage_node(
+    pub async fn get_storage_node(
         &self,
         storage_node_id: &str,
-    ) -> Result<Option<(String, i64)>, AntArchiveDbError> {
+    ) -> Result<Option<ArchiveStorageNode>, AntArchiveDbError> {
         let row = self
             .pool
             .get()
             .await?
             .query_opt(
-                "
-                select host_id, capacity_bytes
-                from archive_storage_node
-                where
-                    storage_node_id = $1
-                ",
+                &storage_nodes_query("n.storage_node_id = $1"),
                 &[&storage_node_id],
             )
             .await
             .context(function_name!())?;
 
-        Ok(row.map(|r| (r.get("host_id"), r.get("capacity_bytes"))))
+        Ok(row.as_ref().map(storage_node))
     }
 
-    pub async fn list_storage_nodes(&self) -> Result<Vec<String>, AntArchiveDbError> {
-        let nodes = self
+    /// Sorted by storage_node_id, those after `after`, at most `limit` or all of them.
+    #[instrument(skip(self))]
+    pub async fn list_storage_nodes(
+        &self,
+        after: Option<&str>,
+        limit: Option<i64>,
+    ) -> Result<Vec<ArchiveStorageNode>, AntArchiveDbError> {
+        let rows = self
             .pool
             .get()
             .await?
             .query(
-                "
-                select storage_node_id
-                from archive_storage_node
-                ",
-                &[],
+                &format!(
+                    "{} limit $2",
+                    storage_nodes_query("($1::text is null or n.storage_node_id > $1)")
+                ),
+                &[&after, &limit],
             )
             .await
-            .context(function_name!())?
-            .into_iter()
-            .map(|r| r.get("storage_node_id"))
-            .collect();
+            .context(function_name!())?;
 
-        Ok(nodes)
+        Ok(rows.iter().map(storage_node).collect())
     }
 
     /// Returns (node_id, protocol)
@@ -342,38 +499,162 @@ impl AntArchiveDb {
         }))
     }
 
+    /// The bucket's current objects whose key starts with `key_prefix`, sorted by key, those after
+    /// `after`, at most `limit` or all of them.
     #[instrument(skip(self))]
     pub async fn list_objects_with_prefix(
         &self,
         bucket_id: &str,
         key_prefix: &str,
-    ) -> Result<Vec<(String, String, DateTime<Utc>)>, AntArchiveDbError> {
+        after: Option<&str>,
+        limit: Option<i64>,
+    ) -> Result<Vec<ArchiveObjectMetadata>, AntArchiveDbError> {
+        let rows = self
+            .pool
+            .get()
+            .await?
+            .query(
+                &objects_query(
+                    "archive_key k join archive_object o on k.current_object_id = o.object_id",
+                    "
+                    where
+                        k.bucket_id = $1 and
+                        k.key like ($2 || '%') escape '\\' and
+                        k.deleted_at is null and
+                        ($3::text is null or k.key > $3)
+                    group by o.object_id, k.key_id, kek.kek_id
+                    order by k.key
+                    limit $4
+                    ",
+                ),
+                &[&bucket_id, &escape_like(key_prefix), &after, &limit],
+            )
+            .await
+            .context(function_name!())?;
+
+        Ok(rows.iter().map(object_metadata).collect())
+    }
+
+    /// Any object, current or not, with the key it was written under.
+    #[instrument(skip(self))]
+    pub async fn get_object_metadata(
+        &self,
+        object_id: &str,
+    ) -> Result<Option<ArchiveObjectMetadata>, AntArchiveDbError> {
+        let row = self
+            .pool
+            .get()
+            .await?
+            .query_opt(
+                &objects_query(
+                    "archive_object o left join archive_key k on k.key_id = o.key_id",
+                    "
+                    where o.object_id = $1
+                    group by o.object_id, k.key_id, kek.kek_id
+                    ",
+                ),
+                &[&object_id],
+            )
+            .await
+            .context(function_name!())?;
+
+        Ok(row.as_ref().map(object_metadata))
+    }
+
+    /// The object's chunks sorted by index, those after `after`, at most `limit` or all of them, each with its
+    /// shards and their placements not yet purged.
+    #[instrument(skip(self))]
+    pub async fn list_chunks_with_placements(
+        &self,
+        object_id: &str,
+        after: Option<i32>,
+        limit: Option<i64>,
+    ) -> Result<Vec<ArchiveChunk>, AntArchiveDbError> {
         let rows = self
             .pool
             .get()
             .await?
             .query(
                 "
+                with page as (
+                    select chunk_id, chunk_index, chunk_size_bytes, is_complete, created_at
+                    from archive_chunk
+                    where
+                        object_id = $1 and
+                        ($2::int is null or chunk_index > $2)
+                    order by chunk_index
+                    limit $3
+                )
                 select
-                   obj.object_id,
-                   key.key,
-                   obj.created_at
-                from archive_key key
-                    join archive_object obj on key.current_object_id = obj.object_id
-                where
-                    key.bucket_id = $1 and
-                    key.key like ($2 || '%') escape '\\' and
-                    key.deleted_at is null
+                    page.chunk_id,
+                    page.chunk_index,
+                    page.chunk_size_bytes,
+                    page.is_complete,
+                    page.created_at,
+                    s.shard_id,
+                    s.shard_index,
+                    s.shard_size_bytes,
+                    s.shard_checksum,
+                    p.placement_id,
+                    p.storage_node_id,
+                    n.host_id,
+                    p.storage_key,
+                    p.created_at as placed_at
+                from page
+                    left join archive_shard s on s.chunk_id = page.chunk_id
+                    left join archive_placement p on
+                        p.shard_id = s.shard_id and
+                        p.deleted_at is null
+                    left join archive_storage_node n on n.storage_node_id = p.storage_node_id
+                order by page.chunk_index, s.shard_index, p.storage_node_id
                 ",
-                &[&bucket_id, &escape_like(key_prefix)],
+                &[&object_id, &after, &limit],
             )
             .await
             .context(function_name!())?;
 
-        Ok(rows
-            .into_iter()
-            .map(|r| (r.get("object_id"), r.get("key"), r.get("created_at")))
-            .collect())
+        // Rows come sorted by chunk, then shard, so each starts a new one or adds to the last.
+        let mut chunks: Vec<ArchiveChunk> = vec![];
+        for r in &rows {
+            let chunk_id: String = r.get("chunk_id");
+            if chunks.last().is_none_or(|c| c.chunk_id != chunk_id) {
+                chunks.push(ArchiveChunk {
+                    chunk_id,
+                    chunk_index: r.get("chunk_index"),
+                    chunk_size_bytes: r.get("chunk_size_bytes"),
+                    is_complete: r.get("is_complete"),
+                    created_at: r.get("created_at"),
+                    shards: vec![],
+                });
+            }
+            let chunk = chunks.last_mut().expect("pushed above");
+
+            let Some(shard_id) = r.get::<_, Option<String>>("shard_id") else {
+                continue;
+            };
+            if chunk.shards.last().is_none_or(|s| s.shard_id != shard_id) {
+                chunk.shards.push(ArchiveShard {
+                    shard_id,
+                    shard_index: r.get("shard_index"),
+                    shard_size_bytes: r.get("shard_size_bytes"),
+                    shard_checksum: r.get("shard_checksum"),
+                    placements: vec![],
+                });
+            }
+            let shard = chunk.shards.last_mut().expect("pushed above");
+
+            if let Some(placement_id) = r.get::<_, Option<String>>("placement_id") {
+                shard.placements.push(PlacementOnNode {
+                    placement_id,
+                    storage_node_id: r.get("storage_node_id"),
+                    host_id: r.get("host_id"),
+                    storage_key: r.get("storage_key"),
+                    created_at: r.get("placed_at"),
+                });
+            }
+        }
+
+        Ok(chunks)
     }
 
     #[instrument(skip(self))]
@@ -440,38 +721,6 @@ impl AntArchiveDb {
                 checksum: r.get("shard_checksum"),
             })
             .collect())
-    }
-
-    /// Everything on the node until the vacuum purges it: deleted and overwritten objects, and
-    /// uploads in progress, as well as current objects. Counted in shard bytes, as the
-    /// redundancy scheme produced them.
-    #[instrument(skip(self))]
-    pub async fn bytes_stored_on_node(
-        &self,
-        storage_node_id: &str,
-    ) -> Result<i64, AntArchiveDbError> {
-        let bytes_stored = self
-            .pool
-            .get()
-            .await
-            .context(function_name!())?
-            .query_one(
-                "
-                select
-                    coalesce(sum(s.shard_size_bytes), 0)::bigint as bytes_stored
-                from archive_placement p
-                    join archive_shard s on s.shard_id = p.shard_id
-                where
-                    p.storage_node_id = $1 and
-                    p.deleted_at is null
-                ",
-                &[&storage_node_id],
-            )
-            .await
-            .context(function_name!())?
-            .get::<_, i64>("bytes_stored");
-
-        Ok(bytes_stored)
     }
 
     /// During the lifecycle of an object, it starts PENDING before the
@@ -833,19 +1082,30 @@ impl AntArchiveDb {
         Ok(())
     }
 
+    /// Sorted by bucket_id: the client's own, or every bucket without one, those after `after`, at
+    /// most `limit` or all of them.
     #[instrument(skip(self))]
-    pub async fn list_buckets_for_client(
+    pub async fn list_buckets(
         &self,
-        client_id: &str,
+        client_id: Option<&str>,
+        after: Option<&str>,
+        limit: Option<i64>,
     ) -> Result<Vec<ArchiveBucket>, AntArchiveDbError> {
         let rows = self
             .pool
             .get()
             .await?
             .query(
-                "SELECT bucket_id, client_id, read_policy::text
-                 FROM archive_bucket WHERE client_id = $1 ORDER BY bucket_id ASC",
-                &[&client_id],
+                "
+                select bucket_id, client_id, read_policy::text
+                from archive_bucket
+                where
+                    ($1::text is null or client_id = $1) and
+                    ($2::text is null or bucket_id > $2)
+                order by bucket_id
+                limit $3
+                ",
+                &[&client_id, &after, &limit],
             )
             .await
             .context(function_name!())?;

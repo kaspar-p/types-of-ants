@@ -13,6 +13,10 @@ const pad = (s: string, padTo: number, padWith: string): string => {
   );
 };
 
+/**
+ * Rendered on the server and again in the browser, a moment later and maybe in another timezone, so
+ * its text is expected to differ between the two.
+ */
 function DateTimeText({
   pref,
   date,
@@ -29,35 +33,19 @@ function DateTimeText({
       const hours = Math.floor(diff / (1000 * 60 * 60));
       const days = Math.floor(diff / (1000 * 60 * 60 * 24));
 
-      if (mins === 0) {
-        return <div>{secs}s ago</div>;
-      }
+      // One string, so the server's and browser's renders have the same shape.
+      const text =
+        mins === 0
+          ? `${secs}s ago`
+          : mins < 5
+            ? `${mins}m ${secs % 60}s ago`
+            : hours === 0
+              ? `${mins}m ago`
+              : days === 0
+                ? `${hours}h ${mins % 60}m ago`
+                : `${days}d ${hours % 24}h ago`;
 
-      if (mins < 5) {
-        return (
-          <div>
-            {mins}m {secs % 60}s ago
-          </div>
-        );
-      }
-
-      if (hours === 0) {
-        return <div>{mins}m ago</div>;
-      }
-
-      if (days === 0) {
-        return (
-          <div>
-            {hours}h {mins % 60}m ago
-          </div>
-        );
-      }
-
-      return (
-        <div>
-          {days}d {hours % 24}h ago
-        </div>
-      );
+      return <div suppressHydrationWarning>{text}</div>;
     }
 
     case "utc-absolute": {
@@ -66,9 +54,9 @@ function DateTimeText({
 
       return (
         <div className="flex flex-row space-x-1 ">
-          <div>@</div>
-          <div>{time}</div>
-          <div>{dateStr}</div>
+          <div suppressHydrationWarning>@</div>
+          <div suppressHydrationWarning>{time}</div>
+          <div suppressHydrationWarning>{dateStr}</div>
         </div>
       );
     }

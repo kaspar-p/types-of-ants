@@ -97,6 +97,9 @@ Never use `#[allow(...)]`. Fix the underlying issue instead.
   scenario puts users in a state worth looking at, and applying it again puts
   them back. Each file's header names its users and their `typesofants_auth`
   cookies, `<username>:<token>`, a full login.
+  `ah tool ant-archive apply-scenario <name>` does the same for ant-archive-db,
+  from `projects/ant-archive-db/scenarios/`, like `storage-explorer` for
+  ant-archive-fe.
 - To see a page, use the browser tools from the repository's `.mcp.json`, Chrome
   DevTools MCP running a headless Chrome with a fresh profile. Log in as a
   scenario user by setting `document.cookie` with `evaluate_script`, then use

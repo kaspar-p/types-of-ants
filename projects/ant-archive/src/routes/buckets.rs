@@ -1,63 +1,56 @@
-use axum::{Json, Router, extract::State, response::IntoResponse, routing::get};
-use serde::Serialize;
+use ant_archive_client::{
+    buckets::{Bucket, BucketList, Visibility},
+    pages::PageQuery,
+};
+use axum::{
+    Json, Router,
+    extract::{Query, State},
+    response::IntoResponse,
+    routing::get,
+};
 use tower::ServiceBuilder;
 use tower_http::catch_panic::CatchPanicLayer;
 
-use crate::{auth::BearerClaims, err::AntArchiveError, state::AntArchiveState};
+use crate::{auth::BearerClaims, err::AntArchiveError, pages::Page, state::AntArchiveState};
 
-#[derive(Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Visibility {
-    /// World-readable, on the public internet?
-    Public,
-    /// Internally-readable, ANY authenticated valid authenticated client can read. So anyone registered in the system.
-    Internal,
-    /// Internally-readable, but the calling client has to match the owner of the bucket exactly.
-    Private,
-}
-
-impl Visibility {
-    fn from_read_policy(policy: &str) -> Result<Self, AntArchiveError> {
-        match policy {
-            "public" => Ok(Self::Public),
-            "internal" => Ok(Self::Internal),
-            "private" => Ok(Self::Private),
-            _ => Err(AntArchiveError::InternalServerError(
-                "ANT-ERR-131",
-                Some(anyhow::anyhow!("unknown read_policy: {policy}")),
-            )),
-        }
+/// A bucket's `read_policy`, as ant-archive-db records it, on the wire.
+fn visibility(read_policy: &str) -> Result<Visibility, AntArchiveError> {
+    match read_policy {
+        "public" => Ok(Visibility::Public),
+        "internal" => Ok(Visibility::Internal),
+        "private" => Ok(Visibility::Private),
+        _ => Err(AntArchiveError::InternalServerError(
+            "ANT-ERR-131",
+            Some(anyhow::anyhow!("unknown read_policy: {read_policy}")),
+        )),
     }
 }
 
-#[derive(Serialize)]
-struct Bucket {
-    bucket_id: String,
-    visibility: Visibility,
-}
-
-#[derive(Serialize)]
-struct BucketList {
-    buckets: Vec<Bucket>,
-}
-
+/// `GET /buckets`: the client's own buckets, or every bucket for a client that can read all
+/// metadata.
 async fn list_buckets(
     State(state): State<AntArchiveState>,
     auth: BearerClaims,
+    Query(query): Query<PageQuery>,
 ) -> Result<impl IntoResponse, AntArchiveError> {
-    let buckets = state
+    let owner = (!auth.capabilities.can_read_all_metadata).then_some(auth.client_id.as_str());
+    let page = Page::<String>::opt_in(&query)?;
+    let mut buckets = state
         .db
-        .list_buckets_for_client(&auth.client_id)
-        .await?
+        .list_buckets(owner, page.after().map(String::as_str), page.limit())
+        .await?;
+    let headers = page.finish(&mut buckets, |b| b.bucket_id.clone())?;
+
+    let buckets = buckets
         .into_iter()
         .map(|b| {
             Ok(Bucket {
-                visibility: Visibility::from_read_policy(&b.read_policy)?,
+                visibility: visibility(&b.read_policy)?,
                 bucket_id: b.bucket_id,
             })
         })
         .collect::<Result<Vec<_>, AntArchiveError>>()?;
-    Ok(Json(BucketList { buckets }))
+    Ok((headers, Json(BucketList { buckets })))
 }
 
 pub fn make_routes(state: AntArchiveState) -> Router {

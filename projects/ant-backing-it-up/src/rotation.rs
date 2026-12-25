@@ -65,7 +65,6 @@ impl BackupStore for ArchiveBucket {
             .client
             .list_objects(self.bucket, key_prefix)
             .await?
-            .objects
             .into_iter()
             .map(|o| SlotEntry {
                 id: o.id,

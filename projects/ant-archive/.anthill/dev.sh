@@ -36,13 +36,18 @@ insert into archive_kek_version (kek_id, is_active)
 values ('kek-dev', true)
 on conflict (kek_id) do nothing;
 
-insert into archive_storage_node (storage_node_id, host_id, is_active)
-values ('sn-dev', 'local-node1', true)
+insert into archive_storage_node (storage_node_id, host_id, is_active, capacity_bytes, protocol)
+values ('sn-dev', 'local-node1', true, 64000000000, 'http')
 on conflict (storage_node_id) do nothing;
 
 insert into archive_client (client_id, client_name, token_hash)
 values ('client-dev', 'dev', '$TOKEN_HASH')
 on conflict (client_id) do nothing;
+
+-- ant-archive-fe reads every bucket and node as the dev client.
+update archive_client
+set capability_can_read_all_metadata = true
+where client_id = 'client-dev';
 
 insert into archive_bucket (bucket_id, client_id, is_default, read_policy)
 values ('b-dev', 'client-dev', true, 'private')
@@ -54,6 +59,9 @@ on conflict (bucket_id) do nothing;
 SQL
 
 echo "Dev database seeded. Bearer token: $DEV_BEARER_TOKEN"
+
+# Dev runs one ant-archive-storage, so each chunk is one copy on it.
+export ANT_ARCHIVE_REPLICATION_FACTOR=1
 
 export BIN="$repository_root/target/$build_mode/ant-archive"
 exec "$repository_root/projects/ant-archive/.anthill/run.sh"

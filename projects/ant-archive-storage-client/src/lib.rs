@@ -1,7 +1,7 @@
-use ant_archive_storage::ListBlobsResponse;
-pub use ant_archive_storage::MAX_BLOB_BYTES;
+pub use blobs::{Blob, ListBlobsResponse, MAX_BLOB_BYTES};
 use reqwest::{Client, StatusCode, Url};
 
+mod blobs;
 mod tek;
 
 #[derive(Debug, Clone)]

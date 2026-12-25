@@ -5,6 +5,9 @@ use ant_library::{rng::Rng, sd::reader::ServiceDiscovery};
 
 use crate::metrics::Metrics;
 
+/// Copies of each chunk an upload places when ANT_ARCHIVE_REPLICATION_FACTOR doesn't say.
+pub const DEFAULT_REPLICATION_FACTOR: i32 = 3;
+
 #[derive(Clone)]
 pub struct AntArchiveState {
     pub db: AntArchiveDb,
@@ -13,6 +16,8 @@ pub struct AntArchiveState {
     pub metrics: Metrics,
 
     pub chunk_size: usize,
+    /// How many copies of each chunk an upload places, each on its own storage node.
+    pub replication_factor: i32,
 
     /// How long an object stays on storage nodes after no key points to it, so uploads and
     /// reads in progress aren't cut off.

@@ -39,5 +39,6 @@ base64ct = { version = "1.8.3", features = ["alloc"] }
 
 [dev-dependencies]
 axum = "0.8.4"
+ant-archive-db = { version = "1.0.0", path = "../ant-archive-db" }
 ant-data-farm = { version = "0.1.0", path = "../ant-data-farm-client" }
 ant-library-test = { version = "1.0.0", path = "../ant-library-test" }

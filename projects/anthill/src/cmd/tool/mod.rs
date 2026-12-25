@@ -10,6 +10,7 @@ pub mod db;
 pub mod deployments;
 pub mod logs;
 pub mod metrics;
+mod scenario;
 pub mod secret;
 mod series;
 pub mod tailnet;

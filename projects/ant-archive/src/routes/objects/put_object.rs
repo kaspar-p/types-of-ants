@@ -94,8 +94,9 @@ pub(super) async fn put_object(
     let content_length = content_length.map(|h| h.0.0).unwrap_or(0);
 
     let chunker: Box<dyn Chunker> = Box::new(chunker::fixed_size::FixedSize::new(state.chunk_size));
-    let redundancy: Box<dyn RedundancyScheme> =
-        Box::new(redundancy::replication::Replication::new(3));
+    let redundancy: Box<dyn RedundancyScheme> = Box::new(
+        redundancy::replication::Replication::new(state.replication_factor),
+    );
 
     let dek = crypto::generate_random_32(state.rng.as_ref());
     let tek_derivation_key = crypto::generate_random_32(&*state.rng);

@@ -102,12 +102,12 @@ async fn calculate_placements(
     let mut available_nodes: Vec<HashRingNode> = vec![];
 
     for node in storage_nodes.nodes().iter().cloned() {
-        let (_, capacity_bytes) = state
+        let stored = state
             .db
-            .describe_storage_node(&node.node_id)
+            .get_storage_node(&node.node_id)
             .await?
             .expect("storage node not found");
-        let bytes_stored = state.db.bytes_stored_on_node(&node.node_id).await?;
+        let (capacity_bytes, bytes_stored) = (stored.capacity_bytes, stored.used_bytes);
 
         if disqualified.contains(&node.node_id) {
             continue;

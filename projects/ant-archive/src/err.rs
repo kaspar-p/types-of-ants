@@ -21,6 +21,10 @@ pub enum AntArchiveError {
     #[error("Malformed request: {0}")]
     BadRequest(String),
 
+    /// Authenticated, without the capability the route needs, named here.
+    #[error("Forbidden: needs {0}")]
+    Forbidden(&'static str),
+
     #[error("Insufficient storage, contact the operator")]
     InsufficientStorage,
 }
@@ -45,6 +49,11 @@ impl IntoResponse for AntArchiveError {
                 (StatusCode::NOT_FOUND, format!("object {key} not found")).into_response()
             }
             AntArchiveError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
+            AntArchiveError::Forbidden(capability) => (
+                StatusCode::FORBIDDEN,
+                format!("the client needs the {capability} capability"),
+            )
+                .into_response(),
             AntArchiveError::InsufficientStorage => (
                 StatusCode::INSUFFICIENT_STORAGE,
                 "Insufficient storage capacity.",

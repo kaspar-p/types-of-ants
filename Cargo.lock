@@ -189,6 +189,7 @@ name = "ant-archive"
 version = "1.0.0"
 dependencies = [
  "aes-gcm",
+ "ant-archive-client",
  "ant-archive-db",
  "ant-archive-storage",
  "ant-archive-storage-client",
@@ -198,6 +199,7 @@ dependencies = [
  "axum",
  "axum-extra",
  "base16ct 0.3.0",
+ "base64 0.22.1",
  "bytes",
  "chrono",
  "dotenv",
@@ -210,6 +212,7 @@ dependencies = [
  "rand 0.8.6",
  "reqwest 0.12.28",
  "serde",
+ "serde_json",
  "sha2 0.10.9",
  "stdext",
  "thiserror 2.0.18",
@@ -225,14 +228,15 @@ dependencies = [
 name = "ant-archive-client"
 version = "0.1.0"
 dependencies = [
- "ant-archive",
  "ant-library",
  "ant-library-test",
  "axum",
  "bytes",
+ "chrono",
  "futures",
  "futures-core",
  "reqwest 0.13.5",
+ "serde",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
@@ -259,6 +263,7 @@ name = "ant-archive-storage"
 version = "1.0.0"
 dependencies = [
  "aes-gcm",
+ "ant-archive-storage-client",
  "ant-library",
  "ant-library-test",
  "anyhow",
@@ -291,12 +296,13 @@ name = "ant-archive-storage-client"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
- "ant-archive-storage",
  "anyhow",
  "base16ct 1.0.0",
  "bytes",
+ "chrono",
  "rand 0.10.5",
  "reqwest 0.13.5",
+ "serde",
  "thiserror 2.0.18",
 ]
 
@@ -730,6 +736,7 @@ dependencies = [
 name = "anthill"
 version = "0.1.0"
 dependencies = [
+ "ant-archive-db",
  "ant-backing-it-up",
  "ant-base-db",
  "ant-data-farm",

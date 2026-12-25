@@ -9,9 +9,11 @@ use std::{
     },
 };
 
-use serde::Deserialize;
-
 use ant_archive::{AntArchiveDb, AntArchiveState, make_routes, metrics::Metrics as ArchiveMetrics};
+use ant_archive_client::{
+    AntArchiveClient,
+    buckets::{BucketList, Visibility},
+};
 use ant_archive_db::ClientCapabilities;
 use ant_archive_storage::{
     AntArchiveStorageState, make_routes as make_storage_routes, metrics::Metrics,
@@ -27,6 +29,8 @@ use ant_library_test::{
 use tokio::{net::TcpListener, task::JoinHandle};
 
 pub const TEST_BEARER_TOKEN: &str = "test-bearer-token-for-ant-archive";
+/// A client owning no buckets, that can read every bucket's metadata, like ant-archive-fe.
+pub const TEST_METADATA_READER_TOKEN: &str = "test-bearer-token-for-a-metadata-reader";
 const TEST_BUCKET_ID: &str = "b-testbucket";
 const TEST_PUBLIC_BUCKET_ID: &str = "b-testpublic";
 const TEST_INTERNAL_BUCKET_ID: &str = "b-testinternal";
@@ -35,25 +39,6 @@ pub struct BucketIds {
     pub private_id: String,
     pub public_id: String,
     pub internal_id: String,
-}
-
-#[derive(Deserialize, Debug, PartialEq)]
-#[serde(rename_all = "lowercase")]
-enum Visibility {
-    Public,
-    Internal,
-    Private,
-}
-
-#[derive(Deserialize)]
-struct Bucket {
-    bucket_id: String,
-    visibility: Visibility,
-}
-
-#[derive(Deserialize)]
-struct BucketList {
-    buckets: Vec<Bucket>,
 }
 
 pub struct StorageNode {
@@ -131,6 +116,7 @@ pub struct Fixture {
     pub sd: Arc<ServiceDiscovery>,
     pub consul_port: u16,
     vacuum_grace: chrono::Duration,
+    replication_factor: i32,
     _db: TestDatabase,
     _storages: Vec<StorageNode>,
     _consul: ConsulFixture,
@@ -167,7 +153,21 @@ impl Fixture {
     }
 
     pub async fn new_with_capacities(name: &str, capacities: HashMap<String, i64>) -> Self {
-        Self::build(name, capacities, chrono::Duration::zero()).await
+        Self::build(
+            name,
+            capacities,
+            chrono::Duration::zero(),
+            ant_archive::DEFAULT_REPLICATION_FACTOR,
+        )
+        .await
+    }
+
+    /// Only sn-test1 has room, so an upload fits only if `replication_factor` is 1.
+    pub async fn new_with_replication_factor(name: &str, replication_factor: i32) -> Self {
+        let mut map = HashMap::new();
+        map.insert("sn-test1".to_string(), 1024 * 1024 * 1024);
+
+        Self::build(name, map, chrono::Duration::zero(), replication_factor).await
     }
 
     pub async fn new_with_vacuum_grace(name: &str, vacuum_grace: chrono::Duration) -> Self {
@@ -176,13 +176,20 @@ impl Fixture {
         map.insert("sn-test2".to_string(), 1024 * 1024 * 1024);
         map.insert("sn-test3".to_string(), 1024 * 1024 * 1024);
 
-        Self::build(name, map, vacuum_grace).await
+        Self::build(
+            name,
+            map,
+            vacuum_grace,
+            ant_archive::DEFAULT_REPLICATION_FACTOR,
+        )
+        .await
     }
 
     async fn build(
         name: &str,
         capacities: HashMap<String, i64>,
         vacuum_grace: chrono::Duration,
+        replication_factor: i32,
     ) -> Self {
         unsafe {
             set_var(
@@ -235,6 +242,7 @@ impl Fixture {
             &archive_db,
             &sd,
             vacuum_grace,
+            replication_factor,
             "test-instance",
             metrics,
         ));
@@ -247,10 +255,28 @@ impl Fixture {
             sd,
             consul_port: consul.port(),
             vacuum_grace,
+            replication_factor,
             _db: db,
             _storages: storages,
             _consul: consul,
         }
+    }
+
+    /// ant-archive-client, calling this ant-archive as `token`'s client, found in service
+    /// discovery like in prod.
+    pub async fn archive_client(&self, token: &str) -> AntArchiveClient {
+        let port: u16 = self
+            .client
+            .base_url()
+            .rsplit(':')
+            .next()
+            .and_then(|p| p.parse().ok())
+            .expect("the test client's base URL ends in its port");
+        ServiceDiscoveryWriter::new(self.consul_port)
+            .register_remote_service("ant-archive", "archive", "127.0.0.1", port, Role::Prod)
+            .await
+            .expect("failed to register ant-archive with Consul");
+        AntArchiveClient::new(self.sd.clone(), token)
     }
 
     /// Another ant-archive instance, sharing this one's database and storage nodes.
@@ -259,6 +285,7 @@ impl Fixture {
             &self.db,
             &self.sd,
             self.vacuum_grace,
+            self.replication_factor,
             instance_id,
             // Its own, like another process's.
             ArchiveMetrics::register(&mut ant_library::metrics::Registry::default()),
@@ -353,11 +380,13 @@ fn make_state(
     db: &AntArchiveDb,
     sd: &Arc<ServiceDiscovery>,
     vacuum_grace: chrono::Duration,
+    replication_factor: i32,
     instance_id: &str,
     metrics: ArchiveMetrics,
 ) -> AntArchiveState {
     AntArchiveState {
         chunk_size: 10, // 10 bytes
+        replication_factor,
         db: db.clone(),
         sd: sd.clone(),
         rng: Arc::new(TestSeededRng::new(42)),
@@ -412,6 +441,21 @@ async fn seed_db(db: &AntArchiveDb, capacities: HashMap<String, i64>) {
         &client_id,
         &ClientCapabilities {
             can_select_storage_node: true,
+            can_read_all_metadata: false,
+        },
+    )
+    .await
+    .unwrap();
+
+    let reader_id = db
+        .create_client("test-metadata-reader", TEST_METADATA_READER_TOKEN)
+        .await
+        .unwrap();
+    db.set_client_capabilities(
+        &reader_id,
+        &ClientCapabilities {
+            can_select_storage_node: false,
+            can_read_all_metadata: true,
         },
     )
     .await

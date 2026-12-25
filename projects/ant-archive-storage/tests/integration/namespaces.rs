@@ -2,7 +2,7 @@
 //! `/.sys-bootstrap/{key}`. A user reaches only the namespaces its line in the auth secret grants,
 //! and no request, a listing included, reaches another namespace's blobs.
 
-use ant_archive_storage::ListBlobsResponse;
+use ant_archive_storage_client::ListBlobsResponse;
 use http::StatusCode;
 use stdext::function_name;
 use tracing_test::traced_test;

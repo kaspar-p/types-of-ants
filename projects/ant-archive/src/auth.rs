@@ -121,3 +121,34 @@ pub async fn access_bucket_object(
 
     Ok(())
 }
+
+/// Routes about every bucket's objects, or the storage nodes, are only for a client that can read
+/// all metadata, like ant-archive-fe.
+pub fn require_read_all_metadata(auth: &BearerClaims) -> Result<(), AntArchiveError> {
+    if auth.capabilities.can_read_all_metadata {
+        Ok(())
+    } else {
+        Err(AntArchiveError::Forbidden("can_read_all_metadata"))
+    }
+}
+
+/// Listing a bucket's keys: whoever may read its objects, and a client that can read all
+/// metadata, whatever the bucket's policy.
+pub async fn access_bucket_listing(
+    state: &AntArchiveState,
+    maybe_auth: Option<BearerClaims>,
+    bucket_id: &str,
+    key_prefix: &str,
+) -> Result<(), AntArchiveError> {
+    match maybe_auth {
+        Some(auth) if auth.capabilities.can_read_all_metadata => {
+            state
+                .db
+                .get_bucket(bucket_id)
+                .await?
+                .ok_or_else(|| AntArchiveError::BucketNotFound(bucket_id.to_string()))?;
+            Ok(())
+        }
+        maybe_auth => access_bucket_object(state, maybe_auth, bucket_id, key_prefix).await,
+    }
+}

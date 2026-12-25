@@ -26,7 +26,7 @@ use anyhow::Context;
 use base64ct::{Base64UrlUnpadded, Encoding};
 use serde::Deserialize;
 
-use super::{cluster::Consul, zookeeper_secrets};
+use super::{cluster::Consul, scenario::apply_scenario, zookeeper_secrets};
 use crate::{cmd::curl::service_discovery, git::GitState};
 
 #[derive(clap::Args)]
@@ -69,6 +69,13 @@ enum Action {
     /// the catalog then holds for it. Registering again replaces it, like after a change to the
     /// file.
     RegisterExternalService { node: String },
+    /// Applies dev's pending migrations to ant-archive-db, then
+    /// projects/ant-archive-db/scenarios/<name>.sql: storage nodes, objects and where their
+    /// chunks are, for ant-archive-fe to show. Only ever dev.
+    ApplyScenario {
+        /// The scenario's file name, without .sql.
+        name: String,
+    },
 }
 
 /// The database whose backups are on the storage nodes.
@@ -90,10 +97,9 @@ pub(crate) struct Client {
 const PASSWORD_BYTES: usize = 27;
 
 pub async fn ant_archive(cmd: AntArchiveCmd) -> Result<(), anyhow::Error> {
-    let clients = clients()?;
-    let secrets = zookeeper_secrets()?;
     match cmd.action {
         Action::DeriveNodeAuth { node, env } => {
+            let (clients, secrets) = (clients()?, zookeeper_secrets()?);
             let logins = clients
                 .iter()
                 .map(|c| Ok((c, read_logins(&secrets, &env, c)?)))
@@ -102,6 +108,7 @@ pub async fn ant_archive(cmd: AntArchiveCmd) -> Result<(), anyhow::Error> {
             print!("{}", derive_node_auth(&node, &pairs)?);
         }
         Action::RotateNodePassword { node, client, env } => {
+            let (clients, secrets) = (clients()?, zookeeper_secrets()?);
             let client = find_client(&clients, &client)?;
             // A client's first password starts its secret.
             let logins = if secrets.exists(SecretId::new(&env, &client.secret, None))? {
@@ -126,11 +133,15 @@ pub async fn ant_archive(cmd: AntArchiveCmd) -> Result<(), anyhow::Error> {
             );
         }
         Action::FetchDbBackup { key, env } => {
+            let (clients, secrets) = (clients()?, zookeeper_secrets()?);
             let client = find_client(&clients, BACKUP_CLIENT)?;
             fetch_db_backup(&secrets, &env, client, key).await?;
         }
         Action::RegisterExternalService { node } => {
             register_external_service(&node).await?;
+        }
+        Action::ApplyScenario { name } => {
+            apply_scenario(ARCHIVE_DB, &name).await?;
         }
     }
     Ok(())
@@ -317,6 +328,115 @@ mod test {
     use super::{
         derive_node_auth, external_registration, external_services_dir, with_password, Client,
     };
+
+    /// Applied to a database with every migration, twice, the storage explorer scenario shows
+    /// ant-archive-fe each state it draws: nodes filling up and set aside, objects of many
+    /// chunks, an overwritten version, a failed upload and more than a page of objects, for the
+    /// dev client, which can read all of it.
+    #[tokio::test]
+    async fn storage_explorer_scenario_applies_again() {
+        use ant_archive_db::AntArchiveDb;
+        use ant_library::db::{DatabaseConfig, TypesOfAntsDatabase};
+        use ant_library_test::db::TestDatabase;
+        use ant_zookeeper::event_loop::migrate::{apply_one, apply_pending, MigrationTarget};
+
+        use crate::cmd::tool::scenario::{migration_dir, scenario_path};
+
+        let project = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("ant-archive-db");
+        let db = TestDatabase::new("ant-archive-db").await;
+        // Shell migrations, like 003, run psql, as ant-archive's dev.sh puts it on PATH.
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![db.binary_dir()];
+        paths.extend(std::env::split_paths(&path));
+        std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+        let target = MigrationTarget {
+            host: db.config.host.clone(),
+            port: db.config.port,
+            database: db.config.database_name.clone(),
+            user: db.config.database_user.clone(),
+            password: db.config.database_password.clone(),
+            monitoring_password: Some("monitoring".to_string()),
+        };
+        let scenario =
+            scenario_path(&project.join("scenarios"), "storage-explorer").unwrap();
+
+        apply_pending(&target, &migration_dir(&project).unwrap())
+            .await
+            .unwrap();
+        apply_one(&target, &scenario).await.unwrap();
+        apply_one(&target, &scenario).await.unwrap();
+
+        let archive = AntArchiveDb::connect(&DatabaseConfig {
+            migration_dirs: vec![],
+            ..db.config.clone()
+        })
+        .await
+        .unwrap();
+
+        let (_, capabilities) = archive
+            .authenticate_bearer("dev-bearer-token")
+            .await
+            .unwrap()
+            .expect("the dev client logs in");
+        assert!(capabilities.can_read_all_metadata);
+
+        let nodes = archive.list_storage_nodes(None, None).await.unwrap();
+        let fullness: Vec<(&str, bool, f64)> = nodes
+            .iter()
+            .map(|n| {
+                (
+                    n.host_id.as_str(),
+                    n.is_active,
+                    n.used_bytes as f64 / n.capacity_bytes as f64,
+                )
+            })
+            .collect();
+        assert_eq!(fullness.len(), 4, "{fullness:?}");
+        assert_eq!(fullness[0].0, "local-node1", "ah dev's storage node");
+        assert!(fullness[0].2 < 0.8, "{fullness:?}");
+        assert!((0.8..0.95).contains(&fullness[1].2), "{fullness:?}");
+        assert!(fullness[2].2 >= 0.95, "{fullness:?}");
+        assert!(!fullness[3].1 && fullness[3].2 == 0.0, "{fullness:?}");
+
+        let objects = archive
+            .list_objects_with_prefix("b-dev", "", None, None)
+            .await
+            .unwrap();
+        assert!(objects.len() > 100, "more than a page: {}", objects.len());
+        assert!(objects.iter().all(|o| o.complete_chunks == o.chunks));
+        let biggest = objects.iter().max_by_key(|o| o.chunks).unwrap();
+        assert!(biggest.chunks > 100, "more than a page of chunks");
+
+        let chunks = archive
+            .list_chunks_with_placements(&biggest.object_id, None, Some(3))
+            .await
+            .unwrap();
+        for chunk in &chunks {
+            let nodes: Vec<&str> = chunk
+                .shards
+                .iter()
+                .flat_map(|s| &s.placements)
+                .map(|p| p.storage_node_id.as_str())
+                .collect();
+            assert_eq!(nodes.len(), 3, "a chunk's 3 replicas on 3 nodes");
+        }
+
+        let overwritten = archive
+            .get_object_metadata("obj-scenario-photo-2-old")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(overwritten.deleted_at.is_some());
+        let failed = archive
+            .get_object_metadata("obj-scenario-failed")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(failed.complete_chunks < failed.chunks);
+        assert!(!objects.iter().any(|o| o.object_id == failed.object_id));
+    }
 
     #[test]
     fn every_external_services_file_registers_its_node() {

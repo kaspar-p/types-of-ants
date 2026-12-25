@@ -4,9 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-ant-archive = { version = "1.0.0", path = "../ant-archive" }
 ant-library = { version = "1.0.0", path = "../ant-library" }
 bytes = "1.12.0"
+chrono = { version = "0.4.45", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
 reqwest = { version = "0.13.4", features = ["json", "stream"] }
 thiserror = "2.0.18"
 futures-core = "0.3.32"

@@ -95,6 +95,17 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       object a line with `user_agent`, `cache` and `request_time`; grep a
       field instead, like `--grep '"uri":"/",'`.
 
+- [ ] **ant-archive can't run in dev, so ant-archive-fe has nothing to show.**
+      `ah dev ant-archive` refuses without `ant_archive_kek`,
+      `ant_archive_tek` and `ant_archive_storage_client_auths` in secrets/dev,
+      which nothing makes. (env)
+
+- [ ] **Dev ant-archive-db's migration sequence was one ahead of its rows.** 12
+      migrations recorded, `migration_migration_seq_seq` at 13, so
+      `apply_pending` refused ("would record the next migration as 14, not
+      13"), naming the `setval` that fixed it. What consumed 13 is unknown, an
+      insert into `migration` that rolled back. (data)
+
 ## Commands
 
 - [ ] `name` **anthill's binary is `anthill`, not `ah`.** `cargo test --bin ah`

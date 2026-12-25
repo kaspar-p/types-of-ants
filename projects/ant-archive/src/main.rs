@@ -33,8 +33,21 @@ async fn main() {
     let mut telemetry = ant_library::metrics::Telemetry::new("ant-archive");
     let metrics = telemetry.register(ant_archive::metrics::Metrics::register);
 
+    // Dev runs one storage node, so it sets 1.
+    let replication_factor: i32 = match dotenv::var("ANT_ARCHIVE_REPLICATION_FACTOR") {
+        Ok(factor) => factor
+            .parse()
+            .expect("ANT_ARCHIVE_REPLICATION_FACTOR was not a number"),
+        Err(_) => ant_archive::DEFAULT_REPLICATION_FACTOR,
+    };
+    assert!(
+        replication_factor >= 1,
+        "ANT_ARCHIVE_REPLICATION_FACTOR must be at least 1"
+    );
+
     let state = ant_archive::AntArchiveState {
         chunk_size: 1024 * 1024 * 4, // 4mb
+        replication_factor,
         db,
         sd,
         rng: Arc::new(SystemRng),

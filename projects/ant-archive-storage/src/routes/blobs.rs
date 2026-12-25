@@ -9,6 +9,7 @@ use aes_gcm::{
     aead::{Aead, KeyInit},
     Aes256Gcm, Key, Nonce,
 };
+use ant_archive_storage_client::{Blob, ListBlobsResponse, MAX_BLOB_BYTES};
 use ant_library::{
     metrics::Telemetry,
     routes::Routes,
@@ -31,7 +32,7 @@ use chrono::{DateTime, Utc};
 use http::request::Parts;
 use http::{header, StatusCode};
 use http_body_util::BodyExt;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::io::{ErrorKind, Write};
 use std::{path::Path as FsPath, path::PathBuf};
@@ -40,26 +41,6 @@ use tokio_util::io::ReaderStream;
 use tower::ServiceBuilder;
 use tower_http::{catch_panic::CatchPanicLayer, limit::RequestBodyLimitLayer};
 use tracing::{debug, info};
-
-/// A blob on disk, named by its key's hash, `sha256(storage_key)`.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Blob {
-    pub hash: String,
-    /// From the file beside the blob. None for a blob written before keys were kept.
-    pub key: Option<String>,
-    /// Bytes on disk, from the file's metadata: listing never reads a blob, so one that no longer
-    /// reads is still listed, and deleted.
-    pub size: u64,
-    pub modified: DateTime<Utc>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct ListBlobsResponse {
-    /// Sorted by hash.
-    pub blobs: Vec<Blob>,
-    /// Pass as `after` to get the next page. None on the last page.
-    pub next: Option<String>,
-}
 
 /// Compute the sharded path of a blob in `main` for a given storage key:
 /// `{root}/blobs/{h[0..2]}/{h[2..4]}/{h}` where h = hex(sha256(key)).
@@ -591,9 +572,6 @@ async fn read_key(blob: &FsPath) -> Result<Option<String>, AntArchiveStorageErro
         )),
     }
 }
-
-/// The biggest request a node takes: a blob, wrapped in its TEK.
-pub const MAX_BLOB_BYTES: u64 = 1024 * 1024 * 1024;
 
 const DEFAULT_LIST_LIMIT: usize = 1000;
 const MAX_LIST_LIMIT: usize = 100_000;

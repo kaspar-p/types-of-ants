@@ -1,3 +1,4 @@
+use ant_archive_client::objects::MAX_OBJECT_BYTES;
 use axum::{
     Router,
     extract::DefaultBodyLimit,
@@ -13,10 +14,6 @@ pub mod get_object;
 mod kek;
 pub mod put_object;
 mod tek;
-
-/// The biggest object ant-archive takes, in bytes. ant-data-farm's hourly backup outgrew a
-/// gibibyte, and ant-backing-it-up alerts on its backups nearing this.
-pub const MAX_OBJECT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 pub fn make_routes(state: AntArchiveState) -> Router {
     use ant_library::routes::Routes;

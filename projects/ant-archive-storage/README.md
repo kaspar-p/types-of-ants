@@ -20,6 +20,9 @@ Because only the hash of each key is stored (see
 
 `ant-archive` uses these to find and delete blobs that no placement points to.
 
+What these routes send and take is in `ant-archive-storage-client`, which the
+node depends on for it, never the other way.
+
 ## Namespaces
 
 Blobs are in namespaces. `main` is ant-archive's, at the paths above. A system

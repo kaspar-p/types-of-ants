@@ -4,11 +4,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-ant-archive-storage = { version = "1.0.0", path = "../ant-archive-storage" }
 aes-gcm = "0.11.0"
 anyhow = "1.0.104"
 base16ct = { version = "1.0.0", features = ["alloc"] }
 bytes = "1.12.0"
+chrono = { version = "0.4.42", features = ["serde"] }
 rand = "0.10.2"
+serde = { version = "1.0.219", features = ["derive"] }
 reqwest = { version = "0.13.4", features = ["json", "query"] }
 thiserror = "2.0.18"

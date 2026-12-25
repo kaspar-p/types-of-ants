@@ -4,6 +4,7 @@ mod crypto;
 pub mod err;
 pub mod headers;
 pub mod metrics;
+mod pages;
 mod placement;
 mod redundancy;
 pub mod routes;
@@ -13,7 +14,7 @@ pub use ant_archive_db::AntArchiveDb;
 pub use auth::BearerClaims;
 pub use axum::Router;
 pub use err::AntArchiveError;
-pub use state::AntArchiveState;
+pub use state::{AntArchiveState, DEFAULT_REPLICATION_FACTOR};
 
 pub fn make_routes(state: AntArchiveState) -> Router {
     Router::new()

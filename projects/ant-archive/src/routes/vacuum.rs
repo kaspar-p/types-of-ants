@@ -10,36 +10,18 @@ use std::collections::{HashMap, HashSet};
 
 use axum::{Json, Router, extract::State, routing::post};
 use chrono::Utc;
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tower::ServiceBuilder;
 use tower_http::catch_panic::CatchPanicLayer;
 use tracing::{info, warn};
+
+use ant_archive_client::vacuum::VacuumReport;
 
 use crate::{
     AntArchiveError, AntArchiveState,
     auth::BearerClaims,
     placement::{HashRingNode, resolve_storage_node_clients},
 };
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-pub struct VacuumReport {
-    /// Another instance holds the vacuum lease.
-    pub already_running: bool,
-    /// Nothing changed since the last vacuum, and it left nothing to retry.
-    pub skipped: bool,
-    pub placements_purged: usize,
-    pub orphans_deleted: usize,
-    /// ant-archive-db's rows of what's purged: placements, shards, chunks, objects and keys.
-    pub rows_deleted: u64,
-    /// Unreferenced placements and blobs still inside the grace period.
-    pub deferred: usize,
-    /// Deletes that failed. The next vacuum retries them.
-    pub failures: Vec<String>,
-    /// Placements and orphans not tried, their node having failed 3 deletes in a row. The next
-    /// vacuum tries them again.
-    pub skipped_unreachable: usize,
-}
 
 const LIST_PAGE_SIZE: usize = 1000;
 

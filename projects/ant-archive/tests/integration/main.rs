@@ -1,8 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use ant_archive::routes::{
-    metadata::list_objects::ListObjectsResponse, objects::MAX_OBJECT_BYTES, vacuum::VacuumReport,
-};
+use ant_archive_client::{MAX_OBJECT_BYTES, metadata::ListObjectsResponse, vacuum::VacuumReport};
 use http::StatusCode;
 use stdext::function_name;
 use tracing_test::traced_test;
@@ -12,6 +10,7 @@ use ant_library::sd::writer::ServiceDiscoveryWriter;
 use crate::fixture::{Fixture, TEST_BEARER_TOKEN};
 
 pub mod fixture;
+mod metadata;
 
 #[tokio::test]
 #[traced_test]
@@ -73,6 +72,42 @@ async fn put_object_returns_201_success() {
         .send()
         .await;
     assert_eq!(res.status(), StatusCode::CREATED);
+}
+
+/// With a replication factor of 1, like dev's one storage node, each chunk is one shard on one
+/// node, which reads back.
+#[tokio::test]
+#[traced_test]
+async fn put_object_returns_201_replication_factor_1() {
+    let fixture = Fixture::new_with_replication_factor(function_name!(), 1).await;
+    let ids = fixture.bucket_ids().await;
+
+    let res = fixture
+        .client
+        .put(&format!("/o/{}/my-key", ids.private_id))
+        .header("Authorization", &format!("Bearer {TEST_BEARER_TOKEN}"))
+        .body(b"hello world, one copy".as_slice())
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+
+    // 21 bytes in 10-byte chunks: 3 chunks, each one shard placed once.
+    assert_eq!(fixture.count("select count(*) from archive_shard").await, 3);
+    assert_eq!(
+        fixture
+            .count("select count(*) from archive_placement")
+            .await,
+        3
+    );
+
+    let res = fixture
+        .client
+        .get(&format!("/o/{}/my-key", ids.private_id))
+        .header("Authorization", &format!("Bearer {TEST_BEARER_TOKEN}"))
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.bytes().await.as_ref(), b"hello world, one copy");
 }
 
 /// A chunk's shards go to their nodes at once: the chunk takes as long as its slowest node, not
@@ -896,24 +931,6 @@ async fn list_buckets_returns_200_with_client_buckets() {
     assert_ne!(ids.private_id, ids.internal_id);
     assert_ne!(ids.private_id, ids.public_id);
     assert_ne!(ids.internal_id, ids.public_id);
-}
-
-#[tokio::test]
-#[traced_test]
-async fn list_objects_returns_404_missing_prefix() {
-    let fixture = Fixture::new(function_name!()).await;
-
-    {
-        let res = fixture
-            .client
-            .get(&format!(
-                "/m/objects/{}",
-                fixture.bucket_ids().await.public_id
-            ))
-            .send()
-            .await;
-        assert_eq!(res.status(), StatusCode::NOT_FOUND);
-    }
 }
 
 #[tokio::test]
