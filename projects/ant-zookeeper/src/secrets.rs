@@ -232,6 +232,12 @@ impl SecretStore {
         Ok(Secret::new(id.name, self.read(id)?))
     }
 
+    /// The identity's public key: what secrets are encrypted to, and what ant-backing-it-up
+    /// encrypts ant-archive-db's backups to, so only this machine reads them.
+    pub fn recipient(&self) -> Result<age::pq::Recipient, anyhow::Error> {
+        Ok(self.identity()?.to_public())
+    }
+
     /// `value` encrypted to the identity, armored.
     pub fn encrypt(&self, value: &[u8], path: &Path) -> Result<String, anyhow::Error> {
         let identity = self.identity()?;

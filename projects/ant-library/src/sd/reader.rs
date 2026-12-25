@@ -16,6 +16,27 @@ pub struct ServiceEndpoint {
     pub port: u16,
 }
 
+/// An instance of a service in Consul's catalog, whether or not it's healthy, with its meta.
+#[derive(Debug, Clone)]
+pub struct ServiceInstance {
+    pub node: String,
+    pub address: String,
+    pub port: u16,
+    pub meta: HashMap<String, String>,
+}
+
+/// One entry of Consul's /v1/catalog/service/{service} response, only what's read of it.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct CatalogEntry {
+    node: String,
+    address: String,
+    service_address: String,
+    service_port: u16,
+    #[serde(default)]
+    service_meta: HashMap<String, String>,
+}
+
 impl std::fmt::Display for ServiceEndpoint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} ({}:{})", self.node, self.address, self.port)
@@ -35,6 +56,9 @@ pub struct ServiceDiscovery {
 
     /// URL-encoded Consul filter: only instances of this caller's role, or infrastructure.
     filter: Arc<String>,
+
+    /// `filter`, for the catalog, which names a service's meta `ServiceMeta`.
+    catalog_filter: Arc<String>,
 
     /// The local agent's HTTP API, for what rs-consul doesn't read, like a service's meta.
     consul_address: Arc<String>,
@@ -65,9 +89,11 @@ struct HealthService {
 
 /// Consul's filter expression for the instances `role` may use. rs-consul appends the filter to the
 /// URL as is, so it's encoded here.
-fn role_filter(role: Role) -> String {
+/// `meta` is where the endpoint asked keeps a service's meta: `Service.Meta` for health,
+/// `ServiceMeta` for the catalog.
+fn role_filter(role: Role, meta: &str) -> String {
     let expression = format!(
-        "Service.Meta.role == \"{role}\" or Service.Meta.role == \"{}\"",
+        "{meta}.role == \"{role}\" or {meta}.role == \"{}\"",
         Role::Infra
     );
     expression
@@ -98,7 +124,8 @@ impl ServiceDiscovery {
             consul: Arc::new(consul),
             refreshers: Arc::new(RwLock::new(HashMap::new())),
             cache: Arc::new(RwLock::new(HashMap::new())),
-            filter: Arc::new(role_filter(role)),
+            filter: Arc::new(role_filter(role, "Service.Meta")),
+            catalog_filter: Arc::new(role_filter(role, "ServiceMeta")),
             consul_address: Arc::new(consul_address),
         }
     }
@@ -141,6 +168,35 @@ impl ServiceDiscovery {
         }
 
         Ok(None)
+    }
+
+    /// Every instance of `service` in this role in Consul's catalog, healthy or not: nodes outside
+    /// the fleet have no agent, so nothing checks their health. Asked of Consul each time, not
+    /// cached.
+    pub async fn resolve_catalog(
+        &self,
+        service: &str,
+    ) -> Result<Vec<ServiceInstance>, anyhow::Error> {
+        let entries: Vec<CatalogEntry> = reqwest::get(format!(
+            "{}/v1/catalog/service/{service}?filter={}",
+            self.consul_address, self.catalog_filter
+        ))
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+        Ok(entries
+            .into_iter()
+            .map(|entry| ServiceInstance {
+                node: entry.node,
+                address: Some(entry.service_address)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(entry.address),
+                port: entry.service_port,
+                meta: entry.service_meta,
+            })
+            .collect())
     }
 
     pub async fn resolve(&self, service: &str) -> Option<ServiceEndpoint> {

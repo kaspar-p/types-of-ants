@@ -21,6 +21,7 @@ pub mod manifest_file;
 pub mod metrics;
 pub mod middleware;
 pub mod path_component;
+pub mod ring;
 pub mod rng;
 pub mod routes;
 pub mod sd;

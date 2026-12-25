@@ -493,3 +493,111 @@ async fn service_discovery_finds_no_hand_in_another_role() {
 
     assert!(sd.resolve_hand("ant-data-farm").await.unwrap().is_none());
 }
+
+/// ant-host-agent's webservices serve plain HTTP: TLS ends at ant-gateway.
+#[test]
+#[traced_test]
+async fn register_local_service_sets_scheme_meta_for_a_webservice() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+
+    sd_writer
+        .register_local_service(
+            "ant-archive-storage",
+            20028,
+            Role::Prod,
+            Some("webservice"),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        service_meta(&consul, "ant-archive-storage").await,
+        HashMap::from([
+            ("role".to_string(), "prod".to_string()),
+            ("archetype".to_string(), "webservice".to_string()),
+            ("scheme".to_string(), "http".to_string()),
+        ])
+    );
+}
+
+/// The catalog is every instance registered, healthy or not, like a node outside the fleet whose
+/// health nothing checks.
+#[test]
+#[traced_test]
+async fn service_discovery_lists_every_instance_in_the_catalog() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+    sd_writer
+        .register_local_service(
+            "ant-archive-storage",
+            20029,
+            Role::Prod,
+            Some("webservice"),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    // A TTL check starts critical, so the local instance is unhealthy.
+    reqwest::Client::new()
+        .put(format!(
+            "http://localhost:{}/v1/agent/check/register",
+            consul.port()
+        ))
+        .json(&serde_json::json!({
+            "Name": "never-passes",
+            "ServiceID": "ant-archive-storage",
+            "TTL": "10m",
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    sd_writer
+        .register_remote_service(
+            "ant-archive-storage",
+            "remote-node",
+            "storage.example.com",
+            20030,
+            Role::Prod,
+        )
+        .await
+        .unwrap();
+    sd_writer
+        .register_remote_service(
+            "ant-archive-storage",
+            "beta-node",
+            "beta.example.com",
+            20031,
+            Role::Beta,
+        )
+        .await
+        .unwrap();
+
+    let sd = ServiceDiscovery::new(consul.port(), Role::Prod);
+    let mut instances = sd.resolve_catalog("ant-archive-storage").await.unwrap();
+    instances.sort_by_key(|i| i.port);
+
+    assert_eq!(
+        instances
+            .iter()
+            .map(|i| (i.port, i.meta.get("scheme").cloned()))
+            .collect::<Vec<_>>(),
+        vec![(20029, Some("http".to_string())), (20030, None)]
+    );
+    assert_eq!(instances[1].node, "remote-node");
+    assert_eq!(instances[1].address, "storage.example.com");
+    assert!(
+        sd.resolve_all("ant-archive-storage")
+            .await
+            .iter()
+            .all(|e| e.port != 20029),
+        "the unhealthy instance is only in the catalog"
+    );
+}

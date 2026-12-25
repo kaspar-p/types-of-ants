@@ -33,6 +33,10 @@ enum Action {
     },
     /// Writes the secret, decrypted, to stdout, for scripts like a database's connect.sh.
     Read(SecretArgs),
+    /// Prints the Keychain identity's public key, which secrets are encrypted to: each
+    /// environment's ANT_BACKING_IT_UP_AGE_RECIPIENT, so ant-archive-db's backups are encrypted
+    /// to it too.
+    PrintRecipient,
 }
 
 #[derive(clap::Args)]
@@ -78,6 +82,7 @@ pub async fn secret(cmd: SecretCmd) -> Result<(), anyhow::Error> {
             let value = secrets.read(args.id())?;
             std::io::stdout().write_all(&value)?;
         }
+        Action::PrintRecipient => println!("{}", secrets.recipient()?),
     }
     Ok(())
 }

@@ -1,23 +1,21 @@
 use ant_archive_client::{AntArchiveClient, AntArchiveClientError};
 use chrono::Utc;
-use std::path::Path;
+use std::{future::Future, path::Path};
 use tracing::info;
 
 use crate::{
     metrics::{BackupLabels, Metrics},
     slots::{SlotEntry, Slots},
+    SOURCE_PROJECTS,
 };
-
-/// Projects with backups to rotate. Each project's backups are rotated on their own.
-const BACKUP_PROJECTS: [&str; 1] = ["ant-data-farm"];
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum RotationError {
     #[error("no backups are taken for project {0:?}")]
     UnsupportedProject(String),
 
-    #[error(transparent)]
-    Archive(#[from] AntArchiveClientError),
+    #[error("the backups' store")]
+    Store(#[source] Box<dyn std::error::Error + Send + Sync>),
 
     /// Something else deleted the backup between listing and deleting it, so another rotation
     /// may be running at the same time.
@@ -28,34 +26,44 @@ pub(crate) enum RotationError {
 /// How much of a backup is read and sent at once: memory holds a few of these, not the dump.
 const UPLOAD_CHUNK: usize = 4 * 1024 * 1024;
 
-/// Where backups are stored, so rotation can be tested without a running ant-archive.
-pub(crate) trait BackupStore {
-    async fn list_backups(
-        &self,
-        bucket: &str,
-        key_prefix: &str,
-    ) -> Result<Vec<SlotEntry>, AntArchiveClientError>;
+/// Where backups are stored: ant-archive, or the storage nodes for ant-archive-db's. Rotation
+/// works the same on both, and is tested without either.
+pub trait BackupStore {
+    type Error: std::error::Error + Send + Sync + 'static;
 
-    /// Stores the file at `path`, read as it's sent: a backup can be bigger than memory.
-    async fn put_backup(
+    fn list_backups(
         &self,
-        bucket: &str,
+        key_prefix: &str,
+    ) -> impl Future<Output = Result<Vec<SlotEntry>, Self::Error>> + Send;
+
+    /// Stores the file at `path`.
+    fn put_backup(
+        &self,
         key: &str,
         path: &Path,
-    ) -> Result<(), AntArchiveClientError>;
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
-    /// Returns false if there was no object at `key`.
-    async fn delete_backup(&self, bucket: &str, key: &str) -> Result<bool, AntArchiveClientError>;
+    /// Returns false if there was no backup at `key`.
+    fn delete_backup(&self, key: &str) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 }
 
-impl BackupStore for AntArchiveClient {
+/// The ant-archive bucket backups are stored in.
+#[derive(Clone)]
+pub struct ArchiveBucket {
+    pub client: AntArchiveClient,
+    pub bucket: &'static str,
+}
+
+impl BackupStore for ArchiveBucket {
+    type Error = AntArchiveClientError;
+
     async fn list_backups(
         &self,
-        bucket: &str,
         key_prefix: &str,
     ) -> Result<Vec<SlotEntry>, AntArchiveClientError> {
         Ok(self
-            .list_objects(bucket, key_prefix)
+            .client
+            .list_objects(self.bucket, key_prefix)
             .await?
             .objects
             .into_iter()
@@ -67,20 +75,18 @@ impl BackupStore for AntArchiveClient {
             .collect())
     }
 
-    async fn put_backup(
-        &self,
-        bucket: &str,
-        key: &str,
-        path: &Path,
-    ) -> Result<(), AntArchiveClientError> {
+    /// Read as it's sent: a backup can be bigger than memory.
+    async fn put_backup(&self, key: &str, path: &Path) -> Result<(), AntArchiveClientError> {
         let file = tokio::fs::File::open(path).await?;
         let length = file.metadata().await?.len();
         let chunks = tokio_util::io::ReaderStream::with_capacity(file, UPLOAD_CHUNK);
-        self.put_object(bucket, key, chunks, length).await
+        self.client
+            .put_object(self.bucket, key, chunks, length)
+            .await
     }
 
-    async fn delete_backup(&self, bucket: &str, key: &str) -> Result<bool, AntArchiveClientError> {
-        self.delete(bucket, key).await
+    async fn delete_backup(&self, key: &str) -> Result<bool, AntArchiveClientError> {
+        self.client.delete(self.bucket, key).await
     }
 }
 
@@ -91,15 +97,14 @@ fn backup_labels(source_project: &str) -> BackupLabels {
 }
 
 /// Stores a backup of `source_project`, then records it as the project's newest.
-pub(crate) async fn save_backup(
-    store: &impl BackupStore,
+pub(crate) async fn save_backup<S: BackupStore>(
+    store: &S,
     metrics: &Metrics,
-    bucket: &str,
     source_project: &str,
     key: &str,
     path: &Path,
-) -> Result<(), AntArchiveClientError> {
-    store.put_backup(bucket, key, path).await?;
+) -> Result<(), S::Error> {
+    store.put_backup(key, path).await?;
     metrics
         .last_backup_timestamp_seconds
         .get_or_create(&backup_labels(source_project))
@@ -107,16 +112,14 @@ pub(crate) async fn save_backup(
     Ok(())
 }
 
-/// Records the newest stored backup of each project, so the timestamp survives a restart.
-pub(crate) async fn record_latest_backups(
-    store: &impl BackupStore,
+/// Records the newest stored backup of each of `projects`, so the timestamp survives a restart.
+pub(crate) async fn record_latest_backups<S: BackupStore>(
+    store: &S,
     metrics: &Metrics,
-    bucket: &str,
-) -> Result<(), AntArchiveClientError> {
-    for project in BACKUP_PROJECTS {
-        let backups = store
-            .list_backups(bucket, &backup_key_prefix(project))
-            .await?;
+    projects: &[&str],
+) -> Result<(), S::Error> {
+    for project in projects {
+        let backups = store.list_backups(&backup_key_prefix(project)).await?;
         if let Some(newest) = backups.iter().map(|b| b.created).max() {
             metrics
                 .last_backup_timestamp_seconds
@@ -133,12 +136,11 @@ pub fn backup_key_prefix(source_project: &str) -> String {
     format!("ant-backing-it-up/backups/{}/", source_project)
 }
 
-pub(crate) async fn rotate_backups(
-    store: &impl BackupStore,
-    bucket: &str,
+pub(crate) async fn rotate_backups<S: BackupStore>(
+    store: &S,
     source_project: &str,
 ) -> Result<(), RotationError> {
-    if !BACKUP_PROJECTS.contains(&source_project) {
+    if !SOURCE_PROJECTS.contains(&source_project) {
         return Err(RotationError::UnsupportedProject(
             source_project.to_string(),
         ));
@@ -146,8 +148,9 @@ pub(crate) async fn rotate_backups(
 
     info!("Slotting backup jobs...");
     let backups = store
-        .list_backups(bucket, &backup_key_prefix(source_project))
-        .await?;
+        .list_backups(&backup_key_prefix(source_project))
+        .await
+        .map_err(|e| RotationError::Store(Box::new(e)))?;
 
     let slots = Slots::new(&backups);
 
@@ -160,7 +163,11 @@ pub(crate) async fn rotate_backups(
             backup.created.to_rfc2822()
         );
 
-        if !store.delete_backup(bucket, &backup.key).await? {
+        if !store
+            .delete_backup(&backup.key)
+            .await
+            .map_err(|e| RotationError::Store(Box::new(e)))?
+        {
             return Err(RotationError::AlreadyDeleted(backup.key.clone()));
         }
     }
@@ -215,9 +222,10 @@ mod test {
     }
 
     impl BackupStore for FakeArchive {
+        type Error = AntArchiveClientError;
+
         async fn list_backups(
             &self,
-            _bucket: &str,
             key_prefix: &str,
         ) -> Result<Vec<SlotEntry>, AntArchiveClientError> {
             Ok(self
@@ -231,12 +239,7 @@ mod test {
                 .collect())
         }
 
-        async fn put_backup(
-            &self,
-            _bucket: &str,
-            key: &str,
-            _path: &Path,
-        ) -> Result<(), AntArchiveClientError> {
+        async fn put_backup(&self, key: &str, _path: &Path) -> Result<(), AntArchiveClientError> {
             self.objects.lock().unwrap().push(SlotEntry {
                 id: format!("object-{key}"),
                 key: key.to_string(),
@@ -245,11 +248,7 @@ mod test {
             Ok(())
         }
 
-        async fn delete_backup(
-            &self,
-            _bucket: &str,
-            key: &str,
-        ) -> Result<bool, AntArchiveClientError> {
+        async fn delete_backup(&self, key: &str) -> Result<bool, AntArchiveClientError> {
             let mut objects = self.objects.lock().unwrap();
             let before = objects.len();
             objects.retain(|o| o.key != key);
@@ -304,7 +303,6 @@ mod test {
         save_backup(
             &archive,
             &metrics,
-            "b-typesofants",
             "ant-data-farm",
             "ant-backing-it-up/backups/ant-data-farm/pgdumpbackup.0.bak.sql",
             Path::new("dump.sql"),
@@ -326,7 +324,7 @@ mod test {
         let archive = FakeArchive::new(backups);
         let metrics = Metrics::register(&mut Registry::default());
 
-        record_latest_backups(&archive, &metrics, "b-typesofants")
+        record_latest_backups(&archive, &metrics, &["ant-data-farm"])
             .await
             .unwrap();
 
@@ -343,7 +341,7 @@ mod test {
         let archive = FakeArchive::new(vec![]);
         let metrics = Metrics::register(&mut Registry::default());
 
-        record_latest_backups(&archive, &metrics, "b-typesofants")
+        record_latest_backups(&archive, &metrics, &["ant-data-farm"])
             .await
             .unwrap();
 
@@ -355,9 +353,7 @@ mod test {
         let backups = hourly_backups("ant-data-farm", 24 * 3);
         let archive = FakeArchive::new(backups.clone());
 
-        rotate_backups(&archive, "b-typesofants", "ant-data-farm")
-            .await
-            .unwrap();
+        rotate_backups(&archive, "ant-data-farm").await.unwrap();
 
         assert_eq!(archive.keys(), kept_keys(&backups));
     }
@@ -369,9 +365,7 @@ mod test {
         backups.extend(other_project.clone());
         let archive = FakeArchive::new(backups);
 
-        rotate_backups(&archive, "b-typesofants", "ant-data-farm")
-            .await
-            .unwrap();
+        rotate_backups(&archive, "ant-data-farm").await.unwrap();
 
         let mut other_keys: Vec<String> = other_project.iter().map(|b| b.key.clone()).collect();
         other_keys.sort();
@@ -392,7 +386,7 @@ mod test {
         let mut archive = FakeArchive::new(backups);
         archive.stale.push(gone.clone());
 
-        let res = rotate_backups(&archive, "b-typesofants", "ant-data-farm").await;
+        let res = rotate_backups(&archive, "ant-data-farm").await;
 
         assert!(
             matches!(&res, Err(RotationError::AlreadyDeleted(key)) if *key == gone.key),
@@ -406,7 +400,7 @@ mod test {
         let archive = FakeArchive::new(backups.clone());
 
         for project in ["", "ant-data", "ant-data-farm/"] {
-            let res = rotate_backups(&archive, "b-typesofants", project).await;
+            let res = rotate_backups(&archive, project).await;
 
             assert!(
                 matches!(&res, Err(RotationError::UnsupportedProject(p)) if p == project),

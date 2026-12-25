@@ -1,18 +1,27 @@
 //! ant-archive's storage nodes: the secret each node lets its clients in with,
 //! `ant_archive_storage_auth`, derived from the clients' own secrets, which hold the passwords.
-//! Nodes outside the fleet, like hisbaan01 and alex01, get it from their owners, out of band.
+//! Nodes outside the fleet, like hisbaan01 and alex01, get it from their owners, out of band. And
+//! ant-archive-db's backups, which ant-backing-it-up keeps on the nodes themselves.
 
+use std::{path::Path, sync::Arc};
+
+use ant_backing_it_up::{
+    backup_file::{self, Encoding as BackupEncoding},
+    backup_key_prefix,
+    storage_nodes::{Retry, StorageNodes},
+    BackupStore,
+};
 use ant_library::{
     rng::{Rng, SystemRng},
     secret::format::{HostUserPassword, HostUserPasswords, Lines, UserHash, UserHashes},
 };
-use ant_zookeeper::secrets::SecretId;
+use ant_zookeeper::secrets::{SecretId, SecretStore};
 use anyhow::Context;
 use base64ct::{Base64UrlUnpadded, Encoding};
 use serde::Deserialize;
 
 use super::zookeeper_secrets;
-use crate::git::GitState;
+use crate::{cmd::curl::service_discovery, git::GitState};
 
 #[derive(clap::Args)]
 pub struct AntArchiveCmd {
@@ -39,7 +48,23 @@ enum Action {
         #[arg(long, default_value = "prod")]
         env: String,
     },
+    /// Writes ant-archive-db's newest backup, or the one at --key, to stdout: SQL to restore it
+    /// from, read from the storage nodes and decrypted with the Keychain's identity. It finds the
+    /// nodes in Consul, through `ah dev ant-matchmaker client`.
+    FetchDbBackup {
+        /// A backup's key, as the log line of the backup that saved it names it.
+        #[arg(long)]
+        key: Option<String>,
+        #[arg(long, default_value = "prod")]
+        env: String,
+    },
 }
+
+/// The database whose backups are on the storage nodes.
+const ARCHIVE_DB: &str = "ant-archive-db";
+
+/// The client of the storage nodes that backs ant-archive-db up, as clients.json names it.
+const BACKUP_CLIENT: &str = "ant-backing-it-up";
 
 /// A client of the storage nodes, from `projects/ant-archive-storage/clients.json`: the secret
 /// holding its login for each node, and the namespaces it may use there.
@@ -66,11 +91,13 @@ pub async fn ant_archive(cmd: AntArchiveCmd) -> Result<(), anyhow::Error> {
             print!("{}", derive_node_auth(&node, &pairs)?);
         }
         Action::RotateNodePassword { node, client, env } => {
-            let client = clients
-                .iter()
-                .find(|c| c.client == client)
-                .with_context(|| format!("clients.json names no client {client}"))?;
-            let logins = read_logins(&secrets, &env, client)?;
+            let client = find_client(&clients, &client)?;
+            // A client's first password starts its secret.
+            let logins = if secrets.exists(SecretId::new(&env, &client.secret, None))? {
+                read_logins(&secrets, &env, client)?
+            } else {
+                Lines(vec![])
+            };
             let mut bytes = [0u8; PASSWORD_BYTES];
             SystemRng.fill(&mut bytes);
             let password = Base64UrlUnpadded::encode_string(&bytes);
@@ -87,7 +114,57 @@ pub async fn ant_archive(cmd: AntArchiveCmd) -> Result<(), anyhow::Error> {
                 client.client
             );
         }
+        Action::FetchDbBackup { key, env } => {
+            let client = find_client(&clients, BACKUP_CLIENT)?;
+            fetch_db_backup(&secrets, &env, client, key).await?;
+        }
     }
+    Ok(())
+}
+
+fn find_client<'a>(clients: &'a [Client], client: &str) -> Result<&'a Client, anyhow::Error> {
+    clients
+        .iter()
+        .find(|c| c.client == client)
+        .with_context(|| format!("clients.json names no client {client}"))
+}
+
+/// Writes ant-archive-db's backup at `key`, or its newest, to stdout, as SQL.
+async fn fetch_db_backup(
+    secrets: &SecretStore,
+    env: &str,
+    client: &Client,
+    key: Option<String>,
+) -> Result<(), anyhow::Error> {
+    let (sd, not_running_hint) = service_discovery(env)?;
+    let store = StorageNodes::new(
+        Arc::new(sd),
+        read_logins(secrets, env, client)?,
+        secrets.recipient()?,
+        Retry::BACKUPS,
+    );
+
+    let key = match key {
+        Some(key) => key,
+        None => {
+            let newest = store
+                .list_backups(&backup_key_prefix(ARCHIVE_DB))
+                .await
+                .with_context(|| format!("listing {ARCHIVE_DB}'s backups: {not_running_hint}"))?
+                .into_iter()
+                .max_by_key(|b| b.created)
+                .with_context(|| format!("the storage nodes have no backup of {ARCHIVE_DB}"))?;
+            eprintln!("The newest backup, {} at {}", newest.key, newest.created);
+            newest.key
+        }
+    };
+    let encoding = BackupEncoding::of(&key).with_context(|| format!("unknown backup {key}"))?;
+
+    let stored = store.fetch_backup(&key).await?;
+    let compressed = secrets.decrypt(&stored, Path::new(&key))?;
+    let bytes = backup_file::restore(&encoding, compressed.as_slice(), std::io::stdout().lock())
+        .with_context(|| format!("decompressing {key}"))?;
+    eprintln!("Wrote {bytes} bytes of SQL");
     Ok(())
 }
 
@@ -153,9 +230,7 @@ pub(crate) fn with_password(
 
 #[cfg(test)]
 mod test {
-    use ant_library::secret::format::{
-        HostUserPassword, HostUserPasswords, Lines, UserHash, MAIN,
-    };
+    use ant_library::secret::format::{HostUserPassword, HostUserPasswords, Lines, UserHash, MAIN};
 
     use super::{derive_node_auth, with_password, Client};
 

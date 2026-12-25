@@ -86,7 +86,7 @@ pub struct Slot {
     start: DateTime<Utc>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct SlotEntry {
     pub id: String,
     pub key: String,

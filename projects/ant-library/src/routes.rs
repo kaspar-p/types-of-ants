@@ -132,10 +132,17 @@ where
     // for subsequent registrations on the same path to avoid TSR conflicts.
     // Catch-all routes (e.g. `/{*path}`) are registered without TSR: the
     // redirect path `/{*path}/` would put a segment after the wildcard, which
-    // axum rejects.
+    // axum rejects. Neither is a path ending in a slash, which is the twin of
+    // the one without, nor a path whose twin is already a route, like `/{key}`
+    // after `/{namespace}/`: each is a route of its own, never a redirect to
+    // the other, so the one ending in a slash is registered first.
     fn register(mut self, path: &'static str, method_router: MethodRouter<S>) -> Self {
         let is_catch_all = path.contains("{*");
-        if is_catch_all || path == "/" || self.paths.contains(path) {
+        let is_twin = path.ends_with('/')
+            || self.paths.iter().any(|p| {
+                *p != path && shape(p).trim_end_matches('/') == shape(path).trim_end_matches('/')
+            });
+        if is_catch_all || is_twin || self.paths.contains(path) {
             self.router = self.router.route(path, method_router);
         } else {
             use axum_extra::routing::RouterExt;
@@ -143,5 +150,59 @@ where
         }
         self.paths.insert(path);
         self
+    }
+}
+
+/// `path` with its parameters' names left out: `/{a}/` and `/{b}/` are the same route to axum.
+fn shape(path: &str) -> String {
+    let mut shape = String::new();
+    let mut in_param = false;
+    for c in path.chars() {
+        match c {
+            '{' => {
+                in_param = true;
+                shape.push_str("{}");
+            }
+            '}' => in_param = false,
+            c if !in_param => shape.push(c),
+            _ => {}
+        }
+    }
+    shape
+}
+
+#[cfg(test)]
+mod test {
+    use axum::{body::Body, routing::get};
+    use http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    use super::Routes;
+
+    async fn status(router: axum::Router, uri: &str) -> StatusCode {
+        router
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status()
+    }
+
+    #[tokio::test]
+    async fn a_route_redirects_its_trailing_slash() {
+        let router = Routes::new().get("/{key}", get(|| async { "key" })).build();
+
+        assert_eq!(status(router, "/k/").await, StatusCode::PERMANENT_REDIRECT);
+    }
+
+    /// The route with the slash is a route of its own, never a redirect to the one without it.
+    #[tokio::test]
+    async fn a_route_and_its_trailing_slash_twin_are_two_routes() {
+        let router = Routes::new()
+            .get("/{namespace}/", get(|| async { StatusCode::ACCEPTED }))
+            .get("/{key}", get(|| async { StatusCode::OK }))
+            .build();
+
+        assert_eq!(status(router.clone(), "/k").await, StatusCode::OK);
+        assert_eq!(status(router, "/k/").await, StatusCode::ACCEPTED);
     }
 }

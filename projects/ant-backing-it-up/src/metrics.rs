@@ -26,23 +26,26 @@ ant_library::metrics! {
         /// Bytes of the latest backup of each source project, compressed as it's uploaded,
         /// recorded whether or not it was saved.
         last_backup_size_bytes: Family<BackupLabels, Gauge>,
-        /// The biggest backup ant-archive takes. Alert on a backup nearing it.
-        backup_size_limit_bytes: Gauge,
+        /// The biggest backup of each source project its store takes: ant-archive's, or a storage
+        /// node's for ant-archive-db. Alert on a backup nearing it.
+        backup_size_limit_bytes: Family<BackupLabels, Gauge>,
     }
 }
 
-/// Records the size of the backup of `source_project` being uploaded, and the biggest that
-/// ant-archive takes.
-pub fn record_backup_size(metrics: &Metrics, source_project: &str, bytes: u64) {
+/// Records the size of the backup of `source_project` being uploaded, and `limit`, the biggest
+/// its store takes.
+pub fn record_backup_size(metrics: &Metrics, source_project: &str, bytes: u64, limit: u64) {
+    let labels = BackupLabels {
+        source_project: source_project.to_string(),
+    };
     metrics
         .last_backup_size_bytes
-        .get_or_create(&BackupLabels {
-            source_project: source_project.to_string(),
-        })
+        .get_or_create(&labels)
         .set(bytes as i64);
     metrics
         .backup_size_limit_bytes
-        .set(ant_archive_client::MAX_OBJECT_BYTES as i64);
+        .get_or_create(&labels)
+        .set(limit as i64);
 }
 
 /// Records how long a backup of `source_project` took, and whether it was saved.
@@ -92,23 +95,32 @@ mod test {
         assert_eq!(duration(&metrics, "failed"), 140);
     }
 
-    /// A backup over ant-archive's limit is refused, so the alert compares one to the other.
+    /// A backup over its store's limit is refused, so the alert compares one to the other.
     #[test]
-    fn backups_record_their_size_and_ant_archives_limit() {
+    fn backups_record_their_size_and_their_stores_limit() {
         let metrics = Metrics::register(&mut Registry::default());
 
-        record_backup_size(&metrics, "ant-data-farm", 143_000_000);
+        record_backup_size(&metrics, "ant-data-farm", 143_000_000, 2_000_000_000);
+        record_backup_size(&metrics, "ant-archive-db", 21_000_000, 1_000_000_000);
 
-        let size = metrics
-            .last_backup_size_bytes
-            .get_or_create(&BackupLabels {
-                source_project: "ant-data-farm".to_string(),
-            })
-            .get();
-        assert_eq!(size, 143_000_000);
-        assert_eq!(
-            metrics.backup_size_limit_bytes.get(),
-            ant_archive_client::MAX_OBJECT_BYTES as i64
-        );
+        let labels = |project: &str| BackupLabels {
+            source_project: project.to_string(),
+        };
+        let size = |project| {
+            metrics
+                .last_backup_size_bytes
+                .get_or_create(&labels(project))
+                .get()
+        };
+        let limit = |project| {
+            metrics
+                .backup_size_limit_bytes
+                .get_or_create(&labels(project))
+                .get()
+        };
+        assert_eq!(size("ant-data-farm"), 143_000_000);
+        assert_eq!(limit("ant-data-farm"), 2_000_000_000);
+        assert_eq!(size("ant-archive-db"), 21_000_000);
+        assert_eq!(limit("ant-archive-db"), 1_000_000_000);
     }
 }

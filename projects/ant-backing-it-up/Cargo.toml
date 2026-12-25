@@ -48,10 +48,14 @@ ant-archive-client = { version = "0.1.0", path = "../ant-archive-client" }
 tokio-util = { version = "0.7.19", features = ["io"] }
 thiserror = "2.0.18"
 zstd = "0.13.3"
+age = "0.13.0"
+bytes = "1.11.0"
+ant-archive-storage-client = { version = "0.1.0", path = "../ant-archive-storage-client" }
 
 [dev-dependencies]
+ant-archive-storage = { version = "1.0.0", path = "../ant-archive-storage" }
+serde_json = "1.0.140"
 ant-library-test = { path = "../ant-library-test" }
-bytes = "1.11.0"
 pretty_assertions = "1.4.1"
 stdext = "0.3.3"
 tempfile = "3.27.0"

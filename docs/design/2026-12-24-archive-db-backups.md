@@ -37,11 +37,26 @@ Unchanged: the key
 (`ant-backing-it-up/backups/<source>/pgdumpbackup.<time>.bak.sql.zst`), `Slots`
 and its retention, `save_backup` and the metrics.
 
-`StorageNodes`:
+`Destination::of` in `lib.rs` sends ant-archive-db's to `StorageNodes`, and
+`Destination::size_limit` is the biggest backup each store takes, ant-archive's
+`MAX_OBJECT_BYTES` or a node's `MAX_BLOB_BYTES`, which
+`ant_backing_it_up_backup_size_limit_bytes` records per project.
+
+ant-archive-db is dumped like ant-data-farm, through its hand,
+`ant-archive-db-hand` in the shared Compose file, on ports 3282 (`hand`) and
+3283 (`metrics`).
+
+`StorageNodes` (`src/storage_nodes.rs`):
 
 - **Encrypts** each dump with age, to the recipient (public key) of the Keychain
-  identity, which is ant-backing-it-up's configuration, not a secret. The host
-  can write backups and can't read them. Only the laptop decrypts.
+  identity, `ANT_BACKING_IT_UP_AGE_RECIPIENT` in each environment's build.cfg,
+  which `ah tool secret print-recipient` prints. It's configuration, not a
+  secret. The host can write backups and can't read them. Only the laptop
+  decrypts.
+- **Wraps** each in a TEK, as a node takes every blob: `sha256` of a fixed
+  prefix and the backup's key. The node only checks that what it's sent
+  decrypts; the backup is age-encrypted inside, so a TEK anyone can work out
+  gives nothing away, and a restore needs nothing stored to find it.
 - **Puts** each backup on the 3 nodes the ring (below) picks for its key.
 - **Lists** by asking every node for the prefix, and merges the lists by key. A
   backup's `created` is the oldest `modified` of its copies.
@@ -59,7 +74,8 @@ secret in the format of `ant_archive_storage_client_auths`, one
 No node is skipped or replaced. hisbaan01 and alex01 run no Consul agent, so
 nothing checks their health: they're in the catalog from
 `projects/ant-archive-storage/external-services/`, whether they're up or not. A
-request to a node that fails is tried again a few times, with backoff, and then:
+request to a node that fails is tried 4 times, 4, 8 then 16 seconds apart
+(`Retry::BACKUPS`), and then:
 
 - **A put** fails the backup, which counts in ant-backing-it-up's metrics as a
   failed backup (`record_backup`). A backup is on its 3 nodes, or it failed.
@@ -156,8 +172,16 @@ they use `state.root`.
 ### Listing returns keys
 
 Rotation lists by prefix, but a node keeps only each key's hash. Each blob gets
-its key beside it, in a sidecar file, and a listing returns
-`{hash, key, size, modified}`, filtered by a `prefix` parameter.
+its key beside it, `{hash}.key`, written before the blob, and a listing returns
+`{hash, key, size, modified}`, filtered by a `prefix` parameter. `key` is none
+for a blob written before keys were kept, which no prefix matches.
+
+A key with slashes, like a backup's, is one path segment, its slashes escaped
+(`%2F`), as ant-archive-storage-client sends it.
+
+`/{namespace}/` is registered before `/{storage_key}`: ant-library's `Routes`
+gives a path no trailing-slash redirect when the path with the slash is a route
+of its own.
 
 ## ant-library: the ring
 
@@ -177,10 +201,17 @@ Consul's catalog alone:
   Its placements aren't ant-archive's, and don't need to be: `.sys-bootstrap` is
   a namespace of its own.
 - **The protocol is a `scheme` key in the service's `Meta`**, as the
-  external-services files already carry `metrics_scheme`. Every storage node
-  registers it.
-- **Every node in the catalog is in the ring.** Health checks aren't read: see
+  external-services files already carry `metrics_scheme`: `https` for hisbaan01
+  and alex01, and `http` for every webservice ant-host-agent registers
+  (`service_meta`), TLS ending at ant-gateway. A node without one fails the
+  backup.
+- **Every node in the catalog is in the ring**, from
+  `ServiceDiscovery::resolve_catalog`. Health checks aren't read: see
   [A node that fails fails the backup](#a-node-that-fails-fails-the-backup).
+
+`ant_library::ring::Ring` places an id on the nodes that follow its hash, each
+node at the hash of its `RingNode::ring_id`, as ant-archive's `HashRing` of
+`node_id`s did, so no stored chunk moves.
 
 ## ant-archive-db: rows are deleted
 
@@ -190,33 +221,67 @@ ant-data-farm backup, each with 3 shards and 3 placements, hourly. It was 18.6
 MB on 2026-12-03 and 115.8 MB on 2026-12-24, nearly all of it `archive_shard`,
 `archive_placement` and `archive_chunk`.
 
-vacuum deletes a placement's row once its node confirms the blob is gone, and a
-shard's and a chunk's once nothing points to them. ant-archive-db then holds
-what's stored, and so does its backup.
+vacuum deletes a placement's row once its node confirms the blob is gone
+(`delete_placement`), then `delete_purged_rows`: the shards, chunks and objects
+of objects no key points to and nothing is placed of, past the grace period,
+deleted keys no object names, and the placements an older vacuum only marked
+deleted. ant-archive-db then holds what's stored, and so does its backup.
+
+Deleting rows can take the newest timestamp with it, which `last_activity`
+reads, and a client only ever adds newer ones. vacuum records the lower of the
+activity before and after its pass, so a pass whose own deletes lowered it
+doesn't make the next one run.
 
 ## Restoring
 
-From the laptop, with ant-archive's vacuum stopped: a restored ant-archive-db is
-up to an hour old, and every blob put since then has no placement in it.
-vacuum's grace is 1 hour (`main.rs`), so its next run would delete them.
+A restored ant-archive-db is up to an hour old. An object put since then has its
+data encryption key and TEK derivation key only in the database that was lost,
+so its blobs can't be read again; vacuum deletes them as orphans, which loses
+nothing. An object deleted since then is in the restored database with blobs
+vacuum already deleted: reading it fails, and deleting it again works.
 
-1. List `.sys-bootstrap` on the storage nodes for
-   `ant-backing-it-up/backups/ant-archive-db/`, and `GET` the newest.
-2. Decrypt it with the Keychain identity.
-3. Restore it into ant-archive-db.
-4. Start vacuum once the blobs put after the backup are accounted for.
+From the laptop, with `ah dev ant-matchmaker client` running:
+
+1. Stop ant-archive: the dump drops and creates the database, which Postgres
+   refuses while ant-archive is connected.
+2. `ah tool ant-archive fetch-db-backup > ant-archive-db.sql`: the newest
+   backup, from the first node that has it, decrypted with the Keychain
+   identity, decompressed. `--key` names another.
+3. `projects/ant-archive-db/scripts/restore.sh prod ant-archive-db.sql`.
+4. Start ant-archive.
+
+## Observability
+
+Besides `ant-backing-it-up.backup.stale` and `near_size_limit`, which compares
+each backup to its own store's limit, `ant-backing-it-up.backup.missing` fires
+when one of prod's `SOURCE_PROJECTS` has no backup timestamp for 2 hours: a
+project never backed up has none for `stale` to age, like ant-archive-db before
+its first backup on the nodes.
+
+## Beta
+
+Beta has no storage nodes and no ant-archive-db. Its ant-backing-it-up still
+declares `ant_backing_it_up_storage_client_auths`, which ant-zookeeper pushes
+like every secret an anthill.json declares, and its ant-archive-db backup fails
+each hour at the dump, as its ant-data-farm backup does at ant-archive.
 
 ## Tests
 
-Integration tests, named after `put_blob_returns_401_wrong_credentials`:
-
-- `put_blob_returns_201_sys_bootstrap`
-- `put_blob_returns_401_namespace_not_granted`
-- `put_blob_returns_400_main_key_starts_with_sys`
-- `get_blob_returns_401_other_users_namespace`, both ways: `main`'s user asks
-  `.sys-bootstrap`, and `.sys-bootstrap`'s user asks `main`
-- `list_blobs_returns_200_main_excludes_sys_namespaces`
-- `list_blobs_returns_200_sys_namespace_excludes_main`
-- `list_blobs_returns_200_sys_namespace_excludes_other_sys_namespaces`
-- `list_blobs_returns_401_namespace_not_granted`
-- `list_blobs_returns_200_keys_by_prefix`
+- `projects/ant-archive-storage/tests/integration/namespaces.rs`: puts, gets and
+  deletes in `.sys-bootstrap`, keys with slashes, 401 for a namespace not
+  granted both ways, 400 for a `main` key starting `.sys-` and for names that
+  aren't namespaces, each listing excluding every other namespace, listing by
+  prefix, and `bytes_stored` counting every namespace at start.
+- `projects/ant-backing-it-up/tests/integration/storage_nodes.rs`: real nodes in
+  a real Consul's catalog: a backup on 3 of 4 nodes in `.sys-bootstrap`, read
+  back only with the identity, listed once, deleted everywhere, and failing for
+  a node that's down, has no `scheme` or has no login.
+- `projects/ant-library/src/ring.rs`: placements match ant-archive's
+  `HashRing`'s.
+- `projects/ant-library/tests/integration/sd.rs`: the `scheme` meta, and the
+  catalog listing an unhealthy instance.
+- `projects/ant-archive/tests/integration/main.rs`: vacuum deletes the rows of
+  purged objects and of placements purged before, keeps those in grace, and
+  still skips a pass with no new activity.
+- `projects/ant-backing-it-up/alerts.test.yaml`: `missing`, and each backup
+  against its own store's limit.

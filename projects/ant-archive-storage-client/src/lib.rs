@@ -1,5 +1,6 @@
 use ant_archive_storage::ListBlobsResponse;
-use reqwest::{Client, StatusCode};
+pub use ant_archive_storage::MAX_BLOB_BYTES;
+use reqwest::{Client, StatusCode, Url};
 
 mod tek;
 
@@ -11,6 +12,8 @@ pub struct AntArchiveStorageNodeClient {
     base_url: String,
     username: String,
     password: String,
+    /// A system namespace, like `.sys-bootstrap`. None for `main`, ant-archive's.
+    namespace: Option<String>,
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -31,6 +34,9 @@ pub enum AntArchiveStorageError {
 
     #[error("TEK decryption failed for key {0}")]
     Decryption(String),
+
+    #[error("{0} is not a URL a key can be added to")]
+    BaseUrl(String),
 }
 
 impl AntArchiveStorageNodeClient {
@@ -48,7 +54,36 @@ impl AntArchiveStorageNodeClient {
             base_url: base_url.into(),
             username: username.into(),
             password: password.into(),
+            namespace: None,
         }
+    }
+
+    /// The same node, its requests in the system namespace `namespace`, like `.sys-bootstrap`.
+    pub fn in_namespace(mut self, namespace: impl Into<String>) -> Self {
+        self.namespace = Some(namespace.into());
+        self
+    }
+
+    /// The node's URL with `segments` added, each escaped, so a key with slashes is one segment.
+    fn url(&self, segments: &[&str]) -> Result<Url, AntArchiveStorageError> {
+        let mut url = Url::parse(&self.base_url)
+            .map_err(|_| AntArchiveStorageError::BaseUrl(self.base_url.clone()))?;
+        {
+            let mut path = url
+                .path_segments_mut()
+                .map_err(|_| AntArchiveStorageError::BaseUrl(self.base_url.clone()))?;
+            path.pop_if_empty();
+            if let Some(namespace) = &self.namespace {
+                path.push(namespace);
+            }
+            path.extend(segments);
+        }
+        Ok(url)
+    }
+
+    /// Where `storage_key` is, in the client's namespace.
+    fn key_url(&self, storage_key: &str) -> Result<Url, AntArchiveStorageError> {
+        self.url(&[storage_key])
     }
 
     pub async fn put(
@@ -62,7 +97,7 @@ impl AntArchiveStorageNodeClient {
 
         let res = self
             .client
-            .put(format!("{}/{}", self.base_url, storage_key))
+            .put(self.key_url(storage_key)?)
             .basic_auth(&self.username, Some(&self.password))
             .header("X-Ant-Tek", tek_hex)
             .body(wire_payload)
@@ -94,7 +129,7 @@ impl AntArchiveStorageNodeClient {
     ) -> Result<Option<Vec<u8>>, AntArchiveStorageError> {
         let res = self
             .client
-            .get(format!("{}/{}", self.base_url, storage_key))
+            .get(self.key_url(storage_key)?)
             .basic_auth(&self.username, Some(&self.password))
             .send()
             .await?;
@@ -118,7 +153,7 @@ impl AntArchiveStorageNodeClient {
     pub async fn delete(&self, storage_key: &str) -> Result<bool, AntArchiveStorageError> {
         let res = self
             .client
-            .delete(format!("{}/{}", self.base_url, storage_key))
+            .delete(self.key_url(storage_key)?)
             .basic_auth(&self.username, Some(&self.password))
             .send()
             .await?;
@@ -141,20 +176,25 @@ impl AntArchiveStorageNodeClient {
         }
     }
 
-    /// One page of the blobs on this node, sorted by hash. Pass the response's `next` as
-    /// `after` to get the following page.
+    /// One page of the blobs in the client's namespace on this node, sorted by hash, only those
+    /// whose key starts with `prefix` if there is one. Pass the response's `next` as `after` to
+    /// get the following page.
     pub async fn list_blobs(
         &self,
         after: Option<&str>,
         limit: usize,
+        prefix: Option<&str>,
     ) -> Result<ListBlobsResponse, AntArchiveStorageError> {
         let mut req = self
             .client
-            .get(format!("{}/", self.base_url))
+            .get(self.url(&[""])?)
             .basic_auth(&self.username, Some(&self.password))
             .query(&[("limit", limit.to_string())]);
         if let Some(after) = after {
             req = req.query(&[("after", after)]);
+        }
+        if let Some(prefix) = prefix {
+            req = req.query(&[("prefix", prefix)]);
         }
         let res = req.send().await?;
 
@@ -174,8 +214,8 @@ impl AntArchiveStorageNodeClient {
         })
     }
 
-    /// For blobs whose storage key isn't known, e.g. ones from `list_blobs` that no placement
-    /// points to. Returns false if there was no blob with that hash.
+    /// For blobs in `main` whose storage key isn't known, e.g. ones from `list_blobs` that no
+    /// placement points to. Returns false if there was no blob with that hash.
     pub async fn delete_blob_by_hash(&self, hash: &str) -> Result<bool, AntArchiveStorageError> {
         let res = self
             .client

@@ -14,6 +14,9 @@ const SERVICE_TAG: &str = "typesofants:service";
 /// The service meta key holding a database's hand's port.
 pub(crate) const HAND_PORT_META: &str = "hand_port";
 
+/// The service meta key holding the scheme a service's port is reached with, like "http".
+pub const SCHEME_META: &str = "scheme";
+
 /// The service meta key holding the database ant-measuring-the-database connects to, which
 /// ant-monitor's prometheus.yml.ctmpl puts in its probe's target.
 const MONITORING_DATABASE_META: &str = "monitoring_database";
@@ -60,7 +63,8 @@ pub struct MetricsEndpoint {
 /// Prometheus find every service of a kind, and `metrics` tells Prometheus where to scrape: a
 /// service's port is the one its consumers use, which isn't always where its metrics are.
 /// `monitoring_database` is the database a postgres service is probed through. `hand_port` is
-/// where a database's hand listens, on the database's host.
+/// where a database's hand listens, on the database's host. A webservice is reached with plain
+/// HTTP, its `scheme`: TLS ends at ant-gateway.
 fn service_meta(
     role: Role,
     archetype: Option<&str>,
@@ -71,6 +75,9 @@ fn service_meta(
     let mut meta = HashMap::from([("role".to_string(), role.to_string())]);
     if let Some(archetype) = archetype {
         meta.insert("archetype".to_string(), archetype.to_string());
+        if archetype == "webservice" {
+            meta.insert(SCHEME_META.to_string(), "http".to_string());
+        }
     }
     if let Some(database) = monitoring_database {
         meta.insert(MONITORING_DATABASE_META.to_string(), database.to_string());

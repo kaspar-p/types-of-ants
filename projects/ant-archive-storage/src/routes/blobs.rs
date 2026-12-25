@@ -1,5 +1,8 @@
 use crate::{
-    codec::BlobHandle, err::AntArchiveStorageError, metrics::PhaseLabels,
+    codec::BlobHandle,
+    err::AntArchiveStorageError,
+    metrics::PhaseLabels,
+    namespace::{Namespace, SYSTEM_PREFIX},
     state::AntArchiveStorageState,
 };
 use aes_gcm::{
@@ -9,15 +12,12 @@ use aes_gcm::{
 use ant_library::{
     metrics::Telemetry,
     routes::Routes,
-    secret::{
-        format::{UserHashes, MAIN},
-        load_secret,
-    },
+    secret::{format::UserHashes, load_secret},
 };
 use anyhow::Context;
 use axum::{
     body::Body,
-    extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State},
+    extract::{DefaultBodyLimit, FromRequestParts, Path, Query, RawPathParams, State},
     http::HeaderMap,
     response::{IntoResponse, Response},
     routing::{delete, get, head, put},
@@ -33,7 +33,7 @@ use http::{header, StatusCode};
 use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::{path::Path as FsPath, path::PathBuf};
 use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
@@ -41,11 +41,12 @@ use tower::ServiceBuilder;
 use tower_http::{catch_panic::CatchPanicLayer, limit::RequestBodyLimitLayer};
 use tracing::{debug, info};
 
-/// A blob on disk. The storage key isn't stored, only its hash, so callers that know the key
-/// can match it with `sha256(storage_key)`.
+/// A blob on disk, named by its key's hash, `sha256(storage_key)`.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Blob {
     pub hash: String,
+    /// From the file beside the blob. None for a blob written before keys were kept.
+    pub key: Option<String>,
     /// Bytes on disk, from the file's metadata: listing never reads a blob, so one that no longer
     /// reads is still listed, and deleted.
     pub size: u64,
@@ -60,12 +61,19 @@ pub struct ListBlobsResponse {
     pub next: Option<String>,
 }
 
-/// Compute the sharded blob path for a given storage key:
+/// Compute the sharded path of a blob in `main` for a given storage key:
 /// `{root}/blobs/{h[0..2]}/{h[2..4]}/{h}` where h = hex(sha256(key)).
 pub fn blob_path(root: &FsPath, storage_key: &str) -> PathBuf {
-    let digest = Sha256::digest(storage_key.as_bytes());
-    let h = base16ct::lower::encode_string(&digest);
-    hash_path(root, &h)
+    hash_path(&Namespace::Main.blobs_dir(root), &key_hash(storage_key))
+}
+
+fn key_hash(storage_key: &str) -> String {
+    base16ct::lower::encode_string(&Sha256::digest(storage_key.as_bytes()))
+}
+
+/// The file beside a blob holding its key, which a listing returns.
+fn key_path(blob: &FsPath) -> PathBuf {
+    blob.with_extension("key")
 }
 
 /// The blob's bytes on disk, none if there's no blob. From its metadata, without reading it:
@@ -81,12 +89,9 @@ async fn on_disk_size(path: &FsPath) -> Result<Option<u64>, AntArchiveStorageErr
     }
 }
 
-/// `hash` must satisfy `is_blob_hash`, so it can't escape the blobs directory.
-fn hash_path(root: &FsPath, hash: &str) -> PathBuf {
-    root.join("blobs")
-        .join(&hash[0..2])
-        .join(&hash[2..4])
-        .join(hash)
+/// `hash` must satisfy `is_blob_hash`, so it can't escape its namespace's blobs directory, `dir`.
+fn hash_path(dir: &FsPath, hash: &str) -> PathBuf {
+    dir.join(&hash[0..2]).join(&hash[2..4]).join(hash)
 }
 
 fn is_hex(s: &str) -> bool {
@@ -129,19 +134,21 @@ async fn sorted_names(
     Ok(names)
 }
 
-/// Bytes of every blob under `root`, from their metadata: what the node stores, however long it has
-/// run. Temporary files of PUTs in flight aren't blobs.
+/// Bytes of every blob under `root`, in every namespace, from their metadata: what the node
+/// stores, however long it has run. Temporary files of PUTs in flight and keys aren't blobs.
 pub(crate) async fn bytes_on_disk(root: &FsPath) -> Result<u64, AntArchiveStorageError> {
-    let blobs_dir = root.join("blobs");
     let is_shard_dir = |name: &str| name.len() == 2 && is_hex(name);
 
     let mut bytes = 0;
-    for h2 in sorted_names(&blobs_dir, is_shard_dir).await? {
-        for h4 in sorted_names(&blobs_dir.join(&h2), is_shard_dir).await? {
-            let dir = blobs_dir.join(&h2).join(&h4);
-            for hash in sorted_names(&dir, is_blob_hash).await? {
-                // None when deleted since the directory was read.
-                bytes += on_disk_size(&dir.join(&hash)).await?.unwrap_or(0);
+    for namespace in Namespace::on_disk(root).await? {
+        let blobs_dir = namespace.blobs_dir(root);
+        for h2 in sorted_names(&blobs_dir, is_shard_dir).await? {
+            for h4 in sorted_names(&blobs_dir.join(&h2), is_shard_dir).await? {
+                let dir = blobs_dir.join(&h2).join(&h4);
+                for hash in sorted_names(&dir, is_blob_hash).await? {
+                    // None when deleted since the directory was read.
+                    bytes += on_disk_size(&dir.join(&hash)).await?.unwrap_or(0);
+                }
             }
         }
     }
@@ -163,16 +170,95 @@ impl<S: Send + Sync> FromRequestParts<S> for BasicAuth {
     }
 }
 
-fn authenticate(auth: &Authorization<Basic>) -> Result<(), AntArchiveStorageError> {
+/// Lets the user in to `namespace`. One not granted it is refused like an unknown one: a user
+/// can't tell a namespace it may not use from a wrong password.
+fn authenticate(
+    auth: &Authorization<Basic>,
+    namespace: &Namespace,
+) -> Result<(), AntArchiveStorageError> {
     let users = load_secret("ant_archive_storage_auth")
         .and_then(|secret| secret.parse::<UserHashes>())
         .context("Failed to read auth secret")?;
 
-    // Every blob is in `main` until a request names another namespace: a user granted only
-    // others is refused like an unknown one.
     match users.find(auth.0.username(), auth.0.password()) {
-        Some(user) if user.grants(MAIN) => Ok(()),
+        Some(user) if user.grants(namespace.name()) => Ok(()),
         _ => Err(AntArchiveStorageError::AccessDenied),
+    }
+}
+
+/// The blobs directory of the request's namespace, its user let in: `main` at `/{storage_key}`,
+/// a system namespace at `/{namespace}/{storage_key}`.
+struct Granted {
+    dir: PathBuf,
+}
+
+/// The request's key, in its namespace's blobs directory, its user let in.
+struct GrantedKey {
+    dir: PathBuf,
+    key: String,
+}
+
+/// The request's namespace's directory, and its key if the route has one.
+async fn grant(
+    parts: &mut Parts,
+    state: &AntArchiveStorageState,
+) -> Result<(PathBuf, Option<String>), AntArchiveStorageError> {
+    let BasicAuth(auth) = BasicAuth::from_request_parts(parts, state).await?;
+    let params = RawPathParams::from_request_parts(parts, state)
+        .await
+        .map_err(|e| AntArchiveStorageError::BadRequest(e.body_text()))?;
+    let param = |name: &str| {
+        params
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| v.to_string())
+    };
+
+    let key = param("storage_key");
+    let namespace = match param("namespace") {
+        None => Namespace::Main,
+        Some(name) => Namespace::system(&name).ok_or_else(|| {
+            AntArchiveStorageError::BadRequest(format!("{name} is not a namespace"))
+        })?,
+    };
+    if namespace == Namespace::Main && key.as_deref().is_some_and(|k| k.starts_with(SYSTEM_PREFIX))
+    {
+        return Err(AntArchiveStorageError::BadRequest(format!(
+            "a key in main can't start with {SYSTEM_PREFIX}"
+        )));
+    }
+
+    authenticate(&auth, &namespace)?;
+    Ok((namespace.blobs_dir(&state.root), key))
+}
+
+impl FromRequestParts<AntArchiveStorageState> for Granted {
+    type Rejection = AntArchiveStorageError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AntArchiveStorageState,
+    ) -> Result<Self, Self::Rejection> {
+        let (dir, _) = grant(parts, state).await?;
+        Ok(Granted { dir })
+    }
+}
+
+impl FromRequestParts<AntArchiveStorageState> for GrantedKey {
+    type Rejection = AntArchiveStorageError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AntArchiveStorageState,
+    ) -> Result<Self, Self::Rejection> {
+        let (dir, key) = grant(parts, state).await?;
+        let key = key.ok_or_else(|| {
+            AntArchiveStorageError::InternalServerError(
+                "ANT-ERR-205",
+                Some(anyhow::anyhow!("a key's route has no storage_key")),
+            )
+        })?;
+        Ok(GrantedKey { dir, key })
     }
 }
 
@@ -212,14 +298,14 @@ async fn tmp_dir(state: &AntArchiveStorageState) -> Result<PathBuf, tokio::io::E
 }
 
 async fn put_blob(
-    BasicAuth(auth): BasicAuth,
+    GrantedKey {
+        dir,
+        key: storage_key,
+    }: GrantedKey,
     State(state): State<AntArchiveStorageState>,
-    Path(storage_key): Path<String>,
     headers: HeaderMap,
     body: Body,
 ) -> Result<impl IntoResponse, AntArchiveStorageError> {
-    authenticate(&auth)?;
-
     let tek_hex = headers
         .get("x-ant-tek")
         .ok_or_else(|| AntArchiveStorageError::BadRequest("X-Ant-Tek header missing".to_string()))?
@@ -258,7 +344,7 @@ async fn put_blob(
     }
     let checked = started.elapsed();
 
-    let dest = blob_path(&state.root, &storage_key);
+    let dest = hash_path(&dir, &key_hash(&storage_key));
     info!("PUT blob: {storage_key}");
 
     let old_size = on_disk_size(&dest).await?;
@@ -280,6 +366,9 @@ async fn put_blob(
             .await
             .context("Failed to create blob dir")?;
     }
+
+    // Before the blob, so a blob that's there always has its key.
+    write_key(&tmp_dir, &dest, &storage_key)?;
 
     // Atomically move to final destination; TempPath auto-deletes if persist fails.
     tmp.into_temp_path()
@@ -320,15 +409,14 @@ async fn put_blob(
 }
 
 async fn get_blob(
-    BasicAuth(auth): BasicAuth,
-    State(state): State<AntArchiveStorageState>,
-    Path(storage_key): Path<String>,
+    GrantedKey {
+        dir,
+        key: storage_key,
+    }: GrantedKey,
     headers: HeaderMap,
 ) -> Result<Response, AntArchiveStorageError> {
-    authenticate(&auth)?;
-
     let started = std::time::Instant::now();
-    let path = blob_path(&state.root, &storage_key);
+    let path = hash_path(&dir, &key_hash(&storage_key));
 
     let file = tokio::fs::File::open(&path)
         .await
@@ -393,13 +481,12 @@ where
 }
 
 async fn head_blob(
-    BasicAuth(auth): BasicAuth,
-    State(state): State<AntArchiveStorageState>,
-    Path(storage_key): Path<String>,
+    GrantedKey {
+        dir,
+        key: storage_key,
+    }: GrantedKey,
 ) -> Result<Response, AntArchiveStorageError> {
-    authenticate(&auth)?;
-
-    let path = blob_path(&state.root, &storage_key);
+    let path = hash_path(&dir, &key_hash(&storage_key));
 
     let size = BlobHandle::size(&path).await?;
 
@@ -411,24 +498,29 @@ async fn head_blob(
 }
 
 async fn delete_blob(
-    BasicAuth(auth): BasicAuth,
+    GrantedKey {
+        dir,
+        key: storage_key,
+    }: GrantedKey,
     State(state): State<AntArchiveStorageState>,
-    Path(storage_key): Path<String>,
 ) -> Result<impl IntoResponse, AntArchiveStorageError> {
-    authenticate(&auth)?;
-
     info!("DELETE blob: {storage_key}");
-    remove_blob(&state, &blob_path(&state.root, &storage_key), &storage_key).await
+    remove_blob(
+        &state,
+        &hash_path(&dir, &key_hash(&storage_key)),
+        &storage_key,
+    )
+    .await
 }
 
-/// For blobs whose storage key the caller doesn't know, e.g. ones found by `list_blobs` that no
-/// placement points to.
+/// For blobs in `main` whose storage key the caller doesn't know, e.g. ones found by `list_blobs`
+/// that no placement points to.
 async fn delete_blob_by_hash(
     BasicAuth(auth): BasicAuth,
     State(state): State<AntArchiveStorageState>,
     Path(hash): Path<String>,
 ) -> Result<impl IntoResponse, AntArchiveStorageError> {
-    authenticate(&auth)?;
+    authenticate(&auth, &Namespace::Main)?;
 
     if !is_blob_hash(&hash) {
         return Err(AntArchiveStorageError::BadRequest(
@@ -437,7 +529,12 @@ async fn delete_blob_by_hash(
     }
 
     info!("DELETE blob by hash: {hash}");
-    remove_blob(&state, &hash_path(&state.root, &hash), &hash).await
+    remove_blob(
+        &state,
+        &hash_path(&Namespace::Main.blobs_dir(&state.root), &hash),
+        &hash,
+    )
+    .await
 }
 
 async fn remove_blob(
@@ -457,8 +554,46 @@ async fn remove_blob(
         })?;
 
     state.metrics.bytes_stored.dec_by(size as i64);
+
+    match tokio::fs::remove_file(key_path(path)).await {
+        Err(e) if e.kind() != ErrorKind::NotFound => {
+            return Err(AntArchiveStorageError::InternalServerError(
+                "ANT-ERR-206",
+                Some(e.into()),
+            ))
+        }
+        _ => {}
+    }
     Ok(StatusCode::OK)
 }
+
+/// Writes `key` beside the blob at `blob`, through a temporary file in `tmp_dir`, so a key is
+/// there whole or not at all.
+fn write_key(tmp_dir: &FsPath, blob: &FsPath, key: &str) -> Result<(), AntArchiveStorageError> {
+    let mut tmp = tempfile::NamedTempFile::new_in(tmp_dir).context("Failed to create tmp file")?;
+    tmp.write_all(key.as_bytes())
+        .context("Failed to write key")?;
+    tmp.as_file().sync_all().context("Failed to sync key")?;
+    tmp.into_temp_path()
+        .persist(key_path(blob))
+        .context("Failed to persist key")?;
+    Ok(())
+}
+
+/// The key beside the blob at `blob`, none if it has none.
+async fn read_key(blob: &FsPath) -> Result<Option<String>, AntArchiveStorageError> {
+    match tokio::fs::read_to_string(key_path(blob)).await {
+        Ok(key) => Ok(Some(key)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(AntArchiveStorageError::InternalServerError(
+            "ANT-ERR-207",
+            Some(e.into()),
+        )),
+    }
+}
+
+/// The biggest request a node takes: a blob, wrapped in its TEK.
+pub const MAX_BLOB_BYTES: u64 = 1024 * 1024 * 1024;
 
 const DEFAULT_LIST_LIMIT: usize = 1000;
 const MAX_LIST_LIMIT: usize = 100_000;
@@ -468,17 +603,16 @@ struct ListBlobsQuery {
     /// Only list blobs whose hash sorts after this one.
     after: Option<String>,
     limit: Option<usize>,
+    /// Only list blobs whose key starts with this.
+    prefix: Option<String>,
 }
 
-/// Walks the sharded blob directories in order, so pages are sorted by hash and `after` can
-/// skip whole directories instead of reading them.
+/// Walks the namespace's sharded blob directories in order, so pages are sorted by hash and
+/// `after` can skip whole directories instead of reading them.
 async fn list_blobs(
-    BasicAuth(auth): BasicAuth,
-    State(state): State<AntArchiveStorageState>,
+    Granted { dir: blobs_dir }: Granted,
     Query(query): Query<ListBlobsQuery>,
 ) -> Result<Json<ListBlobsResponse>, AntArchiveStorageError> {
-    authenticate(&auth)?;
-
     let limit = query.limit.unwrap_or(DEFAULT_LIST_LIMIT);
     if limit == 0 || limit > MAX_LIST_LIMIT {
         return Err(AntArchiveStorageError::BadRequest(format!(
@@ -494,7 +628,6 @@ async fn list_blobs(
     }
     let after = query.after.as_deref().unwrap_or("");
 
-    let blobs_dir = state.root.join("blobs");
     let is_shard_dir = |name: &str| name.len() == 2 && is_hex(name);
 
     // One extra, to know whether there's another page.
@@ -540,8 +673,19 @@ async fn list_blobs(
                     }
                 };
 
+                let key = read_key(&path).await?;
+                if let Some(prefix) = &query.prefix {
+                    if !key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with(prefix.as_str()))
+                    {
+                        continue;
+                    }
+                }
+
                 blobs.push(Blob {
                     hash,
+                    key,
                     size,
                     modified: DateTime::<Utc>::from(modified),
                 });
@@ -569,11 +713,17 @@ pub fn make_routes(
 ) -> Result<Router, anyhow::Error> {
     let routes = Routes::new()
         .get("/", get(list_blobs))
+        // Before `/{storage_key}`, whose trailing slash it is.
+        .get("/{namespace}/", get(list_blobs))
         .delete("/blobs/{hash}", delete(delete_blob_by_hash))
         .put("/{storage_key}", put(put_blob))
         .get("/{storage_key}", get(get_blob))
         .head("/{storage_key}", head(head_blob))
         .delete("/{storage_key}", delete(delete_blob))
+        .put("/{namespace}/{storage_key}", put(put_blob))
+        .get("/{namespace}/{storage_key}", get(get_blob))
+        .head("/{namespace}/{storage_key}", head(head_blob))
+        .delete("/{namespace}/{storage_key}", delete(delete_blob))
         .build();
     let app = telemetry.instrument(routes).with_state(state).layer(
         ServiceBuilder::new()
@@ -585,7 +735,7 @@ pub fn make_routes(
                 ant_library::middleware::print_request_response,
             )))
             .layer(DefaultBodyLimit::disable())
-            .layer(RequestBodyLimitLayer::new(1024 * 1024 * 1024)),
+            .layer(RequestBodyLimitLayer::new(MAX_BLOB_BYTES as usize)),
     );
 
     Ok(app)

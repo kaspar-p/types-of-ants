@@ -1,6 +1,5 @@
 use std::format;
 
-use ant_archive_client::{AntArchiveClient, AntArchiveClientError};
 use ant_library::routes::Routes;
 use axum::{extract::State, routing::post, Json, Router};
 use chrono::{DateTime, Datelike, Timelike, Utc};
@@ -16,9 +15,11 @@ pub mod backup_file;
 pub mod hand;
 pub mod metrics;
 mod rotation;
-pub use rotation::backup_key_prefix;
+pub use rotation::{backup_key_prefix, ArchiveBucket, BackupStore};
 mod slots;
+pub use slots::SlotEntry;
 pub mod state;
+pub mod storage_nodes;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,7 +38,43 @@ pub struct BackupResponse {
 pub const BACKUP_BUCKET: &str = "b-typesofants";
 
 /// The databases backed up, hourly. Only these are recorded in metrics: a request names its own.
-pub const SOURCE_PROJECTS: [&str; 1] = ["ant-data-farm"];
+pub const SOURCE_PROJECTS: [&str; 2] = ["ant-data-farm", "ant-archive-db"];
+
+/// Where a project's backups are stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Destination {
+    AntArchive,
+    /// The storage nodes' `.sys-bootstrap` namespace, see `storage_nodes`.
+    StorageNodes,
+}
+
+impl Destination {
+    /// ant-archive-db's backups are on the storage nodes: ant-archive reads every object through
+    /// ant-archive-db, so it can't hold the backup that restores it.
+    pub fn of(source_project: &str) -> Self {
+        match source_project {
+            "ant-archive-db" => Destination::StorageNodes,
+            _ => Destination::AntArchive,
+        }
+    }
+
+    /// The biggest backup it takes.
+    pub fn size_limit(&self) -> u64 {
+        match self {
+            Destination::AntArchive => ant_archive_client::MAX_OBJECT_BYTES,
+            Destination::StorageNodes => ant_archive_storage_client::MAX_BLOB_BYTES,
+        }
+    }
+}
+
+impl std::fmt::Display for Destination {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Destination::AntArchive => "ant-archive",
+            Destination::StorageNodes => "the storage nodes",
+        })
+    }
+}
 
 async fn post_backup(
     State(state): State<AntBackingItUpState>,
@@ -62,10 +99,10 @@ async fn run_backup(
         sd,
         root_dir,
         ant_archive,
+        storage_nodes,
         metrics,
         http,
         hand_token,
-        ..
     }: &AntBackingItUpState,
     req: &BackupRequest,
 ) -> Result<StatusCode, StatusCode> {
@@ -121,9 +158,15 @@ async fn run_backup(
         humansize::format_size(size, humansize::DECIMAL),
         humansize::format_size(compressed_size, humansize::DECIMAL)
     );
-    crate::metrics::record_backup_size(metrics, &req.source_project, compressed_size);
+    let destination = Destination::of(&req.source_project);
+    crate::metrics::record_backup_size(
+        metrics,
+        &req.source_project,
+        compressed_size,
+        destination.size_limit(),
+    );
 
-    // The newest stays, in case ant-archive has none of it: one, however many uploads fail.
+    // The newest stays, in case its store has none of it: one, however many uploads fail.
     if let Err(e) = backup_file::keep_only(root_dir, &req.source_project, &local_path) {
         warn!(
             "ANT-ERR-194: removing older local backups of {}: {}",
@@ -133,9 +176,8 @@ async fn run_backup(
     }
 
     {
-        // Streamed from the file: read whole, a gigabyte dump pushed its 2GB host into swap.
         info!(
-            "Saving {} backup to ant-archive: {}",
+            "Saving {} backup to {destination}: {}",
             humansize::format_size(compressed_size, humansize::DECIMAL),
             local_path.display()
         );
@@ -152,25 +194,48 @@ async fn run_backup(
             backup_file::EXTENSION
         );
 
-        rotation::save_backup(
-            ant_archive,
-            metrics,
-            BACKUP_BUCKET,
-            &req.source_project,
-            &key,
-            &local_path,
-        )
+        match destination {
+            Destination::AntArchive => {
+                save_and_rotate(ant_archive, metrics, &req.source_project, &key, &local_path)
+                    .await?
+            }
+            Destination::StorageNodes => {
+                save_and_rotate(
+                    storage_nodes,
+                    metrics,
+                    &req.source_project,
+                    &key,
+                    &local_path,
+                )
+                .await?
+            }
+        }
+    }
+
+    info!("Backup job successful.");
+
+    Ok(StatusCode::OK)
+}
+
+/// Saves the backup at `path` to `store` as `key`, then rotates the project's older backups there.
+async fn save_and_rotate<S: BackupStore>(
+    store: &S,
+    metrics: &Metrics,
+    source_project: &str,
+    key: &str,
+    path: &std::path::Path,
+) -> Result<(), StatusCode> {
+    rotation::save_backup(store, metrics, source_project, key, path)
         .await
         .map_err(|e| {
             error!(
-                "ANT-ERR-163: saving backup to ant-archive: {}",
+                "ANT-ERR-163: saving backup of {source_project}: {}",
                 ant_library::errors::chain(&e)
             );
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
-    }
 
-    rotation::rotate_backups(ant_archive, BACKUP_BUCKET, &req.source_project)
+    rotation::rotate_backups(store, source_project)
         .await
         .map_err(|e| {
             error!(
@@ -178,11 +243,7 @@ async fn run_backup(
                 ant_library::errors::chain(&e)
             );
             StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-
-    info!("Backup job successful.");
-
-    Ok(StatusCode::OK)
+        })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -193,34 +254,50 @@ pub struct CleanBackupsRequest {
 }
 
 async fn clean_backups(
-    State(AntBackingItUpState { ant_archive, .. }): State<AntBackingItUpState>,
+    State(AntBackingItUpState {
+        ant_archive,
+        storage_nodes,
+        ..
+    }): State<AntBackingItUpState>,
     Json(req): Json<CleanBackupsRequest>,
 ) -> Result<StatusCode, StatusCode> {
-    rotation::rotate_backups(&ant_archive, BACKUP_BUCKET, &req.source_project)
-        .await
-        .map_err(|e| match e {
-            RotationError::UnsupportedProject(_) => {
-                warn!("ANT-ERR-139: {}", ant_library::errors::chain(&e));
-                StatusCode::BAD_REQUEST
-            }
-            e => {
-                error!(
-                    "ANT-ERR-140: rotation failed: {}",
-                    ant_library::errors::chain(&e)
-                );
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
-        })?;
+    match Destination::of(&req.source_project) {
+        Destination::AntArchive => {
+            rotation::rotate_backups(&ant_archive, &req.source_project).await
+        }
+        Destination::StorageNodes => {
+            rotation::rotate_backups(&storage_nodes, &req.source_project).await
+        }
+    }
+    .map_err(|e| match e {
+        RotationError::UnsupportedProject(_) => {
+            warn!("ANT-ERR-139: {}", ant_library::errors::chain(&e));
+            StatusCode::BAD_REQUEST
+        }
+        e => {
+            error!(
+                "ANT-ERR-140: rotation failed: {}",
+                ant_library::errors::chain(&e)
+            );
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    })?;
 
     Ok(StatusCode::OK)
 }
 
-/// Records the newest stored backup of each project, so its timestamp is there from startup.
-pub async fn record_latest_backups(
-    ant_archive: &AntArchiveClient,
+/// Records the newest backup of each project stored in `store`, at `destination`, so its timestamp
+/// is there from startup.
+pub async fn record_latest_backups<S: BackupStore>(
+    store: &S,
+    destination: Destination,
     metrics: &Metrics,
-) -> Result<(), AntArchiveClientError> {
-    rotation::record_latest_backups(ant_archive, metrics, BACKUP_BUCKET).await
+) -> Result<(), S::Error> {
+    let projects: Vec<&str> = SOURCE_PROJECTS
+        .into_iter()
+        .filter(|p| Destination::of(p) == destination)
+        .collect();
+    rotation::record_latest_backups(store, metrics, &projects).await
 }
 
 pub fn make_routes(s: AntBackingItUpState) -> Result<Router, anyhow::Error> {

@@ -22,6 +22,7 @@ humansize = "2.1.3"
 futures = "0.3.32"
 dircpy = "0.3.20"
 ant-zookeeper = { version = "1.0.0", path = "../ant-zookeeper" }
+ant-backing-it-up = { version = "1.0.0", path = "../ant-backing-it-up" }
 flate2 = "1.1.9"
 bollard = "^0.19.3"
 anthill-manifest = { version = "0.1.0", path = "../anthill-manifest" }

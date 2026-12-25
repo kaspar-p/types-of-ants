@@ -31,4 +31,5 @@ docker-compose \
   up \
   --build \
   --force-recreate \
-  ant-archive-db
+  ant-archive-db \
+  ant-archive-db-hand

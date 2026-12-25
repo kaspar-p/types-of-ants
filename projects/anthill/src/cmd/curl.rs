@@ -70,11 +70,9 @@ fn parse_arg(input: &str) -> (String, String, String) {
     (service, env, path)
 }
 
-async fn resolve(
-    service: &str,
-    env: &str,
-    host: Option<&str>,
-) -> Result<(String, u16), anyhow::Error> {
+/// Service discovery in `env`, through the local Consul agent `ah dev` runs for it, and what to do
+/// when it isn't running.
+pub(crate) fn service_discovery(env: &str) -> Result<(ServiceDiscovery, String), anyhow::Error> {
     let git = GitState::new()?;
     let build_cfg = git.root.join("secrets").join("dev").join("build.cfg");
     let vars = ant_library::env::env_vars_to_map(&build_cfg)
@@ -98,7 +96,18 @@ async fn resolve(
         .with_context(|| format!("{port_key} not set in build.cfg"))?
         .parse()?;
 
-    let sd = ServiceDiscovery::new(consul_port, env.parse()?);
+    Ok((
+        ServiceDiscovery::new(consul_port, env.parse()?),
+        not_running_hint,
+    ))
+}
+
+async fn resolve(
+    service: &str,
+    env: &str,
+    host: Option<&str>,
+) -> Result<(String, u16), anyhow::Error> {
+    let (sd, not_running_hint) = service_discovery(env)?;
     let endpoints = sd.resolve_all(service).await;
     anyhow::ensure!(
         !endpoints.is_empty(),

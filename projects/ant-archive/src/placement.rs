@@ -1,8 +1,10 @@
-use std::{collections::HashSet, hash::Hash};
+use std::collections::HashSet;
 
 use ant_archive_storage_client::AntArchiveStorageNodeClient;
-use ant_library::secret::{format::HostUserPasswords, load_secret};
-use hashring::HashRing;
+use ant_library::{
+    ring::{Ring, RingNode},
+    secret::{format::HostUserPasswords, load_secret},
+};
 use tracing::{debug, error, info, warn};
 
 use crate::{AntArchiveError, AntArchiveState};
@@ -20,22 +22,17 @@ impl std::fmt::Display for HashRingNode {
     }
 }
 
-impl Hash for HashRingNode {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.node_id.hash(state);
+/// On the ring at the hash of its storage_node_id, as ant-archive-db records it.
+impl RingNode for HashRingNode {
+    fn ring_id(&self) -> &str {
+        &self.node_id
     }
 }
 
 pub async fn resolve_storage_nodes(
     state: &AntArchiveState,
-) -> Result<HashRing<HashRingNode>, AntArchiveError> {
-    // Hash the IDs of each storage node into the ring.
-    let mut ring = HashRing::<HashRingNode>::new();
-    for node in resolve_storage_node_clients(state).await? {
-        ring.add(node);
-    }
-
-    Ok(ring)
+) -> Result<Ring<HashRingNode>, AntArchiveError> {
+    Ok(Ring::new(resolve_storage_node_clients(state).await?))
 }
 
 /// Every storage node currently in service discovery that's registered in the database.
@@ -102,9 +99,9 @@ async fn calculate_placements(
 
     let mut placements = vec![];
 
-    let mut available_nodes: HashRing<HashRingNode> = HashRing::new();
+    let mut available_nodes: Vec<HashRingNode> = vec![];
 
-    for node in storage_nodes {
+    for node in storage_nodes.nodes().iter().cloned() {
         let (_, capacity_bytes) = state
             .db
             .describe_storage_node(&node.node_id)
@@ -132,7 +129,7 @@ async fn calculate_placements(
                 humansize::format_size_i(size, humansize::DECIMAL),
                 humansize::format_size_i(capacity_bytes, humansize::DECIMAL)
             );
-            available_nodes.add(node);
+            available_nodes.push(node);
         } else {
             debug!(
                 "disqualified: {} because {bytes_stored} ({}) + {size} ({}) is more than {capacity_bytes} ({})",
@@ -155,12 +152,11 @@ async fn calculate_placements(
     }
 
     // Every available node in ring order; the loop below takes as many as are needed.
-    let mut ring_iter =
-        match available_nodes.get_with_replicas(&group_id, available_nodes.len() - 1) {
-            Some(ring) => ring,
-            None => return Err(AntArchiveError::InsufficientStorage),
-        }
-        .into_iter();
+    let available_nodes = Ring::new(available_nodes);
+    if available_nodes.is_empty() {
+        return Err(AntArchiveError::InsufficientStorage);
+    }
+    let mut ring_iter = available_nodes.order(group_id).into_iter();
 
     while (placements.len() as i32) < num_placements_to_find {
         info!("Choosing [idx={}] placement...", placements.len());

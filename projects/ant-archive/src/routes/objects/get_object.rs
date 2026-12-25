@@ -123,7 +123,7 @@ pub(super) async fn get_object(
                     break;
                 }
 
-                let Some(node) = value.get(&p.storage_node_id) else {
+                let Some(node) = value.node(&p.storage_node_id) else {
                     continue;
                 };
 

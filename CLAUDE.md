@@ -189,7 +189,12 @@ so its stdout can be piped.
   `projects/ant-archive-storage/clients.json` lists the clients; it's what a
   node outside the fleet, like hisbaan01 or alex01, gets from its owner, out of
   band. `rotate-node-password <node> --client <client>` gives a client a new
-  password for one node.
+  password for one node. `fetch-db-backup [--key <key>]` writes ant-archive-db's
+  newest backup, from the storage nodes, decrypted, as SQL to stdout, for
+  `projects/ant-archive-db/scripts/restore.sh`.
+- `ah tool secret print-recipient` prints the Keychain identity's public key,
+  which secrets are encrypted to, and each environment's
+  `ANT_BACKING_IT_UP_AGE_RECIPIENT`, which ant-archive-db's backups are.
 - Log dashboards are `log/<service>` for prod and `log/beta/<service>` for beta,
   in the `beta` folder, each filtered by `role` and a `host` selector, and
   `log/host` for hosts' own lines. ant-gateway-config's logs are a panel in

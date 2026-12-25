@@ -3,5 +3,10 @@
     "client": "ant-archive",
     "secret": "ant_archive_storage_client_auths",
     "namespaces": ["main"]
+  },
+  {
+    "client": "ant-backing-it-up",
+    "secret": "ant_backing_it_up_storage_client_auths",
+    "namespaces": [".sys-bootstrap"]
   }
 ]

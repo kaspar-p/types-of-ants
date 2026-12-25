@@ -30,6 +30,8 @@ pub struct VacuumReport {
     pub skipped: bool,
     pub placements_purged: usize,
     pub orphans_deleted: usize,
+    /// ant-archive-db's rows of what's purged: placements, shards, chunks, objects and keys.
+    pub rows_deleted: u64,
     /// Unreferenced placements and blobs still inside the grace period.
     pub deferred: usize,
     /// Deletes that failed. The next vacuum retries them.
@@ -97,6 +99,11 @@ pub async fn vacuum(state: &AntArchiveState) -> Result<VacuumReport, AntArchiveE
 
     let result = run_pass(state).await;
 
+    // The pass deletes rows, which can take the newest timestamp with them, and a client only
+    // ever adds newer ones: lower than before is the pass's own doing, and is what the next pass
+    // reads if nothing happens. Higher is a client's, during the pass, so the next one runs.
+    let activity = activity.min(state.db.last_activity().await?);
+
     // A pass that errored part-way isn't clean, so the next one doesn't skip.
     let clean = matches!(&result, Ok(r) if r.deferred == 0 && r.failures.is_empty());
     state
@@ -120,11 +127,16 @@ async fn run_pass(state: &AntArchiveState) -> Result<VacuumReport, AntArchiveErr
     for node in nodes.values() {
         delete_orphans(state, node, &mut failures, &mut report).await?;
     }
+    report.rows_deleted = state
+        .db
+        .delete_purged_rows(state.vacuum_grace.num_seconds())
+        .await?;
 
     info!(
-        "Vacuum purged {} placements and {} orphans, deferred {}, {} failures, {} skipped on unreachable nodes",
+        "Vacuum purged {} placements and {} orphans, deleted {} rows, deferred {}, {} failures, {} skipped on unreachable nodes",
         report.placements_purged,
         report.orphans_deleted,
+        report.rows_deleted,
         report.deferred,
         report.failures.len(),
         report.skipped_unreachable
@@ -169,10 +181,7 @@ async fn purge_unreferenced_placements(
         match node.client.delete(&placement.storage_key).await {
             Ok(_) => {
                 failures.succeeded(node);
-                state
-                    .db
-                    .mark_placement_purged(&placement.placement_id)
-                    .await?;
+                state.db.delete_placement(&placement.placement_id).await?;
                 report.placements_purged += 1;
             }
             Err(e) => {
@@ -215,7 +224,7 @@ async fn delete_orphans(
     loop {
         let page = match node
             .client
-            .list_blobs(after.as_deref(), LIST_PAGE_SIZE)
+            .list_blobs(after.as_deref(), LIST_PAGE_SIZE, None)
             .await
         {
             Ok(page) => page,

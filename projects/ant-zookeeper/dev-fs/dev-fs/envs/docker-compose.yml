@@ -163,6 +163,34 @@ services:
       - ant_archive_db_password
       - ant_db_monitoring_password
 
+  # ant-archive-db's hand, which ant-backing-it-up dumps it through, to the storage nodes.
+  ant-archive-db-hand:
+    image: ant-archive-db:{{VERSION}}
+    container_name: ant-archive-db-hand
+    entrypoint: ["ant-db-hand"]
+    working_dir: /var/lib/ant-db-hand
+    restart: always
+    healthcheck:
+      test: ["CMD", "ant-db-hand", "health"]
+    ports:
+      - "{{ANT_ARCHIVE_DB_HAND_PORT}}:{{ANT_ARCHIVE_DB_HAND_PORT}}"
+      - "{{ANT_ARCHIVE_DB_METRICS_PORT}}:{{ANT_ARCHIVE_DB_METRICS_PORT}}"
+    environment:
+      VERSION: "{{VERSION}}"
+      HAND_PORT: "{{ANT_ARCHIVE_DB_HAND_PORT}}"
+      METRICS_PORT: "{{ANT_ARCHIVE_DB_METRICS_PORT}}"
+      DATABASE_HOST: ant-archive-db
+      DATABASE_PORT: "5432"
+      POSTGRES_DB_FILE: /run/secrets/ant_archive_db_db
+      POSTGRES_USER_FILE: /run/secrets/ant_archive_db_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/ant_archive_db_password
+      HAND_CLIENTS_FILE: /run/secrets/ant_db_hand_clients
+    secrets:
+      - ant_archive_db_db
+      - ant_archive_db_user
+      - ant_archive_db_password
+      - ant_db_hand_clients
+
   ant-gateway:
     image: ant-gateway:{{VERSION}}
     container_name: ant-gateway

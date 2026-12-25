@@ -15,8 +15,10 @@ flowchart LR
     gw -- "/api" --> web[ant-on-the-web]
     web --> farm[(ant-data-farm<br/>antworker006)]
 
-    bak[ant-backing-it-up<br/>antworker003] -- "pg_dump" --> farm
+    bak[ant-backing-it-up<br/>antworker003] -- "pg_dump, through its hand" --> farm
     bak -- "PUT / list / DELETE<br/>bearer token" --> arc[ant-archive<br/>antworker004]
+    bak -- "pg_dump, through its hand" --> adb
+    bak -- "ant-archive-db's backups<br/>.sys-bootstrap, age" --> sn1
     arc --> adb[(ant-archive-db<br/>antworker006)]
     arc -- "PUT / GET / DELETE / list<br/>basic auth, TEK-wrapped" --> sn1[ant-archive-storage<br/>antworker003]
     arc --> sn2[ant-archive-storage<br/>antworker005]
@@ -281,6 +283,13 @@ sequenceDiagram
     B->>A: list prefix, rotate, DELETE unused keys
 ```
 
+ant-archive-db's backups aren't in ant-archive, which reads every object through
+ant-archive-db: they're on the storage nodes, in the `.sys-bootstrap` namespace,
+encrypted to the Keychain identity, with the same keys, rotation and metrics
+(`src/storage_nodes.rs`,
+[the design](docs/design/2026-12-24-archive-db-backups.md)).
+`ah tool ant-archive fetch-db-backup` reads one back.
+
 Rotation (`src/slots.rs`, `src/rotation.rs`) keeps the newest backup in each of
 the 6 most recent hours, 4 six-hour blocks, 7 days, 5 weeks and 6 calendar
 months that have a backup (UTC; weeks start Thursday, aligned to the Unix
@@ -288,10 +297,10 @@ epoch). At most 28, about 21 in steady state. Periods are fixed windows of time,
 so a backup deleted now is never one a later run would want, and if backups
 stop, nothing is rotated away. `POST /clean` runs rotation alone.
 
-Deleting a backup only soft-deletes its key in ant-archive; the space comes back
-when the ant-archive vacuum purges it. For a database that dumps to 500 MB,
-expect about 12 GB of backups, so about 36 GB of raw disk across storage nodes
-with 3 copies.
+Deleting a backup only soft-deletes its key in ant-archive; the space, and
+ant-archive-db's rows for it, come back when the ant-archive vacuum purges it.
+For a database that dumps to 500 MB, expect about 12 GB of backups, so about 36
+GB of raw disk across storage nodes with 3 copies.
 
 ## Conventions seen in this area
 

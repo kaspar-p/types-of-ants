@@ -286,6 +286,23 @@ impl Fixture {
         }
     }
 
+    /// What `sql`, a query of one number like a count, returns from ant-archive-db.
+    pub async fn count(&self, sql: &str) -> i64 {
+        // Migrated already, by the database's own connection.
+        let mut config = self._db.config.clone();
+        config.migration_dirs = vec![];
+        ant_library::db::database_connection(&config)
+            .await
+            .unwrap()
+            .get()
+            .await
+            .unwrap()
+            .query_one(sql, &[])
+            .await
+            .unwrap()
+            .get(0)
+    }
+
     /// Every blob file on every storage node.
     pub fn stored_blobs(&self) -> Vec<PathBuf> {
         fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
@@ -295,7 +312,8 @@ impl Fixture {
             for entry in entries.map(|e| e.unwrap()) {
                 if entry.file_type().unwrap().is_dir() {
                     walk(&entry.path(), out);
-                } else {
+                } else if entry.path().extension().is_none() {
+                    // Each blob's key is beside it, in a file of its own.
                     out.push(entry.path());
                 }
             }

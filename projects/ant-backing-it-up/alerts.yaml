@@ -12,16 +12,28 @@ groups:
         annotations:
           summary: "{{ $labels.source_project }} hasn't been backed up in {{ $value | humanizeDuration }}"
 
-      # ant-archive refuses a backup bigger than its limit, and backups stop. The newest values
-      # in 15 minutes, like above, so a missed scrape doesn't restart the wait.
+      # A project never backed up has no timestamp for the alert above to age: ant-archive-db's,
+      # whose backups start on the storage nodes. Each of prod's SOURCE_PROJECTS.
+      - alert: ant-backing-it-up.backup.missing
+        expr: >
+          absent(ant_backing_it_up_last_backup_timestamp_seconds{role="prod", source_project="ant-data-farm"})
+          or absent(ant_backing_it_up_last_backup_timestamp_seconds{role="prod", source_project="ant-archive-db"})
+        for: 2h
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.source_project }} has no backup"
+
+      # A backup's store refuses one bigger than its limit, ant-archive's or a storage node's, and
+      # backups stop. The newest values in 15 minutes, like above, so a missed scrape doesn't
+      # restart the wait.
       - alert: ant-backing-it-up.backup.near_size_limit
         expr: >
           max_over_time(ant_backing_it_up_last_backup_size_bytes[15m])
-            / ignoring(source_project) group_left
-          max_over_time(ant_backing_it_up_backup_size_limit_bytes[15m])
+            / max_over_time(ant_backing_it_up_backup_size_limit_bytes[15m])
           > 0.8
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "{{ $labels.source_project }}'s backup is {{ $value | humanizePercentage }} of the most ant-archive takes"
+          summary: "{{ $labels.source_project }}'s backup is {{ $value | humanizePercentage }} of the most its store takes"

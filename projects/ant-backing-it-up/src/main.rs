@@ -2,10 +2,14 @@ use std::{fs::create_dir_all, net::SocketAddr, path::PathBuf, sync::Arc, time::D
 
 use ant_archive_client::AntArchiveClient;
 use ant_backing_it_up::{
-    metrics::Metrics, record_latest_backups, state::AntBackingItUpState, BackupRequest,
+    metrics::Metrics,
+    record_latest_backups,
+    state::AntBackingItUpState,
+    storage_nodes::{Retry, StorageNodes},
+    ArchiveBucket, BackupRequest, Destination, BACKUP_BUCKET,
 };
 use ant_library::sd::reader::ServiceDiscovery;
-use ant_library::secret::format::Text;
+use ant_library::secret::format::{HostUserPasswords, Text};
 use anyhow::Context;
 use stdext::prelude::DurationExt;
 use tokio::time::sleep;
@@ -37,11 +41,34 @@ async fn main() {
         .context("no ant_archive_token found")
         .unwrap()
         .0;
-    let ant_archive = AntArchiveClient::new(sd.clone(), token);
+    let ant_archive = ArchiveBucket {
+        client: AntArchiveClient::new(sd.clone(), token),
+        bucket: BACKUP_BUCKET,
+    };
+
+    let storage_nodes = StorageNodes::new(
+        sd.clone(),
+        ant_library::secret::load_secret("ant_backing_it_up_storage_client_auths")
+            .and_then(|secret| secret.parse::<HostUserPasswords>())
+            .context("no ant_backing_it_up_storage_client_auths found")
+            .unwrap(),
+        dotenv::var("ANT_BACKING_IT_UP_AGE_RECIPIENT")
+            .expect("No ANT_BACKING_IT_UP_AGE_RECIPIENT variable!")
+            .parse::<age::pq::Recipient>()
+            .expect("ANT_BACKING_IT_UP_AGE_RECIPIENT is not an age recipient"),
+        Retry::BACKUPS,
+    );
 
     let mut telemetry = ant_library::metrics::Telemetry::new("ant-backing-it-up");
     let metrics = telemetry.register(Metrics::register);
-    if let Err(e) = record_latest_backups(&ant_archive, &metrics).await {
+    if let Err(e) = record_latest_backups(&ant_archive, Destination::AntArchive, &metrics).await {
+        error!(
+            "ANT-ERR-164: no last backup timestamp until the next backup: {}",
+            ant_library::errors::chain(&e)
+        );
+    }
+    if let Err(e) = record_latest_backups(&storage_nodes, Destination::StorageNodes, &metrics).await
+    {
         error!(
             "ANT-ERR-164: no last backup timestamp until the next backup: {}",
             ant_library::errors::chain(&e)
@@ -58,6 +85,7 @@ async fn main() {
         sd: sd.clone(),
         root_dir,
         ant_archive,
+        storage_nodes,
         metrics,
         http: reqwest::Client::new(),
         hand_token,

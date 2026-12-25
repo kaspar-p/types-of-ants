@@ -202,7 +202,6 @@ dependencies = [
  "chrono",
  "dotenv",
  "futures",
- "hashring",
  "hkdf 0.12.4",
  "http 1.4.0",
  "http-body-util",
@@ -305,7 +304,10 @@ dependencies = [
 name = "ant-backing-it-up"
 version = "1.0.0"
 dependencies = [
+ "age",
  "ant-archive-client",
+ "ant-archive-storage",
+ "ant-archive-storage-client",
  "ant-library",
  "ant-library-test",
  "anyhow",
@@ -321,6 +323,7 @@ dependencies = [
  "prometheus-client",
  "reqwest 0.12.28",
  "serde",
+ "serde_json",
  "sha2 0.10.9",
  "stdext",
  "tempfile",
@@ -498,6 +501,7 @@ dependencies = [
  "dotenvy",
  "futures-util",
  "getrandom 0.2.17",
+ "hashring",
  "http 1.4.0",
  "http-body 1.0.1",
  "http-body-util",
@@ -725,6 +729,7 @@ dependencies = [
 name = "anthill"
 version = "0.1.0"
 dependencies = [
+ "ant-backing-it-up",
  "ant-base-db",
  "ant-data-farm",
  "ant-library",

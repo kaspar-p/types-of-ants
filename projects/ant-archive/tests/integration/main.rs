@@ -1163,6 +1163,113 @@ async fn vacuum_returns_200_skips_a_node_after_3_failures_in_a_row() {
     assert_eq!(report.skipped_unreachable, 2);
 }
 
+/// A purged object leaves nothing in ant-archive-db: its rows are deleted, so ant-archive-db holds
+/// what's stored, and so does its backup.
+#[tokio::test]
+#[traced_test]
+async fn vacuum_returns_200_deletes_rows_of_purged_objects() {
+    let fixture = Fixture::new(function_name!()).await;
+    let ids = fixture.bucket_ids().await;
+    put_object(&fixture, &ids.private_id, "keep", b"abc").await;
+    put_object(&fixture, &ids.private_id, "gone", b"xyz").await;
+    let placements = fixture
+        .count("select count(*) from archive_placement")
+        .await;
+    delete_object(&fixture, &ids.private_id, "gone").await;
+
+    let report = vacuum(&fixture).await;
+
+    assert_eq!(report.failures, Vec::<String>::new());
+    assert_eq!(
+        fixture
+            .count("select count(*) from archive_placement")
+            .await,
+        placements / 2
+    );
+    for (table, rows) in [
+        ("archive_object", 1),
+        ("archive_key where key = 'gone'", 0),
+        ("archive_placement where deleted_at is not null", 0),
+        (
+            "archive_chunk c where not exists (select 1 from archive_object o where o.object_id = c.object_id)",
+            0,
+        ),
+    ] {
+        assert_eq!(
+            fixture
+                .count(&format!("select count(*) from {table}"))
+                .await,
+            rows,
+            "{table}"
+        );
+    }
+    let res = fixture
+        .client
+        .get(&format!("/o/{}/keep", ids.private_id))
+        .header("Authorization", &format!("Bearer {TEST_BEARER_TOKEN}"))
+        .send()
+        .await;
+    assert_eq!(res.bytes().await.as_ref(), b"abc");
+}
+
+/// Placements purged before rows were deleted, only marked: ant-archive-db's 115MB.
+#[tokio::test]
+#[traced_test]
+async fn vacuum_returns_200_deletes_rows_purged_before() {
+    let fixture = Fixture::new(function_name!()).await;
+    let ids = fixture.bucket_ids().await;
+    put_object(&fixture, &ids.private_id, "gone", b"xyz").await;
+    delete_object(&fixture, &ids.private_id, "gone").await;
+    fixture
+        .count("with marked as (update archive_placement set deleted_at = now() returning 1) select count(*) from marked")
+        .await;
+
+    let report = vacuum(&fixture).await;
+
+    assert_eq!(report.failures, Vec::<String>::new());
+    for table in [
+        "archive_placement",
+        "archive_shard",
+        "archive_chunk",
+        "archive_object",
+    ] {
+        assert_eq!(
+            fixture
+                .count(&format!("select count(*) from {table}"))
+                .await,
+            0,
+            "{table}"
+        );
+    }
+}
+
+/// An object inside its grace period may still be uploading: its rows stay.
+#[tokio::test]
+#[traced_test]
+async fn vacuum_returns_200_keeps_rows_of_objects_in_grace() {
+    let fixture =
+        Fixture::new_with_vacuum_grace(function_name!(), chrono::Duration::hours(1)).await;
+    let ids = fixture.bucket_ids().await;
+    put_object(&fixture, &ids.private_id, "just-deleted", b"abc").await;
+    delete_object(&fixture, &ids.private_id, "just-deleted").await;
+    let placements = fixture
+        .count("select count(*) from archive_placement")
+        .await;
+
+    vacuum(&fixture).await;
+
+    assert_eq!(
+        fixture
+            .count("select count(*) from archive_placement")
+            .await,
+        placements
+    );
+    assert_eq!(
+        fixture.count("select count(*) from archive_object").await,
+        1
+    );
+}
+
 #[tokio::test]
 #[traced_test]
 async fn vacuum_returns_200_purges_overwritten_versions() {

@@ -919,7 +919,8 @@ impl AntArchiveDb {
     }
 
     /// The latest change made by clients: keys and objects created, overwritten or deleted.
-    /// Vacuuming only sets placements' `deleted_at`, so it doesn't count as activity.
+    /// Vacuuming deletes rows and sets none of these, so it doesn't count as activity: a pass
+    /// that deletes the newest row makes only the next pass run, which deletes nothing.
     #[instrument(skip(self))]
     pub async fn last_activity(&self) -> Result<Option<DateTime<Utc>>, AntArchiveDbError> {
         let row = self
@@ -1076,22 +1077,97 @@ impl AntArchiveDb {
 
     /// After its blob is gone from the storage node.
     #[instrument(skip(self))]
-    pub async fn mark_placement_purged(&self, placement_id: &str) -> Result<(), AntArchiveDbError> {
+    pub async fn delete_placement(&self, placement_id: &str) -> Result<(), AntArchiveDbError> {
         self.pool
             .get()
             .await?
             .execute(
-                "
-                update archive_placement
-                set deleted_at = now()
-                where placement_id = $1
-                ",
+                "delete from archive_placement where placement_id = $1",
                 &[&placement_id],
             )
             .await
             .context(function_name!())?;
 
         Ok(())
+    }
+
+    /// Deletes what's left of objects that no key points to and nothing is placed of, last touched
+    /// longer than `grace_seconds` ago: their shards, chunks and the objects, then deleted keys no
+    /// object names. And placements a vacuum only marked deleted, before it deleted them. Returns
+    /// the rows deleted.
+    #[instrument(skip(self))]
+    pub async fn delete_purged_rows(&self, grace_seconds: i64) -> Result<u64, AntArchiveDbError> {
+        let mut con = self.pool.get().await?;
+        let tx = con.transaction().await.context(function_name!())?;
+
+        let mut deleted = tx
+            .execute(
+                "delete from archive_placement where deleted_at is not null",
+                &[],
+            )
+            .await
+            .context(function_name!())?;
+
+        // An upload in progress touches its object, chunks or shards before it places them.
+        tx.execute(
+            "
+            create temporary table purged on commit drop as
+            select o.object_id
+            from archive_object o
+            where
+                not exists (
+                    select 1 from archive_key k where k.current_object_id = o.object_id
+                ) and
+                not exists (
+                    select 1
+                    from archive_chunk c
+                        join archive_shard s on s.chunk_id = c.chunk_id
+                        join archive_placement p on p.shard_id = s.shard_id
+                    where c.object_id = o.object_id
+                ) and
+                greatest(
+                    o.created_at,
+                    o.updated_at,
+                    o.deleted_at,
+                    (
+                        select max(greatest(c.created_at, c.updated_at))
+                        from archive_chunk c
+                        where c.object_id = o.object_id
+                    ),
+                    (
+                        select max(greatest(s.created_at, s.updated_at))
+                        from archive_chunk c
+                            join archive_shard s on s.chunk_id = c.chunk_id
+                        where c.object_id = o.object_id
+                    )
+                ) < now() - ($1::bigint * interval '1 second')
+            ",
+            &[&grace_seconds],
+        )
+        .await
+        .context(function_name!())?;
+
+        for statement in [
+            "
+            delete from archive_shard s
+            using archive_chunk c, purged
+            where s.chunk_id = c.chunk_id and c.object_id = purged.object_id
+            ",
+            "delete from archive_chunk c using purged where c.object_id = purged.object_id",
+            "delete from archive_object o using purged where o.object_id = purged.object_id",
+            "
+            delete from archive_key k
+            where
+                k.deleted_at is not null and
+                k.current_object_id is null and
+                not exists (select 1 from archive_object o where o.key_id = k.key_id)
+            ",
+        ] {
+            deleted += tx.execute(statement, &[]).await.context(function_name!())?;
+        }
+
+        tx.commit().await.context(function_name!())?;
+        Ok(deleted)
     }
 
     /// Storage keys of every placement on the node that hasn't been purged, referenced or not.

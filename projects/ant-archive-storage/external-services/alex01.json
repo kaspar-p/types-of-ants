@@ -8,6 +8,7 @@
     "Port": 3253,
     "Meta": {
       "role": "prod",
+      "scheme": "https",
       "metrics_scheme": "https",
       "metrics_port": "3254"
     }

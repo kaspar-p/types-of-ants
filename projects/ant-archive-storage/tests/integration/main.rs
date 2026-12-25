@@ -6,6 +6,7 @@ use tracing_test::traced_test;
 use crate::fixture::{test_router_auth, test_router_no_auth, TestFixture};
 
 pub mod fixture;
+mod namespaces;
 
 #[tokio::test]
 #[traced_test]

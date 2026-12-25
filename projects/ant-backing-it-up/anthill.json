@@ -10,7 +10,8 @@
   },
   "secrets": [
     { "name": "ant_archive_token", "format": "text" },
-    { "name": "ant_db_hand_token", "format": "text" }
+    { "name": "ant_db_hand_token", "format": "text" },
+    { "name": "ant_backing_it_up_storage_client_auths", "format": "host_user_password" }
   ],
   "observability": {
     "alerts": "alerts.yaml"

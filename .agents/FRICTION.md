@@ -562,7 +562,24 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **`ah curl` prints the response body as a DEBUG log line on stderr** (`[ant-host-agent stdout] {...}`), not on its own stdout. `2>/dev/null` hides the answer, and `-s -w '%{http_code}'` prints nothing.
 - [ ] **`cargo fmt -p <crate>` formats every file in the crate**, not the ones
       changed: it rewrapped an `ensure!` in ant-base-db's untouched `health.rs`.
-      Run `rustfmt <file>` on the files you edit instead.
+      Run `rustfmt <file>` on the files you edit instead. Seen 2026-12-24 2x,
+      `cargo fmt --all` the second time.
 - [ ] **`rg` is a zsh function here, not a binary**: Python's
       `subprocess.run(["rg", ...])` fails with FileNotFoundError. Scripts use
       `grep -r`.
+- [ ] **Consul's catalog and health endpoints filter service meta by two
+      names**: `Service.Meta.role` on `/v1/health/service`, `ServiceMeta.role`
+      on `/v1/catalog/service`, which answers 500 to the other.
+- [ ] **A test's `/v1/catalog/register` with `"Datacenter": "dc1"` answers
+      500** against `ConsulFixture`'s agent; leave the datacenter out and it
+      takes the agent's.
+- [ ] **`hashring`'s `get` answers for an id that isn't a node**: it's the
+      node after the id's hash, so `get(&node_id)` for a node gone from the
+      ring gave another node. ant-archive's GET read placements so (fixed with
+      `Ring::node`, an exact match).
+- [ ] **`npx prettier --check` on a copy in the scratchpad uses another
+      config** than the repository's, so a file at HEAD looked formatted there
+      and reflowed in place. Check files where they are.
+- [ ] **Beta's ant-backing-it-up needs `ant_backing_it_up_storage_client_auths`
+      though beta has no storage nodes**: ant-zookeeper pushes every secret an
+      anthill.json declares, and a missing one fails the deploy.
