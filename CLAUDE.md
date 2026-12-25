@@ -171,10 +171,15 @@ so its stdout can be piped.
 - `ah tool db query '<sql>'` reads ant-data-silo, read-only: every database's
   tables as `<source>.<table>`, like `ant_data_farm.registered_user`, and every
   change to them, with its commit time, as `<source>_changes.<table>`. Columns a
-  migration marks `sensitive` aren't there. `ah tool db search [table]` prints
-  every table's columns from information_schema, or one table's, like
-  `ant_data_farm.web_action`. Both take `--env beta`, `--format csv|json` to
-  pipe.
+  migration marks `sensitive` aren't there. Both take `--env beta`,
+  `--format csv|json` to pipe.
+- `ah tool db search` prints what `ah tool db query` can read, before writing a
+  query: each column of every table, its schema, table, type and whether it's
+  nullable, from information_schema as the silo's query role sees it, so a
+  `sensitive` column never shows. `ah tool db search <table>`, like `web_action`
+  or `ant_data_farm.web_action`, prints only that table's;
+  `ant_data_farm_changes.web_action` its changelog, the table's columns after
+  `_committed_at`, `_seq`, `_op` and `_applied_at`.
 - `ah tool secret create <env> <name> --format <format> [--host <host>]`
   encrypts a secret read from stdin into ant-zookeeper's secrets-db, to the age
   identity in the macOS Keychain; `ah tool secret read` prints one decrypted. It
