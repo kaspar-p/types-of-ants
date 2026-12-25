@@ -29,6 +29,14 @@ use crate::{
 
 /// The manifest inside an artifact, read without unpacking the rest of it.
 pub(crate) fn artifact_manifest(artifact_path: &PathBuf) -> Result<AnthillManifest, anyhow::Error> {
+    Ok(serde_json::from_str(&artifact_anthill_json(
+        artifact_path,
+    )?)?)
+}
+
+/// The artifact's anthill.json as it was built, which an older artifact's may be in a form
+/// AnthillManifest no longer reads.
+pub(crate) fn artifact_anthill_json(artifact_path: &PathBuf) -> Result<String, anyhow::Error> {
     let artifact = File::open(artifact_path)?;
     let mut archive = Archive::new(GzDecoder::new(artifact));
     for entry in archive.entries()? {
@@ -36,7 +44,7 @@ pub(crate) fn artifact_manifest(artifact_path: &PathBuf) -> Result<AnthillManife
         if entry.path()?.file_name() == Some(std::ffi::OsStr::new("anthill.json")) {
             let mut content = String::new();
             std::io::Read::read_to_string(&mut entry, &mut content)?;
-            return Ok(serde_json::from_str(&content)?);
+            return Ok(content);
         }
     }
     anyhow::bail!("no anthill.json in {}", artifact_path.display())

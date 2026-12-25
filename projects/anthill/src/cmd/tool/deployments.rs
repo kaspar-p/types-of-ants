@@ -158,7 +158,7 @@ fn render_deployment(deployment: &GetDeploymentResponse) -> Vec<String> {
 }
 
 /// A step's node id, what it does, where, its state and its error.
-fn step(node: &ProjectDeploymentNode) -> Vec<String> {
+pub(crate) fn step(node: &ProjectDeploymentNode) -> Vec<String> {
     let field = |name: &str| node.event[name].as_str().unwrap_or_default().to_string();
     let place = match (node.event.get("from"), node.event.get("to")) {
         (Some(_), Some(_)) => format!("{} -> {}", field("from"), field("to")),

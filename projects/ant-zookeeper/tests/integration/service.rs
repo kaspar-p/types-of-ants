@@ -1017,3 +1017,40 @@ async fn service_artifact_returns_400_project_runs_on_no_host() {
         .unwrap();
     assert!(pipelines.is_empty());
 }
+
+/// Every project the fleet runs can be deployed: ant-zookeeper-db's migrations register each one
+/// services.json lists with a projects/<project>/anthill.json to build from.
+#[test]
+#[traced_test]
+async fn service_revision_returns_200_every_project_services_json_runs() {
+    let fixture = fixture::Fixture::new(function_name!()).await;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let services = ant_library::services::Services::from_path(&root.join("services.json")).unwrap();
+    let mut projects: Vec<&str> = services
+        .hosts()
+        .flat_map(|(_, host)| host.services.iter().map(|s| s.project.as_str()))
+        .filter(|project| exists(root.join("projects").join(project).join("anthill.json")).unwrap())
+        .collect();
+    projects.sort();
+    projects.dedup();
+
+    let mut unregistered = vec![];
+    for project in projects {
+        let res = fixture
+            .client
+            .post("/service/revision")
+            .json(&UpsertRevisionRequest {
+                project: project.to_string(),
+            })
+            .send()
+            .await;
+        if res.status() != StatusCode::OK {
+            unregistered.push(project);
+        }
+    }
+
+    assert!(
+        unregistered.is_empty(),
+        "not in ant-zookeeper-db: {unregistered:?}"
+    );
+}

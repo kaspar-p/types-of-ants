@@ -567,6 +567,26 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **`rg` is a zsh function here, not a binary**: Python's
       `subprocess.run(["rg", ...])` fails with FileNotFoundError. Scripts use
       `grep -r`.
+- [ ] **A new project isn't deployable until ant-zookeeper-db registers it**:
+      `POST /service/revision` answers "No such project" until a
+      `NNN-project-<name>.sql` migration inserts it, applied with
+      `migrate.sh dev`. Nothing in the project's own files says so;
+      `service_revision_returns_200_every_project_services_json_runs` now
+      fails for a services.json project without one.
+- [ ] **A fresh database's first start runs its `.sh` migrations without
+      their secrets**: the image copies `migrations/` into
+      `/docker-entrypoint-initdb.d`, and the entrypoint runs them as
+      `postgres`, which can't read `/run/secrets/*`. ant-data-silo's
+      `003_reset_monitoring_user_password.sh` failed so on its first beta
+      start, init stopped after 002, and the restarts left `migration`'s
+      sequence at 33 with 2 rows, which the database_migration step refuses
+      until `setval(..., 2)`. ant-zookeeper's step then applied 003 itself.
+- [ ] **ant-zookeeper can't read an artifact built before secret formats**:
+      `AnthillSecret` refuses a bare name, so every artifact built before
+      b866386 fails `artifact_manifest`. The silo's step reads every
+      project's newest artifact, and failed on ant-matchmaker's.
+- [ ] **`bin/ah deploy ... | tail` exits 0 when ah panics**: the pipe's
+      status is tail's. Read `$?` without a pipe, or `set -o pipefail`.
 - [ ] **Consul's catalog and health endpoints filter service meta by two
       names**: `Service.Meta.role` on `/v1/health/service`, `ServiceMeta.role`
       on `/v1/catalog/service`, which answers 500 to the other.

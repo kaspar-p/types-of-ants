@@ -11,7 +11,7 @@
 //! The step runs only DDL. Every row reaches the silo through replication: a new table's copy, then
 //! each change.
 
-use anthill_manifest::AnthillArchetype;
+use anthill_manifest::AnthillManifest;
 use anyhow::Context;
 use tokio_postgres::Client;
 use tracing::info;
@@ -19,7 +19,7 @@ use tracing::info;
 use crate::{
     event_loop::{
         migrate::{connect, migration_target, revision_artifact, MigrationTarget},
-        replicate::artifact_manifest,
+        replicate::artifact_anthill_json,
         routes::hosts_running,
     },
     state::AntZookeeperState,
@@ -442,6 +442,10 @@ async fn subscribe(
 /// that reads only it, and the schemas `<name>`, every mirror schema's tables imported into one,
 /// and `<name>_changes`, its changelog, which only the query role may read. The schemas are made
 /// again in one transaction, so a query sees either the old ones or the new.
+///
+/// The mapping doesn't require the server to ask for the password: the Postgres image trusts
+/// connections from its own host, and postgres_fdw otherwise refuses the query role, which isn't
+/// a superuser, a connection that wasn't asked for one.
 async fn expose(
     silo: &Client,
     silo_source: &Client,
@@ -498,11 +502,10 @@ async fn expose(
         "create extension if not exists postgres_fdw;
          create server if not exists {server} foreign data wrapper postgres_fdw
            options (host 'localhost', port {port}, dbname {dbname});
-         create user mapping if not exists for public server {server}
-           options (user {reader}, password {password});
-         alter user mapping for public server {server}
-           options (set user {reader}, set password {password});
          begin;
+         drop user mapping if exists for public server {server};
+         create user mapping for public server {server}
+           options (user {reader}, password {password}, password_required 'false');
          drop schema if exists {schema} cascade;
          create schema {schema};
          {imports}
@@ -623,13 +626,9 @@ async fn database(
     environment: &str,
 ) -> Result<Option<MigrationTarget>, anyhow::Error> {
     let hosts = hosts_running(state, project, environment)?;
-    let host = match hosts.as_slice() {
-        [] => return Ok(None),
-        [host] => host.clone(),
-        _ => anyhow::bail!(
-            "{project} runs on {hosts:?} in {environment}, a database runs on one host"
-        ),
-    };
+    if hosts.is_empty() {
+        return Ok(None);
+    }
     let revision = match revision {
         Some(revision) => revision.to_string(),
         None => match state.db.get_latest_activated_revision(project).await? {
@@ -639,16 +638,37 @@ async fn database(
     };
 
     let artifact = revision_artifact(state, &revision, project).await?;
-    let manifest = tokio::task::spawn_blocking(move || artifact_manifest(&artifact)).await??;
-    if !matches!(manifest.archetype, Some(AnthillArchetype::Postgres { .. })) {
+    let anthill_json =
+        tokio::task::spawn_blocking(move || artifact_anthill_json(&artifact)).await??;
+    if !is_postgres(&anthill_json)? {
         return Ok(None);
     }
+    let manifest: AnthillManifest = serde_json::from_str(&anthill_json)
+        .with_context(|| format!("{project}'s anthill.json at {revision}"))?;
+    // Only a database must run on one host: other projects, like ant-archive-storage, run on
+    // several.
+    let host = match hosts.as_slice() {
+        [host] => host.clone(),
+        _ => anyhow::bail!(
+            "{project} runs on {hosts:?} in {environment}, a database runs on one host"
+        ),
+    };
     let (secrets, environment) = (state.secrets.clone(), environment.to_string());
     let target = tokio::task::spawn_blocking(move || {
         migration_target(&secrets, &manifest, &environment, &host)
     })
     .await??;
     Ok(Some(target))
+}
+
+/// Whether `anthill_json` is a postgres database's, read from its archetype alone: the silo's step
+/// reads every project's newest artifact, and one built before a change to the rest of
+/// anthill.json, like its secrets, is still read so far.
+fn is_postgres(anthill_json: &str) -> Result<bool, anyhow::Error> {
+    let manifest: serde_json::Value = serde_json::from_str(anthill_json)?;
+    Ok(manifest
+        .get("archetype")
+        .is_some_and(|archetype| archetype.get("postgres").is_some()))
 }
 
 /// The name of `project`'s database in the silo, its schemas, subscription and slot:
@@ -672,4 +692,23 @@ fn ident(name: &str) -> String {
 /// `value` as an SQL string literal.
 fn literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
+}
+
+#[cfg(test)]
+mod test {
+    use super::is_postgres;
+
+    #[test]
+    fn is_postgres_reads_an_artifact_built_before_secret_formats() {
+        let consul =
+            r#"{ "project": "ant-matchmaker", "secrets": ["consul_gossip_encryption_key"] }"#;
+        let database = r#"{
+            "project": "ant-data-farm",
+            "archetype": { "postgres": { "database_secret_name": "ant_data_farm_db" } },
+            "secrets": ["ant_data_farm_db"]
+        }"#;
+
+        assert!(!is_postgres(consul).unwrap());
+        assert!(is_postgres(database).unwrap());
+    }
 }

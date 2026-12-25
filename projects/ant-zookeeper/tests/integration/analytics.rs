@@ -53,10 +53,24 @@ async fn source() -> (TestDatabase, MigrationTarget) {
     (db, target)
 }
 
-/// ant-data-silo, with its own migrations, as its first start applies them.
+/// ant-data-silo, with its own migrations, as its first start applies them. Its server trusts
+/// connections from its own host, as the Postgres image's pg_hba.conf does.
 async fn silo() -> (TestDatabase, MigrationTarget) {
     let db = TestDatabase::new("ant-data-silo").await;
     let target = target(&db);
+    connect(&target)
+        .await
+        .batch_execute(
+            "do $$ begin
+               execute format(
+                 'copy (select %L union all select %L union all select pg_read_file(%L)) to %L',
+                 'host all all 127.0.0.1/32 trust', 'host all all ::1/128 trust',
+                 current_setting('hba_file'), current_setting('hba_file'));
+             end $$;
+             select pg_reload_conf();",
+        )
+        .await
+        .unwrap();
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ant-data-silo/migrations");
     apply_pending(&target, &migrations).await.unwrap();
     (db, target)
@@ -588,7 +602,6 @@ async fn sync_twice_keeps_streaming() {
 async fn latest_activated_revision_passes_over_one_still_uploading() {
     let guard = TestDatabase::new("ant-zookeeper-db").await;
     let db = AntZooStorageClient::connect(&guard.config).await.unwrap();
-    db.register_project("ant-data-silo", true).await.unwrap();
     assert_eq!(
         db.get_latest_activated_revision("ant-data-silo")
             .await
