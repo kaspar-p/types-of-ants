@@ -5,7 +5,7 @@ use super::query::{print, SiloArgs};
 
 /// Print every table ant-data-silo's queries read and its columns, or one table's.
 #[derive(clap::Args)]
-pub struct SearchCmd {
+pub struct SchemaCmd {
     /// One table, `<table>` or `<schema>.<table>`, like ant_data_farm.web_action.
     table: Option<String>,
 
@@ -13,7 +13,7 @@ pub struct SearchCmd {
     silo: SiloArgs,
 }
 
-pub async fn search(cmd: SearchCmd) -> Result<(), anyhow::Error> {
+pub async fn schema(cmd: SchemaCmd) -> Result<(), anyhow::Error> {
     print(&cmd.silo, &sql(cmd.table.as_deref())).await
 }
 
@@ -59,7 +59,7 @@ mod test {
     }
 
     #[tokio::test]
-    async fn search_lists_every_column_the_query_role_reads() {
+    async fn schema_lists_every_column_the_query_role_reads() {
         assert_eq!(
             columns(None).await,
             vec![
@@ -70,7 +70,7 @@ mod test {
     }
 
     #[tokio::test]
-    async fn search_of_a_table_lists_only_its_columns() {
+    async fn schema_of_a_table_lists_only_its_columns() {
         assert_eq!(columns(Some("ant_data_farm.ant")).await.len(), 2);
         assert_eq!(columns(Some("ant")).await.len(), 2);
         assert!(columns(Some("ant_data_farm.missing")).await.is_empty());
@@ -79,7 +79,7 @@ mod test {
 
     /// A name is a value, never SQL.
     #[tokio::test]
-    async fn search_of_a_table_named_with_a_quote_finds_nothing() {
+    async fn schema_of_a_table_named_with_a_quote_finds_nothing() {
         assert!(columns(Some("ant' or 'a' = 'a")).await.is_empty());
     }
 }

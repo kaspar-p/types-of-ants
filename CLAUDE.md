@@ -173,10 +173,10 @@ so its stdout can be piped.
   change to them, with its commit time, as `<source>_changes.<table>`. Columns a
   migration marks `sensitive` aren't there. Both take `--env beta`,
   `--format csv|json` to pipe.
-- `ah tool db search` prints what `ah tool db query` can read, before writing a
+- `ah tool db schema` prints what `ah tool db query` can read, before writing a
   query: each column of every table, its schema, table, type and whether it's
   nullable, from information_schema as the silo's query role sees it, so a
-  `sensitive` column never shows. `ah tool db search <table>`, like `web_action`
+  `sensitive` column never shows. `ah tool db schema <table>`, like `web_action`
   or `ant_data_farm.web_action`, prints only that table's;
   `ant_data_farm_changes.web_action` its changelog, the table's columns after
   `_committed_at`, `_seq`, `_op` and `_applied_at`.

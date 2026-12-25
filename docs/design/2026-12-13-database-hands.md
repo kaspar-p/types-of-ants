@@ -43,7 +43,7 @@ goes with the first bytes: a `pg_dump` that fails before them is a 500, one
 that fails after breaks the chunked body, so the caller never takes a part of
 a dump for all of it.
 
-`POST /query` runs one read-only query, for `ah tool db query` and `ah tool db search`, on a hand given a
+`POST /query` runs one read-only query, for `ah tool db query` and `ah tool db schema`, on a hand given a
 query role: only ant-data-silo's, see `2026-12-24-data-silo.md`.
 
 ### Ports and discovery
