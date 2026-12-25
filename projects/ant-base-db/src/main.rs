@@ -4,7 +4,7 @@ use std::{
 };
 
 use ant_base_db::{
-    make_routes,
+    copies, make_routes,
     metrics::Metrics,
     query::QueryRole,
     state::{Database, Hand},
@@ -76,6 +76,11 @@ async fn main() {
             .ok()
             .map(|role| Arc::new(QueryRole::new(&role))),
     };
+
+    tokio::spawn(copies::report_forever(
+        (*hand.database).clone(),
+        hand.metrics.clone(),
+    ));
 
     let app = telemetry.instrument(make_routes(hand));
     telemetry.serve().await.expect("failed to serve metrics");

@@ -15,6 +15,7 @@ use tower_http::catch_panic::CatchPanicLayer;
 use crate::{auth::Caller, state::Hand};
 
 pub mod auth;
+pub mod copies;
 mod dump;
 pub mod health;
 pub mod metrics;

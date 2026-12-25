@@ -27,5 +27,6 @@ tracing = { version = "0.1.41", features = ["max_level_debug"] }
 
 [dev-dependencies]
 ant-library-test = { path = "../ant-library-test" }
+bytes = "1.12.0"
 tempfile = "3.27.0"
 tracing-test = { version = "0.2.5", features = ["no-env-filter"] }

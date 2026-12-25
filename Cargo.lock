@@ -345,6 +345,7 @@ dependencies = [
  "ant-library-test",
  "anyhow",
  "axum",
+ "bytes",
  "futures",
  "http 1.4.0",
  "prometheus-client",
