@@ -28,14 +28,18 @@ system. Facts go in `DESIGN.md` instead.
       (docs/design/2026-12-06-kernel-logs.md).
 - [ ] Lines per day at `err` or worse outside `typesofants.slice`:
       `journalctl -p 3 --since -1d | wc -l`.
-- [ ] Is antworker005's SD card still corrupting? Its btrfs corruption count
-      rose from 20 to 347 between 2026-11-30 and 2026-12-06, and the card was
-      not replaced: `node_btrfs_device_errors_total{type="corruption"}`.
-- [ ] What corrupted antworker006's btrfs, and is it still growing?
-      `sudo btrfs device stats /` and a scrub (`sudo btrfs scrub start -B /`)
-      would say which files.
-- [ ] Why did `logrotate.service` fail on antworker005
-      (`journalctl -u logrotate -n 30`)?
+- [ ] What's in antworker005's corrupt blocks besides `/var/log/syslog.1`
+      (5.07 GB, rotated 2026-10-25, inode 11346415)? Every corruption since
+      2026-12-06 is a csum failure in it, about 4 a week at Sunday 00:49 UTC,
+      355 by 2026-12-20: logrotate reads it to compress it, fails, and so
+      `/var/log/syslog` has grown to 24.7 GB unrotated (`/var/log` 33 GB). The
+      Dec 4-5 burst of 300 isn't attributed. `sudo btrfs scrub start -B /`
+      would list every bad file.
+- [ ] What corrupted antworker006's btrfs? Its count has stayed at 66 since
+      2026-11-26 (`node_btrfs_device_errors_total{type="corruption"}`); a
+      scrub would say which files. It holds prod's ant-data-farm and
+      ant-archive-db, whose Postgres data checksums are off, so btrfs's are
+      their only check.
 - [ ] Do antworker008 and 009 (x86) allow what docs/design/2026-12-22-egress.md
       needs: cgroup eBPF, the BPF JIT, cgroup v2, tracefs's
       `cgroup:cgroup_mkdir`, no lockdown refusing BPF? `ah system probe 008 009`
