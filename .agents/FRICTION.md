@@ -608,6 +608,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       answers "no such process", and `kill -INT <pid>` stops anthill and leaves
       its docker-compose, and the containers, running. The group is the
       parent's, `ps -o pgid -p <pid>`.
+      Seen again 2026-12-25 1x (ant-zookeeper's record, pid 36529).
 - [ ] **`scripts/lib.sh` turns on `set -euo pipefail` for whatever sources
       it**, so a grep finding nothing inside one of its functions exits the
       script before the function's own message. End such a pipeline with
@@ -616,4 +617,22 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       several runs them into one line, which I first read as backups deleted.
 - [ ] **The Bash tool's shell is zsh**, so `source scripts/lib.sh` there fails
       on bash's `${!name}`; run `bash -c` to try a script's function.
-
+- [ ] `env` **`psql` isn't on PATH**: Homebrew's libpq is keg-only, so
+      ant-data-silo's `003_reset_monitoring_user_password.sh`, which
+      ant-zookeeper's analytics tests apply, failed with "psql: command not
+      found" (exit 127). `PATH=/opt/homebrew/opt/libpq/bin:$PATH cargo test`.
+- [ ] `knowledge` **postgres_fdw keeps a session's connection to the foreign
+      server**, so a reader session opened before a password change still
+      read; only a new session showed the mapping's password was wrong.
+- [ ] `knowledge` **Postgres doesn't notice a dead client while its backend
+      waits on a lock**: the analytics sync's backend outlived the
+      ant-zookeeper that opened it, its queued lock still holding up the
+      subscription's apply worker, until `pg_terminate_backend`.
+- [ ] `data` **`ant` can't read a host's system journal** ("not seeing
+      messages from other users and the system"), so `journalctl -b -1`
+      showed only my own sessions, ending at my last logout, which I first
+      took for when the host died. Use `ah tool logs kernel:host systemd:host`.
+- [ ] `knowledge` **A copy into a mirror table takes hours, and every DDL on
+      the table waits for it**: ant-data-farm's web_action, 5.1M rows, copies
+      at about 610 rows/s on antworker003's SD card, and a reboot during it
+      starts it again from zero.

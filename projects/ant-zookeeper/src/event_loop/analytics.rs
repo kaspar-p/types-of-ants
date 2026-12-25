@@ -349,14 +349,31 @@ async fn prepare_mirror(silo: &Client, tables: &[Table]) -> Result<(), anyhow::E
 
         // The subscription's apply worker runs as a replica, so the triggers fire for it only if
         // they're ALWAYS. A table's copy fires them too, so its changelog starts with its rows.
+        // Made only where they aren't, as making them waits on the table: on a copy into it,
+        // hours for a large one, with the subscription's changes queued behind.
+        let triggers = silo
+            .query_one(
+                "select count(*) from pg_trigger
+                 where tgrelid = $1::text::regclass and tgname in ('record', 'record_truncate')
+                   and tgenabled = 'A'",
+                &[&mirror],
+            )
+            .await?
+            .get::<_, i64>(0);
+        if triggers < 2 {
+            silo.batch_execute(&format!(
+                "create or replace trigger record after insert or update or delete on {mirror}
+                   for each row execute function changes.record();
+                 create or replace trigger record_truncate after truncate on {mirror}
+                   for each statement execute function changes.record();
+                 alter table {mirror} enable always trigger record;
+                 alter table {mirror} enable always trigger record_truncate;"
+            ))
+            .await
+            .with_context(|| format!("create {}'s triggers", table.name))?;
+        }
         silo.batch_execute(&format!(
-            "create or replace trigger record after insert or update or delete on {mirror}
-               for each row execute function changes.record();
-             create or replace trigger record_truncate after truncate on {mirror}
-               for each statement execute function changes.record();
-             alter table {mirror} enable always trigger record;
-             alter table {mirror} enable always trigger record_truncate;
-             drop view if exists changelog.{name};
+            "drop view if exists changelog.{name};
              create view changelog.{name} as
                select pg_xact_commit_timestamp(xmin) as _committed_at, * from changes.{name};"
         ))
@@ -366,25 +383,22 @@ async fn prepare_mirror(silo: &Client, tables: &[Table]) -> Result<(), anyhow::E
     Ok(())
 }
 
-/// The silo's subscription to the source at `conninfo`, made or pointed at it again, and refreshed
-/// for any table the source published since.
-async fn subscribe(
-    silo: &Client,
-    source: &Client,
-    name: &str,
-    conninfo: &str,
-    tables: &[Table],
-) -> Result<(), anyhow::Error> {
-    let exists = silo
+/// Whether the silo's database already subscribes to its source.
+async fn subscribed(silo: &Client, name: &str) -> Result<bool, anyhow::Error> {
+    Ok(silo
         .query_opt(
             "select 1 from pg_subscription
              where subname = $1 and subdbid = (select oid from pg_database where datname = current_database())",
             &[&name],
         )
         .await?
-        .is_some();
+        .is_some())
+}
 
-    if exists {
+/// Give the silo's subscription, if there's one, where it reaches the source and the password
+/// `prepare_source` just gave its role, which the source now asks for.
+async fn point(silo: &Client, name: &str, conninfo: &str) -> Result<(), anyhow::Error> {
+    if subscribed(silo, name).await? {
         silo.batch_execute(&format!(
             "alter subscription {sub} connection {conninfo}",
             sub = ident(name),
@@ -392,6 +406,20 @@ async fn subscribe(
         ))
         .await
         .context("point the subscription at the source")?;
+    }
+    Ok(())
+}
+
+/// The silo's subscription to the source at `conninfo`: made, or, already pointed at the source
+/// by `point`, refreshed for any table the source published since.
+async fn subscribe(
+    silo: &Client,
+    source: &Client,
+    name: &str,
+    conninfo: &str,
+    tables: &[Table],
+) -> Result<(), anyhow::Error> {
+    if subscribed(silo, name).await? {
         silo.batch_execute(&format!(
             "alter subscription {} refresh publication",
             ident(name)
@@ -441,7 +469,9 @@ async fn subscribe(
 /// The silo's own database reading the source's: a foreign server for it, logged into as a role
 /// that reads only it, and the schemas `<name>`, every mirror schema's tables imported into one,
 /// and `<name>_changes`, its changelog, which only the query role may read. The schemas are made
-/// again in one transaction, so a query sees either the old ones or the new.
+/// again in one transaction, so a query sees either the old ones or the new. The reader's password
+/// changes along with the mapping's, in one transaction too: the import logs in with it, from a
+/// session of its own, so it's committed first.
 ///
 /// The mapping doesn't require the server to ask for the password: the Postgres image trusts
 /// connections from its own host, and postgres_fdw otherwise refuses the query role, which isn't
@@ -469,9 +499,16 @@ async fn expose(
              create role {reader} login;
            end if;
          end $$;
-         alter role {reader} password {password};",
+         alter role {reader} password {password};
+         do $$ begin
+           if exists (select 1 from pg_user_mappings where srvname = {server} and usename = 'public') then
+             alter user mapping for public server {server_ident} options (set password {password});
+           end if;
+         end $$;",
         reader = ident(&reader),
         reader_literal = literal(&reader),
+        server = literal(name),
+        server_ident = ident(name),
         password = literal(password),
     ))
     .await
@@ -535,21 +572,14 @@ pub async fn sync(
     source: &MigrationTarget,
     silo: Option<&MigrationTarget>,
 ) -> Result<(), anyhow::Error> {
-    // Made again each sync, along with where the silo reaches the source: only the two ends ever
-    // hold them.
-    let replication_password = password();
     let source_client = connect(source).await?;
-    prepare_source(&source_client, &replication_password).await?;
-
     let Some(silo) = silo else {
+        prepare_source(&source_client, &password()).await?;
         info!("No {SILO_PROJECT} here, {project} is ready to stream to one");
         return Ok(());
     };
 
     let name = database_name(project);
-    let tables = published(&source_client).await?;
-    check_names(project, &tables)?;
-
     let silo_client = connect(silo).await?;
     let exists = silo_client
         .query_opt("select 1 from pg_database where datname = $1", &[&name])
@@ -567,11 +597,21 @@ pub async fn sync(
     })
     .await?;
 
-    prepare_mirror(&silo_source, &tables).await?;
+    // Made again each sync, along with where the silo reaches the source: only the two ends ever
+    // hold them. The subscription gets the password straight after the source does, before
+    // anything that waits or fails, like a mirror table a copy holds: a sync failing between the
+    // two would leave the subscription unable to log in, replication stopped.
+    let replication_password = password();
     let conninfo = format!(
         "host={} port={} dbname={} user={REPLICATION_ROLE} password={replication_password}",
         source.host, source.port, source.database
     );
+    prepare_source(&source_client, &replication_password).await?;
+    point(&silo_source, &name, &conninfo).await?;
+
+    let tables = published(&source_client).await?;
+    check_names(project, &tables)?;
+    prepare_mirror(&silo_source, &tables).await?;
     subscribe(&silo_source, &source_client, &name, &conninfo, &tables).await?;
     expose(&silo_client, &silo_source, &name, &password(), &tables).await?;
 

@@ -56,8 +56,7 @@ async fn source() -> (TestDatabase, MigrationTarget) {
 /// ant-data-silo, with its own migrations, as its first start applies them. Its server trusts
 /// connections from its own host, as the Postgres image's pg_hba.conf does.
 async fn silo() -> (TestDatabase, MigrationTarget) {
-    let db = TestDatabase::new("ant-data-silo").await;
-    let target = target(&db);
+    let (db, target) = password_checking_silo().await;
     connect(&target)
         .await
         .batch_execute(
@@ -71,6 +70,13 @@ async fn silo() -> (TestDatabase, MigrationTarget) {
         )
         .await
         .unwrap();
+    (db, target)
+}
+
+/// ant-data-silo, with its own migrations, its server asking every connection for a password.
+async fn password_checking_silo() -> (TestDatabase, MigrationTarget) {
+    let db = TestDatabase::new("ant-data-silo").await;
+    let target = target(&db);
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ant-data-silo/migrations");
     apply_pending(&target, &migrations).await.unwrap();
     (db, target)
@@ -591,6 +597,159 @@ async fn sync_twice_keeps_streaming() {
         &reader,
         "select _op, user_name from ant_data_farm_changes.registered_user order by _seq",
         &[&["insert", "alice"], &["insert", "bob"]],
+    )
+    .await;
+}
+
+/// A sync with nothing to change in a mirror table doesn't wait on it while the subscription
+/// copies into it, which takes hours for a large table: replication behind the sync would wait
+/// too.
+#[tokio::test]
+#[traced_test]
+async fn sync_never_waits_on_a_table_being_copied() {
+    let ((_s, source), (_silo, silo)) = (source().await, silo().await);
+    sync("ant-data-farm", &source, Some(&silo)).await.unwrap();
+    eventually(
+        &reader(&silo).await,
+        "select user_name from ant_data_farm.registered_user",
+        &[&["alice"]],
+    )
+    .await;
+    // The lock a copy into the table holds.
+    let copy = connect(&MigrationTarget {
+        database: "ant_data_farm".to_string(),
+        ..silo.clone()
+    })
+    .await;
+    copy.batch_execute("begin; lock table public.registered_user in row exclusive mode")
+        .await
+        .unwrap();
+
+    tokio::time::timeout(STREAMED_WITHIN, sync("ant-data-farm", &source, Some(&silo)))
+        .await
+        .expect("the sync waited on the copy")
+        .unwrap();
+}
+
+/// A sync that fails partway, like one whose connection a host's reboot closes while it waits on
+/// a mirror table a copy holds, leaves the subscription logging into the source: replication goes
+/// on, after a reconnect too.
+#[tokio::test]
+#[traced_test]
+async fn sync_that_fails_keeps_streaming() {
+    let ((_s, source), (_silo, silo)) = (source().await, silo().await);
+    sync("ant-data-farm", &source, Some(&silo)).await.unwrap();
+    let reader = reader(&silo).await;
+    eventually(
+        &reader,
+        "select user_name from ant_data_farm.registered_user",
+        &[&["alice"]],
+    )
+    .await;
+    let silo_source = MigrationTarget {
+        database: "ant_data_farm".to_string(),
+        ..silo.clone()
+    };
+    let holder = connect(&silo_source).await;
+    holder
+        .batch_execute("begin; lock table public.registered_user")
+        .await
+        .unwrap();
+
+    let failing = tokio::spawn({
+        let (source, silo) = (source.clone(), silo.clone());
+        async move { sync("ant-data-farm", &source, Some(&silo)).await }
+    });
+    let killer = connect(&silo_source).await;
+    eventually(
+        &killer,
+        "select count(*) from pg_stat_activity
+         where backend_type = 'client backend' and wait_event_type = 'Lock'",
+        &[&["1"]],
+    )
+    .await;
+    killer
+        .batch_execute(
+            "select pg_terminate_backend(pid) from pg_stat_activity
+             where backend_type = 'client backend' and wait_event_type = 'Lock'",
+        )
+        .await
+        .unwrap();
+    assert!(failing.await.unwrap().is_err());
+    holder.batch_execute("rollback").await.unwrap();
+
+    let source_client = connect(&source).await;
+    source_client
+        .batch_execute(
+            "select pg_terminate_backend(pid) from pg_stat_activity where backend_type = 'walsender';
+             insert into registered_user (user_name) values ('bob');",
+        )
+        .await
+        .unwrap();
+
+    eventually(
+        &reader,
+        "select user_name from ant_data_farm.registered_user order by user_id",
+        &[&["alice"], &["bob"]],
+    )
+    .await;
+}
+
+/// A sync that fails partway leaves the silo reading the source's mirror, on a server that asks
+/// for the reader's password too.
+#[tokio::test]
+#[traced_test]
+async fn sync_that_fails_keeps_reading() {
+    let ((_s, source), (_silo, silo)) = (source().await, password_checking_silo().await);
+    sync("ant-data-farm", &source, Some(&silo)).await.unwrap();
+    eventually(
+        &reader(&silo).await,
+        "select user_name from ant_data_farm.registered_user",
+        &[&["alice"]],
+    )
+    .await;
+    let silo_source = MigrationTarget {
+        database: "ant_data_farm".to_string(),
+        ..silo.clone()
+    };
+    // An uncommitted grant on the changelog's schema holds its catalog row, which the sync's
+    // grant to the reader waits on, after the mirror is made.
+    let holder = connect(&silo_source).await;
+    holder
+        .batch_execute(&format!(
+            "begin; grant usage on schema changelog to {QUERY_ROLE}"
+        ))
+        .await
+        .unwrap();
+
+    let failing = tokio::spawn({
+        let (source, silo) = (source.clone(), silo.clone());
+        async move { sync("ant-data-farm", &source, Some(&silo)).await }
+    });
+    let killer = connect(&silo_source).await;
+    eventually(
+        &killer,
+        "select count(*) from pg_stat_activity
+         where backend_type = 'client backend' and wait_event_type = 'Lock'",
+        &[&["1"]],
+    )
+    .await;
+    killer
+        .batch_execute(
+            "select pg_terminate_backend(pid) from pg_stat_activity
+             where backend_type = 'client backend' and wait_event_type = 'Lock'",
+        )
+        .await
+        .unwrap();
+    assert!(failing.await.unwrap().is_err());
+    holder.batch_execute("rollback").await.unwrap();
+
+    // A new session, as each query is: postgres_fdw keeps a session's connection to the source,
+    // logged into before the sync.
+    eventually(
+        &reader(&silo).await,
+        "select user_name from ant_data_farm.registered_user",
+        &[&["alice"]],
     )
     .await;
 }

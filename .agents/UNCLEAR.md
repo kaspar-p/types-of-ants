@@ -158,3 +158,8 @@ system. Facts go in `DESIGN.md` instead.
       when antworker005 runs prod ant-archive-storage, while antworker000, 001,
       004, 006 and 007, which don't, each hold one? (ant-zookeeper's
       `dev-fs/dev-fs/secrets-db/prod/hosts/`, file names only, 2026-12-24.)
+- [ ] Why did antworker003 reboot at 2026-12-25 05:33:56 UTC? Its log lines
+      in Loki stop around 03:20 and ant-data-silo's metrics after 02:40, while
+      node metrics went on until 05:30 with 1.1 GB available, load near 8 and
+      about 2.3 MB/s written (ant-data-silo copying web_action). Nothing
+      logged says why; the system journal isn't readable as `ant`.
