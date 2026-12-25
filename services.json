@@ -277,6 +277,10 @@
         },
         {
           "env": "prod",
+          "project": "ant-archive-fe"
+        },
+        {
+          "env": "prod",
           "project": "ant-sawmill"
         }
       ]

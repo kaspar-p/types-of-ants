@@ -105,8 +105,21 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       `apply_pending` refused ("would record the next migration as 14, not
       13"), naming the `setval` that fixed it. What consumed 13 is unknown, an
       insert into `migration` that rolled back. (data)
+- [ ] **The site's strict phone format is the backend's, not the frontend's.**
+      (knowledge) The inputs only show a `+1 (000) 111-2222` placeholder;
+      ant-on-the-web's `canonicalize_phone_number` parses with no default
+      region, so any number without a leading `+` is "invalid country code".
+      It also never calls `is_valid`, so `+1 222 333 444` (9 digits) is
+      accepted and stored.
 
 ## Commands
+
+- [ ] **Tests that apply a `.sh` migration need `psql` on PATH, which nothing
+      puts there.** `cargo test -p ant-zookeeper` fails 6 analytics tests at
+      ant-data-silo's `003_reset_monitoring_user_password.sh` unless
+      `build/pgtmp/18.3.0/bin` is on PATH; anthill's
+      `storage_explorer_scenario_applies_again` prepends the test Postgres's
+      `binary_dir()` itself, one place. Seen 2026-12-25 2x. (env, bug)
 
 - [ ] `name` **anthill's binary is `anthill`, not `ah`.** `cargo test --bin ah`
       failed "no bin target named `ah`"; `ah` is a wrapper script around it.
@@ -178,6 +191,13 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       Want: process env wins over `build.cfg`, or `ah dev --env KEY=VAL`.
 
 ## Getting data to look at
+
+- [ ] **The silo's mirror shows NULL for a column added to rows that existed before.**
+      `ant_archive_db.archive_client.capability_can_read_all_metadata` is
+      empty for c-8f6df5187ad0 and client-typesofants, though migration 013
+      made it `not null default false`. An `add column ... default` changes no
+      rows, so nothing streams to the mirror, which reads as "unknown" where
+      prod says false. Only rows written since carry it. (data)
 
 - [ ] **No throwaway database command.** Making an isolated database meant
       `docker inspect` on the real container to find its image, env vars and
@@ -573,7 +593,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       command with another filter right after compiled them. Check that a new
       test shows up in the run before trusting a pass.
 - [ ] **`ah` doesn't run while the working tree doesn't compile.** `bin/ah` rebuilds anthill before every command, so another session's half-finished change (`SecretError` in `ant_data_farm.rs`) stopped `ah curl`, `ah tool cluster` and `ah dev ant-matchmaker client`, whose run.sh calls `ah tool secret read`. That held up an operation that had nothing to do with the change. I got around it with a shim earlier on PATH that runs the last good `target/debug/anthill`.
-- [ ] **`ah curl` prints the response body as a DEBUG log line on stderr** (`[ant-host-agent stdout] {...}`), not on its own stdout. `2>/dev/null` hides the answer, and `-s -w '%{http_code}'` prints nothing.
+- [ ] **`ah curl` prints the response body as a DEBUG log line on stderr** (`[ant-host-agent stdout] {...}`), not on its own stdout. `2>/dev/null` hides the answer, and `-s -w '%{http_code}'` prints nothing. Seen 2026-12-25 2x (checking ant-archive-fe's prod token against `/buckets`, where only the exit status, 22 or 0, told 401 from 200).
 - [ ] **`cargo fmt -p <crate>` formats every file in the crate**, not the ones
       changed: it rewrapped an `ensure!` in ant-base-db's untouched `health.rs`.
       Run `rustfmt <file>` on the files you edit instead. Seen 2026-12-24 2x,
