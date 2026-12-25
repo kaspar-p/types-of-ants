@@ -27,7 +27,7 @@ uuid = { version = "1.16.0", features = ["serde", "v4"] }
 ant-data-farm = { path = "../ant-data-farm-client" }
 ant-library = { path = "../ant-library" }
 anyhow = "1.0.98"
-phonenumber = "0.3.7"
+phonenumber = "0.3.10"
 email_address = "0.2.9"
 regex = "1.11.1"
 jsonwebtoken = "9.3.1"

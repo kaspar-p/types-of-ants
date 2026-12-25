@@ -166,6 +166,7 @@ impl VerificationsDao {
             where
                 verification_method = $1 and
                 unique_key = $2 and
+                is_cancelled = false and
                 is_verified = false and
                 now() <= created_at + (expiration_seconds * interval '1 second')
             ",

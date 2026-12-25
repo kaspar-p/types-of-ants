@@ -1,7 +1,12 @@
 "use client";
 
 import { useUser } from "@/app/UserProvider";
-import { ContactMethod, sendCode, submitCode } from "@/app/login/contactCode";
+import {
+  ContactMethod,
+  contactPlaceholder,
+  sendCode,
+  submitCode,
+} from "@/app/login/contactCode";
 import { SmsConsent } from "@/components/SmsConsent";
 import { Text, Title } from "@/components/Text";
 import { FormEvent, useState } from "react";
@@ -87,11 +92,7 @@ export default function AddContactBox(props: AddContactBoxProps) {
               type="text"
               name="contact"
               autoComplete="off"
-              placeholder={
-                props.method === "email"
-                  ? "email@domain.com"
-                  : "+1 (000) 111-2222"
-              }
+              placeholder={contactPlaceholder[props.method]}
               value={contact}
               onChange={(e) => {
                 setContact(e.target.value);

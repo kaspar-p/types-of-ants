@@ -795,6 +795,41 @@ async fn users_phone_number_returns_200_and_cancels_previous_codes() {
     }
 }
 
+/// Each resend cancels the code before it, which a resend before it already cancelled.
+#[tokio::test]
+#[traced_test]
+async fn users_phone_number_returns_200_third_code() {
+    let (fixture, cookie) = TestFixture::with_weak_auth(FixtureOptions::new()).await;
+
+    for _ in 0..3 {
+        let res = fixture
+            .client
+            .post("/api/users/phone-number")
+            .header("Cookie", &cookie)
+            .json(&AddPhoneNumberRequest {
+                phone_number: "+1 (111) 222-3333".to_string(),
+                force_send: true,
+            })
+            .send()
+            .await;
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    let res = fixture
+        .client
+        .post("/api/users/verification-attempt")
+        .header("Cookie", &cookie)
+        .json(&VerificationAttemptRequest {
+            method: VerificationSubmission::Phone {
+                phone_number: "+1 (111) 222-3333".to_string(),
+                otp: third_otp(),
+            },
+        })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
 #[tokio::test]
 #[traced_test]
 async fn users_email_returns_200_after_only_signup_no_login() {
@@ -1003,6 +1038,41 @@ async fn users_email_returns_200_and_cancels_previous_codes() {
 }
 
 /// Logs "user" in with their password, returning the weak cookie that only reaches two-factor.
+/// Each resend cancels the code before it, which a resend before it already cancelled.
+#[tokio::test]
+#[traced_test]
+async fn users_email_returns_200_third_code() {
+    let (fixture, cookie) = TestFixture::with_weak_auth(FixtureOptions::new()).await;
+
+    for _ in 0..3 {
+        let res = fixture
+            .client
+            .post("/api/users/email")
+            .header("Cookie", &cookie)
+            .json(&AddEmailRequest {
+                email: "email@domain.com".to_string(),
+                force_send: true,
+            })
+            .send()
+            .await;
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    let res = fixture
+        .client
+        .post("/api/users/verification-attempt")
+        .header("Cookie", &cookie)
+        .json(&VerificationAttemptRequest {
+            method: VerificationSubmission::Email {
+                email: "email@domain.com".to_string(),
+                otp: third_otp(),
+            },
+        })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
 async fn log_in(fixture: &TestFixture) -> String {
     let req = LoginRequest {
         method: ant_on_the_web::users::LoginMethod::Username("user".to_string()),

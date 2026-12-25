@@ -140,6 +140,33 @@ async fn users_phone_number_returns_200_add_contact_message() {
     assert!(sent.content.contains("to add this phone number"));
 }
 
+/// A number without a country code is a US or Canadian one, however it's punctuated.
+#[tokio::test]
+#[traced_test]
+async fn users_phone_number_returns_200_without_country_code() {
+    let (fixture, cookie) = TestFixture::with_auth(FixtureOptions::new()).await;
+
+    for phone_number in [
+        "222 333 4444",
+        "(222) 333 4444",
+        "(222) 333-4444",
+        "222-333-4444",
+        "222.333.4444",
+        "2223334444",
+        "1 222 333 4444",
+    ] {
+        let res = add_phone_number(&fixture, &cookie, phone_number).await;
+        assert_eq!(res.status(), StatusCode::OK, "{phone_number}");
+
+        let user = get_user(&fixture, &cookie).await;
+        assert_eq!(
+            user.pending_phone_numbers,
+            vec!["+12223334444".to_string()],
+            "{phone_number}"
+        );
+    }
+}
+
 #[tokio::test]
 #[traced_test]
 async fn users_user_returns_200_lists_pending_email() {

@@ -189,8 +189,18 @@ pub struct LoginRequest {
     pub password: String,
 }
 
+/// A number without a country code is a US or Canadian one, both +1. One with a country code is
+/// parsed without a default: given US, the parser strips a leading 1 from an area code no real
+/// number has, so "+1 (111) 222-3333" would become "+112223333".
 fn canonicalize_phone_number(phone_number: &str) -> Result<String, anyhow::Error> {
-    Ok(phonenumber::parse(None, phone_number)?.format().to_string())
+    let default_country = if phone_number.trim_start().starts_with('+') {
+        None
+    } else {
+        Some(phonenumber::country::Id::US)
+    };
+    Ok(phonenumber::parse(default_country, phone_number)?
+        .format()
+        .to_string())
 }
 
 fn canonicalize_email(email: &str) -> Result<String, anyhow::Error> {

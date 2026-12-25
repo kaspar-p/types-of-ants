@@ -6,7 +6,12 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { useUser } from "../UserProvider";
 import { Option, Text } from "@/components/Text";
-import { ContactMethod, sendCode, submitCode } from "./contactCode";
+import {
+  ContactMethod,
+  contactPlaceholder,
+  sendCode,
+  submitCode,
+} from "./contactCode";
 import { FormGrid } from "@/components/FormGrid";
 
 export type TwoFactorMethod = ContactMethod;
@@ -75,9 +80,7 @@ export const TwoFactorVerificationBox = (props: {
             type="text"
             name="key"
             autoComplete="off"
-            placeholder={
-              option === "email" ? "email@domain.com" : "+1 (000) 111-2222"
-            }
+            placeholder={contactPlaceholder[option]}
             value={key}
             onChange={(e) => {
               setKey(e.target.value);

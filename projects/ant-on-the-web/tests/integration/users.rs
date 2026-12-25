@@ -1131,6 +1131,27 @@ async fn users_login_returns_200_if_user_fully_verified_by_phone() {
 
 #[tokio::test]
 #[traced_test]
+async fn users_login_returns_200_phone_number_without_country_code() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+    other_user_with_phone_number(&fixture, "+1 (222) 333-4444").await;
+
+    for phone_number in ["222 333 4444", "(222) 333 4444", "(222) 333-4444"] {
+        let res = fixture
+            .client
+            .post("/api/users/login")
+            .json(&LoginRequest {
+                method: LoginMethod::Phone(phone_number.to_string()),
+                password: "my-ant-password".to_string(),
+            })
+            .send()
+            .await;
+
+        assert_eq!(res.status(), StatusCode::OK, "{phone_number}");
+    }
+}
+
+#[tokio::test]
+#[traced_test]
 async fn users_login_returns_200_if_user_never_verified_2fa() {
     let fixture = TestFixture::new(FixtureOptions::new()).await;
 

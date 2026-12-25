@@ -2,6 +2,12 @@ import { addEmail, addPhoneNumber, verificationAttempt } from "@/server/posts";
 
 export type ContactMethod = "email" | "phone";
 
+/** An example of the contact, the input's placeholder. A phone number's +1 is optional. */
+export const contactPlaceholder: Record<ContactMethod, string> = {
+  email: "email@domain.com",
+  phone: "(000) 111-2222",
+};
+
 /** What became of a request, and the message the form shows for it. */
 export type CodeOutcome =
   { ok: true; alreadyAdded: boolean } | { ok: false; msg: string };
