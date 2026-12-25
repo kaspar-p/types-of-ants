@@ -23,3 +23,12 @@ ant_library::metrics! {
         shard_put_failures: Family<NodeLabels, Counter>,
     }
 }
+
+/// ant-archive's telemetry, as main and the tests serve it: its own metrics, ant-library's, and
+/// its database pool's checkouts and connections, like ant-on-the-web's.
+pub fn telemetry(db: &ant_archive_db::AntArchiveDb) -> (ant_library::metrics::Telemetry, Metrics) {
+    let mut telemetry = ant_library::metrics::Telemetry::new("ant-archive");
+    let metrics = telemetry.register(Metrics::register);
+    telemetry.register_pool(db.pool.clone());
+    (telemetry, metrics)
+}

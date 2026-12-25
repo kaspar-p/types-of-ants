@@ -236,8 +236,7 @@ impl Fixture {
             consul.port(),
             ant_library::sd::Role::Prod,
         ));
-        let mut telemetry = ant_library::metrics::Telemetry::new("ant-archive");
-        let metrics = telemetry.register(ArchiveMetrics::register);
+        let (telemetry, metrics) = ant_archive::metrics::telemetry(&archive_db);
         let app = make_routes(make_state(
             &archive_db,
             &sd,

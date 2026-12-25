@@ -743,6 +743,22 @@ async fn put_object_returns_200_and_places_on_requested_node() {
     assert!(placements.iter().any(|p| p.storage_node_id == "sn-test1"));
 }
 
+/// ant-archive serves its database pool's checkouts like ant-on-the-web does, so a request's
+/// queries show on the same panels.
+#[tokio::test]
+#[traced_test]
+async fn metrics_returns_200_db_pool_checkouts() {
+    let fixture = Fixture::new(function_name!()).await;
+    fixture.bucket_ids().await;
+
+    let checkouts = metric(
+        &fixture,
+        "ant_archive_db_pool_checkouts_total{wait=\"immediate\"}",
+    )
+    .await;
+    assert!(checkouts.is_some_and(|c| c > 0.0), "{checkouts:?}");
+}
+
 /// The nodes each of the object's chunks has a shard on.
 /// The value of the series named exactly `series`, with its labels, in ant-archive's metrics.
 async fn metric(fixture: &Fixture, series: &str) -> Option<f64> {

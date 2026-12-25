@@ -23,7 +23,8 @@ pub enum AntArchiveDbError {
 
 #[derive(Clone)]
 pub struct AntArchiveDb {
-    pool: ConnectionPool,
+    /// The pool every query goes through, for its metrics, see Telemetry::register_pool.
+    pub pool: Arc<ConnectionPool>,
 }
 
 #[derive(Debug, Default)]
@@ -253,7 +254,9 @@ impl TypesOfAntsDatabase for AntArchiveDb {
             config.host, config.port, config.database_name
         );
         let pool = database_connection(config).await?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool: Arc::new(pool),
+        })
     }
 }
 
@@ -270,7 +273,9 @@ impl AntArchiveDb {
             },
         )
         .await?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool: Arc::new(pool),
+        })
     }
 
     #[instrument(skip(self))]

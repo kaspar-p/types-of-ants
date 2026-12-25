@@ -30,8 +30,7 @@ async fn main() {
         .await
         .expect("failed to connect to ant-archive-db");
 
-    let mut telemetry = ant_library::metrics::Telemetry::new("ant-archive");
-    let metrics = telemetry.register(ant_archive::metrics::Metrics::register);
+    let (telemetry, metrics) = ant_archive::metrics::telemetry(&db);
 
     // Dev runs one storage node, so it sets 1.
     let replication_factor: i32 = match dotenv::var("ANT_ARCHIVE_REPLICATION_FACTOR") {
