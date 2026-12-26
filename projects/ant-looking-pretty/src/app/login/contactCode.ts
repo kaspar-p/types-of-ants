@@ -4,7 +4,7 @@ import {
   twoFactorCode,
   verificationAttempt,
 } from "@/server/posts";
-import type { MaskedContact } from "@/server/rpc";
+import { NOT_LOGGED_IN, type MaskedContact } from "@/server/rpc";
 
 export type ContactMethod = "email" | "phone";
 
@@ -35,6 +35,8 @@ export async function sendCode(
     case 200:
       return { ok: true, alreadyAdded: res.resolution === "alreadyAdded" };
     case 401:
+      if (res.__type === "NotLoggedIn")
+        return { ok: false, msg: NOT_LOGGED_IN };
       return {
         ok: false,
         msg: `unverified ${method === "email" ? "email" : "phone number"}`,

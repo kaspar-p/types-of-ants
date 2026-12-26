@@ -287,3 +287,35 @@ test("the primary contact says so, is first of its kind, and another can be made
     page.getByText("primary@example.com", { exact: true }),
   ).toHaveCount(0);
 });
+
+/** A login that's gone since the profile loaded, like one logged out in another tab. */
+test("removing a contact logged out says so", async ({ page, context }) => {
+  await logIn(context);
+  await page.goto("/profile/");
+  await context.clearCookies();
+
+  await rowOf(page, "someone.else@example.com")
+    .getByRole("link", { name: "remove" })
+    .click();
+
+  await expect(
+    page.getByText("seems like you aren't logged in."),
+  ).toBeVisible();
+  await expect(
+    page.getByText("someone.else@example.com", { exact: true }),
+  ).toBeVisible();
+});
+
+test("changing the username logged out says so", async ({ page, context }) => {
+  await logIn(context);
+  await page.goto("/profile/");
+  await page.getByRole("link", { name: "change?" }).click();
+  await context.clearCookies();
+
+  await page.fill('input[name="username"]', "someone2");
+  await page.click('input[value="change username"]');
+
+  await expect(
+    page.getByText("seems like you aren't logged in."),
+  ).toBeVisible();
+});

@@ -29,9 +29,17 @@ export function SignupBox(props: SignupBoxProps) {
     const res = await signup({ username, password, password2 });
 
     switch (res.__status) {
-      default:
       case 500: {
         setFormState({ loading: false, success: false, msg: res.msg });
+        break;
+      }
+
+      default: {
+        setFormState({
+          loading: false,
+          success: false,
+          msg: "something went wrong, please retry.",
+        });
         break;
       }
 

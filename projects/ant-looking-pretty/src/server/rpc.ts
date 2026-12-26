@@ -10,7 +10,12 @@ export type AntOnTheWebError =
       __type: "InternalServerError";
       msg: "something went wrong, please retry.";
     }
-  | { __status: 401; __type: "AccessDenied"; msg: "access denied." };
+  | { __status: 401; __type: "AccessDenied"; msg: "access denied." }
+  /** A route that needs a login, asked without one: a 401 apart from the route's own refusals. */
+  | { __status: 401; __type: "NotLoggedIn" };
+
+/** What a form says when its route needs a login and there's none, as the profile does. */
+export const NOT_LOGGED_IN = "seems like you aren't logged in.";
 
 /** Where a two-factor code went, as much of it as someone who knows only the password may see. */
 export type MaskedContact =

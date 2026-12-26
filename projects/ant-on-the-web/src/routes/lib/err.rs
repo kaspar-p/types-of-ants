@@ -4,7 +4,7 @@ use axum::{
 };
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
-use tracing::{error, warn};
+use tracing::{debug, error, warn};
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +69,9 @@ fn default_error_id() -> &'static str {
 #[serde(rename_all = "PascalCase", tag = "__type")]
 pub enum AntOnTheWebError {
     AccessDenied(#[serde(skip)] Option<String>),
+    /// A route that needs a login, asked without an auth cookie. A 401 like AccessDenied, but
+    /// its own type, so a client tells "log in" apart from a route's own refusal.
+    NotLoggedIn,
     InternalServerError {
         #[serde(skip, default = "default_error_id")]
         id: &'static str,
@@ -111,6 +114,11 @@ impl IntoResponse for AntOnTheWebError {
                     Json(AntOnTheWebError::AccessDenied(None)),
                 )
                     .into_response()
+            }
+
+            AntOnTheWebError::NotLoggedIn => {
+                debug!("AntOnTheWebError::NotLoggedIn");
+                (StatusCode::UNAUTHORIZED, Json(self)).into_response()
             }
 
             AntOnTheWebError::ValidationError(msg) => {

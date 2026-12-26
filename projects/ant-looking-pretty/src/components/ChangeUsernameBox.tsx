@@ -2,6 +2,7 @@
 
 import { useUser } from "@/app/UserProvider";
 import { changeUsername } from "@/server/posts";
+import { NOT_LOGGED_IN } from "@/server/rpc";
 import { FormEvent, useState } from "react";
 import { Text, Title } from "@/components/Text";
 import { FormActions, FormGrid } from "@/components/FormGrid";
@@ -44,6 +45,18 @@ export default function ChangeUsernameBox(props: ChangeUsernameBoxProps) {
         setUsernameValidationMsg({
           valid: false,
           msg: res.errors[0].msg.toLocaleLowerCase(),
+        });
+
+        break;
+      }
+
+      case 401: {
+        setUsernameValidationMsg({
+          valid: false,
+          msg:
+            res.__type === "NotLoggedIn"
+              ? NOT_LOGGED_IN
+              : "something went wrong, please retry",
         });
 
         break;

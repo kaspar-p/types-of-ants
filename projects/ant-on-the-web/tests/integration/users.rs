@@ -756,7 +756,7 @@ async fn users_logout_returns_401_missing_token() {
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     assert_json_eq!(
         serde_json::from_str::<serde_json::Value>(&res.text().await).unwrap(),
-        json!({ "__type": "AccessDenied" })
+        json!({ "__type": "NotLoggedIn" })
     );
 }
 
@@ -1315,7 +1315,7 @@ async fn users_user_returns_401_missing_token() {
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "cookie {cookie:?}");
         assert_json_eq!(
             serde_json::from_str::<serde_json::Value>(&res.text().await).unwrap(),
-            json!({ "__type": "AccessDenied" })
+            json!({ "__type": "NotLoggedIn" })
         );
     }
     assert_eq!(fixture.invalid_auth_tokens().await, 0);

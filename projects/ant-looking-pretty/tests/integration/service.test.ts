@@ -58,6 +58,7 @@ const LOGGED_IN = {
   emails: ["someone@example.com"],
   phoneNumbers: ["+15555550123"],
   joined: 1700000000,
+  primaryContact: { email: "someone@example.com" },
 };
 
 /**
@@ -118,8 +119,12 @@ function fakeBackend(): Promise<Server> {
         return;
       case "/api/users/user":
         return /typesofants_auth=/.test(req.headers.cookie ?? "")
-          ? json(200, { user: LOGGED_IN })
-          : json(401, { __type: "AccessDenied", msg: "access denied." });
+          ? json(200, {
+              user: LOGGED_IN,
+              pendingEmails: [],
+              pendingPhoneNumbers: [],
+            })
+          : json(401, { __type: "NotLoggedIn" });
       default:
         return json(404, {});
     }

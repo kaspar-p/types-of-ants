@@ -172,6 +172,18 @@ test("login with two-factor sent somewhere else ends logged in", async ({
   await expect(page.getByRole("button", { name: "profile" })).toBeVisible();
 });
 
+/** The two-factor page opens logged out, as Twilio's reviewers see it, but sends nothing. */
+test("a code sent logged out says so", async ({ page }) => {
+  await page.goto("/login/two-factor/");
+  await page.selectOption('select[name="method"]', "phone");
+  await page.fill('input[name="contact"]', "(222) 333-4444");
+  await page.click('input[value="send one-time code"]');
+
+  await expect(
+    page.getByText("seems like you aren't logged in."),
+  ).toBeVisible();
+});
+
 /** Twilio's 10DLC review wants the SMS disclosure on the form that takes the phone number. */
 test("two-factor by phone shows the sms disclosure, by email doesn't", async ({
   page,

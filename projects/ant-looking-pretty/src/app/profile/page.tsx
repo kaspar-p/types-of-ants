@@ -13,6 +13,7 @@ import { Code, Heading, Text } from "@/components/Text";
 import { ContactMethod } from "../login/contactCode";
 import type { PrimaryContact } from "@/server/queries";
 import { primaryContact, removeContact } from "@/server/posts";
+import { NOT_LOGGED_IN } from "@/server/rpc";
 
 const formatPhoneNumber = (p: string): string => {
   const r = /^\+(\d)(\d{3})(\d{3})(\d{4})$/;
@@ -77,6 +78,14 @@ function ContactList(props: {
       }
       case 400: {
         setMsg(res.errors[0].msg.toLocaleLowerCase());
+        break;
+      }
+      case 401: {
+        setMsg(
+          res.__type === "NotLoggedIn"
+            ? NOT_LOGGED_IN
+            : "something went wrong, please retry",
+        );
         break;
       }
       default: {

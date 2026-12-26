@@ -230,6 +230,10 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       prod's backend was still 825, so its zod schema refused every logged-in
       render (2026-12-26 06:19). Nothing orders a frontend's deploy after the
       backend it depends on.
+- [ ] `bug` **Nothing runs ant-looking-pretty's `npm run test:integration`
+      before a deploy.** Its fake ant-on-the-web's logged-in user had no
+      `primaryContact` since 83f804f, so the profile test rendered a 500, the
+      same schema refusal as the 2026-12-26 outage, and nobody saw it.
 - [ ] `env` **`ah tool logs` over 2h, `ah tool deployments show` and `ah tool
       metrics query` ran past 60-120s Bash timeouts** and went to the
       background, mid-outage; a 7-day `metrics query` never came back in 100s.

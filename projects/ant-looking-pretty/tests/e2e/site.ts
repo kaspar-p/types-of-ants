@@ -105,6 +105,15 @@ function loggedIn(req: IncomingMessage): boolean {
   return /typesofants_auth=/.test(req.headers.cookie ?? "");
 }
 
+/** Routes that need a login, which ant-on-the-web answers without one with a 401 NotLoggedIn. */
+const NEEDS_LOGIN = new Set([
+  "POST /api/users/email",
+  "POST /api/users/phone-number",
+  "POST /api/users/remove-contact",
+  "POST /api/users/primary-contact",
+  "POST /api/users/username",
+]);
+
 async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
   let text = "";
   for await (const chunk of req) text += chunk;
@@ -118,7 +127,10 @@ async function antOnTheWeb(req: IncomingMessage, res: ServerResponse) {
     res.writeHead(status, { "Content-Type": "application/json" });
     res.end(JSON.stringify(payload));
   };
-  switch (`${req.method} ${path}`) {
+  const route = `${req.method} ${path}`;
+  if (NEEDS_LOGIN.has(route) && !loggedIn(req))
+    return json(401, { __type: "NotLoggedIn" });
+  switch (route) {
     case "GET /api/version":
       res.writeHead(200, { "Content-Type": "text/plain" });
       return res.end("675");
@@ -145,7 +157,7 @@ async function antOnTheWeb(req: IncomingMessage, res: ServerResponse) {
     case "GET /api/users/user":
       return loggedIn(req)
         ? json(200, { user: USER, pendingEmails, pendingPhoneNumbers })
-        : json(401, { __type: "AccessDenied", msg: "access denied." });
+        : json(401, { __type: "NotLoggedIn" });
     case "POST /api/ants/suggest": {
       const { suggestionContent } = await body(req);
       const ant = {
@@ -244,6 +256,11 @@ async function antOnTheWeb(req: IncomingMessage, res: ServerResponse) {
         email !== undefined ? { email } : { phone: String(phone) };
       return json(200, { __type: "PrimaryContactResponse" });
     }
+    case "POST /api/users/username": {
+      const { username } = await body(req);
+      USER.username = String(username);
+      return json(200, { __type: "ChangeUsernameResponse" });
+    }
     case "POST /api/users/two-factor-code": {
       // Always the same answer: the profile's test changes the primary while logins run.
       return loggedIn(req)
@@ -254,7 +271,7 @@ async function antOnTheWeb(req: IncomingMessage, res: ServerResponse) {
               masked: "s\u2022\u2022\u2022@example.com",
             },
           })
-        : json(401, { __type: "AccessDenied", msg: "access denied." });
+        : json(401, { __type: "NotLoggedIn" });
     }
     case "POST /api/users/verification-attempt": {
       const { method } = await body(req);

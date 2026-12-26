@@ -227,7 +227,7 @@ where
 
 /// Implement FromRequestParts for AuthClaims for APIs that absolutely need to be authenticated,
 /// for example, /api/users/user, /api/users/logout, or other profile information. No auth cookie
-/// is no login, a 401; one that doesn't verify is a 400, counted by
+/// is no login, a 401 NotLoggedIn; one that doesn't verify is a 400, counted by
 /// ant_on_the_web_invalid_auth_tokens_total.
 impl<S> FromRequestParts<S> for AuthClaims
 where
@@ -242,7 +242,7 @@ where
     ) -> Result<Self, Self::Rejection> {
         match request_claims(parts, state).await? {
             RequestClaims::Valid(claims) => Ok(claims),
-            RequestClaims::Missing => Err(AntOnTheWebError::AccessDenied(None)),
+            RequestClaims::Missing => Err(AntOnTheWebError::NotLoggedIn),
             RequestClaims::Invalid => Err(AntOnTheWebError::ValidationError(
                 ValidationError::one(ValidationMessage::msg("Invalid authorization token.")),
             )),
