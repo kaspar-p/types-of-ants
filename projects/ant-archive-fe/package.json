@@ -12,7 +12,7 @@
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-tooltip": "^5.30.0"
+    "react-tooltip": "^6.0.14"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
