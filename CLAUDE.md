@@ -28,6 +28,11 @@ is, things that weren't what they looked like at first glance, commands that
 failed the first time, wrong conclusions you had to take back. Write each one
 down when it happens, not at the end.
 
+Look for similar FRICTION items, if the same one already exists then mark it
+happening again like "Seen 2026-12-23 1x, 2026-12-24 5x", and so on.
+
+When FRICTION items are solved, delete that entry from the list.
+
 ## Style: always follow pre-existing patterns
 
 Pre-existing style always takes precedent. Before adding new code, look at how
@@ -112,14 +117,14 @@ Never use `#[allow(...)]`. Fix the underlying issue instead.
 Use `ah` instead of hand-written curls against the fleet. Its logs go to stderr,
 so its stdout can be piped.
 
-- `ah tool logs <service>[:env]...` reads services' logs from ant-sawmill
-  (Loki), several at once in one timeline. `env` defaults to prod. Narrow with
-  `--grep 'ANT-ERR-14[67]'`, `--exclude 'ant-monitor|/metrics'`,
-  `--host antworker004`, `--level error`, `--limit 500`, and LogQL stages with
-  `--pipeline '| json | status="499"'`. `--stats [--by status]` counts lines
-  each step in place of printing them. Lines carry `app`, `host`, `level` and
-  `role` (prod, beta, dev or infra) labels. A host's own lines are
-  `role="host"`: the kernel's as `app="kernel"`, like a disk's errors with
+- `ah tool logs <service>[:env]...` reads services' logs, several at once in one
+  timeline. `env` defaults to prod. Narrow with `--grep 'ANT-ERR-14[67]'`,
+  `--exclude 'ant-monitor|/metrics'`, `--host antworker004`, `--level error`,
+  `--limit 500`, and LogQL stages with `--pipeline '| json | status="499"'`.
+  `--stats [--by status]` counts lines each step in place of printing them.
+  Lines carry `app`, `host`, `level` and `role` (prod, beta, dev or infra)
+  labels. A host's own lines are `role="host"`: the kernel's as `app="kernel"`,
+  like a disk's errors with
   `ah tool logs kernel:host --host antworker005 --grep 'BTRFS|mmc'`, other
   units' lines but debug under the unit's name, like `logrotate:host`, and
   systemd's own as `systemd:host`, like which timer started what with

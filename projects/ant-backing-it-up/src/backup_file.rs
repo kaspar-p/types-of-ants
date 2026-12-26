@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::{DateTime, Datelike, Timelike, Utc};
+use chrono::{DateTime, Utc};
 
 /// What a backup's key ends in, after its time.
 pub const EXTENSION: &str = ".bak.sql.zst";
@@ -14,15 +14,7 @@ pub const EXTENSION: &str = ".bak.sql.zst";
 /// The time in a backup's file name and key. Backups named before 2026-12-26 aren't padded,
 /// like `2026-9-5.8-7-6`: nothing reads a backup's time from its name, so they're read the same.
 pub fn time_name(time: DateTime<Utc>) -> String {
-    format!(
-        "{}-{}-{}.{}-{}-{}",
-        time.year(),
-        time.month(),
-        time.day(),
-        time.hour(),
-        time.minute(),
-        time.second()
-    )
+    time.format("%Y-%m-%d.%H-%M-%S").to_string()
 }
 
 /// How a stored backup's bytes are written, told by its key's ending.

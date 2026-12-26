@@ -21,6 +21,11 @@ project (only `ant-data-farm` today). Each backup:
    `ant-backing-it-up.backup.near_size_limit` warns at 80% of it.
 5. Rotates that project's backups.
 
+`{time}` is UTC, `2026-09-05.08-07-06`, so listed by name backups are in the
+order they were taken. Backups named before 2026-12-26 aren't padded, like
+`2026-9-5.8-7-6`; nothing reads a backup's time from its name, so they're read
+the same.
+
 Backups taken before compression end in `.bak.sql.zip` but were never zipped:
 they're plain SQL, and only the name says otherwise.
 

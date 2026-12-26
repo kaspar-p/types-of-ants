@@ -105,13 +105,13 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       `apply_pending` refused ("would record the next migration as 14, not
       13"), naming the `setval` that fixed it. What consumed 13 is unknown, an
       insert into `migration` that rolled back. (data)
-- [ ] **The site's strict phone format is the backend's, not the frontend's.**
-      (knowledge) The inputs only show a `+1 (000) 111-2222` placeholder;
-      ant-on-the-web's `canonicalize_phone_number` parses with no default
-      region, so any number without a leading `+` is "invalid country code".
-      It also never calls `is_valid`, so `+1 222 333 444` (9 digits) is
-      accepted and stored.
-
+- [ ] **`phonenumber::parse` with a default country rewrites a fake `+1`
+      number.** (knowledge) Given `Some(Id::US)`, `+1 (111) 222-3333` parses
+      to `+112223333`: no area code starts with 1, so it strips that 1 as the
+      national prefix, even after `+1`. Given `None` it doesn't. I first
+      passed US for everything and broke seven tests. Seen 2026-12-25 1x: a
+      test typing the fixture's number as `(111) 222-3333`, without `+1`, got
+      400; the fixture's fake area code is the trap.
 ## Commands
 
 - [ ] **Tests that apply a `.sh` migration need `psql` on PATH, which nothing
@@ -208,7 +208,9 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       events. Then hand-written SQL.
       Want: a demo seed (`ah seed ant-zookeeper --demo`) covering every state.
 - [ ] **No quick `psql`.** Queries went through
-      `docker exec … psql -U "$(cat /run/secrets/…)"`.
+      `docker exec … psql -U "$(cat /run/secrets/…)"`. Seen 2026-12-25 1x:
+      `docker exec ant-data-farm psql` without `-U` fails `role "root" does
+      not exist`; dev's user and database are in `secrets/dev/`.
       `connect_monitoring.sh` only connects as the monitoring user.
       Want: `ah psql ant-zookeeper-db [--ephemeral]`.
 - [ ] **No list endpoint for the new engine.** There is no `GET /projects`.
@@ -706,3 +708,33 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       stopped anthill building in the shared checkout** (ant-archive-client
       couldn't find `ant_archive`), so my changes were tested in a git worktree
       of HEAD with only my files copied in.
+- [ ] `knowledge` **A `[1d]` average hid that antworker003's disk load was one
+      event**: averaged over a day, it read 68% busy and 5.1s btrfs commits,
+      as if the silo kept the SD card saturated. Over 30m steps it was ~97%
+      busy only during web_action's first copy and its triggers (2026-12-25
+      ~01:00-19:30 UTC), then back to 6-8%, as before the silo. Read a range,
+      not one long-window average, before calling a host overloaded.
+- [ ] `bug` **Every row the silo copied in logs a conflict when its source
+      first changes it**: Postgres 18 with `track_commit_timestamp` logs
+      `delete_origin_differs` (or `update_origin_differs`), 4 lines per row,
+      because the copy's origin no longer exists. ant-archive's vacuum
+      deleting 318,176 rows in one transaction (2026-12-25 22:55) became
+      ~1.3M lines per apply attempt, pegged antworker003's CPU in journald,
+      vector, dockerd and rsyslog, and stopped all of its log shipping from
+      23:04 until about 01:00.
+- [ ] `knowledge` **A lagging slot that's active is a stuck transaction,
+      not a stopped silo**: ant_archive_db's slot was active and the silo
+      received every byte, yet the lag held at 96 MB. Only the source's logs
+      said why, `terminating walsender process due to replication timeout`
+      every few minutes, each time partway through the same transaction.
+- [ ] `data` **`ah tool db query` can't see the silo's apply workers**:
+      `pg_stat_activity` shows the query role only its own backend, so
+      whether an apply is running, waiting or rolling back isn't visible;
+      `pg_stat_subscription` and `pg_stat_subscription_stats` are.
+- [ ] `knowledge` **`ah tool metrics query 'ALERTS' --changes` gives each
+      alert's start, not its end**: an alert series is always 1, so it prints
+      one sample; whether it's still firing needs a query without `--since`.
+- [ ] `knowledge` **A walsender timing out on a big transaction isn't a
+      loop forever**: I said ant_archive_db's would retry until something
+      changed; one attempt got through about 00:05, an hour after the vacuum,
+      with nothing changed.
