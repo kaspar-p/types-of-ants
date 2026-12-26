@@ -17,7 +17,7 @@
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.7.1",
     "consul": "^2.0.1",
-    "eslint": "^9.39.1",
+    "eslint": "^10.17.0",
     "eslint-config-next": "^16.5.3",
     "lodash": "^4.18.1",
     "lucide-react": "^0.556.0",
