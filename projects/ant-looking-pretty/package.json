@@ -13,16 +13,16 @@
     "test:e2e": "npm run build:standalone && playwright test"
   },
   "dependencies": {
-    "@tailwindcss/postcss": "^4.1.17",
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/react-dom": "^19.3.0",
-    "autoprefixer": "^10.4.22",
+    "autoprefixer": "^10.7.1",
     "consul": "^2.0.1",
     "eslint": "^9.39.1",
     "eslint-config-next": "^16.5.3",
     "lodash": "^4.18.1",
     "lucide-react": "^0.556.0",
     "next": "^16.5.3",
-    "postcss": "^8.5.23",
+    "postcss": "^8.5.35",
     "prom-client": "^15.1.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -33,8 +33,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1",
-    "@types/lodash": "^4.17.21",
+    "@playwright/test": "^1.66.1",
+    "@types/lodash": "^4.17.28",
     "@types/node": "26.6.12",
     "@types/react": "19.3.4",
     "eslint-plugin-better-tailwindcss": "^4.12.0",
