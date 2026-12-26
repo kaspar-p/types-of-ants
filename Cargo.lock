@@ -6058,17 +6058,18 @@ dependencies = [
 
 [[package]]
 name = "rs-consul"
-version = "0.14.0"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "117a4d6acecf3cfdd5c6fe35aaeb89a63dc490c5748c00e7eca279199c3835a0"
+checksum = "94db2b405c14711a973625cc87c2df5020fea2e7735a6a70bc28e94f432ff763"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "bon",
  "http 1.6.0",
  "http-body-util",
  "hyper 1.11.1",
  "hyper-rustls 0.27.9",
  "hyper-util",
+ "rustls 0.23.46",
  "serde",
  "serde_json",
  "slog-scope",
