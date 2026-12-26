@@ -43,7 +43,7 @@ base64ct = { version = "1.8.0", features = ["alloc"] }
 chrono = { version = "0.4.42", features = ["serde"] }
 cloudflare = "0.14.0"
 async-trait = "0.1.89"
-rsa = "0.9.9"
+rsa = "0.10.0"
 ant-zookeeper-db = { version = "0.1.0", path = "../ant-zookeeper-db" }
 acme-lib = "0.9.1"
 openssl = "0.10.81"
