@@ -2,7 +2,7 @@ use std::format;
 
 use ant_library::routes::Routes;
 use axum::{extract::State, routing::post, Json, Router};
-use chrono::{DateTime, Datelike, Timelike, Utc};
+use chrono::{DateTime, Utc};
 use http::{header, Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use tower::ServiceBuilder;
@@ -113,14 +113,9 @@ async fn run_backup(
 
     let now = chrono::Utc::now();
     let local_sql_filename = format!(
-        "{}.{}-{}-{}.{}-{}-{}.bak.sql",
+        "{}.{}.bak.sql",
         req.source_project,
-        now.year(),
-        now.month(),
-        now.day(),
-        now.hour(),
-        now.minute(),
-        now.second()
+        backup_file::time_name(now)
     );
     let local_sql_path = root_dir.join(&local_sql_filename);
 
@@ -183,14 +178,9 @@ async fn run_backup(
         );
 
         let key = format!(
-            "{}pgdumpbackup.{}-{}-{}.{}-{}-{}{}",
+            "{}pgdumpbackup.{}{}",
             backup_key_prefix(&req.source_project),
-            now.year(),
-            now.month(),
-            now.day(),
-            now.hour(),
-            now.minute(),
-            now.second(),
+            backup_file::time_name(now),
             backup_file::EXTENSION
         );
 

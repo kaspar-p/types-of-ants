@@ -6,16 +6,14 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { useUser } from "../../UserProvider";
 import { Text, Title } from "@/components/Text";
-import { FormGrid } from "@/components/FormGrid";
-
-/** Text with an @ is an email, anything else a phone number. */
-function isEmail(contact: string): boolean {
-  return contact.includes("@");
-}
+import { FormActions, FormGrid } from "@/components/FormGrid";
+import { ContactFields } from "@/components/ContactFields";
+import { ContactMethod } from "../contactCode";
 
 export default function Page() {
   const [step, setStep] = useState<0 | 1 | 2>(0);
 
+  const [method, setMethod] = useState<ContactMethod>("email");
   const [contact, setContact] = useState("");
   const [contactValidationMsg, setContactValidationMsg] = useState("");
   const [codeRequestValidationMsg, setCodeRequestValidationMsg] = useState<{
@@ -38,7 +36,7 @@ export default function Page() {
     e.preventDefault();
 
     const res = await passwordResetCode({
-      method: isEmail(contact) ? { email: contact } : { phone: contact },
+      method: method === "email" ? { email: contact } : { phone: contact },
     });
     switch (res.__status) {
       case 200: {
@@ -51,7 +49,7 @@ export default function Page() {
       }
       case 400: {
         setContactValidationMsg(
-          isEmail(contact) ? "invalid email" : "invalid phone number",
+          method === "email" ? "invalid email" : "invalid phone number",
         );
         break;
       }
@@ -69,9 +67,10 @@ export default function Page() {
     e.preventDefault();
 
     const res = await passwordResetSecret({
-      method: isEmail(contact)
-        ? { email: { email: contact, otp } }
-        : { phone: { phoneNumber: contact, otp } },
+      method:
+        method === "email"
+          ? { email: { email: contact, otp } }
+          : { phone: { phoneNumber: contact, otp } },
     });
     switch (res.__status) {
       case 200: {
@@ -101,49 +100,46 @@ export default function Page() {
     <div className="h-full w-full flex flex-col md:flex-row justify-center">
       <div className="m-4 md:w-8/12 xl:w-3/12">
         <Title>reset your password</Title>
-        <div>
+        <div className="mb-2">
           <Text>
-            enter the email or phone number on your account. you will receive a
+            choose an email or phone number on your account. we&apos;ll send a
             one-time code there.
           </Text>
         </div>
 
         <form autoComplete="off" onSubmit={(e) => handleCodeRequest(e)}>
-          <FormGrid>
-            <span className="flex flex-col justify-center">
-              <Text>your email or phone number:</Text>
-            </span>
-            <input
-              className="m-1"
-              type="text"
-              name="contact"
-              autoComplete="off"
-              placeholder="email@domain.com"
-              value={contact}
-              onChange={(e) => {
-                setContact(e.target.value);
-                setContactValidationMsg("");
-              }}
-            />
-            <span className="flex flex-col justify-center m-1 content-center">
-              <Text color="bad">{contactValidationMsg}</Text>
-            </span>
-          </FormGrid>
+          <ContactFields
+            method={method}
+            onMethod={(m) => {
+              setMethod(m);
+              setContactValidationMsg("");
+            }}
+            contact={contact}
+            onContact={(c) => {
+              setContact(c);
+              setContactValidationMsg("");
+            }}
+            msg={<Text color="bad">{contactValidationMsg}</Text>}
+          />
 
-          <div className="w-8/12">
-            <input type="submit" value="send one-time code" />
-            <span className="flex flex-col justify-center m-1 content-center">
-              <Text color={codeRequestValidationMsg.valid ? "good" : "bad"}>
-                {codeRequestValidationMsg.msg}
-              </Text>
-            </span>
-          </div>
+          <FormActions className="flex flex-row">
+            <input
+              type="submit"
+              className="m-1 w-full"
+              value="send one-time code"
+            />
+          </FormActions>
+          <span className="m-1 content-center">
+            <Text color={codeRequestValidationMsg.valid ? "good" : "bad"}>
+              {codeRequestValidationMsg.msg}
+            </Text>
+          </span>
         </form>
 
         {step >= 1 && (
           <>
             <Title>submit your one-time code</Title>
-            <div>
+            <div className="mb-2">
               <Text>enter the one-time code sent to {contact}.</Text>
             </div>
 
@@ -166,16 +162,18 @@ export default function Page() {
                 />
                 <span className="flex flex-col justify-center m-1 content-center" />
               </FormGrid>
-              <div className="w-8/12">
-                <input type="submit" value="submit one-time code" />
-                <span className="flex flex-col justify-center m-1 content-center">
-                  <Text
-                    color={secretRequestValidationMsg.valid ? "good" : "bad"}
-                  >
-                    {secretRequestValidationMsg.msg}
-                  </Text>
-                </span>
-              </div>
+              <FormActions className="flex flex-row">
+                <input
+                  type="submit"
+                  className="m-1 w-full"
+                  value="submit one-time code"
+                />
+              </FormActions>
+              <span className="m-1 content-center">
+                <Text color={secretRequestValidationMsg.valid ? "good" : "bad"}>
+                  {secretRequestValidationMsg.msg}
+                </Text>
+              </span>
             </form>
           </>
         )}

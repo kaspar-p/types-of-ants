@@ -6,8 +6,24 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use chrono::{DateTime, Datelike, Timelike, Utc};
+
 /// What a backup's key ends in, after its time.
 pub const EXTENSION: &str = ".bak.sql.zst";
+
+/// The time in a backup's file name and key. Backups named before 2026-12-26 aren't padded,
+/// like `2026-9-5.8-7-6`: nothing reads a backup's time from its name, so they're read the same.
+pub fn time_name(time: DateTime<Utc>) -> String {
+    format!(
+        "{}-{}-{}.{}-{}-{}",
+        time.year(),
+        time.month(),
+        time.day(),
+        time.hour(),
+        time.minute(),
+        time.second()
+    )
+}
 
 /// How a stored backup's bytes are written, told by its key's ending.
 #[derive(Debug, PartialEq, Eq)]
@@ -89,9 +105,10 @@ pub fn keep_only(dir: &Path, source_project: &str, newest: &Path) -> std::io::Re
 mod test {
     use std::path::Path;
 
+    use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
 
-    use super::{compress, keep_only, restore, Encoding};
+    use super::{compress, keep_only, restore, time_name, Encoding};
 
     const SQL: &[u8] = b"CREATE TABLE ant (name text);\nINSERT INTO ant VALUES ('fire ant');\n";
 
@@ -102,6 +119,24 @@ mod test {
             .collect();
         names.sort();
         names
+    }
+
+    /// Listed by name, like a storage node's directory, backups are in the order they were taken.
+    #[test]
+    fn time_names_sort_in_time_order() {
+        let times = [
+            Utc.with_ymd_and_hms(2026, 9, 30, 23, 59, 59).unwrap(),
+            Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap(),
+            Utc.with_ymd_and_hms(2026, 10, 1, 9, 5, 7).unwrap(),
+            Utc.with_ymd_and_hms(2026, 10, 1, 10, 0, 0).unwrap(),
+            Utc.with_ymd_and_hms(2026, 10, 10, 0, 0, 0).unwrap(),
+        ];
+        let names: Vec<String> = times.into_iter().map(time_name).collect();
+
+        let mut sorted = names.clone();
+        sorted.sort();
+
+        assert_eq!(sorted, names);
     }
 
     #[test]

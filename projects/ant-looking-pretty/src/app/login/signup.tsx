@@ -2,7 +2,7 @@ import { signup } from "@/server/posts";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { Text } from "@/components/Text";
-import { FormGrid } from "@/components/FormGrid";
+import { FormActions, FormGrid } from "@/components/FormGrid";
 
 export type SignupBoxProps = {
   setWeakAuth: (weakAuth: boolean) => void;
@@ -148,9 +148,9 @@ export function SignupBox(props: SignupBoxProps) {
           <span className="flex flex-col justify-center m-1 content-center" />
         </FormGrid>
 
-        <div className="flex flex-row w-8/12">
+        <FormActions className="flex flex-row">
           <input type="submit" className="w-full m-1" value="signup" />
-        </div>
+        </FormActions>
         <span className="m-1 content-center">
           <Text
             color={

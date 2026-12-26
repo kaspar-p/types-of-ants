@@ -19,6 +19,13 @@ static JWT_SECRET_KEYS: LazyLock<JwtSecretKeys> = LazyLock::new(|| {
     JwtSecretKeys::new(secret.as_bytes())
 });
 
+/// Reads the secret now, so a missing or empty one stops the server from starting. Read first by
+/// a request, its panic would poison the lock, failing every request after it, even ones that
+/// never touch a cookie.
+pub fn load_keys() {
+    LazyLock::force(&JWT_SECRET_KEYS);
+}
+
 struct JwtSecretKeys {
     pub encoding: EncodingKey,
     pub decoding: DecodingKey,

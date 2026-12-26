@@ -3,6 +3,7 @@
 import AddContactBox from "@/components/AddContactBox";
 import { ChangePasswordsBox } from "@/components/ChangePasswordsBox";
 import ChangeUsernameBox from "@/components/ChangeUsernameBox";
+import { ActionLink } from "@/components/ActionLink";
 import { InputBanner } from "@/components/InputBanner";
 import { ErrorBoundary, LoadingBoundary } from "@/components/UnhappyPath";
 import Link from "next/link";
@@ -10,7 +11,8 @@ import { PropsWithChildren, useState } from "react";
 import { useUser } from "../UserProvider";
 import { Code, Heading, Text } from "@/components/Text";
 import { ContactMethod } from "../login/contactCode";
-import { removeContact } from "@/server/posts";
+import type { PrimaryContact } from "@/server/queries";
+import { primaryContact, removeContact } from "@/server/posts";
 
 const formatPhoneNumber = (p: string): string => {
   const r = /^\+(\d)(\d{3})(\d{3})(\d{4})$/;
@@ -27,31 +29,17 @@ function Label(props: PropsWithChildren) {
   return <span className="mt-2 first:mt-0 sm:mt-0">{props.children}</span>;
 }
 
-/** A link that runs `onClick` in place of going anywhere. */
-function ActionLink(props: { label: string; onClick: () => void }) {
-  return (
-    <a
-      href="javascript:void"
-      // As wide as its text: in a column, it would stretch across it, and clicks beside it count.
-      className="w-fit"
-      onClick={(e) => {
-        e.preventDefault();
-        props.onClick();
-      }}
-    >
-      <Text>{props.label}</Text>
-    </a>
-  );
-}
-
 /**
- * One kind of contact on the account: each one with a link to remove it, each pending one with a
- * link to enter its code, and a link to add another. Its label and its contacts are two cells of
- * the profile's grid, so every kind's contacts start where the others' do.
+ * One kind of contact on the account: each one with a link to remove it and to make it primary,
+ * or saying it is, the primary first; then each pending one with a link to enter its code; and a
+ * link to add another. Its label and its contacts are two cells of the profile's grid, so every
+ * kind's contacts start where the others' do.
  */
 function ContactList(props: {
   method: ContactMethod;
   contacts: string[];
+  /** The account's primary contact, when it's one of these. */
+  primary: string | undefined;
   pending: string[];
   /** Whether a contact can be removed: the account keeps at least one. */
   removable: boolean;
@@ -65,11 +53,22 @@ function ContactList(props: {
   const plural = props.method === "email" ? "emails" : "phone numbers";
   const count = props.contacts.length + props.pending.length;
 
+  const methodOf = (contact: string) =>
+    props.method === "email" ? { email: contact } : { phone: contact };
+
   async function remove(contact: string) {
-    const res = await removeContact({
-      method:
-        props.method === "email" ? { email: contact } : { phone: contact },
-    });
+    answered(await removeContact({ method: methodOf(contact) }));
+  }
+
+  async function makePrimary(contact: string) {
+    answered(await primaryContact({ method: methodOf(contact) }));
+  }
+
+  function answered(
+    res:
+      | Awaited<ReturnType<typeof removeContact>>
+      | Awaited<ReturnType<typeof primaryContact>>,
+  ) {
     switch (res.__status) {
       case 200: {
         setMsg("");
@@ -94,9 +93,16 @@ function ContactList(props: {
       </Label>
       <span className="flex flex-col gap-y-1">
         {count === 0 && <Text>none!</Text>}
-        {props.contacts.map((c) => (
+        {primaryFirst(props.contacts, props.primary).map((c) => (
           <span key={c} className="flex flex-row flex-wrap gap-x-2">
             <Text>{props.format(c)}</Text>
+            {c === props.primary ? (
+              <span title="where your login codes go">
+                <Text>(primary)</Text>
+              </span>
+            ) : (
+              <ActionLink label="make primary" onClick={() => makePrimary(c)} />
+            )}
             {props.removable && (
               <ActionLink label="remove" onClick={() => remove(c)} />
             )}
@@ -114,6 +120,22 @@ function ContactList(props: {
       </span>
     </>
   );
+}
+
+/** The contacts with the primary first, when it's one of them, and the rest as they were. */
+function primaryFirst(contacts: string[], primary: string | undefined) {
+  if (primary === undefined || !contacts.includes(primary)) return contacts;
+  return [primary, ...contacts.filter((c) => c !== primary)];
+}
+
+/** The primary contact, when it's an email or a phone number as `method` says. */
+function primaryOf(
+  primary: PrimaryContact,
+  method: ContactMethod,
+): string | undefined {
+  if (primary === null) return undefined;
+  if (method === "email") return "email" in primary ? primary.email : undefined;
+  return "phone" in primary ? primary.phone : undefined;
 }
 
 export default function ProfilePage() {
@@ -168,6 +190,7 @@ export default function ProfilePage() {
                           ? user.user.emails
                           : user.user.phoneNumbers
                       }
+                      primary={primaryOf(user.user.primaryContact, method)}
                       pending={
                         method === "email"
                           ? user.user.pendingEmails

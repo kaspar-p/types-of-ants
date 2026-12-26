@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { createContext, use, useContext } from "react";
 import { PropsWithChildren } from "react";
+import type { PrimaryContact } from "@/server/queries";
 
 export const useUser = (): {
   user: TUserContext;
@@ -22,6 +23,7 @@ export type User = {
   username: string;
   phoneNumbers: string[];
   emails: string[];
+  primaryContact: PrimaryContact;
   /** Contacts sent a code that isn't entered yet, for as long as the code is valid. */
   pendingEmails: string[];
   pendingPhoneNumbers: string[];

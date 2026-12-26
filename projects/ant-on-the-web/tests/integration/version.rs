@@ -20,3 +20,20 @@ async fn version_returns_200_taking_one_database_connection() {
     assert_eq!(fixture.checkouts() - before, 1);
     assert_eq!(res.text().await, VERSION);
 }
+
+/// A browser can hold an auth cookie that no longer verifies, like one signed with a key since
+/// replaced. A public page treats it as no login.
+#[tokio::test]
+#[traced_test]
+async fn version_returns_200_auth_cookie_not_verified() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+    let res = fixture
+        .client
+        .get("/api/version")
+        .header("Cookie", "typesofants_auth=blahblahblah")
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.text().await, VERSION);
+}

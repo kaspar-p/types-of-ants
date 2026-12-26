@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, Page, test } from "@playwright/test";
 import { expectApart } from "./layout";
 
 test("a username turned down says why, and stays on login", async ({
@@ -65,6 +65,7 @@ test("a wrong one-time code says so, and asks for no password", async ({
 }) => {
   await page.goto("/login/forgot-password/");
 
+  await page.selectOption('select[name="method"]', "phone");
   await page.fill('input[name="contact"]', "+1 (111) 222-3333");
   await page.click('input[value="send one-time code"]');
   await expect(
@@ -78,15 +79,91 @@ test("a wrong one-time code says so, and asks for no password", async ({
   await expect(page.locator('input[name="password1"]')).not.toBeVisible();
 });
 
-/** Two-factor by email after the password, ending on the home page logged in. */
-test("login with two-factor by email ends logged in", async ({ page }) => {
+/** Forgot password takes either kind of contact, and a phone number shows the sms disclosure. */
+test("forgot password offers email and phone", async ({ page }) => {
+  await page.goto("/login/forgot-password/");
+  const method = page.locator('select[name="method"]');
+  const contact = page.locator('input[name="contact"]');
+  const disclosure = page.getByText("by providing your phone number");
+
+  await expect(method).toHaveValue("email");
+  await expect(contact).toHaveAttribute("placeholder", "email@domain.com");
+  await expect(disclosure).toHaveCount(0);
+
+  await method.selectOption("phone");
+  await expect(contact).toHaveAttribute("placeholder", "(000) 111-2222");
+  await expect(disclosure).toBeVisible();
+});
+
+async function logIn(page: Page) {
   await page.goto("/login/");
   await page.fill('input[name="unique"]', "someone");
   await page.fill('input[name="password"]', "a password");
   await page.click('input[value="login"]');
   await expect(page).toHaveURL(/\/login\/two-factor\/?$/);
+}
 
-  await page.fill('input[name="key"]', "someone@example.com");
+/** The code goes to the primary contact unasked: logging in takes only the code. */
+test("login sends the code to the primary contact, and asks only for it", async ({
+  page,
+}) => {
+  await logIn(page);
+
+  await expect(
+    page.getByText(
+      "we emailed a one-time code to s\u2022\u2022\u2022@example.com.",
+    ),
+  ).toBeVisible();
+  await expect(page.locator('input[name="contact"]')).toHaveCount(0);
+  await page.fill('input[name="otp"]', "ant-abcde");
+  await page.click('input[value="submit"]');
+
+  await expect(page).toHaveURL("http://127.0.0.1:3299/");
+  await expect(page.getByRole("button", { name: "profile" })).toBeVisible();
+});
+
+/** A visitor whose primary can't be texted, like a number Twilio refuses, is told and asked where. */
+test("a code the primary contact can't get says why, and asks where to send it", async ({
+  page,
+}) => {
+  await page.route("**/api/users/two-factor-code", (route) =>
+    route.fulfill({
+      status: 400,
+      contentType: "application/json",
+      body: JSON.stringify({
+        __type: "ValidationError",
+        errors: [{ msg: "Phone number cannot receive messages" }],
+      }),
+    }),
+  );
+  await logIn(page);
+
+  await expect(
+    page.getByText(
+      "we couldn't send a code to your primary contact: phone number cannot receive messages",
+    ),
+  ).toBeVisible();
+  await expect(page.locator('input[name="contact"]')).toBeVisible();
+});
+
+test("a wrong code for the primary contact says so", async ({ page }) => {
+  await logIn(page);
+
+  await page.fill('input[name="otp"]', "ant-wrong");
+  await page.click('input[value="submit"]');
+
+  await expect(page.getByText("invalid code!")).toBeVisible();
+  await expect(page).toHaveURL(/\/login\/two-factor\/?$/);
+});
+
+/** Two-factor by another email after the password, ending on the home page logged in. */
+test("login with two-factor sent somewhere else ends logged in", async ({
+  page,
+}) => {
+  await logIn(page);
+  await page.getByRole("link", { name: "send it somewhere else?" }).click();
+
+  await page.fill('input[name="contact"]', "someone.else@example.com");
   await page.click('input[value="send one-time code"]');
   await page.fill('input[name="otp"]', "ant-abcde");
   await page.click('input[value="submit"]');

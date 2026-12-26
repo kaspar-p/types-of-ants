@@ -23,6 +23,10 @@ What each route needs, from `docs/design/authentication-levels.md`:
 An email or phone number joins an account only once the code sent to it is
 entered. Until then it's pending, for as long as the code is valid, 5 minutes.
 
+One verified contact is the account's primary, where two-factor sends its code
+without being told where. The first contact verified becomes it; removing it
+makes another verified contact the primary.
+
 - `POST /email` (weak): `{ email, forceSend }`. Sends a code to the email
   unless it's already on the account and `forceSend` is false. Answers
   `{ resolution: "added" | "alreadyAdded" }`, and 409 when another account has
@@ -31,9 +35,17 @@ entered. Until then it's pending, for as long as the code is valid, 5 minutes.
   cookie and an email not on the account, for adding it.
 - `POST /phone-number` (weak): `{ phoneNumber, forceSend }`. The same for a
   phone number.
+- `POST /two-factor-code` (weak): sends a code to the primary contact. Answers
+  `{ sentTo: { method: "email", masked } | { method: "phone", lastDigits } }`,
+  like `e•••@domain.com` or `3333`, never the whole contact, or
+  `{ sentTo: null }`, sending nothing, when the account has no primary.
 - `POST /verification-attempt` (weak): `{ method: { email: { email, otp } } |
-  { phone: { phoneNumber, otp } } }`. Checks the code, puts the contact on the
-  account, and sets a full cookie.
+  { phone: { phoneNumber, otp } } | { primary: { otp } } }`. Checks the code,
+  puts the contact on the account, makes it the primary if there's none, and
+  sets a full cookie. `primary` is the code `/two-factor-code` sent; 400 when
+  the account has no primary.
+- `POST /primary-contact` (full): `{ method: { email } | { phone } }`. Makes the
+  contact the primary. 400 when it isn't a verified contact on the account.
 - `POST /remove-contact` (full): `{ method: { email } | { phone } }`. Deletes
   the contact from the account. 400 when it isn't on the account, or when it's
   the account's last verified contact.
@@ -41,7 +53,8 @@ entered. Until then it's pending, for as long as the code is valid, 5 minutes.
 ## The account
 
 - `GET /user` (full): `{ user, pendingEmails, pendingPhoneNumbers }`, the user
-  with their emails and phone numbers, and the contacts sent a code that isn't
+  with their emails and phone numbers, their `primaryContact`,
+  `{ email } | { phone } | null`, and the contacts sent a code that isn't
   entered yet.
 - `GET /user/{user_name}` (full): the same, only for the user's own name.
 - `POST /username` (full): `{ username }`. 409 when another user has it.

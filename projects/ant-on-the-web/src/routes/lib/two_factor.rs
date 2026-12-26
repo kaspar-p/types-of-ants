@@ -5,6 +5,7 @@ use crate::{
 };
 
 use super::err::AntOnTheWebError;
+pub use ant_data_farm::users::VerificationMethod;
 use ant_data_farm::{
     users::{User, UserId},
     verifications::VerificationResult,
@@ -22,12 +23,38 @@ pub struct VerificationStatus {
     pub verified: Vec<VerificationMethod>,
 }
 
+/// Where a code went, as much of it as someone who knows only the password may see: the first
+/// letter and the domain of an email, the last four digits of a phone number.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub enum VerificationMethod {
-    #[serde(rename = "email")]
-    Email(String),
-    #[serde(rename = "phone")]
-    Phone(String),
+#[serde(tag = "method", rename_all = "camelCase")]
+pub enum MaskedContact {
+    Email {
+        masked: String,
+    },
+    Phone {
+        #[serde(rename = "lastDigits")]
+        last_digits: String,
+    },
+}
+
+impl MaskedContact {
+    pub fn new(contact: &VerificationMethod) -> Self {
+        match contact {
+            VerificationMethod::Email(email) => {
+                let (local, domain) = email.rsplit_once('@').unwrap_or((email, ""));
+                let first: String = local.chars().take(1).collect();
+                MaskedContact::Email {
+                    masked: format!("{first}\u{2022}\u{2022}\u{2022}@{domain}"),
+                }
+            }
+            VerificationMethod::Phone(phone_number) => {
+                let digits: Vec<char> = phone_number.chars().filter(char::is_ascii_digit).collect();
+                MaskedContact::Phone {
+                    last_digits: digits[digits.len().saturating_sub(4)..].iter().collect(),
+                }
+            }
+        }
+    }
 }
 
 pub async fn user_is_two_factor_verified(
@@ -346,6 +373,26 @@ pub async fn resend_phone_verification_code(
     return send_phone_verification_code(dao, sms, rng, user_id, phone_number, purpose).await;
 }
 
+/// Sends a new code to the contact, by email or text, cancelling any it was sent before.
+pub async fn resend_verification_code(
+    dao: &AntDataFarmClient,
+    email_sender: &dyn EmailSender,
+    sms: &dyn SmsSender,
+    rng: &dyn Rng,
+    user_id: &UserId,
+    contact: &VerificationMethod,
+    purpose: CodePurpose,
+) -> Result<(), AntOnTheWebError> {
+    match contact {
+        VerificationMethod::Email(email) => {
+            resend_email_verification_code(dao, email_sender, rng, user_id, email, purpose).await
+        }
+        VerificationMethod::Phone(phone_number) => {
+            resend_phone_verification_code(dao, sms, rng, user_id, phone_number, purpose).await
+        }
+    }
+}
+
 /// Based on the received phone verification request.
 /// Ensures that if the user has attempted too many times, the attempt is marked as cancelled
 /// so that the user can "resend".
@@ -429,4 +476,39 @@ pub async fn receive_phone_verification_code_for_anyone(
     otp_attempt: &str,
 ) -> Result<VerificationReceipt, anyhow::Error> {
     receive_phone_verification_code(dao, None, phone_number, otp_attempt).await
+}
+
+/// Checks a code sent to the contact for the user, by email or text, see
+/// [`receive_email_verification_code_for_user`].
+pub async fn receive_verification_code_for_user(
+    dao: &AntDataFarmClient,
+    user_id: &UserId,
+    contact: &VerificationMethod,
+    otp_attempt: &str,
+) -> Result<VerificationReceipt, anyhow::Error> {
+    match contact {
+        VerificationMethod::Email(email) => {
+            receive_email_verification_code_for_user(dao, user_id, email, otp_attempt).await
+        }
+        VerificationMethod::Phone(phone_number) => {
+            receive_phone_verification_code_for_user(dao, user_id, phone_number, otp_attempt).await
+        }
+    }
+}
+
+/// Checks a code sent to the contact for whoever it was sent for, by email or text. Should ONLY
+/// be used for password reset, see [`receive_email_verification_code_for_anyone`].
+pub async fn receive_verification_code_for_anyone(
+    dao: &AntDataFarmClient,
+    contact: &VerificationMethod,
+    otp_attempt: &str,
+) -> Result<VerificationReceipt, anyhow::Error> {
+    match contact {
+        VerificationMethod::Email(email) => {
+            receive_email_verification_code_for_anyone(dao, email, otp_attempt).await
+        }
+        VerificationMethod::Phone(phone_number) => {
+            receive_phone_verification_code_for_anyone(dao, phone_number, otp_attempt).await
+        }
+    }
 }

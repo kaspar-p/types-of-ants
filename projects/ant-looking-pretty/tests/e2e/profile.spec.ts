@@ -220,3 +220,70 @@ test("adding a phone number shows the sms terms", async ({ page, context }) => {
 
   await expect(page.getByRole("link", { name: "sms terms" })).toBeVisible();
 });
+
+/** Only this test changes the primary, and puts it back: tests share one site. */
+/**
+ * The emails as the profile lists them, each row's contact, then "pending" for a pending one.
+ * Other tests add emails of their own to the shared site, so only these emails are kept.
+ */
+async function emailsListed(page: Page, emails: string[]) {
+  const rows = await page
+    .locator("span.flex-col")
+    .filter({ has: page.getByText("someone@example.com", { exact: true }) })
+    .last()
+    .locator("span.flex-row")
+    .allTextContents();
+  return rows.flatMap((row) => {
+    const email = emails.find((e) => row.startsWith(e));
+    if (!email) return [];
+    return [row.includes("(pending)") ? `${email} pending` : email];
+  });
+}
+
+test("the primary contact says so, is first of its kind, and another can be made primary", async ({
+  page,
+  context,
+}) => {
+  const emails = [
+    "someone@example.com",
+    "someone.else@example.com",
+    "primary@example.com",
+    "primary-pending@example.com",
+  ];
+  await logIn(context);
+  await addEmail(page, "primary-pending@example.com");
+  await addEmail(page, "primary@example.com");
+  await page.fill('input[name="otp"]', "ant-abcde");
+  await page.click('input[value="add email"]');
+  await expect(page.getByText("email added!")).toBeVisible();
+
+  const original = rowOf(page, "someone@example.com");
+  const added = rowOf(page, "primary@example.com");
+  await expect(original.getByText("(primary)")).toBeVisible();
+  await expect(
+    original.getByRole("link", { name: "make primary" }),
+  ).toHaveCount(0);
+
+  await added.getByRole("link", { name: "make primary" }).click();
+  await expect(added.getByText("(primary)")).toBeVisible();
+  await expect(original.getByText("(primary)")).toHaveCount(0);
+  expect(await emailsListed(page, emails)).toEqual([
+    "primary@example.com",
+    "someone@example.com",
+    "someone.else@example.com",
+    "primary-pending@example.com pending",
+  ]);
+
+  await original.getByRole("link", { name: "make primary" }).click();
+  await expect(original.getByText("(primary)")).toBeVisible();
+  expect(await emailsListed(page, emails)).toEqual([
+    "someone@example.com",
+    "someone.else@example.com",
+    "primary@example.com",
+    "primary-pending@example.com pending",
+  ]);
+  await added.getByRole("link", { name: "remove" }).click();
+  await expect(
+    page.getByText("primary@example.com", { exact: true }),
+  ).toHaveCount(0);
+});

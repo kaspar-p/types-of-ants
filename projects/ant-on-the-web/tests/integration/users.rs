@@ -952,6 +952,39 @@ async fn users_login_returns_200_with_cookie_headers() {
 /// A browser sends a Lax cookie when a link on another site, like kasparpoland.com, opens
 /// typesofants.org, so the visitor arrives logged in. A Strict one isn't sent until a reload.
 /// Another site's POSTs, fetches and iframes still go without it.
+/// A browser can hold an auth cookie that no longer verifies, like one signed with a key since
+/// replaced. Logging in again replaces it.
+#[tokio::test]
+#[traced_test]
+async fn users_login_returns_200_auth_cookie_not_verified() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+    let res = fixture
+        .client
+        .post("/api/users/signup")
+        .json(&SignupRequest {
+            username: "user".to_string(),
+            password: "my-ant-password".to_string(),
+            password2: "my-ant-password".to_string(),
+        })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let res = fixture
+        .client
+        .post("/api/users/login")
+        .header("Cookie", "typesofants_auth=blahblahblah")
+        .json(&LoginRequest {
+            method: LoginMethod::Username("user".to_string()),
+            password: "my-ant-password".to_string(),
+        })
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(get_auth_cookie(res.headers()).contains("typesofants_auth="));
+}
+
 #[tokio::test]
 #[traced_test]
 async fn users_login_returns_200_cookie_sent_on_links_from_other_sites() {

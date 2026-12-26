@@ -3,9 +3,10 @@
 -- two-factor (try_api_token_authentication in ant-on-the-web).
 --
 --   scenarionew   cookie scenarionew:scenarionewtoken     no contacts, an account from before two-factor
---   scenarioone   cookie scenarioone:scenariononetoken    one verified email
---   scenariomany  cookie scenariomany:scenariomanytoken   two verified emails and phone numbers, and a
---                                                         pending email and phone number
+--   scenarioone   cookie scenarioone:scenariononetoken    one verified email, its primary
+--   scenariomany  cookie scenariomany:scenariomanytoken   two verified emails and phone numbers, the
+--                                                         first number primary, and a pending email
+--                                                         and phone number
 --
 -- Each logs in with the password ant-scenario-password too. The pending contacts' code is
 -- ant-scene, and they stay pending, their codes valid for 10 years. Applying it again puts the
@@ -68,6 +69,19 @@ insert into verification_attempt
   (user_id, unique_key, verification_method, expiration_seconds, one_time_code, is_verified, verified_at)
 select user_id, contact, method, 300, 'scenario', true, now()
 from scenario_contact
+;
+
+-- The contact two-factor sends its code to unasked. Deleting the contacts above cleared it.
+update registered_user u
+set
+  primary_email = primary_contact.email,
+  primary_phone_number = primary_contact.phone_number
+from (
+  values
+    ('scenarioone', 'scenario-one@example.com', null),
+    ('scenariomany', null, '+15555550100')
+) as primary_contact(user_name, email, phone_number)
+where u.user_name = primary_contact.user_name
 ;
 
 -- A contact sent a code that isn't entered yet, as POST /api/users/email leaves it.

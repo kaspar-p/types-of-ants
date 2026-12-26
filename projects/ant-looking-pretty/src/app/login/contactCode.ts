@@ -1,4 +1,10 @@
-import { addEmail, addPhoneNumber, verificationAttempt } from "@/server/posts";
+import {
+  addEmail,
+  addPhoneNumber,
+  twoFactorCode,
+  verificationAttempt,
+} from "@/server/posts";
+import type { MaskedContact } from "@/server/rpc";
 
 export type ContactMethod = "email" | "phone";
 
@@ -51,12 +57,26 @@ export async function submitCode(
   contact: string,
   otp: string,
 ): Promise<CodeOutcome> {
-  const res = await verificationAttempt({
-    method:
-      method === "phone"
-        ? { phone: { phoneNumber: contact, otp } }
-        : { email: { email: contact, otp } },
-  });
+  return verificationOutcome(
+    await verificationAttempt({
+      method:
+        method === "phone"
+          ? { phone: { phoneNumber: contact, otp } }
+          : { email: { email: contact, otp } },
+    }),
+  );
+}
+
+/** Checks the code sendPrimaryCode sent. */
+export async function submitPrimaryCode(otp: string): Promise<CodeOutcome> {
+  return verificationOutcome(
+    await verificationAttempt({ method: { primary: { otp } } }),
+  );
+}
+
+function verificationOutcome(
+  res: Awaited<ReturnType<typeof verificationAttempt>>,
+): CodeOutcome {
   switch (res.__status) {
     case 200:
       return { ok: true, alreadyAdded: false };
@@ -67,5 +87,29 @@ export async function submitCode(
     default:
       console.log("unknown", res);
       return { ok: false, msg: "something went wrong, please retry." };
+  }
+}
+
+/** What became of sending a code to the primary contact. */
+export type PrimaryCodeOutcome =
+  /** Sent, and where to. */
+  | { sentTo: MaskedContact }
+  /** Nothing to send to: the account has no primary, or this isn't a login. */
+  | { sentTo: null }
+  /** The primary couldn't be sent to, and why. */
+  | { msg: string };
+
+/** Sends a two-factor code to the account's primary contact. */
+export async function sendPrimaryCode(): Promise<PrimaryCodeOutcome> {
+  const res = await twoFactorCode();
+  switch (res.__status) {
+    case 200:
+      return { sentTo: res.sentTo };
+    case 401:
+      return { sentTo: null };
+    case 400:
+      return { msg: res.errors[0].msg.toLocaleLowerCase() };
+    default:
+      return { msg: "something went wrong, please retry." };
   }
 }

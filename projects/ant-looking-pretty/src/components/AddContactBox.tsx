@@ -1,5 +1,6 @@
 "use client";
 
+import { FormActions } from "@/components/FormGrid";
 import { useUser } from "@/app/UserProvider";
 import {
   ContactMethod,
@@ -105,12 +106,12 @@ export default function AddContactBox(props: AddContactBoxProps) {
           </span>
         </div>
         {props.method === "phone" && <SmsConsent />}
-        <div className="w-8/12">
+        <FormActions>
           <input
             type="submit"
             value={!sent ? "send one-time code" : "resend"}
           />
-        </div>
+        </FormActions>
       </form>
 
       {sent && (
@@ -128,9 +129,9 @@ export default function AddContactBox(props: AddContactBoxProps) {
               onChange={(e) => setOtp(e.target.value)}
             />
           </div>
-          <div className="w-8/12">
+          <FormActions>
             <input type="submit" value={`add ${noun}`} />
-          </div>
+          </FormActions>
         </form>
       )}
     </>

@@ -54,6 +54,21 @@ const posts = {
       ]),
     }),
   },
+  primaryContact: {
+    responseType: "PrimaryContactResponse",
+    path: "/api/users/primary-contact",
+    inputDataSchema: z.object({
+      method: z.union([
+        z.object({ email: z.string() }),
+        z.object({ phone: z.string() }),
+      ]),
+    }),
+  },
+  twoFactorCode: {
+    responseType: "TwoFactorCodeResponse",
+    path: "/api/users/two-factor-code",
+    inputDataSchema: z.object({}),
+  },
   addPhoneNumber: {
     responseType: "AddPhoneNumberResponse",
     path: "/api/users/phone-number",
@@ -84,6 +99,11 @@ const posts = {
         z.object({
           phone: z.object({
             phoneNumber: z.string(),
+            otp: z.string(),
+          }),
+        }),
+        z.object({
+          primary: z.object({
             otp: z.string(),
           }),
         }),
@@ -222,6 +242,11 @@ export const changeUsername = async (
 export const removeContact = async (
   inputData: z.infer<typeof posts.removeContact.inputDataSchema>,
 ) => await constructPost(posts.removeContact, inputData);
+export const primaryContact = async (
+  inputData: z.infer<typeof posts.primaryContact.inputDataSchema>,
+) => await constructPost(posts.primaryContact, inputData);
+export const twoFactorCode = async () =>
+  await constructPost(posts.twoFactorCode, {});
 export const addPhoneNumber = async (
   inputData: z.infer<typeof posts.addPhoneNumber.inputDataSchema>,
 ) => await constructPost(posts.addPhoneNumber, inputData);

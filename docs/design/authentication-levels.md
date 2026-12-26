@@ -27,6 +27,13 @@ Routes that have optional authentication, like suggesting a new ant, will not
 consider weak authentication as authentication at all, and will fallback to
 unauthenticated access if only weak authentication is present.
 
+A cookie that doesn't verify, like one signed with a JWT key since replaced or
+an API token since deleted, is no authentication at all on those routes, and on
+routes that need none, like logging in: the browser holding it can still see the
+site and log in again, which replaces it. Routes that need authentication refuse
+it with 401 (`OptionalFromRequestParts for AuthClaims` in
+`projects/ant-on-the-web/src/routes/lib/auth.rs`).
+
 Weak authentication is sensitive, and should only be handed out by a select few
 APIs (e.g. `POST /api/users/login`), and consumed by others (2FA related
 routes).

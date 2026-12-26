@@ -11,3 +11,15 @@ export function FormGrid(props: PropsWithChildren) {
     </div>
   );
 }
+
+/**
+ * What goes under a form's fields, like its button: as wide as a label and its input beside each
+ * other, two thirds, or on a phone, where they're one above the other, the whole width.
+ */
+export function FormActions(props: PropsWithChildren<{ className?: string }>) {
+  return (
+    <div className={`w-full sm:w-8/12 ${props.className ?? ""}`}>
+      {props.children}
+    </div>
+  );
+}

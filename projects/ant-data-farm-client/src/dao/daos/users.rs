@@ -11,6 +11,15 @@ use uuid::Uuid;
 #[derive(Debug, Serialize, Deserialize, Hash, Eq, PartialEq)]
 pub struct Email(String);
 
+/// An email or phone number, a way to reach the user.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum VerificationMethod {
+    #[serde(rename = "email")]
+    Email(String),
+    #[serde(rename = "phone")]
+    Phone(String),
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct User {
     #[serde(rename = "userId")]
@@ -31,6 +40,11 @@ pub struct User {
 
     #[serde(rename = "roleName")]
     pub role_name: String,
+
+    /// The verified contact two-factor sends its code to unasked, one of `emails` or
+    /// `phone_numbers`.
+    #[serde(rename = "primaryContact")]
+    pub primary_contact: Option<VerificationMethod>,
 }
 
 pub struct UsersDao {
@@ -48,6 +62,14 @@ fn row_to_user(user_row: &Row) -> User {
         role_name: user_row.get("role_name"),
         phone_numbers: user_row.get("phone_numbers"),
         emails: user_row.get("emails"),
+        primary_contact: match (
+            user_row.get::<_, Option<String>>("primary_email"),
+            user_row.get::<_, Option<String>>("primary_phone_number"),
+        ) {
+            (Some(email), _) => Some(VerificationMethod::Email(email)),
+            (None, Some(phone_number)) => Some(VerificationMethod::Phone(phone_number)),
+            (None, None) => None,
+        },
     }
 }
 
@@ -137,6 +159,7 @@ impl UsersDao {
             user_id: UserId(user_id),
             joined: chrono::offset::Utc::now(),
             role_name: role,
+            primary_contact: None,
         };
 
         t.commit().await?;
@@ -281,6 +304,48 @@ impl UsersDao {
         tx.commit().await?;
 
         Ok(())
+    }
+
+    /// Makes a contact on the user's account the one two-factor sends its code to, in place of any
+    /// other. False if it isn't on their account.
+    pub async fn set_primary_contact(
+        &self,
+        user_id: &UserId,
+        contact: &VerificationMethod,
+    ) -> Result<bool, anyhow::Error> {
+        let (email, phone_number) = match contact {
+            VerificationMethod::Email(e) => (Some(e.as_str()), None),
+            VerificationMethod::Phone(p) => (None, Some(p.as_str())),
+        };
+
+        // The foreign keys refuse a contact not on the account with an error: checking first
+        // makes it a plain "not updated".
+        let updated = self
+            .pool
+            .get()
+            .await?
+            .execute(
+                "update registered_user u
+                set
+                    primary_email = $2,
+                    primary_phone_number = $3,
+                    updated_at = now()
+                where
+                    u.user_id = $1::uuid and (
+                        exists (
+                            select 1 from registered_user_email e
+                            where e.user_id = u.user_id and e.user_email = $2
+                        ) or
+                        exists (
+                            select 1 from registered_user_phone_number p
+                            where p.user_id = u.user_id and p.phone_number = $3
+                        )
+                    )",
+                &[&user_id.0, &email, &phone_number],
+            )
+            .await?;
+
+        Ok(updated == 1)
     }
 
     /// Deletes an email from the user's account. False if it wasn't on it.

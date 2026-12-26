@@ -9,7 +9,7 @@ use crate::{
         two_factor,
     },
     state::{ApiRoutes, ApiState, InnerApiState},
-    two_factor::{CodePurpose, VerificationMethod, VerificationReceipt},
+    two_factor::{CodePurpose, MaskedContact, VerificationMethod, VerificationReceipt},
 };
 use ant_data_farm::{
     users::{User, UserId},
@@ -285,6 +285,10 @@ pub enum VerificationSubmission {
         phone_number: String,
         otp: String,
     },
+
+    /// The code POST /two-factor-code sent to the user's primary contact.
+    #[serde(rename = "primary")]
+    Primary { otp: String },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -309,113 +313,134 @@ async fn two_factor_verification_attempt(
     // phone number/email 2fa then they won't be able to be strongly authenticated.
     let user = authenticate_weak(&auth, &dao).await?;
 
-    let canonical = match &req.method {
-        VerificationSubmission::Phone { phone_number, .. } => {
-            canonicalize_phone_number(&phone_number).map_err(|_| {
-                AntOnTheWebError::ValidationError(ValidationError::one(ValidationMessage::invalid(
-                    "submission.phoneNumber",
+    let (method, otp) = match req.method {
+        VerificationSubmission::Phone { phone_number, otp } => (
+            canonicalize_phone_number(&phone_number)
+                .map(VerificationMethod::Phone)
+                .map_err(|_| {
+                    AntOnTheWebError::ValidationError(ValidationError::one(
+                        ValidationMessage::invalid("submission.phoneNumber"),
+                    ))
+                })?,
+            otp,
+        ),
+        VerificationSubmission::Email { email, otp } => (
+            canonicalize_email(&email)
+                .map(VerificationMethod::Email)
+                .map_err(|_| {
+                    AntOnTheWebError::ValidationError(ValidationError::one(
+                        ValidationMessage::invalid("submission.email"),
+                    ))
+                })?,
+            otp,
+        ),
+        VerificationSubmission::Primary { otp } => (
+            user.primary_contact.clone().ok_or_else(|| {
+                AntOnTheWebError::ValidationError(ValidationError::one(ValidationMessage::msg(
+                    "No primary contact.",
                 )))
-            })?
-        }
-        VerificationSubmission::Email { email, .. } => {
-            canonicalize_email(&email).map_err(|_| {
-                AntOnTheWebError::ValidationError(ValidationError::one(ValidationMessage::invalid(
-                    "submission.email",
-                )))
-            })?
-        }
-    };
-
-    let method = match &req.method {
-        VerificationSubmission::Email { .. } => {
-            two_factor::VerificationMethod::Email(canonical.clone())
-        }
-        VerificationSubmission::Phone { .. } => {
-            two_factor::VerificationMethod::Phone(canonical.clone())
-        }
+            })?,
+            otp,
+        ),
     };
 
     let user = authenticate_or_weak_matching_method(&auth, &dao, &method, user).await?;
 
-    let verification = match &req.method {
-        VerificationSubmission::Phone { otp, .. } => {
-            two_factor::receive_phone_verification_code_for_user(
-                &dao,
-                &user.user_id,
-                &canonical,
-                &otp,
-            )
-            .await?
-        }
-        VerificationSubmission::Email { otp, .. } => {
-            two_factor::receive_email_verification_code_for_user(
-                &dao,
-                &user.user_id,
-                &canonical,
-                &otp,
-            )
-            .await?
-        }
-    };
+    let verification =
+        two_factor::receive_verification_code_for_user(&dao, &user.user_id, &method, &otp).await?;
 
-    match verification {
+    let verification_user_id = match verification {
         VerificationReceipt::Failed => {
             return Err(AntOnTheWebError::ValidationError(ValidationError::one(
                 ValidationMessage::msg("Invalid token."),
             )))
         }
+        VerificationReceipt::Success { user_id } => user_id,
+    };
+    assert_eq!(
+        user.user_id, verification_user_id,
+        "Invariant: the 2fa attempt should have the requesting-user as receiving-user!"
+    );
 
-        VerificationReceipt::Success {
-            user_id: verification_user_id,
-        } => {
-            assert_eq!(
-                user.user_id, verification_user_id,
-                "Invariant: the 2fa attempt should have the requesting-user as receiving-user!"
-            );
+    info!("Verification succeeded, user authenticated");
 
-            info!("Verification succeeded, user authenticated");
-
-            // Add that contact method to the user since it's now verified
-            match &req.method {
-                VerificationSubmission::Phone { .. } => {
-                    if !user.phone_numbers.contains(&canonical) {
-                        info!(
-                            "Adding phone number {} to user {}",
-                            &canonical, &user.username
-                        );
-                        dao.users
-                            .add_phone_number_to_user(&user.user_id, &canonical)
-                            .await?;
-                    } else {
-                        info!(
-                            "Phone number {} already added to user {}",
-                            &canonical, &user.username
-                        );
-                    }
-                }
-                VerificationSubmission::Email { .. } => {
-                    if !user.emails.contains(&canonical) {
-                        info!("Adding email {} to user {}", &canonical, &user.username);
-                        dao.users
-                            .add_email_to_user(&user.user_id, &canonical)
-                            .await?;
-                    } else {
-                        info!(
-                            "Email {} already added to user {}",
-                            &canonical, &user.username
-                        );
-                    }
-                }
+    // Add that contact method to the user since it's now verified
+    let on_account = match &method {
+        VerificationMethod::Phone(p) => user.phone_numbers.contains(p),
+        VerificationMethod::Email(e) => user.emails.contains(e),
+    };
+    if on_account {
+        info!("{method:?} already added to user {}", &user.username);
+    } else {
+        info!("Adding {method:?} to user {}", &user.username);
+        match &method {
+            VerificationMethod::Phone(p) => {
+                dao.users.add_phone_number_to_user(&user.user_id, p).await?
             }
-
-            // Overwrite the old cookie with a new 2fa cookie
-            cookies.add(make_auth_cookie(user.user_id.clone())?.1);
-
-            return Ok(AntOnTheWebResponse::VerificationAttemptResponse(
-                VerificationAttemptResponse::Success,
-            ));
+            VerificationMethod::Email(e) => dao.users.add_email_to_user(&user.user_id, e).await?,
         }
     }
+
+    // The first verified contact is where the next login's code goes, until the user picks another.
+    if user.primary_contact.is_none() {
+        info!("{method:?} is user {}'s primary contact", &user.username);
+        dao.users
+            .set_primary_contact(&user.user_id, &method)
+            .await?;
+    }
+
+    // Overwrite the old cookie with a new 2fa cookie
+    cookies.add(make_auth_cookie(user.user_id.clone())?.1);
+
+    return Ok(AntOnTheWebResponse::VerificationAttemptResponse(
+        VerificationAttemptResponse::Success,
+    ));
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TwoFactorCodeResponse {
+    /// Where the code went, or none: the user has no primary contact, and two-factor asks for one.
+    pub sent_to: Option<MaskedContact>,
+}
+
+/// Sends a two-factor code to the user's primary contact, so logging in asks only for the code.
+async fn two_factor_code(
+    auth: AuthClaims,
+    State(InnerApiState {
+        dao,
+        sms,
+        rng,
+        email,
+        ..
+    }): ApiState,
+) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
+    // AuthN: the password alone, as the code is what proves the rest.
+    let user = authenticate_weak(&auth, &dao).await?;
+
+    let sent_to = match &user.primary_contact {
+        None => {
+            info!("user {} has no primary contact", user.user_id);
+            None
+        }
+        Some(contact) => {
+            two_factor::resend_verification_code(
+                &dao,
+                email.as_ref(),
+                sms.as_ref(),
+                rng.as_ref(),
+                &user.user_id,
+                contact,
+                CodePurpose::TwoFactor,
+            )
+            .await?;
+            Some(MaskedContact::new(contact))
+        }
+    };
+
+    Ok(AntOnTheWebResponse::TwoFactorCodeResponse(
+        TwoFactorCodeResponse { sent_to },
+    ))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -657,7 +682,45 @@ async fn remove_contact(
     };
     info!("removed {method:?} from user {}", user.user_id);
 
+    // Removing the primary cleared it: another verified contact takes its place.
+    if user.primary_contact.as_ref() == Some(&method) {
+        if let Some(next) = verifications.verified.iter().find(|v| **v != method) {
+            info!("{next:?} is user {}'s primary contact", user.user_id);
+            dao.users.set_primary_contact(&user.user_id, next).await?;
+        }
+    }
+
     Ok(AntOnTheWebResponse::RemoveContactResponse)
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PrimaryContactRequest {
+    pub method: VerificationMethod,
+}
+
+/// Makes a verified contact on the user's account the one two-factor sends its code to.
+async fn primary_contact(
+    auth: AuthClaims,
+    State(InnerApiState { dao, .. }): ApiState,
+    Json(req): Json<PrimaryContactRequest>,
+) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
+    let user = authenticate(&auth, &dao).await?;
+    let method = canonicalize_method(&req.method)?;
+
+    let verifications = two_factor::user_is_two_factor_verified(&dao, &user).await?;
+    if !verifications.verified.contains(&method)
+        || !dao
+            .users
+            .set_primary_contact(&user.user_id, &method)
+            .await?
+    {
+        return Err(AntOnTheWebError::ValidationError(ValidationError::one(
+            ValidationMessage::msg("Not a verified contact on your account."),
+        )));
+    }
+    info!("{method:?} is user {}'s primary contact", user.user_id);
+
+    Ok(AntOnTheWebResponse::PrimaryContactResponse)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -731,30 +794,16 @@ async fn password_reset_code(
     match verified_user {
         None => info!("no user verified {method:?}"),
         Some(u) => {
-            let sent = match &method {
-                VerificationMethod::Email(e) => {
-                    two_factor::resend_email_verification_code(
-                        &dao,
-                        email.as_ref(),
-                        rng.as_ref(),
-                        &u.user_id,
-                        e,
-                        CodePurpose::PasswordReset,
-                    )
-                    .await
-                }
-                VerificationMethod::Phone(p) => {
-                    two_factor::resend_phone_verification_code(
-                        &dao,
-                        sms.as_ref(),
-                        rng.as_ref(),
-                        &u.user_id,
-                        p,
-                        CodePurpose::PasswordReset,
-                    )
-                    .await
-                }
-            };
+            let sent = two_factor::resend_verification_code(
+                &dao,
+                email.as_ref(),
+                sms.as_ref(),
+                rng.as_ref(),
+                &u.user_id,
+                &method,
+                CodePurpose::PasswordReset,
+            )
+            .await;
 
             match sent {
                 Ok(_) => Ok(()),
@@ -795,6 +844,12 @@ async fn password_reset_secret(
     State(InnerApiState { dao, .. }): ApiState,
     Json(req): Json<PasswordResetSecretRequest>,
 ) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
+    let invalid = || {
+        AntOnTheWebError::ValidationError(ValidationError::one(ValidationMessage::msg(
+            "Invalid code.",
+        )))
+    };
+
     let (method, otp) = match &req.method {
         VerificationSubmission::Email { email, otp } => {
             (VerificationMethod::Email(email.clone()), otp)
@@ -802,23 +857,12 @@ async fn password_reset_secret(
         VerificationSubmission::Phone { phone_number, otp } => {
             (VerificationMethod::Phone(phone_number.clone()), otp)
         }
+        // Whose primary is unknown without a login: the reset names its contact.
+        VerificationSubmission::Primary { .. } => return Err(invalid()),
     };
     let method = canonicalize_method(&method)?;
 
-    let receipt = match &method {
-        VerificationMethod::Email(e) => {
-            two_factor::receive_email_verification_code_for_anyone(&dao, e, otp).await?
-        }
-        VerificationMethod::Phone(p) => {
-            two_factor::receive_phone_verification_code_for_anyone(&dao, p, otp).await?
-        }
-    };
-
-    let invalid = || {
-        AntOnTheWebError::ValidationError(ValidationError::one(ValidationMessage::msg(
-            "Invalid code.",
-        )))
-    };
+    let receipt = two_factor::receive_verification_code_for_anyone(&dao, &method, otp).await?;
 
     let user_id = match receipt {
         VerificationReceipt::Failed => return Err(invalid()),
@@ -1089,6 +1133,7 @@ pub fn routes() -> ApiRoutes {
         .get("/user", get(get_user_by_name))
         .post("/username", post(change_username))
         .post("/remove-contact", post(remove_contact))
+        .post("/primary-contact", post(primary_contact))
         .get("/user/{user_name}", get(get_user_by_name))
         .layer(log.clone());
 
@@ -1101,6 +1146,7 @@ pub fn routes() -> ApiRoutes {
             "/verification-attempt",
             post(two_factor_verification_attempt),
         )
+        .post("/two-factor-code", post(two_factor_code))
         .post("/password", post(password))
         .post("/password-reset-code", post(password_reset_code))
         .post("/password-reset-secret", post(password_reset_secret))

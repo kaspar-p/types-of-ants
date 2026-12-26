@@ -11,7 +11,7 @@ use crate::{
     users::{
         AddEmailResponse, AddPhoneNumberResponse, GetUserResponse, LoginResponse,
         PasswordResetCodeResponse, PasswordResetSecretResponse, SignupResponse,
-        VerificationAttemptResponse,
+        TwoFactorCodeResponse, VerificationAttemptResponse,
     },
 };
 
@@ -25,6 +25,8 @@ pub enum AntOnTheWebResponse {
     GetUserResponse(GetUserResponse),
     ChangeUsernameResponse,
     RemoveContactResponse,
+    PrimaryContactResponse,
+    TwoFactorCodeResponse(TwoFactorCodeResponse),
     VerificationAttemptResponse(VerificationAttemptResponse),
     AddPhoneNumberResponse(AddPhoneNumberResponse),
     AddEmailResponse(AddEmailResponse),

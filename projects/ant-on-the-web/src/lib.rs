@@ -83,6 +83,7 @@ pub fn make_routes(
     opts: ApiOptions,
 ) -> Result<Router, anyhow::Error> {
     debug!("Initializing API routes...");
+    routes::lib::jwt::load_keys();
 
     let throttling = Arc::new(
         GovernorConfigBuilder::default()

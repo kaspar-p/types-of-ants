@@ -142,6 +142,25 @@ for (const screen of SCREENS) {
       expect(await overflow(page)).toBe(0);
     });
 
+    /**
+     * A form's button spans its fields: on a laptop the label and input beside each other, on a
+     * phone the input alone, which then spans the form.
+     */
+    test("the login button is as wide as the fields above it", async ({
+      page,
+    }) => {
+      await page.goto("/login/");
+      const login = page.locator("form").first();
+      const label = await login.getByText("your password:").boundingBox();
+      const input = await login.locator('input[name="password"]').boundingBox();
+      const button = await login.locator('input[value="login"]').boundingBox();
+
+      const fieldsLeft = Math.min(label!.x, input!.x);
+      const fieldsRight = input!.x + input!.width;
+      expect(button!.x + button!.width).toBeCloseTo(fieldsRight, 0);
+      expect(button!.x).toBeLessThanOrEqual(fieldsLeft + 4);
+    });
+
     for (const [add, box] of [
       ["add?", "add an email"],
       ["change password?", "enter new password"],

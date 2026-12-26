@@ -3,6 +3,9 @@ import * as z from "zod/mini";
 import { getEndpoint, getFetchOptions } from "./lib";
 import { backendFetch, type BackendResponse } from "./backend";
 
+/** The verified contact two-factor sends its code to unasked, or none while the account has none. */
+export type PrimaryContact = { email: string } | { phone: string } | null;
+
 const antSchema = z.object({
   antId: z.string(),
   hash: z.optional(z.number()),
@@ -166,6 +169,12 @@ const queries = {
         emails: z.array(z.string()),
         joined: z.number(),
         phoneNumbers: z.array(z.string()),
+        primaryContact: z.nullable(
+          z.union([
+            z.object({ email: z.string() }),
+            z.object({ phone: z.string() }),
+          ]),
+        ),
       }),
       pendingEmails: z.array(z.string()),
       pendingPhoneNumbers: z.array(z.string()),
@@ -177,6 +186,7 @@ const queries = {
         emails: string[];
         joined: number;
         username: string;
+        primaryContact: PrimaryContact;
       };
       pendingEmails: string[];
       pendingPhoneNumbers: string[];
@@ -187,6 +197,7 @@ const queries = {
         emails: string[];
         joined: Date;
         username: string;
+        primaryContact: PrimaryContact;
         pendingEmails: string[];
         pendingPhoneNumbers: string[];
       };

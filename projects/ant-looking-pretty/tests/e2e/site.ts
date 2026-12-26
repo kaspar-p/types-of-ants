@@ -29,7 +29,21 @@ const USER = {
   emails: ["someone@example.com", "someone.else@example.com"],
   phoneNumbers: ["+15555550123", "+15555550199"],
   joined: 1700000000,
+  primaryContact: { email: "someone@example.com" } as
+    { email: string } | { phone: string } | null,
 };
+
+/** The contact as ant-on-the-web's remove-contact and primary-contact take it. */
+type Contact = { email?: string; phone?: string };
+
+function isPrimary(contact: Contact): boolean {
+  const primary = USER.primaryContact as Contact | null;
+  return (
+    primary !== null &&
+    primary.email === contact.email &&
+    primary.phone === contact.phone
+  );
+}
 
 const WORDS = [
   "ant",
@@ -207,15 +221,49 @@ async function antOnTheWeb(req: IncomingMessage, res: ServerResponse) {
           errors: [{ msg: "Can't remove your last verified contact." }],
         });
       list.splice(list.indexOf(contact), 1);
+      // Another contact takes the removed primary's place.
+      if (isPrimary(method as Contact))
+        USER.primaryContact = USER.emails.length
+          ? { email: USER.emails[0] }
+          : { phone: USER.phoneNumbers[0] };
       return json(200, { __type: "RemoveContactResponse" });
+    }
+    case "POST /api/users/primary-contact": {
+      const { method } = await body(req);
+      const { email, phone } = method as Contact;
+      const onAccount =
+        email !== undefined
+          ? USER.emails.includes(email)
+          : USER.phoneNumbers.includes(String(phone));
+      if (!onAccount)
+        return json(400, {
+          __type: "ValidationError",
+          errors: [{ msg: "Not a verified contact on your account." }],
+        });
+      USER.primaryContact =
+        email !== undefined ? { email } : { phone: String(phone) };
+      return json(200, { __type: "PrimaryContactResponse" });
+    }
+    case "POST /api/users/two-factor-code": {
+      // Always the same answer: the profile's test changes the primary while logins run.
+      return loggedIn(req)
+        ? json(200, {
+            __type: "TwoFactorCodeResponse",
+            sentTo: {
+              method: "email",
+              masked: "s\u2022\u2022\u2022@example.com",
+            },
+          })
+        : json(401, { __type: "AccessDenied", msg: "access denied." });
     }
     case "POST /api/users/verification-attempt": {
       const { method } = await body(req);
-      const { email, phone } = method as {
+      const { email, phone, primary } = method as {
         email?: { email: string; otp: string };
         phone?: { phoneNumber: string; otp: string };
+        primary?: { otp: string };
       };
-      const submission = (email ?? phone) as { otp: string };
+      const submission = (email ?? phone ?? primary) as { otp: string };
       // A pending contact the code was right for joins the account.
       if (submission.otp === OTP) {
         if (email && pendingEmails.includes(email.email)) {

@@ -4,7 +4,7 @@ import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Text } from "@/components/Text";
-import { FormGrid } from "@/components/FormGrid";
+import { FormActions, FormGrid } from "@/components/FormGrid";
 
 export type LoginBoxProps = {
   setWeakAuth: (weakAuth: boolean) => void;
@@ -97,14 +97,14 @@ export const LoginBox = (props: LoginBoxProps) => {
           </span>
         </FormGrid>
 
-        <div className="flex flex-row justify-start w-8/12">
+        <FormActions className="flex flex-row justify-start">
           <Link href="/login/forgot-password">
             <Text>forgot your password?</Text>
           </Link>
-        </div>
-        <div className="flex flex-row justify-center w-8/12">
+        </FormActions>
+        <FormActions className="flex flex-row justify-center">
           <input type="submit" className="w-full m-1" value="login" />
-        </div>
+        </FormActions>
         <span className="m-1 content-center">
           <Text
             color={

@@ -191,6 +191,10 @@ where
 /// Implement OptionalFromRequestParts for AuthClaims because not every API
 /// needs to be strictly authenticated, it just helps if it is. For example, /api/ants/suggest
 /// does not require it, but should use it if it's included.
+///
+/// An auth cookie that doesn't verify, like one signed with a key since replaced, is no login
+/// here: a route anyone can use serves the browser holding it as anyone, so it can still see the
+/// site and log in again. Routes that need a login refuse it, through [`FromRequestParts`].
 impl<S> OptionalFromRequestParts<S> for AuthClaims
 where
     InnerApiState: FromRef<S>,
@@ -202,7 +206,10 @@ where
         parts: &mut http::request::Parts,
         state: &S,
     ) -> Result<Option<Self>, Self::Rejection> {
-        request_claims(parts, state).await
+        match request_claims(parts, state).await {
+            Err(AntOnTheWebError::AccessDenied(_)) => Ok(None),
+            claims => claims,
+        }
     }
 }
 

@@ -75,6 +75,21 @@ async fn ants_released_ants_returns_200_from_memory() {
     assert_eq!(first, second);
 }
 
+/// A browser can hold an auth cookie that no longer verifies, like one signed with a key since
+/// replaced. The ants are for anyone, so they're shown as to anyone.
+#[tokio::test]
+#[traced_test]
+async fn ants_released_ants_returns_200_auth_cookie_not_verified() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+    let res = fixture
+        .client
+        .get("/api/ants/released-ants")
+        .header("Cookie", "typesofants_auth=blahblahblah")
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
 /// What's in memory is forgotten with a release: the ants it releases are on the next page.
 #[tokio::test]
 #[traced_test]
@@ -329,6 +344,24 @@ async fn ants_suggest_returns_200_even_if_not_authenticated() {
         .client
         .post("/api/ants/suggest")
         .json(&req)
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+/// A suggestion needs no login, so one from a cookie that no longer verifies is anonymous.
+#[tokio::test]
+#[traced_test]
+async fn ants_suggest_returns_200_auth_cookie_not_verified() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+
+    let res = fixture
+        .client
+        .post("/api/ants/suggest")
+        .header("Cookie", "typesofants_auth=blahblahblah")
+        .json(&SuggestionRequest {
+            suggestion_content: "some ant content".to_string(),
+        })
         .send()
         .await;
     assert_eq!(res.status(), StatusCode::OK);

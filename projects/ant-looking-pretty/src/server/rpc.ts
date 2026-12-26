@@ -12,6 +12,10 @@ export type AntOnTheWebError =
     }
   | { __status: 401; __type: "AccessDenied"; msg: "access denied." };
 
+/** Where a two-factor code went, as much of it as someone who knows only the password may see. */
+export type MaskedContact =
+  { method: "email"; masked: string } | { method: "phone"; lastDigits: string };
+
 export type Release = {
   releaseNumber: number;
   releaseLabel: string;
@@ -27,6 +31,8 @@ export type AntOnTheWebResponse = { __status: 200 } & (
   | { __type: "LogoutResponse" }
   | { __type: "ChangeUsernameResponse" }
   | { __type: "RemoveContactResponse" }
+  | { __type: "PrimaryContactResponse" }
+  | { __type: "TwoFactorCodeResponse"; sentTo: MaskedContact | null }
   | {
       __type: "AddPhoneNumberResponse";
       resolution: "added" | "alreadyAdded";

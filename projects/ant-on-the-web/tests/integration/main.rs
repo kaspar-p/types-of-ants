@@ -9,6 +9,7 @@ pub mod fixture_sms;
 pub mod hosts;
 pub mod password_reset;
 pub mod ping;
+pub mod primary_contact;
 pub mod security;
 pub mod sms;
 pub mod throttle;

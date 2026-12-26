@@ -1,7 +1,7 @@
 import { password } from "@/server/posts";
 import { useState, FormEvent } from "react";
 import { Text, Title } from "@/components/Text";
-import { FormGrid } from "@/components/FormGrid";
+import { FormActions, FormGrid } from "@/components/FormGrid";
 
 export type ChangePasswordsBoxProps = {
   secret: string;
@@ -83,14 +83,14 @@ export function ChangePasswordsBox(props: ChangePasswordsBoxProps) {
           />
           <span className="flex flex-col justify-center m-1 content-center" />
         </FormGrid>
-        <div className="w-8/12">
+        <FormActions>
           <input type="submit" value="change password" />
           <span className="flex flex-col justify-center m-1 content-center">
             <Text color={passwordValidationMsg.valid ? "good" : "bad"}>
               {passwordValidationMsg.msg}
             </Text>
           </span>
-        </div>
+        </FormActions>
       </form>
     </>
   );
