@@ -750,3 +750,22 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       loop forever**: I said ant_archive_db's would retry until something
       changed; one attempt got through about 00:05, an hour after the vacuum,
       with nothing changed.
+- [ ] **A colon inside a YAML flow sequence ends the scalar.**
+      `update-types: [version-update:semver-major]` in `.github/dependabot.yml`
+      failed to parse; quote it, `["version-update:semver-major"]`.
+- [ ] **`FROM ant-base-db:18.7` in ant-data-farm's Dockerfile looks like a
+      registry image but is built locally** from projects/ant-base-db, so
+      Dependabot has to ignore it.
+- [ ] `knowledge` **`ah` after a rebase looks hung for minutes**: `bin/ah`
+      rebuilds anthill, and a rebase touches files across the workspace, so
+      `ah tool secret create` printed nothing for over 2 minutes. I took it for
+      a Keychain prompt and killed it at 30s; given 10 minutes it finished.
+- [ ] `env` **Another session wrote to the shared checkout while a rebase was
+      stopped at an `edit`**: its FRICTION.md lines made `rebase --continue`
+      refuse, and its stash, made against the old commit's file, conflicted on
+      pop. Stash only the other session's paths, then re-append its lines to
+      the rewritten file.
+- [ ] `knowledge` **A change amended into an old commit conflicts with each
+      later commit that reshaped the same lines**: moving the Twilio
+      key SID into a secret at 4c7337e conflicted at b866386, which made every
+      `load_secret` `.parse::<Text>()`.

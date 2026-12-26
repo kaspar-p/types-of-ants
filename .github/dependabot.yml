@@ -1,0 +1,61 @@
+# Dependabot reads manifests only: versions pinned in Makefiles, like ant-worker-ebpf-exporter's
+# ebpf_exporter and libbpf or the Prometheus exporters' releases, are invisible to it.
+version: 2
+
+updates:
+  # Every crate is a member of the root workspace, so one Cargo.lock covers them all.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  # Next.js frontends and ant-using-email; a glob so a new project's package.json is picked up.
+  - package-ecosystem: npm
+    directories:
+      - /projects/*
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      # Next.js and React release in lockstep, and a bump of one alone fails to build.
+      nextjs:
+        patterns:
+          - next
+          - "@next/*"
+          - eslint-config-next
+          - react
+          - react-dom
+          - "@types/react"
+          - "@types/react-dom"
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directories:
+      - /projects/*
+      - /projects/*/tests/*
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      # Built locally from projects/ant-base-db, it's on no registry.
+      - dependency-name: ant-base-db
+      # A new major of postgres can't read the last one's data directory; ant-base-db's
+      # pgautoupgrade is what moves a database across majors.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+      # The test images stand in for the hosts' Ubuntu release.
+      - dependency-name: ubuntu
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: gomod
+    directory: /static_site/cli
+    schedule:
+      interval: monthly
