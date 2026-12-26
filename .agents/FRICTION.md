@@ -130,6 +130,30 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       an error, not a capped answer.
 - [ ] **zsh's `echo` turns `\t` into a tab.** Use `printf` to pass text with
       backslashes.
+- [ ] `env` **zsh expands an unquoted `--include=*.md`.** `grep -r ...
+      --include=*.md` failed "no matches found" before grep ran; quote the
+      glob. Seen 2026-12-26 1x.
+- [ ] `knowledge` **macOS sed has no `\b`.** A `s/word\b/.../` silently
+      matches nothing there; use Python or perl for word-boundary renames. Seen
+      2026-12-26 1x.
+- [ ] `knowledge` **OpenSSL 4's `-not_before` takes no `now`.** It wants `today`
+      or `[CC]YYMMDDHHMMSSZ`; `-not_after` alone is enough for a short-lived
+      test CA. Seen 2026-12-26 1x.
+- [ ] `knowledge` **A spire-agent's own SPIFFE ID isn't the join token's
+      `-spiffeID`.** It's `spire/agent/join_token/<token>`; the token's ID is an
+      alias entry parented on it. Seen 2026-12-26 1x.
+- [ ] `env` **No unix socket on a macOS directory mounted into Docker.**
+      spire-server with its `socket_path` under a bind-mounted `PERSIST_DIR`
+      logged "Starting Server APIs", then stopped them in the same second with
+      no error at info, and stayed running, serving nothing. A Docker volume
+      works. Seen 2026-12-26 1x.
+- [ ] `env` **Docker's published port listens before the program does.** `ah
+      dev` waits for a dependency's port, which Docker opens at once: ant-notary
+      started during ant-notary-db's first start, and spire-server got "EOF".
+      Seen 2026-12-26 2x.
+- [ ] `knowledge` **A new SPIRE entry takes a few seconds to reach the agent.**
+      `spire-agent api fetch x509` right after `entry create` said "no identity
+      issued"; it worked 5 seconds later. Seen 2026-12-26 1x.
 - [ ] **Timing a TCP connect from bash measures bash.** Forking `date` around
       the connect read 25ms; Python measured the same connect at 1.65ms.
 - [ ] **`probe.sh` runs with `set -u`.** A `local x` left unset fails the whole
@@ -173,6 +197,14 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Running the stack safely
 
+- [ ] `knowledge` **Projects that need each other are still separate
+      projects.** I wrote one test running ant-notary, ant-notary-db and
+      ant-notary-agent together, because none runs without the next. Each
+      project stands alone: its own `tests/run.sh` tests only itself, it
+      declares what it needs in anthill.json's `dependencies`, and running them
+      together is `ah dev <project>`, which starts those first. Nothing in
+      CLAUDE.md says a test never spans projects; it only says how `ah dev`
+      starts dependencies. Seen 2026-12-26 1x.
 - [ ] **Dev and prod zookeeper share one database.** `secrets/dev/build.cfg`
       and `dev-fs/dev-fs/envs/prod.build.cfg` both point at `localhost:3234`,
       the container that holds the real deployment state. There is no dev

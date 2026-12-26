@@ -1,0 +1,34 @@
+#!/bin/bash
+
+set -euo pipefail
+
+repository_root="$(git rev-parse --show-toplevel)"
+
+export SECRETS_DIR="$repository_root/secrets/dev"
+export VERSION="dev"
+export PERSIST_DIR="$repository_root/projects/ant-notary-db/database-files"
+
+reset=false
+for arg in "$@"; do
+  if [[ "$arg" == "--reset" ]]; then
+    reset=true
+  fi
+done
+
+if [[ "$reset" == true ]]; then
+  echo "Wiping $PERSIST_DIR..."
+  rm -rf "$PERSIST_DIR"
+fi
+
+# ant-notary-db is built FROM ant-base-db, a local image.
+make -C "$repository_root/projects/ant-base-db" image
+
+mo --fail-not-set "${repository_root}/projects/ant-notary-db/docker-compose.yml" > "/tmp/ant-notary-db.compose.yaml"
+
+docker-compose \
+  --project-directory "${repository_root}" \
+  --file /tmp/ant-notary-db.compose.yaml \
+  up \
+  --build \
+  --force-recreate \
+  ant-notary-db

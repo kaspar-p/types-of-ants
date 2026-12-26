@@ -104,25 +104,21 @@ system. Facts go in `DESIGN.md` instead.
       after boot (docs/design/2026-12-13-mtls.md, Failure modes).
 - [ ] What does an ECDSA P-256 TLS handshake cost on the hosts' Cortex-A53s,
       with rustls and with nginx? Measured on one host before the mTLS rollout's
-      step 3.
-- [ ] Grafana 13.0.1's server has no client CA setting (`pkg/api/http_server.go`
-      sets no `ClientAuth`), so ant-monitor-fe's port can't refuse a caller
-      without a certificate, which the mTLS doc's deploy check requires. What
-      checks callers in front of it?
+      first step.
 - [ ] Does Grafana's `POST /api/admin/provisioning/datasources/reload` make a
       datasource present a renewed client certificate on its next query, or does
       Grafana keep a cached HTTP client? `$__file{}` is expanded at each
       provisioning load (`pkg/services/provisioning/values/values.go`); the
       client cache wasn't read.
-- [ ] How do alex01's and hisbaan01's owners get SPIRE's next root each year,
-      within the 23 days between it reaching the bundle and it signing?
+- [ ] How do alex01's, hisbaan01's and greg01's owners get a new root when we
+      replace it, between it reaching the bundle and it signing?
 - [ ] With nginx requiring a client certificate on the internal domains only,
       does a browser reusing an HTTP/2 connection from typesofants.org (same
       wildcard certificate) for ant-monitor-fe.typesofants.org get a 421, and
       does it retry on a new connection?
-- [ ] Do alex01's and hisbaan01's TLS fronts terminate TLS themselves, and can
-      their owners verify a client certificate against our root there, or pass
-      the connection through to the container?
+- [ ] Do alex01's, hisbaan01's and greg01's TLS fronts terminate TLS themselves,
+      and can their owners verify a client certificate against our roots there,
+      or pass the connection through to the container?
 - [ ] When will Twilio approve the 10DLC campaign? `ah tool twilio campaign`
       said `IN_PROGRESS` on 2026-12-23. Until then, adding a phone number from
       the profile sends a code that never arrives.

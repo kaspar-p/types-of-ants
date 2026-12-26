@@ -1,0 +1,49 @@
+{{- /* spire-agent's config. consul-template fills in where ant-notary is, and starts the agent
+       again when it moves. docs/design/2026-12-13-mtls.md says why each value is what it is. */ -}}
+{{- $address := "127.0.0.1" -}}
+{{- $port := 1 -}}
+{{- range service "ant-notary|passing" -}}
+{{- if eq .ServiceMeta.role "infra" -}}
+{{- $address = .Address -}}
+{{- $port = .Port -}}
+{{- end -}}
+{{- end -}}
+agent {
+  data_dir = "{{ env "PERSIST_DIR" }}/data"
+  log_level = "INFO"
+  server_address = "{{ $address }}"
+  server_port = "{{ $port }}"
+  # The Workload API, where each unit's identity unit asks for its certificate.
+  socket_path = "/run/spire/agent.sock"
+  trust_domain = "typesofants.org"
+  # The roots it trusts ant-notary by, before it has its own certificate.
+  trust_bundle_path = "{{ env "TYPESOFANTS_SECRET_DIR" }}/notary_roots.secret"
+  # Every certificate is replaced at 45 days left: a service's, 47 days long, every 2 days, and
+  # the agent's own, 60 days long, every 15.
+  availability_target = "1080h"
+}
+
+plugins {
+  NodeAttestor "join_token" {
+    plugin_data {}
+  }
+
+  # Its own key, kept across restarts: with it, the agent needs no new join token.
+  KeyManager "disk" {
+    plugin_data {
+      directory = "{{ env "PERSIST_DIR" }}/data"
+    }
+  }
+
+  # Which systemd unit a caller is in, asked of systemd over D-Bus.
+  WorkloadAttestor "systemd" {
+    plugin_data {}
+  }
+}
+
+telemetry {
+  Prometheus {
+    host = "0.0.0.0"
+    port = {{ env "METRICS_PORT" }}
+  }
+}

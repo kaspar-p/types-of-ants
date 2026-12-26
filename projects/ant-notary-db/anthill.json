@@ -1,0 +1,19 @@
+{
+  "project": "ant-notary-db",
+  "description": "ant-notary's datastore: SPIRE's registration entries, agents and bundle",
+  "build": "docker",
+  "archetype": {
+    "postgres": {
+      "monitoring_database": "notary"
+    }
+  },
+  "ports": {
+    "primary": 3288
+  },
+  "secrets": [
+    { "name": "ant_notary_db_db", "format": "text" },
+    { "name": "ant_notary_db_user", "format": "text" },
+    { "name": "ant_notary_db_password", "format": "text" },
+    { "name": "ant_db_monitoring_password", "format": "text" }
+  ]
+}

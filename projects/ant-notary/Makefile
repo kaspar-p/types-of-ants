@@ -1,0 +1,58 @@
+PROJECT = ant-notary
+
+SPIRE_VERSION=1.16.0
+
+ifeq ($(HASHICORP_ARCH),)
+    $(error HASHICORP_ARCH is not set. Please define it.)
+endif
+
+ifeq ($(BUILD_OUTPUT_DIR),)
+    $(error BUILD_OUTPUT_DIR is not set. Please define it.)
+endif
+
+# SPIRE names its builds like Hashicorp, e.g. spire-1.16.0-linux-arm64-musl.tar.gz. The musl
+# builds are static, so the hosts' glibc doesn't matter. One tarball has the server and the agent.
+SPIRE_TARFILE=spire-$(SPIRE_VERSION)-linux-$(HASHICORP_ARCH)-musl.tar.gz
+# Per architecture: `ah build` builds them at once.
+SPIRE_DIR=build/.packaging/spire_$(HASHICORP_ARCH)
+
+# How `file` names each architecture's machine, to check the binary was built for it.
+ELF_MACHINE_arm64=ARM aarch64
+ELF_MACHINE_amd64=x86-64
+ELF_MACHINE=$(ELF_MACHINE_$(HASHICORP_ARCH))
+ifeq ($(ELF_MACHINE),)
+    $(error No ELF_MACHINE_$(HASHICORP_ARCH), the machine `file` names for HASHICORP_ARCH)
+endif
+
+-include ../../Common.mk
+
+all: release
+
+release: $(BUILD_OUTPUT_DIR)/spire-server $(BUILD_OUTPUT_DIR)/server.conf
+	@echo "built" >> /dev/stderr
+
+clean:
+	rm -rf build
+
+build/.cache/:
+	@mkdir -p $@
+
+build/.cache/$(SPIRE_TARFILE): | build/.cache/
+# For example: https://github.com/spiffe/spire/releases/download/v1.16.0/spire-1.16.0-linux-arm64-musl.tar.gz
+	@cd build/.cache && \
+	wget -N https://github.com/spiffe/spire/releases/download/v$(SPIRE_VERSION)/$(SPIRE_TARFILE)
+
+$(SPIRE_DIR)/spire-$(SPIRE_VERSION)/bin/spire-server: build/.cache/$(SPIRE_TARFILE)
+	@mkdir -p $(SPIRE_DIR)
+	@tar -xz -f $< -C $(SPIRE_DIR) spire-$(SPIRE_VERSION)/bin/spire-server
+	@touch $@
+
+# A binary for another machine fails on the host with "Exec format error", after the deploy.
+$(BUILD_OUTPUT_DIR)/spire-server: $(SPIRE_DIR)/spire-$(SPIRE_VERSION)/bin/spire-server | $(BUILD_OUTPUT_DIR)
+	@cp $< $@
+	@file -L $@ | grep -q '$(ELF_MACHINE)' || { echo "$@ is not built for $(ELF_MACHINE)" >&2; rm $@; exit 1; }
+
+$(BUILD_OUTPUT_DIR)/%: % | $(BUILD_OUTPUT_DIR)
+	@cp $< $@
+
+.PHONY: all clean release

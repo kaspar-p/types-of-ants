@@ -1,0 +1,11 @@
+{
+  "project": "ant-notary-agent",
+  "description": "the typesofants host's SPIRE agent: hands each systemd unit its certificate",
+  "dependencies": ["ant-matchmaker", "ant-notary"],
+  "build": "makefile",
+  "cluster": "global_infrastructure",
+  "ports": {
+    "metrics": 3287
+  },
+  "secrets": [{ "name": "notary_roots", "format": "pem_certificate" }]
+}
