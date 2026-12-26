@@ -151,6 +151,12 @@ system. Facts go in `DESIGN.md` instead.
 - [ ] Is ant-zookeeper's secrets-db, which holds `ant_archive_kek`, kept
       somewhere ant-archive doesn't depend on? `secrets/` has a plaintext
       export of 2026-12-22. How it's kept and refreshed isn't in the repo.
+- [ ] Do hosts still keep installations from 2026-06-27 to 2026-11-26 with a
+      `secrets/` directory in them? ant-zookeeper's artifacts carried every
+      secret in plaintext then (135 of `services-db/`'s 460 tarballs on
+      2026-12-26, file names only), and ant-host-agent unpacks each version to
+      `~/service/<service_id>/<version>/` and its tarball to its archive
+      directory. Nothing lists a host's old installations.
 - [ ] Why did ant-data-farm's backups stop between 2026-12-16 and 2026-12-21?
       `ant_backing_it_up_last_backup_timestamp_seconds` stayed at 1797404944
       the whole time, and ant-archive-db's size stayed flat at 106895027 bytes.

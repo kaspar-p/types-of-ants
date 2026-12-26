@@ -27,7 +27,7 @@ use tokio::fs::create_dir_all;
 use tracing::{info, warn};
 
 use crate::fs::{
-    artifact_file_name, artifact_persist_dir, envs_persist_dir, project_envs_file_name,
+    artifact_file_name, artifact_persist_dir, envs_persist_dir, project_envs_file_name, scratch_dir,
 };
 use crate::{err::AntZookeeperError, secrets::SecretId, state::AntZookeeperState};
 
@@ -192,13 +192,10 @@ async fn register_artifact(
         }
     }
 
-    let global_tmp_dir = state.root_dir.join("tmp");
-    create_dir_all(&global_tmp_dir).await?;
-
     let dir = artifact_persist_dir(&state.root_dir);
     create_dir_all(&dir).await?;
 
-    let temp_dir = tempdir_in(&global_tmp_dir)?;
+    let temp_dir = tempdir_in(scratch_dir(&state.root_dir))?;
     let temp_file_path = temp_dir.path().join("input.tar.gz");
     let mut temp_file = File::create_new(&temp_file_path)?;
 

@@ -325,6 +325,8 @@ impl Fixture {
         // this run install v1.2 and assert against stale files.
         let _ = tokio::fs::remove_dir_all(&root_dir).await;
         create_dir_all(&root_dir).await.unwrap();
+        // As main does on startup.
+        ant_zookeeper::fs::clear_scratch(&root_dir).unwrap();
 
         let consul = ConsulFixture::new().await;
 

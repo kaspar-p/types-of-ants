@@ -162,6 +162,69 @@ async fn dispatch_artifact_replication_refuses_a_compose_file_with_an_undefined_
     );
 }
 
+/// What's left in ant-zookeeper's scratch directory, `tmp/`.
+fn scratch(fixture: &Fixture) -> Vec<String> {
+    fs::read_dir(fixture.state.root_dir.join("tmp"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Replication unpacks the artifact once per host: a copy left behind each time filled the
+/// laptop's disk, one artifact's size per host per deploy.
+#[test]
+#[traced_test]
+async fn dispatch_artifact_replication_leaves_no_scratch_behind() {
+    let fixture = Fixture::new(function_name!()).await;
+    tokio::fs::create_dir_all(fixture.state.root_dir.join("tmp"))
+        .await
+        .unwrap();
+    for env in ["beta", "prod"] {
+        fixture.secret(env, "jwt", b"secret");
+    }
+    let revision_id = upsert_revision(&fixture).await;
+    upload_artifact(&fixture, &revision_id, "aarch64", "v1").await;
+
+    dispatch(
+        fixture.state.clone(),
+        artifact_replication_dispatch(&revision_id, "antworker001", "v1"),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(scratch(&fixture), Vec::<String>::new());
+}
+
+#[test]
+#[traced_test]
+async fn dispatch_artifact_replication_leaves_no_scratch_behind_when_it_fails() {
+    let fixture = Fixture::new(function_name!()).await;
+    tokio::fs::create_dir_all(fixture.state.root_dir.join("tmp"))
+        .await
+        .unwrap();
+    for env in ["beta", "prod"] {
+        fixture.secret(env, "jwt", b"secret");
+    }
+    let revision_id = upsert_revision(&fixture).await;
+    upload_archive(
+        &fixture,
+        "ant-host-agent-undefined-variable-v1",
+        &revision_id,
+        "aarch64",
+        "v1",
+    )
+    .await;
+
+    dispatch(
+        fixture.state.clone(),
+        artifact_replication_dispatch(&revision_id, "antworker001", "v1"),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(scratch(&fixture), Vec::<String>::new());
+}
+
 /// The host's ant-host-agent installation `current`, its VERSION `version`.
 fn host_runs(fixture: &Fixture, version: &str) {
     let installation = fixture

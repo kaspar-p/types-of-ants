@@ -21,7 +21,7 @@ use crate::{
     event_loop::deploy::ant_host_agent,
     fs::{
         artifact_persist_dir, envs_persist_dir, global_envs_file_name, project_envs_file_name,
-        services_file_name, services_persist_dir,
+        scratch_dir, services_file_name, services_persist_dir,
     },
     secrets::SecretId,
     state::AntZookeeperState,
@@ -324,8 +324,8 @@ pub async fn replicate_artifact_step(
 
     // Construct a new tarball using the build artifact in artifact_path and inject .env and other files.
     let service_file_path = {
-        let mut dir = tempdir_in(state.root_dir.join("tmp"))?;
-        dir.disable_cleanup(true);
+        // Removed when it's dropped, the step failing or not: the tarball it makes is moved out.
+        let dir = tempdir_in(scratch_dir(&state.root_dir))?;
 
         // Unpack to a directory
         let unpack_dir_path = {

@@ -119,7 +119,10 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       ant-data-silo's `003_reset_monitoring_user_password.sh` unless
       `build/pgtmp/18.3.0/bin` is on PATH; anthill's
       `storage_explorer_scenario_applies_again` prepends the test Postgres's
-      `binary_dir()` itself, one place. Seen 2026-12-25 2x. (env, bug)
+      `binary_dir()` itself, one place. Seen 2026-12-25 2x, 2026-12-26 1x: 17
+      analytics and migrate tests failed, and with them three dispatch tests
+      that pass on every run with `psql` on PATH, which read like a flaky new
+      test. (env, bug)
 
 - [ ] `name` **anthill's binary is `anthill`, not `ah`.** `cargo test --bin ah`
       failed "no bin target named `ah`"; `ah` is a wrapper script around it.
@@ -128,6 +131,20 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       "Malformed or missing .env".
 - [ ] **`ah tool logs --limit` stops at 5000.** Loki refuses more, so 20000 is
       an error, not a capped answer.
+- [ ] `bug` **A commit on `main` fails `cargo test -p ant-zookeeper` until
+      other uncommitted work lands.** At b9d491c6 ant-notary-db's anthill.json
+      names `database_secret_name`, which only the uncommitted Docker change's
+      anthill-manifest reads, so
+      `every_docker_projects_compose_renders_in_beta_and_prod` fails "missing
+      field" in a clean worktree, and cargo stops before the integration
+      tests. Checking a commit alone takes a worktree; the shared checkout
+      always has someone's work in progress. Seen 2026-12-26 1x.
+- [ ] `knowledge` **`open(p,'w').write(f(open(p).read()))` empties the file
+      before reading it.** Python opens for writing first, so `f` got `""`,
+      raised, and left FRICTION.md empty, with other sessions' uncommitted
+      lines in it. Read into a variable on its own line first. It came back
+      from `~/.claude/file-history/<session>/` plus the later writes replayed
+      from the sessions' transcripts (2026-12-26).
 - [ ] **zsh's `echo` turns `\t` into a tab.** Use `printf` to pass text with
       backslashes.
 - [ ] `env` **zsh expands an unquoted `--include=*.md`.** `grep -r ...
@@ -548,6 +565,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **A host's RAM in `images/hosts.describe.json` is
       `hardware.memory_mib`**, not under a `memory` object; a search for
       `mem_total`/`memory.total` finds nothing and reads like it isn't probed.
+      Seen 2026-12-26 1x: each host is under a top-level `.hosts`, so
+      `to_entries[]` on the file finds one key, `hosts`, and no hardware.
 - [ ] **`tar` is aliased to `tar --disable-copyfile` in the shell.** Extracting
       fails with "Must specify one of -c, -r, -t, -u, -x" or "Option
       --no-mac-metadata is not permitted in mode -t". Call `/usr/bin/tar`.
