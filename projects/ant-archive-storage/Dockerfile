@@ -1,7 +1,7 @@
 ARG TARGET
 ARG ARCH
 
-FROM --platform=${TARGET} ubuntu:24.04
+FROM --platform=${TARGET} ubuntu:24.10
 WORKDIR /app
 
 ARG ARCH
