@@ -1,0 +1,74 @@
+# Run with projects/ant-monitor/tests/run.sh.
+rule_files:
+  - alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: render errors on every logged-in page alert
+    interval: 1m
+    input_series:
+      - series: 'ant_looking_pretty_render_errors_total{role="prod", route="/", route_type="render", source="react-server-components"}'
+        values: "0+2x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-looking-pretty.render.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, role: prod}
+            exp_annotations: {summary: "ant-looking-pretty failed 20 renders in 10 minutes in prod"}
+
+  - name: the odd render error doesn't alert
+    interval: 1m
+    input_series:
+      - series: 'ant_looking_pretty_render_errors_total{role="prod", route="/", route_type="render", source="react-server-components"}'
+        values: "0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-looking-pretty.render.errors
+        exp_alerts: []
+
+  - name: server errors on every request alert
+    interval: 1m
+    input_series:
+      - series: 'ant_looking_pretty_http_requests_total{role="prod", method="GET", route="/", status="500"}'
+        values: "0+2x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-looking-pretty.http.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, role: prod}
+            exp_annotations: {summary: "ant-looking-pretty answered 20 server errors in 10 minutes in prod"}
+
+  - name: the odd server error doesn't alert
+    interval: 1m
+    input_series:
+      - series: 'ant_looking_pretty_http_requests_total{role="prod", method="GET", route="/", status="500"}'
+        values: "0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"
+      - series: 'ant_looking_pretty_http_requests_total{role="prod", method="GET", route="/", status="404"}'
+        values: "0+50x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-looking-pretty.http.errors
+        exp_alerts: []
+
+  - name: errors in many visitors' browsers warn
+    interval: 1m
+    input_series:
+      - series: 'ant_looking_pretty_browser_errors_total{role="prod", kind="error", route="/"}'
+        values: "0+5x30"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: ant-looking-pretty.browser.errors
+        exp_alerts:
+          - exp_labels: {severity: warning, role: prod}
+            exp_annotations: {summary: "visitors' browsers threw 50 errors on typesofants in 10 minutes in prod, see ah tool logs ant-looking-pretty --grep ant_looking_pretty::browser"}
+
+  - name: the odd browser extension's error doesn't warn
+    interval: 1m
+    input_series:
+      - series: 'ant_looking_pretty_browser_errors_total{role="prod", kind="error", route="/"}'
+        values: "0+1x30"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: ant-looking-pretty.browser.errors
+        exp_alerts: []

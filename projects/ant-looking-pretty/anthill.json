@@ -29,5 +29,8 @@
   "ports": {
     "primary": 3240,
     "metrics": 3259
+  },
+  "observability": {
+    "alerts": "alerts.yaml"
   }
 }

@@ -150,7 +150,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       re-planned query. "Prepare everything" isn't free here.
 - [ ] **zsh expands `--include=*.tsx` itself.** Unquoted, `grep -rn x src
       --include=*.tsx` fails with "no matches found" before grep runs. Quote it:
-      `--include='*.tsx'`.
+      `--include='*.tsx'`. Seen 2026-12-26 1x.
 - [ ] **The shell's `grep` is ugrep, which refuses big repeats.** A pattern
       like `[^"]{0,250}` fails with "exceeds complexity limits"; read the
       transcript with Python instead.
@@ -216,6 +216,18 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **No list endpoint for the new engine.** There is no `GET /projects`.
       Seeing every project meant looping over `services.json` and calling
       `GET /projects/{id}` for each.
+- [ ] `data` **"The website is down" was down only for logged-in visitors.**
+      curl and a fresh headless Chrome got v1.825's normal page with a 200;
+      the error page showed only with a `typesofants_auth` cookie, and the
+      cause was in `ah tool logs ant-looking-pretty --level error` (ANT-ERR-175).
+      Check the logs before concluding a page is fine from a logged-out view.
+- [ ] `bug` **ant-looking-pretty deployed to prod ahead of the ant-on-the-web
+      it needs.** 827's frontend reads `primaryContact` from `GET /user`;
+      prod's backend was still 825, so its zod schema refused every logged-in
+      render (2026-12-26 06:19). Nothing orders a frontend's deploy after the
+      backend it depends on.
+- [ ] `env` **`ah tool logs` over 2h and `ah tool deployments show` each ran
+      past a 60-90s Bash timeout** and went to the background, mid-outage.
 
 ## Seeing the page
 

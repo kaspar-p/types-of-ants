@@ -1,0 +1,36 @@
+# ant-looking-pretty's alerts, from its request metrics. Tested by alerts.test.yaml.
+groups:
+  - name: render
+    rules:
+      # A page that can't render shows Next.js's error page with a 200, which probes of the
+      # logged-out / never see: like a backend answer the frontend's schema refuses, for every
+      # logged-in visitor.
+      - alert: ant-looking-pretty.render.errors
+        expr: sum by (role) (increase(ant_looking_pretty_render_errors_total[10m])) > 5
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ant-looking-pretty failed {{ $value | printf \"%.0f\" }} renders in 10 minutes in {{ $labels.role }}"
+
+  - name: http
+    rules:
+      # More than the odd one: a broken route answers every request with one.
+      - alert: ant-looking-pretty.http.errors
+        expr: sum by (role) (increase(ant_looking_pretty_http_requests_total{status=~"5.."}[10m])) > 5
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ant-looking-pretty answered {{ $value | printf \"%.0f\" }} server errors in 10 minutes in {{ $labels.role }}"
+
+  - name: browser
+    rules:
+      # Visitors' browser extensions throw too, so a warning, and only past what a few of them do.
+      - alert: ant-looking-pretty.browser.errors
+        expr: sum by (role) (increase(ant_looking_pretty_browser_errors_total[10m])) > 20
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "visitors' browsers threw {{ $value | printf \"%.0f\" }} errors on typesofants in 10 minutes in {{ $labels.role }}, see ah tool logs ant-looking-pretty --grep ant_looking_pretty::browser"
