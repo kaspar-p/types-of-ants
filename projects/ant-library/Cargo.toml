@@ -55,7 +55,7 @@ tokio-postgres = "0.7.15"
 tower = { version = "0.5", features = ["util"] }
 prometheus-client = "0.26.0"
 futures-util = "0.3"
-tower-http = { version = "0.6.8", features = ["catch-panic", "trace"] }
+tower-http = { version = "0.7.1", features = ["catch-panic", "trace"] }
 tracing = { version = "0.1.41", features = ["max_level_debug"] }
 tracing-appender = "0.2.3"
 tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
