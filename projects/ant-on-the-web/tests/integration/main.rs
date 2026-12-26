@@ -10,6 +10,7 @@ pub mod hosts;
 pub mod password_reset;
 pub mod ping;
 pub mod primary_contact;
+pub mod prints;
 pub mod security;
 pub mod sms;
 pub mod throttle;

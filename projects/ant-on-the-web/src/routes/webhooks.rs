@@ -12,7 +12,7 @@ use axum::{
     Json,
 };
 use base64::Engine;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::json;
 use stripe::{EventObject, EventType, IssuingAuthorization, Webhook};
 use tracing::debug;

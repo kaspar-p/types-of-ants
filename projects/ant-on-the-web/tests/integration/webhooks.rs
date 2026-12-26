@@ -12,7 +12,7 @@ fn make_stripe_signature(payload: &str, secret: &str) -> String {
 }
 
 fn make_stripe_signature_at(payload: &str, secret: &str, timestamp: u64) -> String {
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
     use sha2::Sha256;
     let signed_payload = format!("{}.{}", timestamp, payload);
     type HmacSha256 = Hmac<Sha256>;
@@ -352,7 +352,7 @@ async fn stripe_webhook_returns_200_unknown_event() {
 /// called followed by each form field's name and value, sorted by name, in base64.
 fn make_twilio_signature(url: &str, params: &[(&str, &str)], auth_token: &str) -> String {
     use base64::Engine;
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
 
     let mut sorted = params.to_vec();
     sorted.sort();

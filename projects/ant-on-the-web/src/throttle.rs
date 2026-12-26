@@ -4,7 +4,10 @@ use tower_governor::{
     GovernorError,
 };
 
-use crate::routes::lib::{auth::AuthClaims, jwt::decode_jwt};
+use crate::routes::lib::{
+    auth::{AuthClaims, AUTH_COOKIE_NAME},
+    jwt::decode_jwt,
+};
 
 #[derive(Clone)]
 pub struct ThrottleExtractor {
@@ -58,6 +61,18 @@ impl KeyExtractor for ThrottleExtractor {
     }
 }
 
+/// The value of the request's login cookie, among all of its cookies.
+fn auth_cookie<T>(req: &http::Request<T>) -> Option<String> {
+    req.headers()
+        .get_all(http::header::COOKIE)
+        .iter()
+        .filter_map(|header| header.to_str().ok())
+        .flat_map(cookie::Cookie::split_parse)
+        .filter_map(Result::ok)
+        .find(|cookie| cookie.name() == AUTH_COOKIE_NAME)
+        .map(|cookie| cookie.value().to_owned())
+}
+
 /// The addresses one client can send from: an IPv4 address is one client, but a home or phone gets
 /// a whole IPv6 /64 and rotates through it, so any address in it is the same client.
 fn client_of(ip: IpAddr) -> IpAddr {
@@ -77,17 +92,14 @@ impl KeyExtractor for UserIdExtractor {
         &self,
         req: &http::Request<T>,
     ) -> Result<Self::Key, tower_governor::GovernorError> {
-        let header = req
-            .headers()
-            .get(http::header::COOKIE)
-            .ok_or(tower_governor::GovernorError::UnableToExtractKey)?
-            .to_str()
-            .map_err(|_| tower_governor::GovernorError::UnableToExtractKey)?;
+        let cookie = auth_cookie(req).ok_or(GovernorError::UnableToExtractKey)?;
 
-        let claims = decode_jwt::<AuthClaims>(header)
-            .map_err(|_| tower_governor::GovernorError::UnableToExtractKey)?;
-
-        Ok(claims.sub.to_string())
+        Ok(match decode_jwt::<AuthClaims>(&cookie) {
+            Ok(claims) => claims.sub.to_string(),
+            // An API token, `user:token`, which the handler verifies. Only its user is the key,
+            // so the token itself is never held or traced here.
+            Err(_) => format!("api-token:{}", cookie.split(':').next().unwrap_or_default()),
+        })
     }
 
     fn key_name(&self, key: &Self::Key) -> Option<String> {

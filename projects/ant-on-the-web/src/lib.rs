@@ -66,6 +66,8 @@ fn handle_throttling_error(err: &GovernorError) -> Response<axum::body::Body> {
             wait_time: _,
             headers: _,
         } => (StatusCode::TOO_MANY_REQUESTS, "Throttling limit reached.").into_response(),
+        // Only a per-user limit can't find its key, when there's no login to name the user.
+        GovernorError::UnableToExtractKey => AntOnTheWebError::AccessDenied(None).into_response(),
         err => AntOnTheWebError::InternalServerError {
             id: "ANT-ERR-123",
             err: Some(anyhow::Error::msg(format!("{:?}", err))),
@@ -93,7 +95,6 @@ pub fn make_routes(
             .burst_size(opts.tps)
             .use_headers()
             .key_extractor(ThrottleExtractor::new()) // Limit based on X-Real-IP Header
-            .error_handler(|err| handle_throttling_error(&err))
             .finish()
             .unwrap(),
     );
@@ -143,7 +144,10 @@ pub fn make_routes(
                 .layer(CatchPanicLayer::custom(
                     ant_library::middleware::catch_panic,
                 ))
-                .layer(GovernorLayer { config: throttling })
+                .layer(
+                    GovernorLayer::new(throttling)
+                        .error_handler(|err| handle_throttling_error(&err)),
+                )
                 .layer(CookieManagerLayer::new())
                 .layer(axum::middleware::from_fn_with_state(
                     state.clone(),

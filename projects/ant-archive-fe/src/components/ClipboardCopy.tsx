@@ -42,7 +42,10 @@ export function ClipboardCopy(
         }}
         clickable={true}
         closeEvents={{ mouseout: true, blur: true }}
-        style={{ padding: 2 }}
+        // react-tooltip 6 measures its first show before applying `border`, and pads an inner
+        // wrapper too: the border here is measured, and the 2px is the only padding.
+        style={{ padding: 2, border: "1px solid" }}
+        className="[&>.react-tooltip-content-wrapper]:p-0!"
         delayShow={10}
         delayHide={10}
         variant="light"

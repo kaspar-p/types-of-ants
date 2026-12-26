@@ -16,7 +16,7 @@ static JWT_SECRET_KEYS: LazyLock<JwtSecretKeys> = LazyLock::new(|| {
         .0;
 
     debug!("jwt secret initialized...");
-    JwtSecretKeys::new(secret.as_bytes())
+    JwtSecretKeys::new(secret.as_bytes()).expect("jwt secret makes keys")
 });
 
 /// Reads the secret now, so a missing or empty one stops the server from starting. Read first by
@@ -32,11 +32,11 @@ struct JwtSecretKeys {
 }
 
 impl JwtSecretKeys {
-    pub fn new(secret: &[u8]) -> Self {
-        Self {
-            encoding: EncodingKey::from_secret(secret),
-            decoding: DecodingKey::from_secret(secret),
-        }
+    pub fn new(secret: &[u8]) -> Result<Self, jsonwebtoken::errors::Error> {
+        Ok(Self {
+            encoding: EncodingKey::from_secret(secret)?,
+            decoding: DecodingKey::from_secret(secret)?,
+        })
     }
 }
 
@@ -105,5 +105,33 @@ mod test {
         let claims2: Claims = decode_jwt(&jwt).unwrap();
 
         assert_eq!(claims, claims2);
+    }
+
+    /// Signed with the test secret by jsonwebtoken 9: the cookies browsers already hold.
+    const JSONWEBTOKEN_9_TOKEN: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbnQtY29tcGF0IiwiZXhwIjo0MTAyNDQ0ODAwfQ.hYzgH6-IDndqgMEKhej-NHIYpomI0042hah7OZt3cyE";
+
+    fn compat_claims() -> Claims {
+        Claims {
+            sub: "ant-compat".to_string(),
+            exp: 4102444800,
+        }
+    }
+
+    /// A login made before an upgrade stays a login after it.
+    #[test]
+    fn decode_jwt_reads_a_token_signed_before() {
+        set_var("TYPESOFANTS_SECRET_DIR", "./tests/integration/test-secrets");
+
+        let claims: Claims = decode_jwt(JSONWEBTOKEN_9_TOKEN).unwrap();
+
+        assert_eq!(claims, compat_claims());
+    }
+
+    /// While a deployment rolls out, old and new instances read each other's tokens.
+    #[test]
+    fn encode_jwt_signs_the_same_token_as_before() {
+        set_var("TYPESOFANTS_SECRET_DIR", "./tests/integration/test-secrets");
+
+        assert_eq!(encode_jwt(&compat_claims()).unwrap(), JSONWEBTOKEN_9_TOKEN);
     }
 }

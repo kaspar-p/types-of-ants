@@ -56,14 +56,14 @@ pub fn routes() -> ApiRoutes {
             .burst_size(1)
             .use_headers()
             .key_extractor(UserIdExtractor) // Limit based on User ID, authenticated routes only
-            .error_handler(|err| handle_throttling_error(&err))
             .finish()
             .unwrap(),
     );
 
     Routes::new().post(
         "/msg",
-        post(print_message)
-            .layer(ServiceBuilder::new().layer(GovernorLayer { config: throttling })),
+        post(print_message).layer(ServiceBuilder::new().layer(
+            GovernorLayer::new(throttling).error_handler(|err| handle_throttling_error(&err)),
+        )),
     )
 }
