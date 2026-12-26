@@ -1,12 +1,25 @@
-# ant-on-the-web's alerts, from its request metrics. Tested by alerts.test.yaml.
+# ant-on-the-web's alerts, from its request and auth metrics. Tested by alerts.test.yaml.
 groups:
   - name: http
     rules:
-      # More than the odd one: a broken route or database answers every request with one.
+      # Any two: on a site this size a broken route or database shows up as a handful, not hundreds.
       - alert: ant-on-the-web.http.errors
-        expr: sum by (role) (increase(ant_on_the_web_http_requests_total{status=~"5.."}[10m])) > 5
+        expr: sum by (role) (increase(ant_on_the_web_http_requests_total{status=~"5.."}[10m])) > 1
         for: 5m
         labels:
           severity: critical
         annotations:
           summary: "ant-on-the-web answered {{ $value | printf \"%.0f\" }} server errors in 10 minutes in {{ $labels.role }}"
+
+  - name: auth
+    rules:
+      # Auth cookies that verify as neither a login nor an API token, answered 400 where a login is
+      # needed: a signing key replaced without the old one, a reset secret sent as a login, or
+      # forged cookies. No cookie at all is a logged-out visitor, a 401, and not counted.
+      - alert: ant-on-the-web.auth.invalid_tokens
+        expr: sum by (role) (increase(ant_on_the_web_invalid_auth_tokens_total[10m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ant-on-the-web refused {{ $value | printf \"%.0f\" }} auth cookies that didn't verify in 10 minutes in {{ $labels.role }}, see ah tool logs ant-on-the-web --grep 'auth cookie verified as neither'"

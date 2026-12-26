@@ -17,14 +17,48 @@ tests:
           - exp_labels: {severity: critical, role: prod}
             exp_annotations: {summary: "ant-on-the-web answered 20 server errors in 10 minutes in prod"}
 
-  - name: the odd server error doesn't alert
+  - name: two server errors alert
     interval: 1m
     input_series:
       - series: 'ant_on_the_web_http_requests_total{role="prod", status="500", route="/api/ants"}'
-        values: "0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"
+        values: "0 0 0 0 0 0 0 0 0 0 2x10"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-on-the-web.http.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, role: prod}
+            exp_annotations: {summary: "ant-on-the-web answered 2 server errors in 10 minutes in prod"}
+
+  - name: one server error doesn't alert
+    interval: 1m
+    input_series:
+      - series: 'ant_on_the_web_http_requests_total{role="prod", status="500", route="/api/ants"}'
+        values: "0 0 0 0 0 0 0 0 0 0 1x10"
       - series: 'ant_on_the_web_http_requests_total{role="prod", status="400", route="/api/ants"}'
         values: "0+50x20"
     alert_rule_test:
       - eval_time: 15m
         alertname: ant-on-the-web.http.errors
+        exp_alerts: []
+
+  - name: two invalid auth tokens alert
+    interval: 1m
+    input_series:
+      - series: 'ant_on_the_web_invalid_auth_tokens_total{role="prod"}'
+        values: "0 0 0 0 0 0 0 0 0 0 2x10"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-on-the-web.auth.invalid_tokens
+        exp_alerts:
+          - exp_labels: {severity: warning, role: prod}
+            exp_annotations: {summary: "ant-on-the-web refused 2 auth cookies that didn't verify in 10 minutes in prod, see ah tool logs ant-on-the-web --grep 'auth cookie verified as neither'"}
+
+  - name: one invalid auth token doesn't alert
+    interval: 1m
+    input_series:
+      - series: 'ant_on_the_web_invalid_auth_tokens_total{role="prod"}'
+        values: "0 0 0 0 0 0 0 0 0 0 1x10"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-on-the-web.auth.invalid_tokens
         exp_alerts: []

@@ -3,6 +3,7 @@ use ant_library::{clock::WallClock, rng::SystemRng};
 use ant_library::{get_mode, sd::reader::ServiceDiscovery};
 use ant_on_the_web::{
     email::MailjetEmailSender,
+    metrics::Metrics,
     released_ants::ReleasedAnts,
     sms::Sms,
     state::InnerApiState,
@@ -33,6 +34,9 @@ async fn main() {
         .await
         .expect("reading x-ant names failed");
 
+    let mut telemetry = ant_library::metrics::Telemetry::new("ant-on-the-web");
+    let metrics = telemetry.register(Metrics::register);
+
     debug!("Setting up state...");
     let state = InnerApiState {
         // Static files all stored locally in ./static
@@ -55,11 +59,12 @@ async fn main() {
 
         rng: Arc::new(SystemRng),
         clock: Arc::new(WallClock),
+
+        metrics,
     };
     let app =
         ant_on_the_web::make_routes(&state, ApiOptions { tps: 250 }).expect("route init failed");
 
-    let mut telemetry = ant_library::metrics::Telemetry::new("ant-on-the-web");
     telemetry.register_pool(state.dao.pool.clone());
     let app = telemetry.instrument(app);
     telemetry.serve().await.expect("failed to serve metrics");

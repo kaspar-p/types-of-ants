@@ -9,6 +9,7 @@ use throttle::ThrottleExtractor;
 use tower::ServiceBuilder;
 use tower_cookies::CookieManagerLayer;
 
+pub mod metrics;
 mod middleware;
 use tower_governor::{governor::GovernorConfigBuilder, GovernorError, GovernorLayer};
 use tower_http::{
@@ -35,7 +36,6 @@ pub use crate::routes::hosts;
 pub use crate::routes::lib::err;
 use crate::routes::lib::telemetry::telemetry_cookie_middleware;
 pub use crate::routes::lib::two_factor;
-pub use crate::routes::metrics;
 pub use crate::routes::prints;
 pub use crate::routes::tests;
 pub use crate::routes::users;
@@ -117,7 +117,6 @@ pub fn make_routes(
         .nest_routes("/web-actions", web_actions::routes())
         .nest_routes("/prints", prints::routes())
         // .nest("/tests", tests::router())
-        // .nest("/metrics", metrics::router())
         // .nest("/deployments", deployments::router())
         .layer(axum::middleware::from_fn(
             ant_library::middleware::print_request_response,

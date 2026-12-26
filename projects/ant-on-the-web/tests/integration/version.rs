@@ -22,7 +22,7 @@ async fn version_returns_200_taking_one_database_connection() {
 }
 
 /// A browser can hold an auth cookie that no longer verifies, like one signed with a key since
-/// replaced. A public page treats it as no login.
+/// replaced. A public page treats it as no login, and counts it.
 #[tokio::test]
 #[traced_test]
 async fn version_returns_200_auth_cookie_not_verified() {
@@ -36,4 +36,5 @@ async fn version_returns_200_auth_cookie_not_verified() {
 
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(res.text().await, VERSION);
+    assert_eq!(fixture.invalid_auth_tokens().await, 1);
 }

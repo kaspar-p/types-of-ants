@@ -6,13 +6,15 @@ use std::{
 
 use ant_data_farm::AntDataFarmClient;
 use ant_library::{
-    clock::TestClock, db::TypesOfAntsDatabase, rng::TestSeededRng, sd::reader::ServiceDiscovery,
+    clock::TestClock, db::TypesOfAntsDatabase, metrics::Telemetry, rng::TestSeededRng,
+    sd::reader::ServiceDiscovery,
 };
 use ant_library_test::{
     axum_test_client::TestClient, consul_fixture::ConsulFixture, db::TestDatabase,
 };
 use ant_on_the_web::{
     make_routes,
+    metrics::Metrics,
     released_ants::ReleasedAnts,
     sms::{SmsError, SmsSender},
     state::InnerApiState,
@@ -80,6 +82,8 @@ pub const VERSION: &str = "4242";
 
 pub struct TestFixture {
     pub client: TestClient,
+    /// The metrics port, as main serves it.
+    pub metrics: TestClient,
     pub state: InnerApiState,
     _guard: TestDatabase,
     _consul: ConsulFixture,
@@ -151,6 +155,8 @@ impl TestFixture {
         let consul = ConsulFixture::new().await;
 
         let dao = Arc::new(AntDataFarmClient::connect(&db.config).await.unwrap());
+        let mut telemetry = Telemetry::new("ant-on-the-web");
+        let metrics = telemetry.register(Metrics::register);
         let state = InnerApiState {
             static_dir: PathBuf::from("./tests/integration/test-static"),
 
@@ -172,6 +178,8 @@ impl TestFixture {
 
             rng: Arc::new(TestSeededRng::from_seed(opts.seed)),
             clock: Arc::new(TestClock::new(1_000_000_000)),
+
+            metrics,
         };
         let app = make_routes(
             &state,
@@ -186,10 +194,21 @@ impl TestFixture {
 
         return TestFixture {
             client: TestClient::new(app).await,
+            metrics: TestClient::new(telemetry.metrics_router()).await,
             state: state,
             _guard: db,
             _consul: consul,
         };
+    }
+
+    /// ant_on_the_web_invalid_auth_tokens_total, as the metrics port serves it.
+    pub async fn invalid_auth_tokens(&self) -> u64 {
+        let body = self.metrics.get("/metrics").send().await.text().await;
+        body.lines()
+            .find_map(|l| l.strip_prefix("ant_on_the_web_invalid_auth_tokens_total "))
+            .unwrap_or_else(|| panic!("no invalid_auth_tokens in metrics: {body}"))
+            .parse()
+            .unwrap()
     }
 
     /// Connections every request has taken from the pool so far.

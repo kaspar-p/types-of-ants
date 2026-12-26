@@ -389,7 +389,7 @@ async fn ants_suggest_returns_200_with_weak_authentication() {
 
 #[tokio::test]
 #[traced_test]
-async fn ants_favorite_returns_401_if_not_authenticated() {
+async fn ants_favorite_returns_4xx_if_not_authenticated() {
     let fixture = TestFixture::new(FixtureOptions::new()).await;
 
     {
@@ -403,7 +403,7 @@ async fn ants_favorite_returns_401_if_not_authenticated() {
             .send()
             .await;
 
-        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 
     {
@@ -418,7 +418,7 @@ async fn ants_favorite_returns_401_if_not_authenticated() {
             .send()
             .await;
 
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 }
 
@@ -522,7 +522,7 @@ async fn ants_favorite_returns_200_idempotently() {
 
 #[tokio::test]
 #[traced_test]
-async fn ants_unfavorite_returns_401_if_not_authenticated() {
+async fn ants_unfavorite_returns_4xx_if_not_authenticated() {
     let fixture = TestFixture::new(FixtureOptions::new()).await;
 
     {
@@ -536,7 +536,7 @@ async fn ants_unfavorite_returns_401_if_not_authenticated() {
             .send()
             .await;
 
-        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 
     {
@@ -551,7 +551,7 @@ async fn ants_unfavorite_returns_401_if_not_authenticated() {
             .send()
             .await;
 
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 }
 
@@ -1069,7 +1069,7 @@ async fn ants_decline_returns_4xx_if_not_admin() {
             .send()
             .await;
 
-        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 
     {
@@ -1084,7 +1084,7 @@ async fn ants_decline_returns_4xx_if_not_admin() {
             .send()
             .await;
 
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 
     let (fixture, cookie) = TestFixture::with_auth(FixtureOptions::new()).await;

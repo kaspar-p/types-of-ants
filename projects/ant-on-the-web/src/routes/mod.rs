@@ -3,7 +3,6 @@ pub mod api_tokens;
 pub mod deployments;
 pub mod hosts;
 pub mod lib;
-pub mod metrics;
 pub mod msg;
 pub mod prints;
 pub mod tests;

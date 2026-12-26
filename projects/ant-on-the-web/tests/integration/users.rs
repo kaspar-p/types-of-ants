@@ -118,7 +118,7 @@ async fn users_phone_number_returns_4xx_if_not_authenticated() {
             .send()
             .await;
 
-        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 
     {
@@ -134,7 +134,7 @@ async fn users_phone_number_returns_4xx_if_not_authenticated() {
             .send()
             .await;
 
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 }
 
@@ -333,7 +333,7 @@ async fn users_email_returns_4xx_if_not_authenticated() {
             .send()
             .await;
 
-        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 
     {
@@ -349,7 +349,7 @@ async fn users_email_returns_4xx_if_not_authenticated() {
             .send()
             .await;
 
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 }
 
@@ -745,38 +745,43 @@ async fn users_login_returns_401_if_no_corresponding_user() {
     }
 }
 
+/// No auth cookie is a visitor who isn't logged in.
 #[tokio::test]
 #[traced_test]
-async fn users_logout_returns_4xx_if_not_authenticated() {
+async fn users_logout_returns_401_missing_token() {
     let fixture = TestFixture::new(FixtureOptions::new()).await;
 
-    {
-        let res = fixture.client.post("/api/users/logout").send().await;
+    let res = fixture.client.post("/api/users/logout").send().await;
 
-        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
-        assert_json_eq!(
-            serde_json::from_str::<serde_json::Value>(&res.text().await).unwrap(),
-            json!({
-                "__type": "ValidationError",
-                "errors": [{ "msg": "Invalid authorization token." }]
-            })
-        );
-    }
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_json_eq!(
+        serde_json::from_str::<serde_json::Value>(&res.text().await).unwrap(),
+        json!({ "__type": "AccessDenied" })
+    );
+}
 
-    {
-        let res = fixture
-            .client
-            .post("/api/users/logout")
-            .header("Cookie", "typesofants_auth=abc")
-            .send()
-            .await;
+/// An auth cookie that doesn't verify is a request worth knowing about: a replaced key, or a
+/// forged cookie.
+#[tokio::test]
+#[traced_test]
+async fn users_logout_returns_400_invalid_token() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
 
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-        assert_json_eq!(
-            serde_json::from_str::<serde_json::Value>(&res.text().await).unwrap(),
-            json!({ "__type": "AccessDenied" })
-        );
-    }
+    let res = fixture
+        .client
+        .post("/api/users/logout")
+        .header("Cookie", "typesofants_auth=abc")
+        .send()
+        .await;
+
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_json_eq!(
+        serde_json::from_str::<serde_json::Value>(&res.text().await).unwrap(),
+        json!({
+            "__type": "ValidationError",
+            "errors": [{ "msg": "Invalid authorization token." }]
+        })
+    );
 }
 
 #[tokio::test]
@@ -1269,71 +1274,51 @@ async fn users_login_returns_200_if_user_never_verified_2fa() {
     // }
 }
 
+/// A cookie that doesn't verify is counted, for ant-on-the-web.auth.invalid_tokens.
 #[tokio::test]
 #[traced_test]
-async fn users_user_returns_401_if_token_has_been_tampered_with() {
+async fn users_user_returns_400_tampered_token() {
     let fixture = TestFixture::new(FixtureOptions::new()).await;
 
-    // Hit authenticated endpoint /users/user/{user_name}
-    {
-        let res = fixture
-            .client
-            .get("/api/users/user/nobody")
-            .header("Cookie", "typesofants_auth=blahblahblah")
-            .send()
-            .await;
+    let res = fixture
+        .client
+        .get("/api/users/user/nobody")
+        .header("Cookie", "typesofants_auth=blahblahblah")
+        .send()
+        .await;
 
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-        assert_json_eq!(
-            serde_json::from_str::<serde_json::Value>(&res.text().await).unwrap(),
-            json!({
-                "__type": "AccessDenied"
-            })
-        );
-    }
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_json_eq!(
+        serde_json::from_str::<serde_json::Value>(&res.text().await).unwrap(),
+        json!({
+            "__type": "ValidationError",
+            "errors": [{ "msg": "Invalid authorization token." }]
+        })
+    );
+    assert_eq!(fixture.invalid_auth_tokens().await, 1);
 }
 
+/// No auth cookie, or none by its name, is a visitor who isn't logged in, which every logged-out
+/// page asks about: not counted as an invalid token.
 #[tokio::test]
 #[traced_test]
-async fn users_user_returns_400_if_missing_token() {
+async fn users_user_returns_401_missing_token() {
     let fixture = TestFixture::new(FixtureOptions::new()).await;
 
-    // No Cookie header at all
-    {
-        let res = fixture.client.get("/api/users/user/nobody").send().await;
+    for cookie in [None, Some("other_cookie=blahblahblah")] {
+        let mut req = fixture.client.get("/api/users/user/nobody");
+        if let Some(cookie) = cookie {
+            req = req.header("Cookie", cookie);
+        }
+        let res = req.send().await;
 
-        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "cookie {cookie:?}");
         assert_json_eq!(
             serde_json::from_str::<serde_json::Value>(&res.text().await).unwrap(),
-            json!({
-                "__type": "ValidationError",
-                "errors": [
-                    { "msg": "Invalid authorization token." }
-                ]
-            })
+            json!({ "__type": "AccessDenied" })
         );
     }
-
-    // Not using the typesofants_auth name
-    {
-        let res = fixture
-            .client
-            .get("/api/users/user/nobody")
-            .header("Cookie", "other_cookie=blahblahblah")
-            .send()
-            .await;
-
-        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
-        assert_json_eq!(
-            serde_json::from_str::<serde_json::Value>(&res.text().await).unwrap(),
-            json!({
-                "__type": "ValidationError",
-                "errors": [
-                    { "msg": "Invalid authorization token." }
-                ]
-            })
-        );
-    }
+    assert_eq!(fixture.invalid_auth_tokens().await, 0);
 }
 
 #[tokio::test]
@@ -1551,7 +1536,7 @@ async fn users_username_returns_4xx_if_not_authenticated() {
             .send()
             .await;
 
-        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 
     {
@@ -1566,7 +1551,7 @@ async fn users_username_returns_4xx_if_not_authenticated() {
             .send()
             .await;
 
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 }
 

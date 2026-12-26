@@ -55,7 +55,13 @@ pub struct AuthClaims {
 
 /// A request's claims once read from its cookie, so the middleware and the handler share them.
 #[derive(Clone)]
-struct RequestClaims(Option<AuthClaims>);
+enum RequestClaims {
+    /// No auth cookie: a visitor who isn't logged in.
+    Missing,
+    /// An auth cookie that verifies as neither a login nor an API token.
+    Invalid,
+    Valid(AuthClaims),
+}
 
 fn default_needs_2fa() -> bool {
     true
@@ -79,14 +85,15 @@ impl AuthClaims {
     }
 }
 
+/// The claims of an API token, `user:token`, or None when it isn't one.
 async fn try_api_token_authentication(
     state: &InnerApiState,
     cookie: &str,
-) -> Result<AuthClaims, AntOnTheWebError> {
+) -> Result<Option<AuthClaims>, AntOnTheWebError> {
     let split: Vec<&str> = cookie.split(":").collect();
     if split.len() != 2 {
         warn!("API token not structured as user:token");
-        return Err(AntOnTheWebError::AccessDenied(None));
+        return Ok(None);
     }
 
     let username: &str = split[0];
@@ -108,29 +115,26 @@ async fn try_api_token_authentication(
     match user {
         None => {
             warn!("API token not valid.");
-            Err(AntOnTheWebError::AccessDenied(None))
+            Ok(None)
         }
         // Two-factor verification not required for API access!
-        Some(u) => Ok(AuthClaims::two_factor_verified(u)),
+        Some(u) => Ok(Some(AuthClaims::two_factor_verified(u))),
     }
 }
 
+/// The claims of an auth cookie, a login's JWT or an API token, or None when it verifies as
+/// neither.
 async fn decode_jwt_cookie(
     state: &InnerApiState,
     cookie: &str,
-) -> Result<AuthClaims, AntOnTheWebError> {
-    // If cookie is specified it can't be tampered with Decode claim data
-    let claim_data = jwt::decode_jwt::<AuthClaims>(&cookie).map_err(|e| {
-        warn!("decode jwt failed: {e:?}");
-        return AntOnTheWebError::AccessDenied(None);
-    });
-
-    match claim_data {
-        Err(_) => {
+) -> Result<Option<AuthClaims>, AntOnTheWebError> {
+    match jwt::decode_jwt::<AuthClaims>(cookie) {
+        Ok(claim) => Ok(Some(claim)),
+        Err(e) => {
+            warn!("decode jwt failed: {e:?}");
             info!("Attempting to authenticate with API tokens...");
-            Ok(try_api_token_authentication(&state, &cookie).await?)
+            try_api_token_authentication(state, cookie).await
         }
-        Ok(claim) => Ok(claim),
     }
 }
 
@@ -139,23 +143,24 @@ async fn decode_jwt_cookie(
 async fn request_claims<S>(
     parts: &mut http::request::Parts,
     state: &S,
-) -> Result<Option<AuthClaims>, AntOnTheWebError>
+) -> Result<RequestClaims, AntOnTheWebError>
 where
     InnerApiState: FromRef<S>,
     S: Send + Sync,
 {
-    if let Some(RequestClaims(claims)) = parts.extensions.get::<RequestClaims>() {
+    if let Some(claims) = parts.extensions.get::<RequestClaims>() {
         return Ok(claims.clone());
     }
     let claims = read_claims(parts, state).await?;
-    parts.extensions.insert(RequestClaims(claims.clone()));
+    parts.extensions.insert(claims.clone());
     Ok(claims)
 }
 
+/// Reads the request's auth cookie, once per request, so an invalid one is counted once.
 async fn read_claims<S>(
     parts: &mut http::request::Parts,
     state: &S,
-) -> Result<Option<AuthClaims>, AntOnTheWebError>
+) -> Result<RequestClaims, AntOnTheWebError>
 where
     InnerApiState: FromRef<S>,
     S: Send + Sync,
@@ -177,15 +182,22 @@ where
                 "cookie had no '{}' key, no authentication",
                 AUTH_COOKIE_NAME
             );
-            return Ok(None);
+            return Ok(RequestClaims::Missing);
         }
     };
 
     let state = InnerApiState::from_ref(state);
-    let decoded = decode_jwt_cookie(&state, cookie.value()).await?;
-
-    info!("Authentication successful.");
-    Ok(Some(decoded))
+    match decode_jwt_cookie(&state, cookie.value()).await? {
+        Some(claims) => {
+            info!("Authentication successful.");
+            Ok(RequestClaims::Valid(claims))
+        }
+        None => {
+            warn!("auth cookie verified as neither a login nor an API token");
+            state.metrics.invalid_auth_tokens.inc();
+            Ok(RequestClaims::Invalid)
+        }
+    }
 }
 
 /// Implement OptionalFromRequestParts for AuthClaims because not every API
@@ -206,15 +218,17 @@ where
         parts: &mut http::request::Parts,
         state: &S,
     ) -> Result<Option<Self>, Self::Rejection> {
-        match request_claims(parts, state).await {
-            Err(AntOnTheWebError::AccessDenied(_)) => Ok(None),
-            claims => claims,
+        match request_claims(parts, state).await? {
+            RequestClaims::Valid(claims) => Ok(Some(claims)),
+            RequestClaims::Missing | RequestClaims::Invalid => Ok(None),
         }
     }
 }
 
 /// Implement FromRequestParts for AuthClaims for APIs that absolutely need to be authenticated,
-/// for example, /api/users/user, /api/users/logout, or other profile information.
+/// for example, /api/users/user, /api/users/logout, or other profile information. No auth cookie
+/// is no login, a 401; one that doesn't verify is a 400, counted by
+/// ant_on_the_web_invalid_auth_tokens_total.
 impl<S> FromRequestParts<S> for AuthClaims
 where
     InnerApiState: FromRef<S>,
@@ -226,11 +240,13 @@ where
         parts: &mut http::request::Parts,
         state: &S,
     ) -> Result<Self, Self::Rejection> {
-        request_claims(parts, state)
-            .await?
-            .ok_or(AntOnTheWebError::ValidationError(ValidationError::one(
-                ValidationMessage::msg("Invalid authorization token."),
-            )))
+        match request_claims(parts, state).await? {
+            RequestClaims::Valid(claims) => Ok(claims),
+            RequestClaims::Missing => Err(AntOnTheWebError::AccessDenied(None)),
+            RequestClaims::Invalid => Err(AntOnTheWebError::ValidationError(
+                ValidationError::one(ValidationMessage::msg("Invalid authorization token.")),
+            )),
+        }
     }
 }
 

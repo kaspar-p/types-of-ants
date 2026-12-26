@@ -17,7 +17,7 @@ use tracing_test::traced_test;
 
 #[tokio::test]
 #[traced_test]
-async fn users_verification_attempt_returns_401_if_unauthenticated_call() {
+async fn users_verification_attempt_returns_400_invalid_token() {
     let fixture = TestFixture::new(FixtureOptions::new()).await;
 
     {
@@ -36,7 +36,7 @@ async fn users_verification_attempt_returns_401_if_unauthenticated_call() {
             .send()
             .await;
 
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 }
 

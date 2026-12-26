@@ -311,11 +311,11 @@ async fn users_two_factor_code_returns_200_sends_nothing_without_primary() {
 
 #[tokio::test]
 #[traced_test]
-async fn users_two_factor_code_returns_401_unauthenticated() {
+async fn users_two_factor_code_returns_400_invalid_token() {
     let fixture = TestFixture::new(FixtureOptions::new()).await;
 
     let res = two_factor_code(&fixture, "typesofants_auth=other").await;
-    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

@@ -148,6 +148,10 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **Prepared statements made `get_released` slower.** Its
       `$2::int is null or ...` gets a generic plan once cached, worse than the
       re-planned query. "Prepare everything" isn't free here.
+- [ ] `knowledge` **`git grep x -- 'projects/*/src'` finds nothing.** A
+      pathspec glob matches the path itself, not files under it, so it printed
+      no matches though `metrics!` is used in two projects' src. Use
+      `'projects/*/src/**'`, or `grep -rn --include='*.rs'`.
 - [ ] **zsh expands `--include=*.tsx` itself.** Unquoted, `grep -rn x src
       --include=*.tsx` fails with "no matches found" before grep runs. Quote it:
       `--include='*.tsx'`. Seen 2026-12-26 1x.
@@ -226,8 +230,10 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       prod's backend was still 825, so its zod schema refused every logged-in
       render (2026-12-26 06:19). Nothing orders a frontend's deploy after the
       backend it depends on.
-- [ ] `env` **`ah tool logs` over 2h and `ah tool deployments show` each ran
-      past a 60-90s Bash timeout** and went to the background, mid-outage.
+- [ ] `env` **`ah tool logs` over 2h, `ah tool deployments show` and `ah tool
+      metrics query` ran past 60-120s Bash timeouts** and went to the
+      background, mid-outage; a 7-day `metrics query` never came back in 100s.
+      Seen 2026-12-26 5x.
 
 ## Seeing the page
 

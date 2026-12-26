@@ -221,6 +221,22 @@ fn main() {
         date_string
     );
 
+    // The unreleased ants are public, and decline's 400 means an ant already decided, but an API
+    // token that doesn't verify is a 400 too: check it before deciding anything.
+    {
+        let res = reqwest::blocking::Client::new()
+            .get(format!("{endpoint}/api/users/user"))
+            .header("Cookie", &cookie)
+            .send()
+            .expect("checking the api token");
+        assert_eq!(
+            res.status(),
+            StatusCode::OK,
+            "the api token doesn't log in: {}",
+            res.text().unwrap_or_default()
+        );
+    }
+
     let unreleased_ants: UnreleasedAntsResponse = {
         let req = reqwest::blocking::Client::new()
             .get(format!("{endpoint}/api/ants/unreleased-ants?page=0"))

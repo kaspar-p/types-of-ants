@@ -527,7 +527,7 @@ async fn users_password_returns_200_logged_in_without_secret() {
 /// A reset secret is signed with the auth cookie's key, and isn't a session of any kind.
 #[tokio::test]
 #[traced_test]
-async fn users_email_returns_401_password_reset_secret_as_cookie() {
+async fn users_email_returns_400_password_reset_secret_as_cookie() {
     let (fixture, _) = TestFixture::with_auth(FixtureOptions::new()).await;
 
     let secret = secret_by_email(&fixture).await;
@@ -545,7 +545,7 @@ async fn users_email_returns_401_password_reset_secret_as_cookie() {
         .send()
         .await;
 
-    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
 }
 
 /// A code sent to an email the user is still adding proves nothing about their account yet.

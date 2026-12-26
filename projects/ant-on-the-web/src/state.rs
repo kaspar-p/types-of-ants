@@ -10,6 +10,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use crate::{
     clients::{email::EmailSender, sms::SmsSender},
+    metrics::Metrics,
     released_ants::ReleasedAnts,
     x_ant::XAntNames,
 };
@@ -33,6 +34,8 @@ pub struct InnerApiState {
 
     pub rng: Arc<dyn Rng>,
     pub clock: Arc<dyn Clock>,
+
+    pub metrics: Metrics,
 }
 
 pub type ApiState = State<InnerApiState>;
