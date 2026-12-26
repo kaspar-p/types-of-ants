@@ -17,11 +17,23 @@ tests:
           - exp_labels: {severity: critical, role: prod}
             exp_annotations: {summary: "ant-looking-pretty failed 20 renders in 10 minutes in prod"}
 
-  - name: the odd render error doesn't alert
+  - name: two render errors alert
     interval: 1m
     input_series:
       - series: 'ant_looking_pretty_render_errors_total{role="prod", route="/", route_type="render", source="react-server-components"}'
-        values: "0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"
+        values: "0 0 0 0 0 0 0 0 0 0 2x10"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-looking-pretty.render.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, role: prod}
+            exp_annotations: {summary: "ant-looking-pretty failed 2 renders in 10 minutes in prod"}
+
+  - name: one render error doesn't alert
+    interval: 1m
+    input_series:
+      - series: 'ant_looking_pretty_render_errors_total{role="prod", route="/", route_type="render", source="react-server-components"}'
+        values: "0 0 0 0 0 0 0 0 0 0 1x10"
     alert_rule_test:
       - eval_time: 15m
         alertname: ant-looking-pretty.render.errors
@@ -39,11 +51,23 @@ tests:
           - exp_labels: {severity: critical, role: prod}
             exp_annotations: {summary: "ant-looking-pretty answered 20 server errors in 10 minutes in prod"}
 
-  - name: the odd server error doesn't alert
+  - name: two server errors alert
     interval: 1m
     input_series:
       - series: 'ant_looking_pretty_http_requests_total{role="prod", method="GET", route="/", status="500"}'
-        values: "0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"
+        values: "0 0 0 0 0 0 0 0 0 0 2x10"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-looking-pretty.http.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, role: prod}
+            exp_annotations: {summary: "ant-looking-pretty answered 2 server errors in 10 minutes in prod"}
+
+  - name: one server error doesn't alert
+    interval: 1m
+    input_series:
+      - series: 'ant_looking_pretty_http_requests_total{role="prod", method="GET", route="/", status="500"}'
+        values: "0 0 0 0 0 0 0 0 0 0 1x10"
       - series: 'ant_looking_pretty_http_requests_total{role="prod", method="GET", route="/", status="404"}'
         values: "0+50x20"
     alert_rule_test:

@@ -6,7 +6,7 @@ groups:
       # logged-out / never see: like a backend answer the frontend's schema refuses, for every
       # logged-in visitor.
       - alert: ant-looking-pretty.render.errors
-        expr: sum by (role) (increase(ant_looking_pretty_render_errors_total[10m])) > 5
+        expr: sum by (role) (increase(ant_looking_pretty_render_errors_total[10m])) > 1
         for: 5m
         labels:
           severity: critical
@@ -15,9 +15,9 @@ groups:
 
   - name: http
     rules:
-      # More than the odd one: a broken route answers every request with one.
+      # Any two: on a site this size a broken route shows up as a handful, not hundreds.
       - alert: ant-looking-pretty.http.errors
-        expr: sum by (role) (increase(ant_looking_pretty_http_requests_total{status=~"5.."}[10m])) > 5
+        expr: sum by (role) (increase(ant_looking_pretty_http_requests_total{status=~"5.."}[10m])) > 1
         for: 5m
         labels:
           severity: critical
