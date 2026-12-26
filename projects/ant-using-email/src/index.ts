@@ -1,86 +1,62 @@
-import dotenv from "dotenv";
-import { readFile } from "fs-extra";
-import path from "path";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 
-import nodemailer, { SentMessageInfo } from "nodemailer";
+import nodemailer from "nodemailer";
+
+import { parseRecipients, sendAll } from "./emails.ts";
 
 const log = {
-  info: (...args: any[]): void => {
-    return console.info("[ant-using-email]", "[inf]", ...args);
+  info: (...args: unknown[]): void => {
+    console.info("[ant-using-email]", "[inf]", ...args);
   },
-  error: (...args: any[]): void => {
-    return console.error("[ant-using-email]", "[err]", ...args);
+  error: (...args: unknown[]): void => {
+    console.error("[ant-using-email]", "[err]", ...args);
   },
 };
 
-dotenv.config({ path: ".env.email" });
-async function sendEmail(
-  transporter: nodemailer.Transporter,
-  to: string,
-  content: string
-): Promise<SentMessageInfo | Error> {
-  const mailDetails = {
-    from: process.env.GMAIL_USER,
-    to,
-    subject: "happy new year",
-    text: content,
-  };
+const root = path.join(import.meta.dirname, "..");
 
-  await transporter
-    .sendMail(mailDetails)
-    .catch((err) => log.error(`Failed to send to ${to}! Error:`, err));
+function requireEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`${name} isn't set, put it in .env.email`);
+  }
+  return value;
 }
 
-async function getEmailContent(): Promise<string> {
-  return await readFile(
-    path.join(__dirname, "..", "emails", "12-31-2023", "new_year.txt"),
-    {
-      encoding: "utf8",
-    }
-  );
-}
-
-async function getEmails(): Promise<string[]> {
-  const emailsFileContent = await readFile(
-    path.join(__dirname, "..", "data", "emails.csv"),
-    {
-      encoding: "utf8",
-    }
-  );
-
-  const emails = emailsFileContent
-    .split("\n")
-    .map((s) => s.trim().split(",")[0].replace(/"/g, ""))
-    .slice(1)
-    .filter((s) => s !== "");
-
-  return emails;
-}
-
-async function main() {
+async function main(): Promise<void> {
   log.info("Starting...");
 
-  const mailTransporter = nodemailer.createTransport({
+  const user = requireEnv("GMAIL_USER");
+  const transporter = nodemailer.createTransport({
     service: "gmail",
-    auth: {
-      user: process.env.GMAIL_USER,
-      pass: process.env.GMAIL_PASSWORD,
-    },
+    auth: { user, pass: requireEnv("GMAIL_PASSWORD") },
   });
 
-  const content = await getEmailContent();
-  const emails = await getEmails();
-  log.info("Got emails: ", emails);
+  const text = await readFile(
+    path.join(root, "emails", "12-31-2023", "new_year.txt"),
+    "utf8",
+  );
+  const to = parseRecipients(
+    await readFile(path.join(root, "data", "emails.csv"), "utf8"),
+  );
+  log.info("Got emails:", to);
 
-  for (const email of emails) {
-    log.info("Sending to", email);
-    await sendEmail(mailTransporter, email, content);
+  const outcome = await sendAll(transporter, {
+    from: user,
+    to,
+    subject: "happy new year",
+    text,
+  });
+  transporter.close();
+
+  for (const { to, error } of outcome.failed) {
+    log.error(`Failed to send to ${to}:`, error.message);
   }
-
-  log.info("✅ Finished!");
+  log.info(`Sent ${outcome.sent.length}, failed ${outcome.failed.length}.`);
+  if (outcome.failed.length > 0) {
+    process.exitCode = 1;
+  }
 }
 
-main().catch((e) => {
-  log.error("❌ Error occurred!");
-  throw e;
-});
+await main();

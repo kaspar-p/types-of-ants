@@ -35,7 +35,6 @@ use ant_zookeeper_db::AntZooStorageClient;
 use async_trait::async_trait;
 use chrono::Utc;
 use flate2::{write::GzEncoder, Compression};
-use rsa::rand_core::OsRng;
 use tempfile::NamedTempFile;
 use tokio::{
     fs::{create_dir_all, File},
@@ -488,7 +487,7 @@ impl Fixture {
         let state = AntZookeeperState {
             secrets: SecretStore::new(root_dir.clone(), Arc::new(identities)),
             dns: Arc::new(Mutex::new(TestDns::new())),
-            rng: OsRng,
+            rng: Arc::new(ant_library::rng::SystemRng),
             services: ServicesFile::new(services_path.clone()),
             acme_url: acme_lib::DirectoryUrl::LetsEncryptStaging,
             acme_contact_email: "integ-test@typesofants.org".to_string(),

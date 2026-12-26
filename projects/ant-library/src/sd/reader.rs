@@ -111,9 +111,10 @@ impl ServiceDiscovery {
     pub fn new(ant_matchmaker_http_port: u16, role: Role) -> Self {
         info!("init service discovery on port {ant_matchmaker_http_port} for role {role}");
         // rs-consul builds a hyper-rustls HTTPS connector even for HTTP addresses.
-        // rustls 0.23 requires an explicit CryptoProvider; install ring here so any
-        // caller doesn't need to know about this detail.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // rustls 0.23 requires an explicit CryptoProvider when more than one is built in;
+        // install aws-lc-rs's, which prefers the hybrid post-quantum key exchange
+        // (X25519MLKEM768), here so any caller doesn't need to know about this detail.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let consul_address = format!("http://localhost:{ant_matchmaker_http_port}");
         let consul = Consul::new(rs_consul::Config {
             address: consul_address.clone(),
@@ -364,5 +365,23 @@ impl ServiceDiscovery {
         for (_, handle) in refreshers.drain() {
             handle.abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Role, ServiceDiscovery};
+
+    /// Every service's TLS goes through the provider service discovery installs, so it has to
+    /// prefer the hybrid post-quantum key exchange.
+    #[tokio::test]
+    async fn service_discovery_installs_a_post_quantum_crypto_provider() {
+        let _sd = ServiceDiscovery::new(1, Role::Dev);
+
+        let provider = rustls::crypto::CryptoProvider::get_default().unwrap();
+        assert_eq!(
+            provider.kx_groups[0].name(),
+            rustls::NamedGroup::X25519MLKEM768
+        );
     }
 }

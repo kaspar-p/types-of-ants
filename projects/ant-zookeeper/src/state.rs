@@ -4,6 +4,7 @@ use acme_lib::DirectoryUrl;
 use ant_gateway_config::client::AntGatewayConfigClientFactory;
 use ant_host_agent::client::AntHostAgentClientFactory;
 use ant_zookeeper_db::AntZooStorageClient;
+use ant_library::rng::Rng;
 use tokio::sync::Mutex;
 
 use crate::consul::ConsulKv;
@@ -28,7 +29,7 @@ pub struct AntZookeeperState {
     pub acme_contact_email: String,
     pub acme_url: DirectoryUrl<'static>,
 
-    pub rng: rsa::rand_core::OsRng,
+    pub rng: Arc<dyn Rng>,
 
     pub ant_host_agent_factory: Arc<Mutex<dyn AntHostAgentClientFactory>>,
     pub ant_gateway_config_factory: Arc<dyn AntGatewayConfigClientFactory>,

@@ -1,6 +1,7 @@
 use std::{fs::create_dir_all, net::SocketAddr, path::PathBuf, sync::Arc};
 
 use ant_host_agent::client::RemoteAntHostAgentClientFactory;
+use ant_library::rng::SystemRng;
 use ant_library::secret::{format::Text, load_secret};
 use ant_library::{
     db::{DatabaseConfig, TypesOfAntsDatabase},
@@ -16,7 +17,6 @@ use ant_zookeeper::{
 };
 use ant_zookeeper_db::AntZooStorageClient;
 use anyhow::Context;
-use rsa::rand_core::OsRng;
 use tokio::{signal, sync::Mutex};
 use tokio_cron_scheduler::{Job, JobScheduler};
 use tracing::{debug, error};
@@ -74,7 +74,7 @@ async fn main() -> Result<(), anyhow::Error> {
         db,
         engine: Arc::new(engine),
 
-        rng: OsRng,
+        rng: Arc::new(SystemRng),
 
         dns: Arc::new(Mutex::new(CloudFlareDns::new(
             load_secret("cloudflare")?.parse::<Text>()?.0,

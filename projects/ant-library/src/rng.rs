@@ -34,6 +34,26 @@ impl rand::RngCore for RandAdapter<'_> {
 
 impl rand::CryptoRng for RandAdapter<'_> {}
 
+/// rand_core 0.10's traits too, for crates that moved to it, like rsa's key generation.
+impl rand_core::TryRng for RandAdapter<'_> {
+    type Error = core::convert::Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        Ok(rand::RngCore::next_u32(self))
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        Ok(rand::RngCore::next_u64(self))
+    }
+
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+        self.0.fill(dst);
+        Ok(())
+    }
+}
+
+impl rand_core::TryCryptoRng for RandAdapter<'_> {}
+
 /// Tests: wraps `StdRng` behind our trait. Mutex only in tests; never used in production.
 pub struct TestSeededRng(std::sync::Mutex<rand::rngs::StdRng>);
 

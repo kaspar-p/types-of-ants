@@ -7,10 +7,11 @@ use ant_library::secret::format::PemCertificate;
 use chrono::{DateTime, Utc};
 
 use acme_lib::Directory;
+use ant_library::rng::{RandAdapter, Rng};
 use ant_library::routes::Routes;
 use axum::{extract::State, response::IntoResponse, routing::post, Json};
 use http::StatusCode;
-use rsa::{pkcs1::EncodeRsaPrivateKey, RsaPrivateKey};
+use rsa::{pkcs1::EncodeRsaPrivateKey, PrivateKey};
 use serde::{Deserialize, Serialize};
 use tokio::time::sleep;
 use tracing::{debug, info, warn};
@@ -64,6 +65,12 @@ static ISSUING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 fn acme_domain(owned_domain: &str) -> String {
     let base = owned_domain.strip_prefix("*.").unwrap_or(owned_domain);
     format!("_acme-challenge.{base}")
+}
+
+/// The certificate's private key, PKCS#1 PEM, which ACME's CSR is signed with.
+fn private_key_pem(rng: &dyn Rng) -> Result<String, anyhow::Error> {
+    let key = PrivateKey::new(&mut RandAdapter(rng), 2048)?;
+    Ok(key.to_pkcs1_pem(base64ct::LineEnding::LF)?.to_string())
 }
 
 /// Ok when an attempt may start, otherwise when the next one may.
@@ -330,11 +337,7 @@ async fn provision_certificate(
     };
 
     debug!("Generating private key...");
-    let mut rng = state.rng;
-    let priv_key = RsaPrivateKey::new(&mut rng, 2048)?;
-
-    debug!("Generating PEM document...");
-    let pem = priv_key.to_pkcs1_pem(base64ct::LineEnding::LF)?;
+    let pem = private_key_pem(&*state.rng)?;
 
     debug!("Finalizing order...");
     let order_certificate = csr.finalize(&pem, 5_000)?;
@@ -373,8 +376,19 @@ mod test {
 
     use super::{
         acme_domain, attempt_allowed, certificate_days_left, gateway_certificate_environments,
-        read_last_attempt, record_attempt, renewal_due, store_certificate,
+        private_key_pem, read_last_attempt, record_attempt, renewal_due, store_certificate,
     };
+
+    /// The certificate's key is what ACME's CSR is signed with, so openssl has to read it back
+    /// as a whole, valid 2048-bit RSA key.
+    #[test]
+    fn private_key_pem_is_a_valid_2048_bit_rsa_key() {
+        let pem = private_key_pem(&ant_library::rng::TestSeededRng::new(1)).unwrap();
+
+        let key = openssl::rsa::Rsa::private_key_from_pem(pem.as_bytes()).unwrap();
+        assert_eq!(key.size() * 8, 2048);
+        assert!(key.check_key().unwrap());
+    }
 
     /// A wildcard's challenge lives at its base domain's name.
     #[test]

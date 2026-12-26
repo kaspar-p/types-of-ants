@@ -3,6 +3,8 @@ use base64ct::{Base64, Encoding};
 use sha2::Digest;
 use tracing::{debug, info};
 
+use crate::rng::{Rng, SystemRng};
+
 pub fn make_token_hash(token: &str) -> String {
     let hash = sha2::Sha256::digest(token.as_bytes());
     Base64::encode_string(&hash)
@@ -11,7 +13,9 @@ pub fn make_token_hash(token: &str) -> String {
 pub async fn make_password_hash(password: &str) -> Result<String, anyhow::Error> {
     let password = password.to_owned();
     tokio::task::spawn_blocking(move || {
-        let salt = SaltString::generate(&mut rsa::rand_core::OsRng);
+        let mut salt = [0u8; argon2::RECOMMENDED_SALT_LEN];
+        SystemRng.fill(&mut salt);
+        let salt = SaltString::encode_b64(&salt).map_err(|e| anyhow::Error::msg(e.to_string()))?;
         let argon2 = Argon2::default();
 
         info!("Hashing password");
