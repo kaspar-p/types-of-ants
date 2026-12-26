@@ -2,7 +2,7 @@
 
 pub mod apply_boot_unit;
 pub mod probe;
-mod remote;
+pub(crate) mod remote;
 
 #[derive(clap::Args)]
 pub struct SystemCmd {

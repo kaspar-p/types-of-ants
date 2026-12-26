@@ -8,6 +8,12 @@ The image every typesofants database is built from, and its hand.
 pinned to that release by digest, with `ant-db-hand` on its `PATH`. A
 database's Dockerfile is `FROM` it plus its migrations.
 
+Its entrypoint, `ant-db-entrypoint.sh`, copies `/run/secrets` to
+`/dev/shm/secrets`, in memory, readable by Postgres's own user, then runs
+Postgres's. On a host, `/run/secrets` is the unit's systemd credentials, readable
+only by the ant user, and the first start runs the migrations as Postgres's
+user: they read a database's secrets from `/dev/shm/secrets`.
+
 It's a local image, never pushed or pulled. `make -C projects/ant-base-db image`
 builds the hand natively in an arm64 Rust container, since every database runs
 on an arm64 host, then the image, tagged from the Dockerfile's `FROM` line. Each

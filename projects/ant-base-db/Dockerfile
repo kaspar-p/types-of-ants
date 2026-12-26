@@ -12,6 +12,10 @@ COPY build/${TARGETARCH}/ant-db-hand /usr/local/bin/ant-db-hand
 # WORKDIR is left alone.
 RUN mkdir -p /var/lib/ant-db-hand && touch /var/lib/ant-db-hand/.env
 
+# Copies the secrets where the first start's migrations, run as Postgres's user, can read them.
+COPY ant-db-entrypoint.sh /usr/local/bin/ant-db-entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/ant-db-entrypoint.sh"]
+
 # Every database's server settings, ant-library-test's SERVER_SETTINGS too, so tests run what
 # production runs. Each database streams to ant-data-silo (docs/design/2026-12-24-data-silo.md):
 # - wal_level=logical, for ant-data-silo's subscription to decode its changes.

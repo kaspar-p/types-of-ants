@@ -758,6 +758,7 @@ dependencies = [
  "git2",
  "humansize",
  "ignore",
+ "openssl",
  "pathdiff",
  "reqwest 0.12.28",
  "rpassword",

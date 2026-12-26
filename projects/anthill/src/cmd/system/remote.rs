@@ -1,5 +1,5 @@
 //! Running a script as root on the fleet's hosts over SSH, as the ant user with its sudo password,
-//! for every `ah system` command.
+//! for every `ah system` command and `ah tool notary`.
 
 use std::{path::Path, process::Stdio};
 

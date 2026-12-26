@@ -234,6 +234,10 @@
         },
         {
           "env": "prod",
+          "project": "ant-notary-agent"
+        },
+        {
+          "env": "prod",
           "project": "ant-measuring-the-database"
         },
         {
@@ -282,6 +286,14 @@
         {
           "env": "prod",
           "project": "ant-sawmill"
+        },
+        {
+          "env": "prod",
+          "project": "ant-notary"
+        },
+        {
+          "env": "prod",
+          "project": "ant-notary-db"
         }
       ]
     },

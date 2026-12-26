@@ -122,7 +122,10 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       `binary_dir()` itself, one place. Seen 2026-12-25 2x, 2026-12-26 1x: 17
       analytics and migrate tests failed, and with them three dispatch tests
       that pass on every run with `psql` on PATH, which read like a flaky new
-      test. (env, bug)
+      test. Deploys too: ant-zookeeper's database_migration ran ant-notary-db's
+      003 with "psql: command not found", its PATH having Intel Homebrew's
+      /usr/local/opt/libpq/bin where this laptop's is
+      /opt/homebrew/opt/libpq/bin. Seen 2026-12-26 3x. (env, bug)
 
 - [ ] `name` **anthill's binary is `anthill`, not `ah`.** `cargo test --bin ah`
       failed "no bin target named `ah`"; `ah` is a wrapper script around it.
@@ -212,6 +215,27 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       `ops`, not `Ops`.
 - [ ] **Turbopack refuses a symlinked `node_modules`.** A copy of a Next
       project to build elsewhere needs `cp -cR` (APFS clone) of it instead.
+- [ ] **ant-zookeeper's 400 for an artifact names no field.** `ah deploy
+      ant-notary-db` got "Project configuration file 'anthill.json' was
+      malformed." for `database_secret_user` where the postgres archetype reads
+      `username_secret_name`; serde's error, which names it, isn't in the
+      answer. Seen 2026-12-26 1x.
+- [ ] **A slow artifact_replication runs again beside itself.** Uploading
+      ant-notary-db's 273 MB to antworker004 stopped the job's heartbeat past
+      60s, so release_stale_nodes (ANT-ERR-080) made the node executable and
+      started it again while the first upload went on: four runs, two installs
+      of 889 (`889-...1`, `889-...2`), and the runs' results landing on jobs no
+      longer theirs (ANT-ERR-071, 072). ant-host-agent's eviction then removed
+      `.1` and the docker image tag `.2` runs, so the unit couldn't start; that
+      eviction is fixed, the duplicate runs aren't. Seen 2026-12-26 1x.
+- [ ] **A slow artifact_replication runs again beside itself.** Uploading
+      ant-notary-db's 273 MB to antworker004 stopped the job's heartbeat past
+      60s, so release_stale_nodes (ANT-ERR-080) made the node executable and
+      started it again while the first upload went on: four runs, two installs
+      of 889 (`889-...1`, `889-...2`), and the runs' results landing on jobs no
+      longer theirs (ANT-ERR-071, 072). ant-host-agent's eviction then removed
+      `.1` and the docker image tag `.2` runs, so the unit couldn't start; that
+      eviction is fixed, the duplicate runs aren't. Seen 2026-12-26 1x.
 
 ## Running the stack safely
 

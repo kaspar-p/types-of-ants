@@ -2,9 +2,9 @@
 
 set -euo pipefail
 
-DB_USER_FILEPATH="${1:-/run/secrets/ant_notary_db_user}"
-DB_NAME_FILEPATH="${2:-/run/secrets/ant_notary_db_db}"
-MONITORING_PASSWORD_FILEPATH="${3:-/run/secrets/ant_db_monitoring_password}"
+DB_USER_FILEPATH="${1:-/dev/shm/secrets/ant_notary_db_user}"
+DB_NAME_FILEPATH="${2:-/dev/shm/secrets/ant_notary_db_db}"
+MONITORING_PASSWORD_FILEPATH="${3:-/dev/shm/secrets/ant_db_monitoring_password}"
 # ant-zookeeper passes the database's host and port. The image's first start passes none: its
 # temporary server listens only on the local socket, so no host means that socket.
 HOST="${4:-}"

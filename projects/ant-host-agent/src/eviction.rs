@@ -17,8 +17,9 @@ use crate::state::AntHostAgentState;
 pub struct EvictedInstallation {
     pub path: PathBuf,
     pub version: String,
-    /// Its docker image tag is left behind in dockerd and needs removing too.
-    pub has_docker_image: bool,
+    /// Its docker image tag is left behind in dockerd and needs removing too: it had one, and no
+    /// kept installation of the same version runs it.
+    pub remove_docker_image: bool,
 }
 
 /// When an installation was made. Installations are never modified after install, so the
@@ -105,7 +106,7 @@ pub fn evictable_installations(
 }
 
 /// Delete a service's evictable installations, and the uploaded tarball of each version no kept
-/// installation uses.
+/// installation uses, which is also whether its docker image goes.
 pub fn evict_service(
     install_root: &Path,
     archive_root: &Path,
@@ -123,7 +124,7 @@ pub fn evict_service(
         evicted.push(EvictedInstallation {
             path,
             version: version_of(&name).to_string(),
-            has_docker_image,
+            remove_docker_image: has_docker_image,
         });
     }
 
@@ -134,8 +135,9 @@ pub fn evict_service(
             kept_versions.insert(version_of(&entry.file_name().to_string_lossy()).to_string());
         }
     }
-    for e in &evicted {
+    for e in &mut evicted {
         if kept_versions.contains(&e.version) {
+            e.remove_docker_image = false;
             continue;
         }
         let tarball = archive_root.join(format!("deployment.{service_id}.{}.tar.gz", e.version));
@@ -198,7 +200,7 @@ pub async fn evict(state: &AntHostAgentState, service_id: &str) {
         }
     };
 
-    for e in evicted.iter().filter(|e| e.has_docker_image) {
+    for e in evicted.iter().filter(|e| e.remove_docker_image) {
         let image = format!("{service_id}:{}", e.version);
         let removed = match crate::routes::service::docker() {
             Ok(docker) => docker
@@ -428,6 +430,35 @@ mod test {
             .path()
             .join("deployment.ant-on-the-web.3.tar.gz")
             .exists());
+    }
+
+    /// A version installed twice, like a replication retried, is one docker image tag for both:
+    /// evicting 889.1 mustn't remove the image current, 889.2, runs.
+    #[test]
+    fn evict_service_keeps_a_docker_image_a_kept_installation_shares() {
+        let (install_root, archive_root) = host(&["888.1", "889.1", "889.2"]);
+        let service = install_root.path().join("ant-on-the-web");
+        for v in ["888.1", "889.1", "889.2"] {
+            std::fs::write(service.join(v).join("docker-image.tar"), "").unwrap();
+        }
+        link(install_root.path(), "previous", "888.1");
+        link(install_root.path(), "current", "889.2");
+
+        let evicted = evict_service(
+            install_root.path(),
+            archive_root.path(),
+            install_root.path(),
+            "ant-on-the-web",
+        )
+        .unwrap();
+
+        assert!(!service.join("889.1").exists());
+        let images: Vec<&str> = evicted
+            .iter()
+            .filter(|e| e.remove_docker_image)
+            .map(|e| e.version.as_str())
+            .collect();
+        assert!(images.is_empty(), "removes the images of {images:?}");
     }
 
     #[test]

@@ -15,6 +15,7 @@ work="$(mktemp -d)"
 cleanup() {
   docker rm -f "$run_id" >/dev/null 2>&1 || true
   docker rmi "$run_id" >/dev/null 2>&1 || true
+  docker volume rm "$run_id" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -32,9 +33,13 @@ printf notary >"$work/ant_notary_db_db"
 printf notary >"$work/ant_notary_db_user"
 printf test-password >"$work/ant_notary_db_password"
 printf monitoring-password >"$work/ant_db_monitoring_password"
-chmod a+r "$work"/*
+# As a host's systemd credentials are, which Compose mounts: readable only by the ant user, not
+# by Postgres's own user in the image. A volume, since a bind mount's owner on macOS is its own.
+docker volume create "$run_id" >/dev/null
+docker run --rm -v "$work:/from:ro" -v "$run_id:/secrets" --entrypoint sh "$run_id" \
+  -c 'cp /from/* /secrets/ && chown 1000:1000 /secrets/* && chmod 0400 /secrets/*'
 
-docker run -d --name "$run_id" -v "$work:/run/secrets:ro" \
+docker run -d --name "$run_id" -v "$run_id:/run/secrets:ro" \
   -e POSTGRES_DB_FILE=/run/secrets/ant_notary_db_db -e POSTGRES_USER_FILE=/run/secrets/ant_notary_db_user \
   -e POSTGRES_PASSWORD_FILE=/run/secrets/ant_notary_db_password "$run_id" >/dev/null
 
