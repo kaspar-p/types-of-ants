@@ -200,6 +200,27 @@ impl ServiceDiscovery {
             .collect())
     }
 
+    /// Every postgres database in this role, by name, sorted: what ant-backing-it-up backs up.
+    /// Asked of Consul each time, not cached.
+    pub async fn databases(&self) -> Result<Vec<String>, anyhow::Error> {
+        let filter = format!(
+            "ServiceMeta.archetype%20%3D%3D%20%22postgres%22%20and%20({})",
+            self.catalog_filter
+        );
+        let services: HashMap<String, Vec<String>> = reqwest::get(format!(
+            "{}/v1/catalog/services?filter={filter}",
+            self.consul_address
+        ))
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+        let mut databases: Vec<String> = services.into_keys().collect();
+        databases.sort();
+        Ok(databases)
+    }
+
     pub async fn resolve(&self, service: &str) -> Option<ServiceEndpoint> {
         self.resolve_all(service).await.into_iter().next()
     }

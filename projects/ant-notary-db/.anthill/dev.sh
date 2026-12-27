@@ -31,4 +31,5 @@ docker-compose \
   up \
   --build \
   --force-recreate \
-  ant-notary-db
+  ant-notary-db \
+  ant-notary-db-hand

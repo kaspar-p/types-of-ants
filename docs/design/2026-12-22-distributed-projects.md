@@ -296,8 +296,8 @@ None of these is on the site's path. Each one down loses sight, not the site.
   dashboards live in the repository and are provisioned, making Grafana
   stateless, but provisioned dashboards aren't saved through the API, which is
   how `ah tool ant-monitor write` changes them today. Grafana's
-  `grafana_storage` isn't backed up by anything today (ant-backing-it-up only
-  dumps ant-data-farm, `SOURCE_PROJECTS`).
+  `grafana_storage` isn't backed up by anything today (ant-backing-it-up dumps
+  only Postgres databases).
 - **ant-just-checking-in: more of them.** Blackbox probes from two hosts are two
   vantage points. Its alerts aggregate over `instance` (`min by`), or each
   failure alerts twice.

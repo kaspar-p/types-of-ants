@@ -66,8 +66,9 @@ client a route doesn't serve is a 403. `/dump` serves only
 
 ### ant-backing-it-up
 
-For each of `SOURCE_PROJECTS`, `hand::dump` finds the database's hand in Consul
-and streams `/dump` to the local file it uploads to ant-archive, as before. A
+For each database, every service in Consul whose `archetype` meta is
+`postgres` (`ServiceDiscovery::databases`), `hand::dump` finds its hand in
+Consul and streams `/dump` to the local file it uploads to ant-archive, as before. A
 broken transfer or an error status fails the backup and leaves no file. It runs
 no `pg_dump` and holds no database's password.
 
@@ -101,9 +102,7 @@ no `pg_dump` and holds no database's password.
 - **amd64,** once a database runs on an x86 host: a second Makefile target and
   `--platform` in `projects/ant-base-db/Makefile`.
 - **ant-archive-db and ant-zookeeper-db** build on `ant-base-db` and get hands
-  when they're upgraded. ant-backing-it-up still backs up only its
-  `SOURCE_PROJECTS`; finding every database with a `hand_port` in Consul
-  instead needs rotation to accept any project.
+  when they're upgraded.
 - **Upgrades:** `pg_upgrade` in the hand could replace pgautoupgrade's
   entrypoint.
 - **A dump the caller abandons** kills `pg_dump` and is counted in neither

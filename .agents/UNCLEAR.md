@@ -180,3 +180,9 @@ system. Facts go in `DESIGN.md` instead.
       mount: a power loss or reset, not a crash of one host. Each had been
       scraped normally every 15 seconds until 05:33. Do the six share a power
       strip, USB hub or switch that antworker006 isn't on, and is there a UPS?
+- [ ] What froze ant-zookeeper for 100, 357 and 862 seconds at a time on
+      2026-12-26, while it replicated ant-notary-db? Everything stopped at
+      once: its log lines, its jobs' heartbeats, and the upload ant-host-agent
+      was receiving. It logs to stdout as well as its file, and stdout was a
+      terminal (ttys007); a write to a terminal that stops reading blocks the
+      thread writing it.

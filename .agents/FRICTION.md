@@ -151,8 +151,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **zsh's `echo` turns `\t` into a tab.** Use `printf` to pass text with
       backslashes.
 - [ ] `env` **zsh expands an unquoted `--include=*.md`.** `grep -r ...
-      --include=*.md` failed "no matches found" before grep ran; quote the
-      glob. Seen 2026-12-26 2x.
+      --include=*.md` or `*.tsx` fails "no matches found" before grep runs;
+      quote it, `--include='*.md'`. Seen 2026-12-26 4x.
 - [ ] `knowledge` **macOS sed has no `\b`.** A `s/word\b/.../` silently
       matches nothing there; use Python or perl for word-boundary renames. Seen
       2026-12-26 2x: a `ConsulKv` rename did nothing.
@@ -197,9 +197,6 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       no matches though `metrics!` is used in two projects' src. Use
       `'projects/*/src/**'`, or `grep -rn --include='*.rs'`. Seen 2026-12-26
       1x; `\b` in `git grep -E` matched nothing too, use `-w`.
-- [ ] **zsh expands `--include=*.tsx` itself.** Unquoted, `grep -rn x src
-      --include=*.tsx` fails with "no matches found" before grep runs. Quote it:
-      `--include='*.tsx'`. Seen 2026-12-26 1x.
 - [ ] **The shell's `grep` is ugrep, which refuses big repeats.** A pattern
       like `[^"]{0,250}` fails with "exceeds complexity limits"; read the
       transcript with Python instead.

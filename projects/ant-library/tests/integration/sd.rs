@@ -482,6 +482,32 @@ async fn service_discovery_finds_no_hand_in_another_role() {
     assert!(sd.resolve_hand("ant-data-farm").await.unwrap().is_none());
 }
 
+/// Every database ant-backing-it-up backs up: postgres services in its role, nothing else.
+#[test]
+#[traced_test]
+async fn service_discovery_lists_its_roles_databases() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+    for (service, port, role, archetype) in [
+        ("ant-data-farm", 20030, Role::Prod, "postgres"),
+        ("ant-archive-db", 20031, Role::Prod, "postgres"),
+        ("ant-on-the-web", 20032, Role::Prod, "webservice"),
+        ("ant-data-silo", 20033, Role::Beta, "postgres"),
+    ] {
+        sd_writer
+            .register_local_service(service, port, role, Some(archetype), None, None, None)
+            .await
+            .unwrap();
+    }
+
+    let sd = ServiceDiscovery::new(consul.port(), Role::Prod);
+
+    assert_eq!(
+        sd.databases().await.unwrap(),
+        vec!["ant-archive-db".to_string(), "ant-data-farm".to_string()]
+    );
+}
+
 /// ant-host-agent's webservices serve plain HTTP: TLS ends at ant-gateway.
 #[test]
 #[traced_test]

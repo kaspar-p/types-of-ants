@@ -655,6 +655,68 @@ async fn pipeline_engine_stale_heartbeat_auto_retries() {
         .await;
 }
 
+/// A job that was released, like one whose process stopped longer than the stale timeout, stops at
+/// its next heartbeat when it runs again: its node is someone else's now, and two of a job running
+/// at once installed one version twice.
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_released_job_stops_at_its_next_heartbeat() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+
+    let f = Fixture::new().await;
+    let engine = PipelineEngine::new(f.db.pool())
+        .await
+        .unwrap()
+        .with_heartbeat_interval(Duration::from_millis(100));
+    let rev = f.db.create_revision("web").await.unwrap();
+    let p = engine.create_pipeline("web", &rev).await.unwrap();
+    let n = engine
+        .add_node(&p, nodes::host_replicated("w1", "web"))
+        .await
+        .unwrap();
+    engine.seal(&p).await.unwrap();
+
+    let started = Arc::new(tokio::sync::Notify::new());
+    let finished = Arc::new(AtomicBool::new(false));
+    let (started_in, finished_in) = (started.clone(), finished.clone());
+    let handle = engine
+        .tick(move |_| {
+            let (started, finished) = (started_in.clone(), finished_in.clone());
+            async move {
+                started.notify_one();
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                finished.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+    started.notified().await;
+
+    // As release_stale_nodes leaves it.
+    f.db.pool()
+        .get()
+        .await
+        .unwrap()
+        .execute(
+            "update pipeline_engine_job set state = 'failed', error = 'stale heartbeat',
+             finished_at = now() where node_id = $1 and state = 'running'",
+            &[&n],
+        )
+        .await
+        .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), handle.join())
+        .await
+        .expect("the released job ran on")
+        .unwrap();
+    assert!(!finished.load(Ordering::SeqCst));
+}
+
 #[tokio::test]
 #[traced_test]
 async fn pipeline_engine_why_blocked_consistent_with_runnable() {

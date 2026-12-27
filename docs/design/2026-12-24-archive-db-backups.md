@@ -257,8 +257,8 @@ From the laptop, with `ah dev ant-matchmaker client` running:
 
 Besides `ant-backing-it-up.backup.stale` and `near_size_limit`, which compares
 each backup to its own store's limit, `ant-backing-it-up.backup.missing` fires
-when one of prod's `SOURCE_PROJECTS` has no backup timestamp for 2 hours: a
-project never backed up has none for `stale` to age, like ant-archive-db before
+when one of prod's databases, each `job` with a `pg_up` but the exporter's
+own, has no backup timestamp for 2 hours: a database never backed up has none for `stale` to age, like ant-archive-db before
 its first backup on the nodes.
 
 ## Beta

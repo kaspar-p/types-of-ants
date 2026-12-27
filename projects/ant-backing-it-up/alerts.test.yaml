@@ -86,10 +86,16 @@ tests:
           - exp_labels: {severity: warning, role: prod, source_project: ant-archive-db}
             exp_annotations: {summary: "ant-archive-db's backup is 83.82% of the most its store takes"}
 
-  # ant-archive-db's backups start on the storage nodes with none, so nothing ages.
-  - name: a project never backed up is missing
+  # Every database is backed up: one whose backups never started, like ant-archive-db's on the
+  # storage nodes or a new database's, has no timestamp to age. The databases are pg_up's, from
+  # Consul, not a list.
+  - name: a database never backed up is missing
     interval: 1m
     input_series:
+      - series: 'pg_up{role="prod", job="ant-data-farm", instance="antworker003"}'
+        values: "1x180"
+      - series: 'pg_up{role="prod", job="ant-notary-db", instance="antworker004"}'
+        values: "1x180"
       - series: 'ant_backing_it_up_last_backup_timestamp_seconds{role="prod", source_project="ant-data-farm"}'
         values: "0+60x180"
     alert_rule_test:
@@ -99,16 +105,32 @@ tests:
       - eval_time: 2h30m
         alertname: ant-backing-it-up.backup.missing
         exp_alerts:
-          - exp_labels: {severity: critical, role: prod, source_project: ant-archive-db}
-            exp_annotations: {summary: "ant-archive-db has no backup"}
+          - exp_labels: {severity: critical, role: prod, source_project: ant-notary-db}
+            exp_annotations: {summary: "ant-notary-db has no backup"}
 
-  - name: a project backed up isn't missing
+  # A database that's down is still one, and still needs its backups.
+  - name: every database backed up isn't missing, down or not
     interval: 1m
     input_series:
+      - series: 'pg_up{role="prod", job="ant-data-farm", instance="antworker003"}'
+        values: "1x180"
+      - series: 'pg_up{role="prod", job="ant-notary-db", instance="antworker004"}'
+        values: "0x180"
       - series: 'ant_backing_it_up_last_backup_timestamp_seconds{role="prod", source_project="ant-data-farm"}'
         values: "0+60x180"
-      - series: 'ant_backing_it_up_last_backup_timestamp_seconds{role="prod", source_project="ant-archive-db"}'
+      - series: 'ant_backing_it_up_last_backup_timestamp_seconds{role="prod", source_project="ant-notary-db"}'
         values: "0+60x180"
+    alert_rule_test:
+      - eval_time: 2h30m
+        alertname: ant-backing-it-up.backup.missing
+        exp_alerts: []
+
+  # postgres_exporter's own pg_up, about the database it's probed through, names no database.
+  - name: the exporter's own pg_up isn't a database
+    interval: 1m
+    input_series:
+      - series: 'pg_up{role="prod", job="ant-measuring-the-database", instance="antworker003"}'
+        values: "1x180"
     alert_rule_test:
       - eval_time: 2h30m
         alertname: ant-backing-it-up.backup.missing

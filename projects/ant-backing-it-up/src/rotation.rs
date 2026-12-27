@@ -6,12 +6,11 @@ use tracing::info;
 use crate::{
     metrics::{BackupLabels, Metrics},
     slots::{SlotEntry, Slots},
-    SOURCE_PROJECTS,
 };
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum RotationError {
-    #[error("no backups are taken for project {0:?}")]
+    #[error("{0:?} isn't a database in Consul, whose backups are taken")]
     UnsupportedProject(String),
 
     #[error("the backups' store")]
@@ -135,11 +134,14 @@ pub fn backup_key_prefix(source_project: &str) -> String {
     format!("ant-backing-it-up/backups/{}/", source_project)
 }
 
+/// Rotates `source_project`'s backups, one of `databases`, every database ant-backing-it-up backs
+/// up: a name that isn't one, or whose key prefix overlaps one's, deletes nothing.
 pub(crate) async fn rotate_backups<S: BackupStore>(
     store: &S,
     source_project: &str,
+    databases: &[String],
 ) -> Result<(), RotationError> {
-    if !SOURCE_PROJECTS.contains(&source_project) {
+    if !databases.iter().any(|database| database == source_project) {
         return Err(RotationError::UnsupportedProject(
             source_project.to_string(),
         ));
@@ -352,7 +354,9 @@ mod test {
         let backups = hourly_backups("ant-data-farm", 24 * 3);
         let archive = FakeArchive::new(backups.clone());
 
-        rotate_backups(&archive, "ant-data-farm").await.unwrap();
+        rotate_backups(&archive, "ant-data-farm", &databases())
+            .await
+            .unwrap();
 
         assert_eq!(archive.keys(), kept_keys(&backups));
     }
@@ -364,7 +368,9 @@ mod test {
         backups.extend(other_project.clone());
         let archive = FakeArchive::new(backups);
 
-        rotate_backups(&archive, "ant-data-farm").await.unwrap();
+        rotate_backups(&archive, "ant-data-farm", &databases())
+            .await
+            .unwrap();
 
         let mut other_keys: Vec<String> = other_project.iter().map(|b| b.key.clone()).collect();
         other_keys.sort();
@@ -385,7 +391,7 @@ mod test {
         let mut archive = FakeArchive::new(backups);
         archive.stale.push(gone.clone());
 
-        let res = rotate_backups(&archive, "ant-data-farm").await;
+        let res = rotate_backups(&archive, "ant-data-farm", &databases()).await;
 
         assert!(
             matches!(&res, Err(RotationError::AlreadyDeleted(key)) if *key == gone.key),
@@ -393,13 +399,20 @@ mod test {
         );
     }
 
+    /// The databases in Consul, as ant-backing-it-up asks for them.
+    fn databases() -> Vec<String> {
+        vec!["ant-data-farm".to_string(), "ant-archive-db".to_string()]
+    }
+
+    /// Only a database in Consul is rotated: a name that isn't one, or whose prefix matches one's
+    /// backups, never deletes anything.
     #[tokio::test]
-    async fn rotation_rejects_unsupported_projects() {
+    async fn rotation_rejects_projects_that_arent_databases() {
         let backups = hourly_backups("ant-data-farm", 24 * 3);
         let archive = FakeArchive::new(backups.clone());
 
-        for project in ["", "ant-data", "ant-data-farm/"] {
-            let res = rotate_backups(&archive, project).await;
+        for project in ["", "ant-data", "ant-data-farm/", "ant-notary-db"] {
+            let res = rotate_backups(&archive, project, &databases()).await;
 
             assert!(
                 matches!(&res, Err(RotationError::UnsupportedProject(p)) if p == project),

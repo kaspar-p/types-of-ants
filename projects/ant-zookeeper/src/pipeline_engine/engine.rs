@@ -339,24 +339,28 @@ impl JobHandle {
         Ok(())
     }
 
-    pub async fn heartbeat(&self) -> Result<(), anyhow::Error> {
+    /// Whether the job is still running: false once release_stale_nodes has failed it, its node
+    /// handed to another job.
+    pub async fn heartbeat(&self) -> Result<bool, anyhow::Error> {
         let con = self.db.get().await?;
 
-        con.execute(
-            "
+        let updated = con
+            .execute(
+                "
             update pipeline_engine_job
             set
                 last_heartbeat_at = now(),
                 updated_at = now()
             where
                 job_id = $1
+                and state = 'running'
             ",
-            &[&self.job_id],
-        )
-        .await
-        .with_context(|| format!("{}: {}", function_name!(), self.job_id))?;
+                &[&self.job_id],
+            )
+            .await
+            .with_context(|| format!("{}: {}", function_name!(), self.job_id))?;
 
-        Ok(())
+        Ok(updated == 1)
     }
 
     pub async fn fail(&self, error: &str) -> Result<(), anyhow::Error> {
@@ -962,12 +966,28 @@ fn assert_node_was_in_progress(method: &str, node_id: &str, updated: u64) {
 
 pub struct PipelineEngine {
     db: ConnectionPool,
+    heartbeat_interval: std::time::Duration,
 }
+
+/// How often a running job says it's alive. A job silent for 60s is released (release_stale_nodes).
+const HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl PipelineEngine {
     /// Create a new engine backed by the given connection pool. Cheap — no state beyond the pool.
     pub async fn new(db: ConnectionPool) -> Result<Self, anyhow::Error> {
-        Ok(Self { db })
+        Ok(Self {
+            db,
+            heartbeat_interval: HEARTBEAT_INTERVAL,
+        })
+    }
+
+    /// Heartbeats every `interval`, for tests that shouldn't wait on 10s ones.
+    #[cfg(test)]
+    pub(crate) fn with_heartbeat_interval(self, interval: std::time::Duration) -> Self {
+        Self {
+            heartbeat_interval: interval,
+            ..self
+        }
     }
 
     /// Returns the underlying connection pool (for test setup and raw queries).
@@ -1389,26 +1409,37 @@ impl PipelineEngine {
         let span = info_span!("pipeline_job", job_id = %job_id, node_id = %node_id, event = %event);
 
         let heartbeat_handle = handle.clone();
+        let heartbeat_interval = self.heartbeat_interval;
         let work_span = span.clone();
         let join_handle = tokio::spawn(
             async move {
                 info!("job started");
 
+                let work_task = tokio::spawn(dispatch(dispatch_arg).instrument(work_span));
+                let work = work_task.abort_handle();
+
                 let heartbeat_task = tokio::spawn(async move {
                     loop {
-                        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-                        if let Err(e) = heartbeat_handle.heartbeat().await {
-                            error!("ANT-ERR-074: heartbeat failed: {e:?}");
+                        tokio::time::sleep(heartbeat_interval).await;
+                        match heartbeat_handle.heartbeat().await {
+                            Ok(true) => {}
+                            // Like after this process stopped for longer than the stale timeout:
+                            // another job has its node, and two at once would do it twice.
+                            Ok(false) => {
+                                warn!("ANT-ERR-212: job was released while running, stopping it");
+                                work.abort();
+                                return;
+                            }
+                            Err(e) => error!("ANT-ERR-074: heartbeat failed: {e:?}"),
                         }
                     }
                 });
-
-                let work_task = tokio::spawn(dispatch(dispatch_arg).instrument(work_span));
 
                 let result = work_task.await;
                 heartbeat_task.abort();
 
                 match result {
+                    Err(e) if e.is_cancelled() => info!("job stopped, released"),
                     Ok(Ok(())) => {
                         info!("job succeeded");
                         if let Err(e) = handle.succeed().await {

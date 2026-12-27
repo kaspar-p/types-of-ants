@@ -8,7 +8,7 @@ use ant_zookeeper::{
     pipeline_engine::engine::{Dispatch, DispatchDirection, Node},
     routes::service::{UpsertRevisionRequest, UpsertRevisionResponse},
 };
-use anthill_manifest::PostgresSecrets;
+use anthill_manifest::{PostgresSecrets, DATABASE_SECRETS};
 use assertables::assert_contains;
 use http::StatusCode;
 use stdext::function_name;
@@ -790,7 +790,11 @@ async fn service_artifact_returns_200_routed_project_gets_route_steps() {
 async fn service_artifact_returns_200_database_project_gets_migration_steps() {
     let fixture = Fixture::new(function_name!()).await;
     for env in ["beta", "prod"] {
-        for name in PostgresSecrets::of("ant-host-agent").names() {
+        for name in PostgresSecrets::of("ant-host-agent")
+            .names()
+            .into_iter()
+            .chain(DATABASE_SECRETS)
+        {
             fixture.secret(env, name, b"x");
         }
     }
@@ -835,6 +839,9 @@ async fn dispatch_database_migration_migrates_the_database_registered_in_consul(
         fixture.secret(env, &names.database, db.config.database_name.as_bytes());
         fixture.secret(env, &names.user, db.config.database_user.as_bytes());
         fixture.secret(env, &names.password, db.config.database_password.as_bytes());
+        for name in DATABASE_SECRETS {
+            fixture.secret(env, name, b"x");
+        }
     }
     fixture
         .ant_host_agent_state

@@ -29,8 +29,8 @@ echo "building ant-notary-db" >&2
 make -s -C "$project_dir/../ant-base-db" image >&2
 docker build -q -t "$run_id" "$project_dir" >/dev/null
 
-printf notary >"$work/ant_notary_db_db"
-printf notary >"$work/ant_notary_db_user"
+printf typesofants >"$work/ant_notary_db_db"
+printf notary-q7x2k9 >"$work/ant_notary_db_user"
 printf test-password >"$work/ant_notary_db_password"
 printf monitoring-password >"$work/ant_db_monitoring_password"
 # As a host's systemd credentials are, which Compose mounts: readable only by the ant user, not
@@ -43,7 +43,7 @@ docker run -d --name "$run_id" -v "$run_id:/run/secrets:ro" \
   -e POSTGRES_DB_FILE=/run/secrets/ant_notary_db_db -e POSTGRES_USER_FILE=/run/secrets/ant_notary_db_user \
   -e POSTGRES_PASSWORD_FILE=/run/secrets/ant_notary_db_password "$run_id" >/dev/null
 
-psql() { docker exec "$run_id" psql -h 127.0.0.1 -U notary -d notary -tAc "$1"; }
+psql() { docker exec "$run_id" psql -h 127.0.0.1 -U notary-q7x2k9 -d typesofants -tAc "$1"; }
 migrations="$(ls "$project_dir/migrations" | wc -l | tr -d ' ')"
 # The image's first start runs the migrations on a temporary server, on its socket only, then
 # starts the real one: listening on 127.0.0.1 means it's done.
@@ -55,7 +55,7 @@ done
   fail "not all $migrations migrations ran: $(docker logs "$run_id" 2>&1 | tail -20)"
 
 docker exec -e PGPASSWORD=monitoring-password "$run_id" \
-  psql -h 127.0.0.1 -U monitoring -d notary -tAc 'select 1' >/dev/null ||
+  psql -h 127.0.0.1 -U monitoring -d typesofants -tAc 'select 1' >/dev/null ||
   fail "the monitoring user can't log in with its password"
 
 comment() {

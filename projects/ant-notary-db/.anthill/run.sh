@@ -8,4 +8,5 @@ exec /snap/bin/docker-compose \
   up \
   --no-build \
   --force-recreate \
-  ant-notary-db
+  ant-notary-db \
+  ant-notary-db-hand

@@ -7,12 +7,16 @@
     }
   },
   "ports": {
-    "primary": 3232
+    "primary": 3232,
+    "hand": 3233,
+    "metrics": 3234
   },
   "secrets": [
     { "name": "jwt", "format": "text" },
     { "name": "ant_host_agent_db", "format": "text" },
     { "name": "ant_host_agent_user", "format": "text" },
-    { "name": "ant_host_agent_password", "format": "text" }
+    { "name": "ant_host_agent_password", "format": "text" },
+    { "name": "ant_db_monitoring_password", "format": "text" },
+    { "name": "ant_db_hand_clients", "format": "text" }
   ]
 }

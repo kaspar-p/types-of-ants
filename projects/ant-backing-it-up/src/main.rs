@@ -61,13 +61,26 @@ async fn main() {
 
     let mut telemetry = ant_library::metrics::Telemetry::new("ant-backing-it-up");
     let metrics = telemetry.register(Metrics::register);
-    if let Err(e) = record_latest_backups(&ant_archive, Destination::AntArchive, &metrics).await {
+    // An empty list without Consul: the timestamps then start with each database's next backup.
+    let databases = sd.databases().await.unwrap_or_else(|e| {
+        error!("ANT-ERR-213: listing the databases in Consul: {e:#}");
+        vec![]
+    });
+    if let Err(e) =
+        record_latest_backups(&ant_archive, Destination::AntArchive, &metrics, &databases).await
+    {
         error!(
             "ANT-ERR-164: no last backup timestamp until the next backup: {}",
             ant_library::errors::chain(&e)
         );
     }
-    if let Err(e) = record_latest_backups(&storage_nodes, Destination::StorageNodes, &metrics).await
+    if let Err(e) = record_latest_backups(
+        &storage_nodes,
+        Destination::StorageNodes,
+        &metrics,
+        &databases,
+    )
+    .await
     {
         error!(
             "ANT-ERR-164: no last backup timestamp until the next backup: {}",
@@ -110,14 +123,20 @@ async fn main() {
         .await
         .unwrap_or_else(|e| panic!("failed to listen on {primary_port}: {e:#}"));
 
-    // The backups stop with the process, once the server has drained.
+    // The backups stop with the process, once the server has drained. Every database in Consul
+    // each hour, so a new one is backed up from its first hour.
+    let backup_sd = sd.clone();
     tokio::spawn(async move {
         let client = reqwest::Client::new();
 
         loop {
             info!("Creating periodic backup...");
 
-            for project in ant_backing_it_up::SOURCE_PROJECTS {
+            let databases = backup_sd.databases().await.unwrap_or_else(|e| {
+                error!("ANT-ERR-213: listing the databases in Consul: {e:#}");
+                vec![]
+            });
+            for project in databases {
                 let res = client
                     .post(format!("http://{}:{}/backup", addr.ip(), addr.port()))
                     .json(&BackupRequest {

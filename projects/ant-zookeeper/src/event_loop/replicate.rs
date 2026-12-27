@@ -402,7 +402,7 @@ pub async fn replicate_artifact_step(
         pack_file_path
     };
 
-    let service_file = File::open(service_file_path)?;
+    let service_file = tokio::fs::File::open(service_file_path).await?;
 
     // Send the service file to ant-host-agent
     let ant_host_agent = ant_host_agent(state, host).await;

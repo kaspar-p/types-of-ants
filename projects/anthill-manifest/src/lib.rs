@@ -413,6 +413,10 @@ impl PostgresSecrets {
     }
 }
 
+/// The secrets every database has beside its own: its monitoring user's password, which
+/// ant-measuring-the-database logs in with, and its hand's clients, ant-backing-it-up among them.
+pub const DATABASE_SECRETS: [&str; 2] = ["ant_db_monitoring_password", "ant_db_hand_clients"];
+
 fn default_migration_dir() -> String {
     "migrations".to_string()
 }
@@ -512,7 +516,8 @@ impl AnthillManifest {
         // the environment's secrets: Consul, where it finds another environment's database, says
         // nothing of a host's own.
         if matches!(self.archetype, Some(AnthillArchetype::Postgres { .. })) {
-            for name in PostgresSecrets::of(&self.project).names() {
+            let secrets = PostgresSecrets::of(&self.project);
+            for name in secrets.names().into_iter().chain(DATABASE_SECRETS) {
                 match self.secrets.iter().find(|s| s.name == name) {
                     None => anyhow::bail!(
                         "{} is a postgres database without its secret {name}",
@@ -525,6 +530,20 @@ impl AnthillManifest {
                     Some(_) => {}
                 }
             }
+
+            // Every database has a hand, which ant-backing-it-up dumps it through: it listens on
+            // the hand port, its metrics on the metrics port.
+            let ports = self.ports.as_ref();
+            anyhow::ensure!(
+                ports.and_then(|p| p.hand).is_some(),
+                "{} is a postgres database without ports.hand, where its hand listens",
+                self.project
+            );
+            anyhow::ensure!(
+                ports.and_then(|p| p.metrics.as_ref()).is_some(),
+                "{} is a postgres database without ports.metrics, its hand's metrics",
+                self.project
+            );
         }
 
         // If .routing.paths, then also .routing.domain must be set
@@ -676,13 +695,33 @@ mod test {
     }
 
     fn database(secrets: serde_json::Value) -> AnthillManifest {
+        database_with_ports(
+            secrets,
+            serde_json::json!({ "primary": 3236, "hand": 3273, "metrics": 3274 }),
+        )
+    }
+
+    fn database_with_ports(secrets: serde_json::Value, ports: serde_json::Value) -> AnthillManifest {
         serde_json::from_value(serde_json::json!({
             "project": "ant-data-farm",
             "build": "docker",
             "archetype": { "postgres": { "monitoring_database": "typesofants" } },
+            "ports": ports,
             "secrets": secrets
         }))
         .unwrap()
+    }
+
+    /// Every secret a database needs: its own three, and the monitoring user's and its hand's
+    /// clients', which every database shares.
+    fn all_secrets() -> serde_json::Value {
+        serde_json::json!([
+            { "name": "ant_data_farm_db", "format": "text" },
+            { "name": "ant_data_farm_user", "format": "text" },
+            { "name": "ant_data_farm_password", "format": "text" },
+            { "name": "ant_db_monitoring_password", "format": "text" },
+            { "name": "ant_db_hand_clients", "format": "text" }
+        ])
     }
 
     #[test]
@@ -696,13 +735,47 @@ mod test {
 
     #[test]
     fn postgres_project_with_its_secrets_is_valid() {
+        database(all_secrets()).validate().unwrap();
+    }
+
+    /// Every database has a hand, which ant-backing-it-up dumps it through.
+    #[test]
+    fn postgres_project_without_the_hand_clients_secret_is_invalid() {
         let manifest = database(serde_json::json!([
             { "name": "ant_data_farm_db", "format": "text" },
             { "name": "ant_data_farm_user", "format": "text" },
-            { "name": "ant_data_farm_password", "format": "text" }
+            { "name": "ant_data_farm_password", "format": "text" },
+            { "name": "ant_db_monitoring_password", "format": "text" }
         ]));
 
-        manifest.validate().unwrap();
+        let err = manifest.validate().unwrap_err();
+
+        assert!(err.to_string().contains("ant_db_hand_clients"), "{err}");
+    }
+
+    /// Every database has a hand, at its hand port, its metrics at the metrics port.
+    #[test]
+    fn postgres_project_without_a_hand_port_is_invalid() {
+        let manifest = database_with_ports(
+            all_secrets(),
+            serde_json::json!({ "primary": 3236, "metrics": 3274 }),
+        );
+
+        let err = manifest.validate().unwrap_err();
+
+        assert!(err.to_string().contains("hand"), "{err}");
+    }
+
+    #[test]
+    fn postgres_project_without_a_metrics_port_is_invalid() {
+        let manifest = database_with_ports(
+            all_secrets(),
+            serde_json::json!({ "primary": 3236, "hand": 3273 }),
+        );
+
+        let err = manifest.validate().unwrap_err();
+
+        assert!(err.to_string().contains("metrics"), "{err}");
     }
 
     /// Its container loads them, and ant-zookeeper reaches the database with them.
@@ -731,6 +804,41 @@ mod test {
         let err = manifest.validate().unwrap_err();
 
         assert!(err.to_string().contains("ant_data_farm_password"), "{err}");
+    }
+
+    /// Every database's Compose project runs its hand beside it, on its image.
+    #[test]
+    fn postgres_projects_declare_their_hand() {
+        let projects_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+
+        let mut checked = 0;
+        for entry in std::fs::read_dir(&projects_dir).unwrap() {
+            let project_dir = entry.unwrap().path();
+            let manifest_path = project_dir.join("anthill.json");
+            if !manifest_path.exists() {
+                continue;
+            }
+            let manifest = AnthillManifest::from_file(&manifest_path).unwrap();
+            if !matches!(manifest.archetype, Some(AnthillArchetype::Postgres { .. })) {
+                continue;
+            }
+
+            let compose = std::fs::read_to_string(project_dir.join("docker-compose.yml"))
+                .unwrap_or_default();
+            let hand = compose
+                .split(&format!("\n  {}-hand:\n", manifest.project))
+                .nth(1)
+                .unwrap_or_else(|| panic!("{} declares no {0}-hand", manifest.project));
+            let hand = hand.split("\n\n").next().unwrap();
+            assert!(
+                hand.contains(r#"entrypoint: ["ant-db-hand"]"#),
+                "{}-hand isn't ant-db-hand",
+                manifest.project
+            );
+            checked += 1;
+        }
+
+        assert!(checked > 0, "no postgres projects found");
     }
 
     #[test]

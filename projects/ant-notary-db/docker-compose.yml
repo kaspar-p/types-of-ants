@@ -22,6 +22,34 @@ services:
       - ant_notary_db_password
       - ant_db_monitoring_password
 
+  # ant-notary-db's hand, which ant-backing-it-up dumps it through, to ant-archive.
+  ant-notary-db-hand:
+    image: ant-notary-db:{{VERSION}}
+    container_name: ant-notary-db-hand
+    entrypoint: ["ant-db-hand"]
+    working_dir: /var/lib/ant-db-hand
+    restart: always
+    healthcheck:
+      test: ["CMD", "ant-db-hand", "health"]
+    ports:
+      - "{{HAND_PORT}}:{{HAND_PORT}}"
+      - "{{METRICS_PORT}}:{{METRICS_PORT}}"
+    environment:
+      VERSION: "{{VERSION}}"
+      HAND_PORT: "{{HAND_PORT}}"
+      METRICS_PORT: "{{METRICS_PORT}}"
+      DATABASE_HOST: ant-notary-db
+      DATABASE_PORT: "5432"
+      POSTGRES_DB_FILE: /run/secrets/ant_notary_db_db
+      POSTGRES_USER_FILE: /run/secrets/ant_notary_db_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/ant_notary_db_password
+      HAND_CLIENTS_FILE: /run/secrets/ant_db_hand_clients
+    secrets:
+      - ant_notary_db_db
+      - ant_notary_db_user
+      - ant_notary_db_password
+      - ant_db_hand_clients
+
 secrets:
   ant_notary_db_db:
     file: "{{SECRETS_DIR}}/ant_notary_db_db.secret"
@@ -31,3 +59,5 @@ secrets:
     file: "{{SECRETS_DIR}}/ant_notary_db_password.secret"
   ant_db_monitoring_password:
     file: "{{SECRETS_DIR}}/ant_db_monitoring_password.secret"
+  ant_db_hand_clients:
+    file: "{{SECRETS_DIR}}/ant_db_hand_clients.secret"

@@ -12,12 +12,16 @@ groups:
         annotations:
           summary: "{{ $labels.source_project }} hasn't been backed up in {{ $value | humanizeDuration }}"
 
-      # A project never backed up has no timestamp for the alert above to age: ant-archive-db's,
-      # whose backups start on the storage nodes. Each of prod's SOURCE_PROJECTS.
+      # A database never backed up has no timestamp for the alert above to age: ant-archive-db's,
+      # whose backups start on the storage nodes, or a new database's. Every prod database is
+      # backed up, each a pg_up job, as ant-backing-it-up finds them in Consul; the exporter's own
+      # pg_up names none.
       - alert: ant-backing-it-up.backup.missing
         expr: >
-          absent(ant_backing_it_up_last_backup_timestamp_seconds{role="prod", source_project="ant-data-farm"})
-          or absent(ant_backing_it_up_last_backup_timestamp_seconds{role="prod", source_project="ant-archive-db"})
+          max by (role, source_project) (
+            label_replace(pg_up{role="prod", job!="ant-measuring-the-database"}, "source_project", "$1", "job", "(.*)")
+          )
+          unless on (role, source_project) ant_backing_it_up_last_backup_timestamp_seconds
         for: 2h
         labels:
           severity: critical

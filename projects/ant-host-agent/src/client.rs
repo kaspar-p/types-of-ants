@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use reqwest::{
     multipart::{Form, Part},
-    Client,
+    Body, Client,
 };
 use tracing::info;
 
@@ -37,19 +37,17 @@ impl AntHostAgentClient {
         format!("http://{}:{}{path}", self.cfg.endpoint, self.cfg.port)
     }
 
-    pub async fn register_service<R>(
+    /// Streams the deployment file, never holding all of it in memory: a Docker project's is
+    /// hundreds of MB.
+    pub async fn register_service(
         &self,
         project: &str,
         version: &str,
-        mut service_file: R,
-    ) -> Result<(), anyhow::Error>
-    where
-        R: std::io::Read,
-    {
-        let mut buf = Vec::new();
-        service_file.read_to_end(&mut buf)?;
-        let part = Part::bytes(buf);
-        let form = Form::new().part("file", part);
+        service_file: tokio::fs::File,
+    ) -> Result<(), anyhow::Error> {
+        let length = service_file.metadata().await?.len();
+        let body = Body::wrap_stream(tokio_util::io::ReaderStream::new(service_file));
+        let form = Form::new().part("file", Part::stream_with_length(body, length));
 
         self.client
             .post(self.endpoint("/service/service-registration"))

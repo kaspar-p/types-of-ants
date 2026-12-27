@@ -29,6 +29,7 @@ reqwest = { version = "0.12.15", features = [
   "json",
   "multipart",
   "rustls-tls",
+  "stream",
 ] }
 anyhow = "1.0.98"
 futures-util = "0.3.31"

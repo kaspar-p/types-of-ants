@@ -37,9 +37,6 @@ pub struct BackupResponse {
 /// The ant-archive bucket backups are stored in.
 pub const BACKUP_BUCKET: &str = "b-typesofants";
 
-/// The databases backed up, hourly. Only these are recorded in metrics: a request names its own.
-pub const SOURCE_PROJECTS: [&str; 2] = ["ant-data-farm", "ant-archive-db"];
-
 /// Where a project's backups are stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Destination {
@@ -76,13 +73,25 @@ impl std::fmt::Display for Destination {
     }
 }
 
+/// Every database in Consul, in this environment: what's backed up, hourly, and rotated.
+async fn databases(
+    sd: &ant_library::sd::reader::ServiceDiscovery,
+) -> Result<Vec<String>, StatusCode> {
+    sd.databases().await.map_err(|e| {
+        error!("ANT-ERR-213: listing the databases in Consul: {e:#}");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })
+}
+
 async fn post_backup(
     State(state): State<AntBackingItUpState>,
     Json(req): Json<BackupRequest>,
 ) -> Result<StatusCode, StatusCode> {
     let started = std::time::Instant::now();
-    let result = run_backup(&state, &req).await;
-    if SOURCE_PROJECTS.contains(&req.source_project.as_str()) {
+    let databases = databases(&state.sd).await?;
+    let result = run_backup(&state, &req, &databases).await;
+    // Only a database's backups are recorded in metrics: a request names its own.
+    if databases.contains(&req.source_project) {
         crate::metrics::record_backup(
             &state.metrics,
             &req.source_project,
@@ -105,8 +114,9 @@ async fn run_backup(
         hand_token,
     }: &AntBackingItUpState,
     req: &BackupRequest,
+    databases: &[String],
 ) -> Result<StatusCode, StatusCode> {
-    if !SOURCE_PROJECTS.contains(&req.source_project.as_str()) {
+    if !databases.contains(&req.source_project) {
         warn!("ANT-ERR-007: Unsupported project {}", req.source_project);
         return Err(StatusCode::INTERNAL_SERVER_ERROR);
     }
@@ -186,8 +196,15 @@ async fn run_backup(
 
         match destination {
             Destination::AntArchive => {
-                save_and_rotate(ant_archive, metrics, &req.source_project, &key, &local_path)
-                    .await?
+                save_and_rotate(
+                    ant_archive,
+                    metrics,
+                    &req.source_project,
+                    &key,
+                    &local_path,
+                    databases,
+                )
+                .await?
             }
             Destination::StorageNodes => {
                 save_and_rotate(
@@ -196,6 +213,7 @@ async fn run_backup(
                     &req.source_project,
                     &key,
                     &local_path,
+                    databases,
                 )
                 .await?
             }
@@ -214,6 +232,7 @@ async fn save_and_rotate<S: BackupStore>(
     source_project: &str,
     key: &str,
     path: &std::path::Path,
+    databases: &[String],
 ) -> Result<(), StatusCode> {
     rotation::save_backup(store, metrics, source_project, key, path)
         .await
@@ -225,7 +244,7 @@ async fn save_and_rotate<S: BackupStore>(
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
 
-    rotation::rotate_backups(store, source_project)
+    rotation::rotate_backups(store, source_project, databases)
         .await
         .map_err(|e| {
             error!(
@@ -245,18 +264,20 @@ pub struct CleanBackupsRequest {
 
 async fn clean_backups(
     State(AntBackingItUpState {
+        sd,
         ant_archive,
         storage_nodes,
         ..
     }): State<AntBackingItUpState>,
     Json(req): Json<CleanBackupsRequest>,
 ) -> Result<StatusCode, StatusCode> {
+    let databases = databases(&sd).await?;
     match Destination::of(&req.source_project) {
         Destination::AntArchive => {
-            rotation::rotate_backups(&ant_archive, &req.source_project).await
+            rotation::rotate_backups(&ant_archive, &req.source_project, &databases).await
         }
         Destination::StorageNodes => {
-            rotation::rotate_backups(&storage_nodes, &req.source_project).await
+            rotation::rotate_backups(&storage_nodes, &req.source_project, &databases).await
         }
     }
     .map_err(|e| match e {
@@ -276,15 +297,17 @@ async fn clean_backups(
     Ok(StatusCode::OK)
 }
 
-/// Records the newest backup of each project stored in `store`, at `destination`, so its timestamp
-/// is there from startup.
+/// Records the newest backup of each of `databases` stored in `store`, at `destination`, so its
+/// timestamp is there from startup.
 pub async fn record_latest_backups<S: BackupStore>(
     store: &S,
     destination: Destination,
     metrics: &Metrics,
+    databases: &[String],
 ) -> Result<(), S::Error> {
-    let projects: Vec<&str> = SOURCE_PROJECTS
-        .into_iter()
+    let projects: Vec<&str> = databases
+        .iter()
+        .map(String::as_str)
         .filter(|p| Destination::of(p) == destination)
         .collect();
     rotation::record_latest_backups(store, metrics, &projects).await
