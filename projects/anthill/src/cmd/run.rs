@@ -50,7 +50,7 @@ pub async fn run(cmd: RunCmd) -> Result<(), anyhow::Error> {
     let mut env =
         ant_library::env::env_vars_to_map(&build_cfg).context("failed to read prod.build.cfg")?;
 
-    env.extend(manifest.to_port_env_vars(&cmd.project));
+    env.extend(manifest.to_port_env_vars());
     env.insert(
         "TYPESOFANTS_SECRET_DIR".to_string(),
         secrets_dir.path().to_string_lossy().into_owned(),

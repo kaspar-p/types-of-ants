@@ -1,18 +1,40 @@
-//! Consul's key-value store, where ant-zookeeper leaves config for services that follow it with
-//! consul-template. ant-zookeeper isn't in the cluster, it asks a host's agent over the LAN.
+//! Consul: its key-value store, where ant-zookeeper leaves config for services that follow it with
+//! consul-template, and its catalog, where it finds what's registered. ant-zookeeper isn't in the
+//! cluster, it asks a host's agent over the LAN.
 
+use std::collections::HashMap;
+
+use ant_library::sd::Role;
 use anyhow::Context;
 use reqwest::{Client, StatusCode};
+use serde::Deserialize;
 use tracing::warn;
 
-pub struct ConsulKv {
+/// A postgres database ant-host-agent registered in Consul, where it's reached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisteredDatabase {
+    pub project: String,
+    pub address: String,
+    pub port: u16,
+}
+
+/// One instance of a service in Consul's catalog, the fields read of it.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct CatalogService {
+    address: String,
+    service_address: String,
+    service_port: u16,
+}
+
+pub struct Consul {
     /// Agents' HTTP APIs, e.g. http://antworker001.hosts.typesofants.org:3245, tried in order: any
     /// one forwards to the servers.
     endpoints: Vec<String>,
     client: Client,
 }
 
-impl ConsulKv {
+impl Consul {
     pub fn new(endpoints: Vec<String>) -> Self {
         Self {
             endpoints,
@@ -78,5 +100,56 @@ impl ConsulKv {
             s if s.is_success() => Ok(Some(res.text().await?)),
             s => anyhow::bail!("get {key}: {s} {}", res.text().await?),
         }
+    }
+
+    /// Every postgres database registered in `role`, each the one instance of its project there.
+    pub async fn databases(&self, role: Role) -> Result<Vec<RegisteredDatabase>, anyhow::Error> {
+        let filter =
+            format!(r#"ServiceMeta.archetype == "postgres" and ServiceMeta.role == "{role}""#);
+        let services: HashMap<String, Vec<String>> = self
+            .catalog(|endpoint| {
+                self.client
+                    .get(format!("{endpoint}/v1/catalog/services"))
+                    .query(&[("filter", &filter)])
+            })
+            .await?;
+
+        let mut databases = Vec::new();
+        for project in services.into_keys() {
+            let instances: Vec<CatalogService> = self
+                .catalog(|endpoint| {
+                    self.client
+                        .get(format!("{endpoint}/v1/catalog/service/{project}"))
+                        .query(&[("filter", &filter)])
+                })
+                .await?;
+            let [instance] = instances.as_slice() else {
+                anyhow::bail!(
+                    "{} instances of {project} in {role}, a database runs on one host",
+                    instances.len()
+                );
+            };
+            databases.push(RegisteredDatabase {
+                address: Some(&instance.service_address)
+                    .filter(|a| !a.is_empty())
+                    .unwrap_or(&instance.address)
+                    .clone(),
+                port: instance.service_port,
+                project,
+            });
+        }
+        Ok(databases)
+    }
+
+    /// A catalog query's answer, from the first agent that answers.
+    async fn catalog<T: serde::de::DeserializeOwned>(
+        &self,
+        request: impl Fn(&str) -> reqwest::RequestBuilder,
+    ) -> Result<T, anyhow::Error> {
+        let res = self.send(request).await?;
+        if !res.status().is_success() {
+            anyhow::bail!("catalog: {} {}", res.status(), res.text().await?);
+        }
+        Ok(serde_json::from_str(&res.text().await?)?)
     }
 }

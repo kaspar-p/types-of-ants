@@ -1,6 +1,8 @@
 datacenter = "typesofants"
 log_level  = "INFO"
-bind_addr  = "{{ GetPrivateIP }}"
+# Where a service registered without an address is reached, as ant-host-agent registers them: test
+# servers, like TestDatabase's, listen on localhost.
+bind_addr  = "127.0.0.1"
 
 leave_on_terminate = true
 rejoin_after_leave = true

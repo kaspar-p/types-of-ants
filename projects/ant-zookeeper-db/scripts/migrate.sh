@@ -14,10 +14,13 @@ set +o allexport
 source "$(deploy_env_filepath "$deploy_env")"
 set -o allexport
 
+address="$(consul_service_address "$deploy_env" ant-zookeeper-db)"
+read -r ip port <<< "$address"
+
 db() {
   PGPASSWORD="$(read_secret "$deploy_env" ant_zookeeper_db_password)" psql \
-    --host "$ANT_ZOOKEEPER_DB_HOST" \
-    --port "$ANT_ZOOKEEPER_DB_PORT" \
+    --host "$ip" \
+    --port "$port" \
     --username "$(read_secret "$deploy_env" ant_zookeeper_db_user)" \
     --dbname "$(read_secret "$deploy_env" ant_zookeeper_db_db)" \
     --set ON_ERROR_STOP=1 \

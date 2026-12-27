@@ -1,10 +1,15 @@
 use std::{
     path::{Path, PathBuf},
     str::FromStr,
+    sync::Arc,
 };
 use stdext::function_name;
 
-use ant_library::db::{ConnectionPool, DatabaseConfig, TypesOfAntsDatabase, database_connection};
+use ant_library::db::{
+    ConnectionPool, DatabaseConfig, TypesOfAntsDatabase, database_connection,
+    database_connection_discovered,
+};
+use ant_library::sd::reader::ServiceDiscovery;
 use anyhow::Context;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -27,6 +32,12 @@ impl TypesOfAntsDatabase for AntZooStorageClient {
 }
 
 impl AntZooStorageClient {
+    /// ant-zookeeper-db, found in Consul as `ah dev` registers it.
+    pub async fn connect_discovered(sd: Arc<ServiceDiscovery>) -> Result<Self, anyhow::Error> {
+        let db = database_connection_discovered(sd, "ant-zookeeper-db", vec![]).await?;
+        Ok(AntZooStorageClient { db })
+    }
+
     pub fn pool(&self) -> ConnectionPool {
         self.db.clone()
     }

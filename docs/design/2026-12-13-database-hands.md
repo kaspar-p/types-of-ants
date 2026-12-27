@@ -29,8 +29,8 @@ release, so tests run the Postgres prod runs.
 
 ### The hand
 
-`ant-data-farm-hand`, in the shared Compose file
-(`projects/ant-zookeeper/dev-fs/dev-fs/envs/docker-compose.yml`), runs
+`ant-data-farm-hand`, in ant-data-farm's Compose file
+(`projects/ant-data-farm/docker-compose.yml`), runs
 `ant-data-farm:{{VERSION}}` with `entrypoint: ["ant-db-hand"]`: the database's
 own image, so the two always deploy together on the same `pg_dump`.
 ant-data-farm's `.anthill/run.sh` starts both. The hand reaches Postgres at

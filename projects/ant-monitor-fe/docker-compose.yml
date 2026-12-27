@@ -1,0 +1,22 @@
+services:
+  ant-monitor-fe:
+    image: ant-monitor-fe:{{VERSION}}
+    container_name: ant-monitor-fe
+    build:
+      context: ./projects/ant-monitor-fe
+      dockerfile: Dockerfile
+      tags:
+        - ant-monitor-fe:latest
+        - ant-monitor-fe:{{VERSION}}
+    restart: always
+    environment:
+      VERSION: "{{VERSION}}"
+      # Served through ant-gateway, Grafana builds its redirects and links from this.
+      GF_SERVER_ROOT_URL: "https://ant-monitor-fe.typesofants.org"
+      ANT_SAWMILL_URL: "{{ANT_SAWMILL_URL}}"
+      ANT_MONITOR_URL: "{{ANT_MONITOR_URL}}"
+    ports:
+      - "{{PRIMARY_PORT}}:3000"
+    user: "0:0"
+    volumes:
+      - "{{PERSIST_DIR}}/grafana_storage:/var/lib/grafana"

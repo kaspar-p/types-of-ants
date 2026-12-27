@@ -126,7 +126,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 - [ ] `name` **anthill's binary is `anthill`, not `ah`.** `cargo test --bin ah`
       failed "no bin target named `ah`"; `ah` is a wrapper script around it.
-      Seen 2026-12-25 1x.
+      Seen 2026-12-25 1x, 2026-12-26 1x.
 - [ ] **`ah` must run from the repository root.** Elsewhere it panicked
       "Malformed or missing .env".
 - [ ] **`ah tool logs --limit` stops at 5000.** Loki refuses more, so 20000 is
@@ -152,7 +152,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       glob. Seen 2026-12-26 1x.
 - [ ] `knowledge` **macOS sed has no `\b`.** A `s/word\b/.../` silently
       matches nothing there; use Python or perl for word-boundary renames. Seen
-      2026-12-26 1x.
+      2026-12-26 2x: a `ConsulKv` rename did nothing.
 - [ ] `knowledge` **OpenSSL 4's `-not_before` takes no `now`.** It wants `today`
       or `[CC]YYMMDDHHMMSSZ`; `-not_after` alone is enough for a short-lived
       test CA. Seen 2026-12-26 1x.
@@ -192,7 +192,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] `knowledge` **`git grep x -- 'projects/*/src'` finds nothing.** A
       pathspec glob matches the path itself, not files under it, so it printed
       no matches though `metrics!` is used in two projects' src. Use
-      `'projects/*/src/**'`, or `grep -rn --include='*.rs'`.
+      `'projects/*/src/**'`, or `grep -rn --include='*.rs'`. Seen 2026-12-26
+      1x; `\b` in `git grep -E` matched nothing too, use `-w`.
 - [ ] **zsh expands `--include=*.tsx` itself.** Unquoted, `grep -rn x src
       --include=*.tsx` fails with "no matches found" before grep runs. Quote it:
       `--include='*.tsx'`. Seen 2026-12-26 1x.
@@ -658,7 +659,6 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       services ant-archive-storage`).
 
 - [ ] **`ah curl ant-matchmaker:infra/...` can't work.** It looks up ant-matchmaker in Consul, but ant-matchmaker isn't registered there as a service. Even with `ah dev ant-matchmaker client` joined, it reports "service 'ant-matchmaker' not found". Without the client, `2>/dev/null` hides that and it prints nothing. Reading Consul's catalog took a raw `curl localhost:9990/v1/catalog/...` against the local agent.
-- [ ] **ant-data-farm has no docker-compose.yml of its own.** `ah build` packages `projects/ant-zookeeper/dev-fs/dev-fs/envs/docker-compose.yml`, one file listing every Docker project's services, into every Docker artifact. So adding a database there (95e88d3, ant-data-silo) without its ports in beta.build.cfg and prod.build.cfg failed every Docker project's artifact_replication, ant-data-farm's and ant-archive-db's included, not only the new one's. I went looking for the compose file in ant-data-farm, then ant-base-db, before finding it in ant-zookeeper's dev-fs.
 - [ ] **`dev-fs/processes/ant-matchmaker.json` isn't necessarily the `ah dev` you started.** It's named after the project, not the run, so it held the PID of an `ah dev ant-matchmaker` started hours earlier, not that of the `ah dev ant-matchmaker client` I'd started. I stopped the wrong one. Check a PID's start time and command before `kill -INT -<pid>`.
 - [ ] **serde's `rename_all = "snake_case"` writes `Bytes32` as `bytes32`**, not
       `bytes_32`: a digit doesn't start a new word. `AnthillSecretFormat::Bytes32`

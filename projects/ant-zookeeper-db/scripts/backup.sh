@@ -20,9 +20,12 @@ backup_file="backups/${deploy_env}/${backup_datetime}-backup.sql"
 mkdir -p "$(dirname "$backup_file")"
 
 dbname="$(read_secret "$deploy_env" ant_zookeeper_db_db)"
+address="$(consul_service_address "$deploy_env" ant-zookeeper-db)"
+read -r ip port <<< "$address"
+
 PGPASSWORD="$(read_secret "$deploy_env" ant_zookeeper_db_password)" pg_dump \
-  --host "$ANT_ZOOKEEPER_DB_HOST" \
-  --port "$ANT_ZOOKEEPER_DB_PORT" \
+  --host "$ip" \
+  --port "$port" \
   --username "$(read_secret "$deploy_env" ant_zookeeper_db_user)" \
   --dbname "$dbname" \
   --create \

@@ -24,10 +24,15 @@ cargo build --profile "$profile" --bin ant-archive
 DEV_BEARER_TOKEN="dev-bearer-token"
 TOKEN_HASH=$(printf '%s' "$DEV_BEARER_TOKEN" | openssl dgst -sha256 -binary | base64)
 
+# shellcheck disable=SC1091
+source "$repository_root/scripts/lib.sh"
+db="$(consul_service_address dev ant-archive-db)"
+read -r db_address db_port <<< "$db"
+
 PGPASSWORD="$(cat "$secrets_dir/ant_archive_db_password.secret")" \
 psql \
-  --host="$ANT_ARCHIVE_DB_HOST" \
-  --port="$ANT_ARCHIVE_DB_PORT" \
+  --host="$db_address" \
+  --port="$db_port" \
   --username="$(cat "$secrets_dir/ant_archive_db_user.secret")" \
   --dbname="$(cat "$secrets_dir/ant_archive_db_db.secret")" \
   --no-psqlrc \

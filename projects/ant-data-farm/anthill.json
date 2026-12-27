@@ -5,14 +5,11 @@
   "build": "docker",
   "archetype": {
     "postgres": {
-      "database_secret_name": "ant_data_farm_db",
-      "username_secret_name": "ant_data_farm_user",
-      "password_secret_name": "ant_data_farm_password",
       "monitoring_database": "typesofants"
     }
   },
   "ports": {
-    "primary": 7000,
+    "primary": 3236,
     "hand": 3273,
     "metrics": 3274
   },

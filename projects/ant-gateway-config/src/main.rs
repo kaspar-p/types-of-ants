@@ -62,7 +62,9 @@ async fn main() {
         );
     }
 
-    let port: u16 = var("PORT").parse().expect("PORT was not u16");
+    let port: u16 = var("PRIMARY_PORT")
+        .parse()
+        .expect("PRIMARY_PORT was not u16");
     let telemetry = ant_library::metrics::Telemetry::new("ant-gateway-config");
     let app = telemetry.instrument(make_routes(state));
     telemetry.serve().await.expect("failed to serve metrics");

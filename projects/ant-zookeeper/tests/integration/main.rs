@@ -1,4 +1,5 @@
 pub mod analytics;
+pub mod consul;
 pub mod deployment;
 pub mod dispatch;
 mod fixture;

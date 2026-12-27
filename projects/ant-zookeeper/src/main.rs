@@ -4,12 +4,12 @@ use ant_host_agent::client::RemoteAntHostAgentClientFactory;
 use ant_library::rng::SystemRng;
 use ant_library::secret::{format::Text, load_secret};
 use ant_library::{
-    db::{DatabaseConfig, TypesOfAntsDatabase},
     find_up::find_up,
+    sd::{reader::ServiceDiscovery, Role},
     services::host_address,
 };
 use ant_zookeeper::{
-    consul::ConsulKv,
+    consul::Consul,
     dns::CloudFlareDns,
     secrets::{Keychain, SecretStore},
     services::ServicesFile,
@@ -37,25 +37,20 @@ async fn main() -> Result<(), anyhow::Error> {
     let services = ServicesFile::new(find_up("services.json"));
     let matchmakers = services.read()?;
 
-    let db = AntZooStorageClient::connect(&DatabaseConfig {
-        port: std::env::var("ANT_ZOOKEEPER_DB_PORT")
-            .context("ANT_ZOOKEEPER_DB_PORT")?
+    // ant-zookeeper-db, in the laptop's own Consul, where `ah dev` registers it.
+    let sd = ServiceDiscovery::new(
+        dotenv::var("ANT_MATCHMAKER_HTTP_PORT")
+            .context("ANT_MATCHMAKER_HTTP_PORT")?
             .parse()?,
-        database_name: load_secret("ant_zookeeper_db_db")?.parse::<Text>()?.0,
-        database_password: load_secret("ant_zookeeper_db_password")?.parse::<Text>()?.0,
-        database_user: load_secret("ant_zookeeper_db_user")?.parse::<Text>()?.0,
-        host: std::env::var("ANT_ZOOKEEPER_DB_HOST")
-            .context("ANT_ZOOKEEPER_DB_HOST")?
-            .parse()?,
-        migration_dirs: vec![],
-    })
-    .await?;
+        Role::from_env()?,
+    );
+    let db = AntZooStorageClient::connect_discovered(Arc::new(sd)).await?;
 
     let engine = ant_zookeeper::pipeline_engine::engine::PipelineEngine::new(db.pool()).await?;
 
     // Every host's agent, any one of them reaches the cluster. ant-matchmaker's anthill.json has
     // its HTTP port.
-    let consul = ConsulKv::new(
+    let consul = Consul::new(
         matchmakers
             .list_hosts_with_service("ant-matchmaker")
             .into_iter()
@@ -96,8 +91,8 @@ async fn main() -> Result<(), anyhow::Error> {
     let app = ant_zookeeper::make_routes(state)?;
 
     // Setup the iteration thread, to slowly progress the pipeline
-    let port: u16 = dotenv::var("ANT_ZOOKEEPER_PORT")
-        .context("ANT_ZOOKEEPER_PORT")?
+    let port: u16 = dotenv::var("PRIMARY_PORT")
+        .context("PRIMARY_PORT")?
         .parse()?;
 
     let scheduler = JobScheduler::new().await.unwrap();

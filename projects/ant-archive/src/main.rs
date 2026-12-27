@@ -11,10 +11,10 @@ async fn main() {
 
     debug!("Setting up state...");
 
-    let port: u16 = dotenv::var("PORT")
-        .expect("PORT not set")
+    let port: u16 = dotenv::var("PRIMARY_PORT")
+        .expect("PRIMARY_PORT not set")
         .parse()
-        .expect("PORT was not u16");
+        .expect("PRIMARY_PORT was not u16");
 
     let matchmaker_port: u16 = dotenv::var("ANT_MATCHMAKER_HTTP_PORT")
         .expect("ANT_MATCHMAKER_HTTP_PORT not set")

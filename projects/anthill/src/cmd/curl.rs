@@ -102,7 +102,7 @@ pub(crate) fn service_discovery(env: &str) -> Result<(ServiceDiscovery, String),
     ))
 }
 
-async fn resolve(
+pub(crate) async fn resolve(
     service: &str,
     env: &str,
     host: Option<&str>,

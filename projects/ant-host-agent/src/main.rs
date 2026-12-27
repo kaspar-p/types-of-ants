@@ -79,10 +79,10 @@ async fn main() {
     }
 
     info!("Starting server...");
-    let port = dotenv::var("PORT")
-        .expect("Could not find PORT environment variable")
+    let port = dotenv::var("PRIMARY_PORT")
+        .expect("Could not find PRIMARY_PORT environment variable")
         .parse::<u16>()
-        .expect("PORT environment variable needs to be a valid port!");
+        .expect("PRIMARY_PORT environment variable needs to be a valid port!");
 
     debug!(
         "Starting [{}] server on [{port}]...",

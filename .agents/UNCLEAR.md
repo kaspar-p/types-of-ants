@@ -92,6 +92,11 @@ system. Facts go in `DESIGN.md` instead.
 
 ## Open questions about the system
 
+- [ ] Does ant-zookeeper's persist dir hold any per-project
+      `{project}.{env}.build.cfg` in beta or prod, and what's in them?
+      `env_variables` reads one after the global build.cfg, but the repository
+      holds only the test fixture's, so nothing shows whether a deploy depends
+      on one.
 - [ ] When is a trait with an in-memory fake enough, and when is a real-service
       integration test required?
 - [ ] What backs up headscale's state (ant-switchboard's `db.sqlite` and its

@@ -22,7 +22,7 @@ fi
 
 # Write the rendered file into the repo root so relative build contexts resolve correctly.
 cd "${repository_root}"
-mo "projects/ant-zookeeper/dev-fs/dev-fs/envs/docker-compose.yml" > compose.dev.ant-zookeeper-db.yaml
+mo --fail-not-set "projects/ant-zookeeper-db/docker-compose.yml" > compose.dev.ant-zookeeper-db.yaml
 
 docker-compose \
   --project-directory "${repository_root}" \

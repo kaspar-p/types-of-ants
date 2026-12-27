@@ -40,6 +40,25 @@ nearby code is structured and match it.
 
 Avoid hardcoding anything that's data.
 
+## Consistency, completeness, and consolidation
+
+Prefer single methods of achieving the same goal over multiple. For example,
+connecting to databases should either all get host/port from environment
+variables, or all from Consul, but no mix of both, as long as the operational
+qualities are kept (e.g. if Consul had a database itself).
+
+Multiple systems break in worse ways than single systems, are harder to test,
+and fragment agents' and humans' time thinking about them.
+
+When making a change, prioritize consistency in usage, for example by
+refactoring the entire repository (not just a project), rolling it to all
+services (not just a single service), or if rollout must be partial, including
+steps at the end to bring consistency to the system.
+
+Defaults should be extremely strong, exceptions extremely rare, and the system
+should converge SIMPLER with new features. This is also why configuration is
+somewhat harmful: can we do it all the same?
+
 ## User interface and interaction
 
 CLIs (interaction) and UIs (interface) final shape belongs to the prompter, and

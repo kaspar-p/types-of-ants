@@ -24,7 +24,7 @@ use ant_library_test::{
     axum_test_client::TestClient, consul_fixture::ConsulFixture, db::TestDatabase,
 };
 use ant_zookeeper::{
-    consul::ConsulKv,
+    consul::Consul,
     dns::{Dns, DnsRecord, RecordContent, TxtRecord},
     make_routes,
     secrets::{IdentityStore, SecretId, SecretStore},
@@ -374,7 +374,7 @@ impl Fixture {
                 .unwrap();
 
                 ant_host_agent_env
-                    .write_all("PORT=3232\n".as_bytes())
+                    .write_all("PRIMARY_PORT=3232\n".as_bytes())
                     .await
                     .unwrap();
             }
@@ -427,15 +427,7 @@ impl Fixture {
                 .await
                 .unwrap();
                 global_env
-                    .write_all(
-                        format!(
-                            "TYPESOFANTS_ENV={environment}\n\
-                             ANT_NAMING_DOMAINS_FQDN=\"{environment}.typesofants.org\"\n\
-                             ANT_DATA_FARM_PORT=\"7000\"\n\
-                             ANT_ZOOKEEPER_DB_PORT=\"3234\"\n"
-                        )
-                        .as_bytes(),
-                    )
+                    .write_all(format!("TYPESOFANTS_ENV={environment}\n").as_bytes())
                     .await
                     .unwrap();
 
@@ -498,7 +490,7 @@ impl Fixture {
             engine,
             ant_host_agent_factory: Arc::new(Mutex::new(ant_host_agent_factory)),
             ant_gateway_config_factory: Arc::new(ant_gateway_config_factory),
-            consul: Arc::new(ConsulKv::new(vec![format!(
+            consul: Arc::new(Consul::new(vec![format!(
                 "http://127.0.0.1:{}",
                 consul.port()
             )])),

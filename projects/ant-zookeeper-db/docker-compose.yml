@@ -1,0 +1,33 @@
+services:
+  ant-zookeeper-db:
+    image: ant-zookeeper-db:{{VERSION}}
+    container_name: ant-zookeeper-db
+    build:
+      context: ./projects/ant-zookeeper-db
+      dockerfile: Dockerfile
+    restart: always
+    ports:
+      - "{{PRIMARY_PORT}}:5432"
+    environment:
+      VERSION: "{{VERSION}}"
+      POSTGRES_DB_FILE: /run/secrets/ant_zookeeper_db_db
+      POSTGRES_USER_FILE: /run/secrets/ant_zookeeper_db_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/ant_zookeeper_db_password
+      PGDATA: /var/lib/postgresql/data/
+    volumes:
+      - "{{PERSIST_DIR}}/database-files/:/var/lib/postgresql/data"
+    secrets:
+      - ant_zookeeper_db_db
+      - ant_zookeeper_db_user
+      - ant_zookeeper_db_password
+      - ant_db_monitoring_password
+
+secrets:
+  ant_zookeeper_db_db:
+    file: "{{SECRETS_DIR}}/ant_zookeeper_db_db.secret"
+  ant_zookeeper_db_user:
+    file: "{{SECRETS_DIR}}/ant_zookeeper_db_user.secret"
+  ant_zookeeper_db_password:
+    file: "{{SECRETS_DIR}}/ant_zookeeper_db_password.secret"
+  ant_db_monitoring_password:
+    file: "{{SECRETS_DIR}}/ant_db_monitoring_password.secret"

@@ -6,8 +6,11 @@ use prometheus_client::metrics::histogram::Histogram;
 use std::fs::read_dir;
 use tracing::debug;
 
+use anthill_manifest::PostgresSecrets;
+
 use crate::sd::pg::PostgresManager;
 use crate::sd::reader::ServiceDiscovery;
+use crate::secret::{format::Text, load_secret};
 
 pub use ant_library_db::DatabaseConfig;
 
@@ -49,7 +52,8 @@ impl Deref for ConnectionPool {
 /// in the background instead.
 pub const MIN_IDLE_CONNECTIONS: u32 = 2;
 
-/// Build a static connection pool from a `DatabaseConfig` (host/port known at startup).
+/// A pool to a database at an address known in advance: ant-library-test's embedded databases,
+/// which aren't in Consul. Services find theirs with [`database_connection_discovered`].
 pub async fn database_connection(config: &DatabaseConfig) -> Result<ConnectionPool, anyhow::Error> {
     debug!(
         "Connecting to database postgresql://{}:{}/{}",
@@ -90,6 +94,25 @@ pub async fn database_connection_dynamic(
     migrated_pool(manager, &config.migration_dirs).await
 }
 
+/// `project`'s database, found in Consul like [`database_connection_dynamic`], reached with the
+/// secrets [`PostgresSecrets::of`] names after it.
+pub async fn database_connection_discovered(
+    sd: Arc<ServiceDiscovery>,
+    project: &str,
+    migration_dirs: Vec<PathBuf>,
+) -> Result<ConnectionPool, anyhow::Error> {
+    let secrets = PostgresSecrets::of(project);
+    let read =
+        |name: &str| -> Result<String, anyhow::Error> { Ok(load_secret(name)?.parse::<Text>()?.0) };
+    let config = DatabaseCredentialsConfig {
+        database_name: read(&secrets.database)?,
+        database_user: read(&secrets.user)?,
+        database_password: read(&secrets.password)?,
+        migration_dirs,
+    };
+    database_connection_dynamic(sd, project, &config).await
+}
+
 /// Migrates on a connection of its own before the pool opens its idle ones: a migration that
 /// sets the database's search_path reaches only sessions opened after it.
 async fn migrated_pool(
@@ -114,6 +137,7 @@ async fn migrated_pool(
     })
 }
 
+/// A client connected like [`database_connection`], to a test's database.
 #[async_trait]
 pub trait TypesOfAntsDatabase: Sized {
     async fn connect(config: &DatabaseConfig) -> Result<Self, anyhow::Error>;

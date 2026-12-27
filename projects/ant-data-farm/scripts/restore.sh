@@ -49,9 +49,12 @@ fi
 
 echo "... RESTORING" >> /dev/stderr 
 
+address="$(consul_service_address "$deploy_env" ant-data-farm)"
+read -r ip port <<< "$address"
+
 PGPASSWORD="$(read_secret "$deploy_env" ant_data_farm_password)" psql \
-  --host "$ANT_DATA_FARM_HOST" \
-  --port "$ANT_DATA_FARM_PORT" \
+  --host "$ip" \
+  --port "$port" \
   --username "$(read_secret "$deploy_env" ant_data_farm_user)" \
   --dbname template1 \
   --set ON_ERROR_STOP=1 \

@@ -1,0 +1,24 @@
+services:
+  ant-naming-domains:
+    image: ant-naming-domains:{{VERSION}}
+    platform: linux/arm64
+    container_name: ant-naming-domains
+    build:
+      context: ./projects/ant-naming-domains
+      dockerfile: Dockerfile
+    environment:
+      VERSION: "{{VERSION}}"
+      ANT_NAMING_DOMAINS_FQDN: "{{ANT_NAMING_DOMAINS_FQDN}}"
+      PUID: 1001
+      PGID: 1001
+      TZ: Etc/UTC
+      FILE__CLOUDFLARE_API_TOKEN: /run/secrets/cloudflare_api_token
+    volumes:
+      - ./config:/config
+    restart: always
+    secrets:
+      - cloudflare_api_token
+
+secrets:
+  cloudflare_api_token:
+    file: "{{SECRETS_DIR}}/cloudflare.secret"

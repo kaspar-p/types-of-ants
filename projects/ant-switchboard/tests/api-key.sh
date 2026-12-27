@@ -49,7 +49,7 @@ docker run -d --name "$switchboard" --network "$run_id" --platform "linux/$arch"
   -v "$work/release:/release:ro" -v "$work/secrets:/secrets:ro" \
   -e PERSIST_DIR=/persist -e TYPESOFANTS_SECRET_DIR=/secrets \
   -e ANT_SWITCHBOARD_URL="https://$switchboard:$port" \
-  -e ANT_SWITCHBOARD_PORT="$port" -e ANT_SWITCHBOARD_METRICS_PORT="$metrics_port" \
+  -e PRIMARY_PORT="$port" -e METRICS_PORT="$metrics_port" \
   ubuntu:22.04 bash -c "$start && exec ./run.sh" >/dev/null
 
 # As `ssh host sudo .../api-key.sh` runs it: root, and nothing in its environment.

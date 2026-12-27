@@ -3,14 +3,16 @@
   "build": "makefile",
   "archetype": {
     "postgres": {
-      "database_secret_name": "jwt",
-      "username_secret_name": "jwt",
-      "password_secret_name": "jwt",
       "monitoring_database": "jwt"
     }
   },
   "ports": {
     "primary": 3232
   },
-  "secrets": [{ "name": "jwt", "format": "text" }]
+  "secrets": [
+    { "name": "jwt", "format": "text" },
+    { "name": "ant_host_agent_db", "format": "text" },
+    { "name": "ant_host_agent_user", "format": "text" },
+    { "name": "ant_host_agent_password", "format": "text" }
+  ]
 }

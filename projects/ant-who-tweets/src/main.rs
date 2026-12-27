@@ -1,8 +1,12 @@
 use ant_data_farm::AntDataFarmClient;
-use ant_library::{db::TypesOfAntsDatabase, set_global_logs};
+use ant_library::{
+    sd::{reader::ServiceDiscovery, Role},
+    set_global_logs,
+};
 use ant_who_tweets::{cron_tweet, get_config, metrics::Metrics, scheduled_tweet};
+use anyhow::Context;
 use chrono::Timelike;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio_cron_scheduler::{Job, JobScheduler};
 use tracing::info;
 
@@ -28,8 +32,14 @@ async fn main() -> Result<(), anyhow::Error> {
     let config = get_config().expect("Getting environment variables failed!");
     info!("Tweeting on behalf of @{}", config.twitter.handle);
 
-    // Check the connection to the database by creating a dummy "test" client at the front.
-    AntDataFarmClient::connect(&config.database).await?;
+    // ant-data-farm, found in Consul like ant-on-the-web finds it.
+    let sd = ServiceDiscovery::new(
+        dotenv::var("ANT_MATCHMAKER_HTTP_PORT")
+            .context("ANT_MATCHMAKER_HTTP_PORT")?
+            .parse()?,
+        Role::from_env()?,
+    );
+    let client = Arc::new(AntDataFarmClient::connect_discovered(Arc::new(sd), vec![]).await?);
 
     scheduler
         .add(
@@ -37,10 +47,13 @@ async fn main() -> Result<(), anyhow::Error> {
             Job::new_async(
                 format!("0 0 {} * * *", utc_hour_to_tweet).as_str(),
                 move |_, __| {
-                    let metrics = metrics.clone();
+                    let (metrics, client) = (metrics.clone(), client.clone());
                     Box::pin(async move {
                         info!("Entering cron_tweet()...");
-                        scheduled_tweet(&metrics, async { cron_tweet(get_config()?).await }).await;
+                        scheduled_tweet(&metrics, async {
+                            cron_tweet(get_config()?, &client).await
+                        })
+                        .await;
                     })
                 },
             )?,

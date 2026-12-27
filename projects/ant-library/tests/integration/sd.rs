@@ -37,10 +37,7 @@ async fn service_discovery_finds_service_if_writer_before_reader() {
 
     let endpoint = sd.resolve("ant-matchmaker").await.unwrap();
 
-    assert_eq!(
-        endpoint.address,
-        local_ip_address::local_ip().unwrap().to_string()
-    );
+    assert_eq!(endpoint.address, "127.0.0.1");
     assert_eq!(endpoint.port, 20012);
 }
 
@@ -66,10 +63,7 @@ async fn service_discovery_finds_if_reader_before_writer() {
 
     let endpoint = sd.resolve("ant-matchmaker").await.unwrap();
 
-    assert_eq!(
-        endpoint.address,
-        local_ip_address::local_ip().unwrap().to_string()
-    );
+    assert_eq!(endpoint.address, "127.0.0.1");
     assert_eq!(endpoint.port, 20013);
 }
 
@@ -95,10 +89,7 @@ async fn service_discovery_finds_nothing_when_removed() {
 
     let endpoint = sd.resolve("ant-matchmaker").await.unwrap();
 
-    assert_eq!(
-        endpoint.address,
-        local_ip_address::local_ip().unwrap().to_string()
-    );
+    assert_eq!(endpoint.address, "127.0.0.1");
     assert_eq!(endpoint.port, 20013);
 
     sd_writer
@@ -441,10 +432,7 @@ async fn service_discovery_finds_a_databases_hand() {
     let sd = ServiceDiscovery::new(consul.port(), Role::Prod);
     let hand = sd.resolve_hand("ant-data-farm").await.unwrap().unwrap();
 
-    assert_eq!(
-        hand.address,
-        local_ip_address::local_ip().unwrap().to_string()
-    );
+    assert_eq!(hand.address, "127.0.0.1");
     assert_eq!(hand.port, 20024);
 }
 

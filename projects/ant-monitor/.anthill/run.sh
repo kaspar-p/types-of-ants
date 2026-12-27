@@ -14,7 +14,7 @@ exec "${CONSUL_TEMPLATE_BIN:-./consul-template}" \
   -exec "${BIN:-./prometheus} \
     --config.file=$PERSIST_DIR/prometheus.yml \
     --web.enable-admin-api \
-    --web.listen-address=:${ANT_MONITOR_PRIMARY_PORT} \
+    --web.listen-address=:${PRIMARY_PORT} \
     --storage.tsdb.retention.time=30d \
     --storage.tsdb.path=$PERSIST_DIR/prometheus-data" \
   -exec-reload-signal SIGHUP \

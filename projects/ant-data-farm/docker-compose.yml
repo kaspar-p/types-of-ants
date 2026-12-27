@@ -1,0 +1,66 @@
+services:
+  ant-data-farm:
+    image: ant-data-farm:{{VERSION}}
+    container_name: ant-data-farm
+    build:
+      context: ./projects/ant-data-farm
+      dockerfile: Dockerfile
+    restart: always
+    ports:
+      - "{{PRIMARY_PORT}}:5432"
+    environment:
+      VERSION: "{{VERSION}}"
+      POSTGRES_DB_FILE: /run/secrets/ant_data_farm_db
+      POSTGRES_USER_FILE: /run/secrets/ant_data_farm_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/ant_data_farm_password
+      PGDATA: /var/lib/postgresql/data/
+    volumes:
+      - "{{PERSIST_DIR}}/database-files/:/var/lib/postgresql/data"
+    secrets:
+      - ant_data_farm_db
+      - ant_data_farm_user
+      - ant_data_farm_password
+      - ant_db_monitoring_password
+
+  # ant-data-farm's hand: its own image, so its pg_dump is the server's. It reaches the database on
+  # the Compose project's network, and serves ant-data-farm's metrics port.
+  ant-data-farm-hand:
+    image: ant-data-farm:{{VERSION}}
+    container_name: ant-data-farm-hand
+    entrypoint: ["ant-db-hand"]
+    working_dir: /var/lib/ant-db-hand
+    restart: always
+    # The image's own health check, from the Postgres image, asks a Postgres in this container,
+    # which the hand's has none of: it asks the hand.
+    healthcheck:
+      test: ["CMD", "ant-db-hand", "health"]
+    ports:
+      - "{{HAND_PORT}}:{{HAND_PORT}}"
+      - "{{METRICS_PORT}}:{{METRICS_PORT}}"
+    environment:
+      VERSION: "{{VERSION}}"
+      HAND_PORT: "{{HAND_PORT}}"
+      METRICS_PORT: "{{METRICS_PORT}}"
+      DATABASE_HOST: ant-data-farm
+      DATABASE_PORT: "5432"
+      POSTGRES_DB_FILE: /run/secrets/ant_data_farm_db
+      POSTGRES_USER_FILE: /run/secrets/ant_data_farm_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/ant_data_farm_password
+      HAND_CLIENTS_FILE: /run/secrets/ant_db_hand_clients
+    secrets:
+      - ant_data_farm_db
+      - ant_data_farm_user
+      - ant_data_farm_password
+      - ant_db_hand_clients
+
+secrets:
+  ant_data_farm_db:
+    file: "{{SECRETS_DIR}}/ant_data_farm_db.secret"
+  ant_data_farm_user:
+    file: "{{SECRETS_DIR}}/ant_data_farm_user.secret"
+  ant_data_farm_password:
+    file: "{{SECRETS_DIR}}/ant_data_farm_password.secret"
+  ant_db_monitoring_password:
+    file: "{{SECRETS_DIR}}/ant_db_monitoring_password.secret"
+  ant_db_hand_clients:
+    file: "{{SECRETS_DIR}}/ant_db_hand_clients.secret"

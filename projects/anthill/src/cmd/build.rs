@@ -271,21 +271,13 @@ async fn build_artifact<'a>(
     if matches!(anthill.build, AnthillBuild::Docker) {
         info!("... creating docker image");
 
-        let compose_file_path = git
-            .root
-            .join("projects")
-            .join("ant-zookeeper")
-            .join("dev-fs")
-            .join("dev-fs")
-            .join("envs")
-            .join("docker-compose.yml");
-
+        // Its own services only: ant-zookeeper renders it with the project's own variables.
         tokio::fs::copy(
-            &compose_file_path,
-            &tmp_packaging_dir.path().join("docker-compose.yml"),
+            project_src.join("docker-compose.yml"),
+            tmp_packaging_dir.path().join("docker-compose.yml"),
         )
         .await
-        .context("copy docker-compose.yml")?;
+        .with_context(|| format!("copy {}'s docker-compose.yml", cmd.project))?;
 
         let docker = bollard::Docker::connect_with_defaults().context("connect to daemon")?;
 

@@ -7,4 +7,4 @@ monitoring_user_password="$(cat "${TYPESOFANTS_SECRET_DIR}/ant_db_monitoring_pas
 sed -i "/password: /c\      password: $monitoring_user_password" ./postgres_exporter.yml
 
 exec "${BIN:-./postgres_exporter}" \
-  --web.listen-address=":${PORT}"
+  --web.listen-address=":${PRIMARY_PORT}"

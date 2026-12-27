@@ -7,9 +7,9 @@ use std::{
     time::Duration,
 };
 
+use ant_library::sd::Role;
 use ant_library::secret::format::Text;
-use ant_library::services::host_address;
-use anthill_manifest::{AnthillArchetype, AnthillManifest};
+use anthill_manifest::{AnthillArchetype, PostgresSecrets};
 use anyhow::Context;
 use flate2::read::GzDecoder;
 use tar::Archive;
@@ -17,7 +17,7 @@ use tokio_postgres::{error::SqlState, Client, NoTls};
 use tracing::{info, warn};
 
 use crate::{
-    event_loop::{replicate::artifact_manifest, routes::hosts_running},
+    event_loop::replicate::artifact_manifest,
     fs::artifact_persist_dir,
     secrets::{SecretId, SecretStore},
     state::AntZookeeperState,
@@ -322,58 +322,68 @@ pub(crate) fn read_artifact_file(artifact: &Path, path: &str) -> Result<String, 
     anyhow::bail!("no {path} in {}", artifact.display())
 }
 
-/// A secret of a database on `host`, chosen like the secret push chooses it.
-fn secret_id<'a>(
-    manifest: &AnthillManifest,
-    environment: &'a str,
-    host: &'a str,
-    name: &'a str,
-) -> SecretId<'a> {
-    let host_specific = manifest
-        .secrets
-        .iter()
-        .any(|s| s.name == name && s.host_specific);
-    SecretId::new(environment, name, host_specific.then_some(host))
+/// Every postgres database registered in `environment`'s role in Consul, by project, each with the
+/// environment's secrets its own container gets.
+pub(crate) async fn databases(
+    state: &AntZookeeperState,
+    environment: &str,
+) -> Result<Vec<(String, MigrationTarget)>, anyhow::Error> {
+    let registered = state.consul.databases(environment.parse::<Role>()?).await?;
+    let (secrets, environment) = (state.secrets.clone(), environment.to_string());
+    tokio::task::spawn_blocking(move || {
+        registered
+            .into_iter()
+            .map(|d| {
+                let target =
+                    discovered_target(&secrets, &d.project, &environment, &d.address, d.port)?;
+                Ok((d.project, target))
+            })
+            .collect()
+    })
+    .await?
 }
 
-/// The database `manifest` describes, in `environment` on `host`, with the secrets its own
-/// container gets.
-pub(crate) fn migration_target(
+/// `project`'s database at `address` and `port`, as Consul has it, with the secrets of
+/// `environment` its own container gets.
+pub(crate) fn discovered_target(
     secrets: &SecretStore,
-    manifest: &AnthillManifest,
+    project: &str,
     environment: &str,
-    host: &str,
+    address: &str,
+    port: u16,
 ) -> Result<MigrationTarget, anyhow::Error> {
-    postgres_target(manifest, &host_address(host), |name| {
-        let id = secret_id(manifest, environment, host, name);
+    database_target(
+        project,
+        address,
+        port,
+        environment_secret(secrets, environment),
+    )
+}
+
+/// A secret of `environment` by its name, None for one that doesn't exist: a database's secrets
+/// are never a host's own, anthill-manifest refuses one.
+fn environment_secret<'a>(
+    secrets: &'a SecretStore,
+    environment: &'a str,
+) -> impl Fn(&str) -> Result<Option<String>, anyhow::Error> + 'a {
+    move |name| {
+        let id = SecretId::new(environment, name, None);
         if !secrets.exists(id)? {
             return Ok(None);
         }
         Ok(Some(secrets.load(id)?.parse::<Text>()?.0))
-    })
+    }
 }
 
-/// The database `manifest` describes, at `host` and its manifest's primary port, with each secret
-/// as `secret` reads it, None for one that doesn't exist.
-pub fn postgres_target(
-    manifest: &AnthillManifest,
+/// `project`'s database at `host` and `port`, reached with the secrets named after it, each as
+/// `secret` reads it, None for one that doesn't exist.
+pub fn database_target(
+    project: &str,
     host: &str,
+    port: u16,
     secret: impl Fn(&str) -> Result<Option<String>, anyhow::Error>,
 ) -> Result<MigrationTarget, anyhow::Error> {
-    let Some(AnthillArchetype::Postgres {
-        database_secret_name,
-        username_secret_name,
-        password_secret_name,
-        ..
-    }) = &manifest.archetype
-    else {
-        anyhow::bail!("{} isn't a postgres database", manifest.project);
-    };
-    let port = manifest
-        .ports
-        .as_ref()
-        .and_then(|p| p.primary)
-        .with_context(|| format!("{} has no primary port", manifest.project))?;
+    let names = PostgresSecrets::of(project);
     let optional = |name: &str| -> Result<Option<String>, anyhow::Error> {
         Ok(secret(name)?.map(|value| value.trim_end().to_string()))
     };
@@ -384,9 +394,9 @@ pub fn postgres_target(
     Ok(MigrationTarget {
         host: host.to_string(),
         port,
-        user: read(username_secret_name)?,
-        database: read(database_secret_name)?,
-        password: read(password_secret_name)?,
+        user: read(&names.user)?,
+        database: read(&names.database)?,
+        password: read(&names.password)?,
         monitoring_password: optional(MONITORING_PASSWORD_SECRET)?,
     })
 }
@@ -399,11 +409,6 @@ pub(crate) async fn migrate_step(
     project: &str,
     environment: &str,
 ) -> Result<(), anyhow::Error> {
-    let hosts = hosts_running(state, project, environment)?;
-    let [host] = hosts.as_slice() else {
-        anyhow::bail!("{project} runs on {hosts:?} in {environment}, a database runs on one host");
-    };
-
     let artifact = revision_artifact(state, revision, project).await?;
     let manifest = {
         let artifact = artifact.clone();
@@ -423,17 +428,13 @@ pub(crate) async fn migrate_step(
         tokio::task::spawn_blocking(move || extract_migrations(&artifact, &dir, &dest)).await??;
     }
 
-    let target = {
-        let (secrets, environment, host) = (
-            state.secrets.clone(),
-            environment.to_string(),
-            host.to_string(),
-        );
-        tokio::task::spawn_blocking(move || {
-            migration_target(&secrets, &manifest, &environment, &host)
-        })
-        .await??
-    };
+    let (_, target) = databases(state, environment)
+        .await?
+        .into_iter()
+        .find(|(p, _)| p == project)
+        .with_context(|| {
+            format!("{project} isn't a postgres database registered in Consul in {environment}")
+        })?;
     let applied = apply_pending(&target, migrations.path()).await?;
     info!("Migrated {project} in {environment}: {applied:?}");
     Ok(())
@@ -465,11 +466,10 @@ pub(crate) async fn revision_artifact(
 mod test {
     use std::{fs, io::Write, path::Path};
 
-    use anthill_manifest::AnthillManifest;
     use flate2::{write::GzEncoder, Compression};
     use tempfile::TempDir;
 
-    use super::{extract_migrations, migration_target};
+    use super::{discovered_target, extract_migrations};
     use crate::secrets::{memory::store_with_identity, SecretId};
 
     /// A build like `ah build` makes for a database: its files, and the migrations at `dir`.
@@ -523,10 +523,9 @@ mod test {
         assert_eq!(names(out.path()), vec!["001_bootstrap.sql", "002_reset.sh"]);
     }
 
-    /// The same secrets the database's own container loads, a host-specific secret from its
-    /// host's.
+    /// The same secrets the database's own container loads, named after its project.
     #[test]
-    fn migration_target_reads_the_environments_secrets() {
+    fn discovered_target_reads_the_environments_secrets() {
         let root = TempDir::new().unwrap();
         let secrets = store_with_identity(root.path());
         secrets
@@ -540,7 +539,7 @@ mod test {
             .unwrap();
         secrets
             .write(
-                SecretId::new("prod", "ant_data_farm_password", Some("antworker006")),
+                SecretId::new("prod", "ant_data_farm_password", None),
                 b"hunter2",
             )
             .unwrap();
@@ -550,12 +549,11 @@ mod test {
                 b"watching",
             )
             .unwrap();
-        let manifest = manifest();
+        let target =
+            discovered_target(&secrets, "ant-data-farm", "prod", "192.168.1.16", 3236).unwrap();
 
-        let target = migration_target(&secrets, &manifest, "prod", "antworker006").unwrap();
-
-        assert_eq!(target.host, "antworker006.hosts.typesofants.org");
-        assert_eq!(target.port, 7000);
+        assert_eq!(target.host, "192.168.1.16");
+        assert_eq!(target.port, 3236);
         assert_eq!(target.user, "ants");
         assert_eq!(target.database, "typesofants");
         assert_eq!(target.password, "hunter2");
@@ -564,7 +562,7 @@ mod test {
 
     /// Only shell migrations use the monitoring password, a database without one still migrates.
     #[test]
-    fn migration_target_without_a_monitoring_password() {
+    fn discovered_target_without_a_monitoring_password() {
         let root = TempDir::new().unwrap();
         let secrets = store_with_identity(root.path());
         for name in ["ant_data_farm_user", "ant_data_farm_db"] {
@@ -574,36 +572,14 @@ mod test {
         }
         secrets
             .write(
-                SecretId::new("prod", "ant_data_farm_password", Some("antworker006")),
+                SecretId::new("prod", "ant_data_farm_password", None),
                 b"hunter2",
             )
             .unwrap();
 
-        let target = migration_target(&secrets, &manifest(), "prod", "antworker006").unwrap();
+        let target =
+            discovered_target(&secrets, "ant-data-farm", "prod", "192.168.1.16", 3236).unwrap();
 
         assert_eq!(target.monitoring_password, None);
-    }
-
-    fn manifest() -> AnthillManifest {
-        serde_json::from_str(
-            r#"{
-              "project": "ant-data-farm",
-              "build": "docker",
-              "archetype": { "postgres": {
-                "database_secret_name": "ant_data_farm_db",
-                "username_secret_name": "ant_data_farm_user",
-                "password_secret_name": "ant_data_farm_password",
-                "monitoring_database": "typesofants"
-              } },
-              "ports": { "primary": 7000 },
-              "secrets": [
-                { "name": "ant_data_farm_db", "format": "text" },
-                { "name": "ant_data_farm_user", "format": "text" },
-                { "name": "ant_data_farm_password", "host_specific": true, "format": "text" },
-                { "name": "ant_db_monitoring_password", "format": "text" }
-              ]
-            }"#,
-        )
-        .unwrap()
     }
 }

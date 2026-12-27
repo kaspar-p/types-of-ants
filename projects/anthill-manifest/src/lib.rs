@@ -346,16 +346,8 @@ pub enum AnthillBuild {
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub enum AnthillArchetype {
     #[serde(rename = "postgres")]
+    /// Reached with the secrets [`PostgresSecrets::of`] names after the project.
     Postgres {
-        /// Database name used to connect to the database.
-        database_secret_name: String,
-
-        /// Username used to connect to the database.
-        username_secret_name: String,
-
-        /// Password used to connect to the database.
-        password_secret_name: String,
-
         /// The database ant-measuring-the-database connects to, whose tables its per-table
         /// metrics cover. The server-wide ones, like every database's size and the replication
         /// slots, are the same through any.
@@ -394,6 +386,30 @@ impl AnthillArchetype {
             AnthillArchetype::Postgres { .. } => "postgres",
             AnthillArchetype::Webservice => "webservice",
         }
+    }
+}
+
+/// The secrets a postgres project's database is reached with, named after the project:
+/// ant-data-farm's are ant_data_farm_db, ant_data_farm_user and ant_data_farm_password.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostgresSecrets {
+    pub database: String,
+    pub user: String,
+    pub password: String,
+}
+
+impl PostgresSecrets {
+    pub fn of(project: &str) -> Self {
+        let prefix = project.replace('-', "_");
+        Self {
+            database: format!("{prefix}_db"),
+            user: format!("{prefix}_user"),
+            password: format!("{prefix}_password"),
+        }
+    }
+
+    pub fn names(&self) -> [&str; 3] {
+        [&self.database, &self.user, &self.password]
     }
 }
 
@@ -436,9 +452,6 @@ impl AnthillManifest {
         Ok(manifest)
     }
 
-    /// Returns port-derived environment variables for the given project name.
-    /// Produces both short names (PORT, METRICS_PORT, CONFIG_PORT) and
-    /// project-scoped names (ANT_FOO_PORT, ANT_FOO_METRICS_PORT, ANT_FOO_CONFIG_PORT).
     /// Served by `ant_library::serve`: it takes its ports from systemd's socket and reports ready.
     pub fn is_webservice(&self) -> bool {
         matches!(self.archetype, Some(AnthillArchetype::Webservice))
@@ -457,84 +470,21 @@ impl AnthillManifest {
         ports
     }
 
-    /// The manifest with each port it declares taken from `env` instead, where `env` sets it
-    /// under the name [`Self::to_port_env_vars`] gives it, like `ANT_DATA_FARM_PORT`. Dev's
-    /// build.cfg runs projects on their own ports, apart from prod's.
-    pub fn with_ports_from(mut self, project: &str, env: &HashMap<String, String>) -> Self {
-        let upcase = project.to_uppercase().replace('-', "_");
-        let port = |names: &[String]| -> Option<u16> {
-            names
-                .iter()
-                .find_map(|name| env.get(name).and_then(|p| p.parse().ok()))
+    /// Each port the project declares, as a variable named after its key: PRIMARY_PORT,
+    /// METRICS_PORT, CONFIG_PORT and HAND_PORT.
+    pub fn to_port_env_vars(&self) -> HashMap<String, String> {
+        let Some(ports) = self.ports.as_ref() else {
+            return HashMap::new();
         };
-
-        if let Some(ports) = self.ports.as_mut() {
-            if ports.primary.is_some() {
-                if let Some(p) = port(&[format!("{upcase}_PORT"), format!("{upcase}_PRIMARY_PORT")])
-                {
-                    ports.primary = Some(p);
-                }
-            }
-
-            if let Some(p) = port(&[format!("{upcase}_METRICS_PORT")]) {
-                ports.metrics = match ports.metrics.take() {
-                    Some(Metrics::Port(_)) => Some(Metrics::Port(p)),
-                    Some(Metrics::PortAndPath { path, .. }) => {
-                        Some(Metrics::PortAndPath { port: p, path })
-                    }
-                    None => None,
-                };
-            }
-
-            if ports.config.is_some() {
-                if let Some(p) = port(&[format!("{upcase}_CONFIG_PORT")]) {
-                    ports.config = Some(p);
-                }
-            }
-
-            if ports.hand.is_some() {
-                if let Some(p) = port(&[format!("{upcase}_HAND_PORT")]) {
-                    ports.hand = Some(p);
-                }
-            }
-        }
-
-        self
-    }
-
-    pub fn to_port_env_vars(&self, project: &str) -> HashMap<String, String> {
-        let mut vars = HashMap::new();
-        let upcase = project.to_uppercase().replace('-', "_");
-
-        let primary = self.ports.as_ref().and_then(|p| p.primary);
-        if let Some(port) = primary {
-            vars.insert("PORT".to_string(), port.to_string());
-            vars.insert("PRIMARY_PORT".to_string(), port.to_string());
-            vars.insert(format!("{upcase}_PORT"), port.to_string());
-            vars.insert(format!("{upcase}_PRIMARY_PORT"), port.to_string());
-        }
-
-        let metrics = self
-            .ports
-            .as_ref()
-            .and_then(|p| p.metrics.as_ref())
-            .map(|m| m.port());
-        if let Some(port) = metrics {
-            vars.insert("METRICS_PORT".to_string(), port.to_string());
-            vars.insert(format!("{upcase}_METRICS_PORT"), port.to_string());
-        }
-
-        if let Some(port) = self.ports.as_ref().and_then(|p| p.config) {
-            vars.insert("CONFIG_PORT".to_string(), port.to_string());
-            vars.insert(format!("{upcase}_CONFIG_PORT"), port.to_string());
-        }
-
-        if let Some(port) = self.ports.as_ref().and_then(|p| p.hand) {
-            vars.insert("HAND_PORT".to_string(), port.to_string());
-            vars.insert(format!("{upcase}_HAND_PORT"), port.to_string());
-        }
-
-        vars
+        [
+            ("PRIMARY_PORT", ports.primary),
+            ("METRICS_PORT", ports.metrics.as_ref().map(|m| m.port())),
+            ("CONFIG_PORT", ports.config),
+            ("HAND_PORT", ports.hand),
+        ]
+        .into_iter()
+        .filter_map(|(name, port)| Some((name.to_string(), port?.to_string())))
+        .collect()
     }
 
     pub fn validate(&self) -> Result<(), anyhow::Error> {
@@ -556,6 +506,25 @@ impl AnthillManifest {
             )));
         }
 
+        // A database's container loads its secrets, and ant-zookeeper reaches it with them, from
+        // the environment's secrets: Consul, where it finds another environment's database, says
+        // nothing of a host's own.
+        if matches!(self.archetype, Some(AnthillArchetype::Postgres { .. })) {
+            for name in PostgresSecrets::of(&self.project).names() {
+                match self.secrets.iter().find(|s| s.name == name) {
+                    None => anyhow::bail!(
+                        "{} is a postgres database without its secret {name}",
+                        self.project
+                    ),
+                    Some(s) if s.host_specific => anyhow::bail!(
+                        "{}'s secret {name} is host_specific, a postgres database's are the environment's",
+                        self.project
+                    ),
+                    Some(_) => {}
+                }
+            }
+        }
+
         // If .routing.paths, then also .routing.domain must be set
         for route in self.routing.iter() {
             if !route.paths.is_empty() && route.domain.is_none() {
@@ -572,11 +541,11 @@ impl AnthillManifest {
 
 #[cfg(test)]
 mod test {
-    use std::{collections::HashMap, path::PathBuf};
+    use std::path::PathBuf;
 
     use crate::{
-        AnthillArchetype, AnthillManifest, AnthillSecret, AnthillSecretFormat, Route,
-        RouteVisibility,
+        AnthillArchetype, AnthillManifest, AnthillSecret, AnthillSecretFormat, PostgresSecrets,
+        Route, RouteVisibility,
     };
 
     fn route(domain: &str) -> Route {
@@ -682,78 +651,83 @@ mod test {
         );
     }
 
-    /// The database's Compose file publishes its hand's port from this variable.
-    #[test]
-    fn hand_port_is_a_port_variable() {
-        let manifest: AnthillManifest = serde_json::from_value(serde_json::json!({
-            "project": "ant-data-farm",
-            "description": "the typesofants database",
-            "build": "docker",
-            "ports": { "primary": 7000, "hand": 3273 }
-        }))
-        .unwrap();
-
-        let vars = manifest.to_port_env_vars("ant-data-farm");
-
-        assert_eq!(vars.get("HAND_PORT").map(String::as_str), Some("3273"));
-        assert_eq!(
-            vars.get("ANT_DATA_FARM_HAND_PORT").map(String::as_str),
-            Some("3273")
-        );
-    }
-
     fn data_farm() -> AnthillManifest {
         serde_json::from_value(serde_json::json!({
             "project": "ant-data-farm",
             "description": "the typesofants database",
             "build": "docker",
-            "ports": { "primary": 7000, "hand": 3273, "metrics": 3274 }
+            "ports": { "primary": 3236, "hand": 3273, "metrics": 3274 }
         }))
         .unwrap()
     }
 
-    /// Dev runs on its own ports, not prod's: prod's ant-data-farm port is 7000, which macOS's
-    /// AirPlay Receiver listens on.
+    /// Each port has one name, its anthill.json key's: every project reads its own the same way.
     #[test]
-    fn dev_ports_replace_the_manifests() {
-        let env = HashMap::from([
-            ("ANT_DATA_FARM_PORT".to_string(), "3236".to_string()),
-            ("ANT_DATA_FARM_METRICS_PORT".to_string(), "3284".to_string()),
-        ]);
+    fn port_variables_are_named_after_the_manifests_keys() {
+        let vars = data_farm().to_port_env_vars();
 
-        let manifest = data_farm().with_ports_from("ant-data-farm", &env);
-        let ports = manifest.ports.as_ref().unwrap();
-
-        assert_eq!(ports.primary, Some(3236));
-        assert_eq!(ports.metrics.as_ref().map(|m| m.port()), Some(3284));
-        assert_eq!(ports.hand, Some(3273));
-
-        let vars = manifest.to_port_env_vars("ant-data-farm");
-        assert_eq!(vars.get("PRIMARY_PORT").map(String::as_str), Some("3236"));
-        assert_eq!(
-            vars.get("ANT_DATA_FARM_PORT").map(String::as_str),
-            Some("3236")
-        );
+        let mut names: Vec<&str> = vars.keys().map(String::as_str).collect();
+        names.sort();
+        assert_eq!(names, vec!["HAND_PORT", "METRICS_PORT", "PRIMARY_PORT"]);
+        assert_eq!(vars["PRIMARY_PORT"], "3236");
     }
 
-    /// Only a port the project has: a dev variable doesn't give it a new one.
-    #[test]
-    fn dev_ports_add_no_ports() {
-        let manifest: AnthillManifest = serde_json::from_value(serde_json::json!({
-            "project": "ant-lumberjack",
-            "description": "logs",
+    fn database(secrets: serde_json::Value) -> AnthillManifest {
+        serde_json::from_value(serde_json::json!({
+            "project": "ant-data-farm",
             "build": "docker",
-            "ports": { "metrics": 3269 }
+            "archetype": { "postgres": { "monitoring_database": "typesofants" } },
+            "secrets": secrets
         }))
-        .unwrap();
-        let env = HashMap::from([(
-            "ANT_LUMBERJACK_PRIMARY_PORT".to_string(),
-            "3248".to_string(),
-        )]);
+        .unwrap()
+    }
 
-        let manifest = manifest.with_ports_from("ant-lumberjack", &env);
+    #[test]
+    fn postgres_secrets_are_named_after_the_project() {
+        let secrets = PostgresSecrets::of("ant-data-farm");
 
-        assert_eq!(manifest.ports.as_ref().unwrap().primary, None);
+        assert_eq!(secrets.database, "ant_data_farm_db");
+        assert_eq!(secrets.user, "ant_data_farm_user");
+        assert_eq!(secrets.password, "ant_data_farm_password");
+    }
+
+    #[test]
+    fn postgres_project_with_its_secrets_is_valid() {
+        let manifest = database(serde_json::json!([
+            { "name": "ant_data_farm_db", "format": "text" },
+            { "name": "ant_data_farm_user", "format": "text" },
+            { "name": "ant_data_farm_password", "format": "text" }
+        ]));
+
+        manifest.validate().unwrap();
+    }
+
+    /// Its container loads them, and ant-zookeeper reaches the database with them.
+    #[test]
+    fn postgres_project_without_its_password_secret_is_invalid() {
+        let manifest = database(serde_json::json!([
+            { "name": "ant_data_farm_db", "format": "text" },
+            { "name": "ant_data_farm_user", "format": "text" }
+        ]));
+
+        let err = manifest.validate().unwrap_err();
+
+        assert!(err.to_string().contains("ant_data_farm_password"), "{err}");
+    }
+
+    /// ant-zookeeper finds another environment's database in Consul, which says nothing of a
+    /// host's own secrets.
+    #[test]
+    fn postgres_project_with_a_host_specific_secret_of_its_own_is_invalid() {
+        let manifest = database(serde_json::json!([
+            { "name": "ant_data_farm_db", "format": "text" },
+            { "name": "ant_data_farm_user", "format": "text" },
+            { "name": "ant_data_farm_password", "format": "text", "host_specific": true }
+        ]));
+
+        let err = manifest.validate().unwrap_err();
+
+        assert!(err.to_string().contains("ant_data_farm_password"), "{err}");
     }
 
     #[test]

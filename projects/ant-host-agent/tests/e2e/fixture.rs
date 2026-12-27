@@ -139,8 +139,7 @@ impl Artifact {
         let manifest_path = manifest_dir().join("anthill.json");
         let manifest = AnthillManifest::from_file(&manifest_path).unwrap();
 
-        let mut env: BTreeMap<String, String> =
-            manifest.to_port_env_vars(SERVICE).into_iter().collect();
+        let mut env: BTreeMap<String, String> = manifest.to_port_env_vars().into_iter().collect();
         env.insert("TYPESOFANTS_ENV".into(), "prod".into());
         env.insert("VERSION".into(), self.version.clone());
         env.insert("PERSIST_DIR".into(), format!("/home/ant/persist/{SERVICE}"));
@@ -215,7 +214,7 @@ impl Host {
         host.sh(&format!(
             "cd {bootstrap} && tar -xzf artifact.tar.gz && set -a && . ./.env && \
              systemd-run --unit=bootstrap --working-directory={bootstrap} \
-               --setenv=PORT={BOOTSTRAP_PORT} --setenv=METRICS_PORT=3298 \
+               --setenv=PRIMARY_PORT={BOOTSTRAP_PORT} --setenv=METRICS_PORT=3298 \
                --setenv=PERSIST_DIR=$PERSIST_DIR \
                --setenv=ANT_HOST_AGENT_INSTALL_ROOT_DIR=$ANT_HOST_AGENT_INSTALL_ROOT_DIR \
                --setenv=ANT_MATCHMAKER_HTTP_PORT=$ANT_MATCHMAKER_HTTP_PORT \

@@ -66,7 +66,7 @@ docker network create --internal "$run_id" >/dev/null
 docker run -d --name "$switchboard" --network "$run_id" --platform "linux/$arch" \
   -v "$work/switchboard:/app:ro" -v "$work/switchboard-secrets:/secrets:ro" "${certs[@]}" -w /app \
   -e PERSIST_DIR=/persist -e TYPESOFANTS_SECRET_DIR=/secrets -e ANT_SWITCHBOARD_URL="$url" \
-  -e ANT_SWITCHBOARD_PORT="$port" -e ANT_SWITCHBOARD_METRICS_PORT="$metrics_port" \
+  -e PRIMARY_PORT="$port" -e METRICS_PORT="$metrics_port" \
   ubuntu:22.04 /app/run.sh >/dev/null
 
 headscale() {

@@ -1,0 +1,29 @@
+services:
+  ant-gateway:
+    image: ant-gateway:{{VERSION}}
+    container_name: ant-gateway
+    build:
+      context: ./projects/ant-gateway
+      dockerfile: Dockerfile
+      tags:
+        - ant-gateway:latest
+        - ant-gateway:{{VERSION}}
+    restart: always
+    environment:
+      VERSION: "{{VERSION}}"
+      ANT_GATEWAY_FQDN: "{{ANT_GATEWAY_FQDN}}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      # ant-gateway-config writes the routes here, a directory so its renames show up.
+      - "{{PERSIST_DIR}}/routes.d:/etc/nginx/routes.d:ro"
+    secrets:
+      - tls_cert
+      - tls_key
+
+secrets:
+  tls_cert:
+    file: "{{SECRETS_DIR}}/tls_cert.secret"
+  tls_key:
+    file: "{{SECRETS_DIR}}/tls_key.secret"

@@ -11,17 +11,12 @@
 //! The step runs only DDL. Every row reaches the silo through replication: a new table's copy, then
 //! each change.
 
-use anthill_manifest::AnthillManifest;
 use anyhow::Context;
 use tokio_postgres::Client;
 use tracing::info;
 
 use crate::{
-    event_loop::{
-        migrate::{connect, migration_target, revision_artifact, MigrationTarget},
-        replicate::artifact_anthill_json,
-        routes::hosts_running,
-    },
+    event_loop::migrate::{connect, databases, MigrationTarget},
     state::AntZookeeperState,
 };
 
@@ -626,92 +621,33 @@ pub async fn sync(
 }
 
 /// The analytics_sync_schema step: `project`'s database streams to the environment's silo, which
-/// has its schema as `revision`'s migrations left it. The silo's own step syncs every database in
+/// has its schema as the migrations before it left it. The silo's own step syncs every database in
 /// the environment, so a silo deployed after them has them all.
 pub(crate) async fn sync_schema_step(
     state: &AntZookeeperState,
-    revision: &str,
     project: &str,
     environment: &str,
 ) -> Result<(), anyhow::Error> {
+    let databases = databases(state, environment).await?;
+    let silo = databases
+        .iter()
+        .find(|(p, _)| p == SILO_PROJECT)
+        .map(|(_, target)| target);
+
     if project == SILO_PROJECT {
-        let silo = database(state, SILO_PROJECT, Some(revision), environment).await?;
-        let projects: Vec<String> = state
-            .services
-            .read()?
-            .list_service_ids()
-            .into_iter()
-            .filter(|p| *p != SILO_PROJECT)
-            .map(str::to_string)
-            .collect();
-        for source_project in projects {
-            if let Some(source) = database(state, &source_project, None, environment).await? {
-                sync(&source_project, &source, silo.as_ref()).await?;
-            }
+        for (source_project, source) in databases.iter().filter(|(p, _)| p != SILO_PROJECT) {
+            sync(source_project, source, silo).await?;
         }
         return Ok(());
     }
 
-    let source = database(state, project, Some(revision), environment)
-        .await?
-        .with_context(|| format!("{project} isn't a postgres database in {environment}"))?;
-    let silo = database(state, SILO_PROJECT, None, environment).await?;
-    sync(project, &source, silo.as_ref()).await
-}
-
-/// `project`'s database in `environment`, as its manifest at `revision` describes it, or at its
-/// newest activated revision: none if it runs nowhere there, was never activated, or isn't a
-/// postgres database.
-async fn database(
-    state: &AntZookeeperState,
-    project: &str,
-    revision: Option<&str>,
-    environment: &str,
-) -> Result<Option<MigrationTarget>, anyhow::Error> {
-    let hosts = hosts_running(state, project, environment)?;
-    if hosts.is_empty() {
-        return Ok(None);
-    }
-    let revision = match revision {
-        Some(revision) => revision.to_string(),
-        None => match state.db.get_latest_activated_revision(project).await? {
-            Some(revision) => revision,
-            None => return Ok(None),
-        },
-    };
-
-    let artifact = revision_artifact(state, &revision, project).await?;
-    let anthill_json =
-        tokio::task::spawn_blocking(move || artifact_anthill_json(&artifact)).await??;
-    if !is_postgres(&anthill_json)? {
-        return Ok(None);
-    }
-    let manifest: AnthillManifest = serde_json::from_str(&anthill_json)
-        .with_context(|| format!("{project}'s anthill.json at {revision}"))?;
-    // Only a database must run on one host: other projects, like ant-archive-storage, run on
-    // several.
-    let host = match hosts.as_slice() {
-        [host] => host.clone(),
-        _ => anyhow::bail!(
-            "{project} runs on {hosts:?} in {environment}, a database runs on one host"
-        ),
-    };
-    let (secrets, environment) = (state.secrets.clone(), environment.to_string());
-    let target = tokio::task::spawn_blocking(move || {
-        migration_target(&secrets, &manifest, &environment, &host)
-    })
-    .await??;
-    Ok(Some(target))
-}
-
-/// Whether `anthill_json` is a postgres database's, read from its archetype alone: the silo's step
-/// reads every project's newest artifact, and one built before a change to the rest of
-/// anthill.json, like its secrets, is still read so far.
-fn is_postgres(anthill_json: &str) -> Result<bool, anyhow::Error> {
-    let manifest: serde_json::Value = serde_json::from_str(anthill_json)?;
-    Ok(manifest
-        .get("archetype")
-        .is_some_and(|archetype| archetype.get("postgres").is_some()))
+    let (_, source) = databases
+        .iter()
+        .find(|(p, _)| p == project)
+        .with_context(|| {
+            format!("{project} isn't a postgres database registered in Consul in {environment}")
+        })?;
+    sync(project, source, silo).await
 }
 
 /// The name of `project`'s database in the silo, its schemas, subscription and slot:
@@ -735,23 +671,4 @@ fn ident(name: &str) -> String {
 /// `value` as an SQL string literal.
 fn literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
-}
-
-#[cfg(test)]
-mod test {
-    use super::is_postgres;
-
-    #[test]
-    fn is_postgres_reads_an_artifact_built_before_secret_formats() {
-        let consul =
-            r#"{ "project": "ant-matchmaker", "secrets": ["consul_gossip_encryption_key"] }"#;
-        let database = r#"{
-            "project": "ant-data-farm",
-            "archetype": { "postgres": { "database_secret_name": "ant_data_farm_db" } },
-            "secrets": ["ant_data_farm_db"]
-        }"#;
-
-        assert!(!is_postgres(consul).unwrap());
-        assert!(is_postgres(database).unwrap());
-    }
 }

@@ -3,11 +3,11 @@ use std::{path::PathBuf, sync::Arc};
 use acme_lib::DirectoryUrl;
 use ant_gateway_config::client::AntGatewayConfigClientFactory;
 use ant_host_agent::client::AntHostAgentClientFactory;
-use ant_zookeeper_db::AntZooStorageClient;
 use ant_library::rng::Rng;
+use ant_zookeeper_db::AntZooStorageClient;
 use tokio::sync::Mutex;
 
-use crate::consul::ConsulKv;
+use crate::consul::Consul;
 use crate::dns::Dns;
 use crate::pipeline_engine::engine::PipelineEngine;
 use crate::secrets::SecretStore;
@@ -35,5 +35,5 @@ pub struct AntZookeeperState {
     pub ant_gateway_config_factory: Arc<dyn AntGatewayConfigClientFactory>,
 
     /// Where projects' observability goes for the monitoring services to pick up.
-    pub consul: Arc<ConsulKv>,
+    pub consul: Arc<Consul>,
 }

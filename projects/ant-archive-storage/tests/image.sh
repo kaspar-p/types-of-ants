@@ -38,7 +38,7 @@ docker build --quiet \
 
 touch "$work/ant_archive_storage_auth.secret"
 docker run --detach --name "$run_id" --publish 127.0.0.1::3254 \
-  --env PORT=3253 --env PERSIST_DIR=/app/persist-dir --env TYPESOFANTS_SECRET_DIR=/run/secrets \
+  --env PRIMARY_PORT=3253 --env PERSIST_DIR=/app/persist-dir --env TYPESOFANTS_SECRET_DIR=/run/secrets \
   --volume "$work:/run/secrets:ro" "$run_id" >/dev/null
 metrics="http://$(docker port "$run_id" 3254/tcp)/metrics"
 

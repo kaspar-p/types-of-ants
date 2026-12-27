@@ -1,11 +1,10 @@
 use std::sync::Arc;
 
 use ant_library::db::{
-    database_connection, database_connection_dynamic, ConnectionPool, DatabaseConfig,
-    DatabaseCredentialsConfig, TypesOfAntsDatabase,
+    database_connection, database_connection_discovered, ConnectionPool, DatabaseConfig,
+    TypesOfAntsDatabase,
 };
 use ant_library::sd::{pg::PoolError, reader::ServiceDiscovery};
-use ant_library::secret::{format::Text, load_secret};
 use anyhow::Context;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -262,17 +261,7 @@ impl TypesOfAntsDatabase for AntArchiveDb {
 
 impl AntArchiveDb {
     pub async fn connect_discovered(sd: Arc<ServiceDiscovery>) -> Result<Self, anyhow::Error> {
-        let pool = database_connection_dynamic(
-            sd,
-            "ant-archive-db",
-            &DatabaseCredentialsConfig {
-                database_name: load_secret("ant_archive_db_db")?.parse::<Text>()?.0,
-                database_user: load_secret("ant_archive_db_user")?.parse::<Text>()?.0,
-                database_password: load_secret("ant_archive_db_password")?.parse::<Text>()?.0,
-                migration_dirs: vec![],
-            },
-        )
-        .await?;
+        let pool = database_connection_discovered(sd, "ant-archive-db", vec![]).await?;
         Ok(Self {
             pool: Arc::new(pool),
         })

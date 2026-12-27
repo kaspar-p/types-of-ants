@@ -11,12 +11,11 @@ To learn about the architecture and how everything works, see the
 
 ### Start the production database
 
-1. Log onto the host running the database, likely `antworker000`.
-1. Run `cd ~/types-of-ants/projects/ant-data-farm` and
-   `docker-compose up -d ant-data-farm` to run the database.
-1. Make sure it succeeds.
-1. Connect via `psql -p 7000 -h 0.0.0.0 -U typesofants` and type in the password
-   in the `.env` file on this machine, make sure it's healthy.
+1. ant-zookeeper deploys it, from `projects/ant-data-farm/docker-compose.yml`,
+   to the host its services.json names; see it with
+   `ah tool deployments show ant-data-farm`.
+1. Connect with `projects/ant-data-farm/scripts/connect.sh prod`, which finds
+   it in Consul, and make sure it's healthy.
 
 ### Start tweeting
 

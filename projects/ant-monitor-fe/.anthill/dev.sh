@@ -14,7 +14,7 @@ export VERSION=dev
 export PERSIST_DIR="$repository_root/projects/ant-monitor-fe/dev-persist"
 
 compose_file="/tmp/ant-monitor-fe-compose.yaml"
-mo "${repository_root}/projects/ant-zookeeper/dev-fs/dev-fs/envs/docker-compose.yml" > "$compose_file"
+mo --fail-not-set "${repository_root}/projects/ant-monitor-fe/docker-compose.yml" > "$compose_file"
 
 docker-compose \
   --project-directory "${repository_root}" \

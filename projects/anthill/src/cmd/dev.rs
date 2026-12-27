@@ -55,30 +55,7 @@ pub async fn dev(cmd: DevCmd) -> Result<(), anyhow::Error> {
         );
     }
 
-    let build_cfg = secrets_dev_dir.join("build.cfg");
-    let mut env = ant_library::env::env_vars_to_map(&build_cfg)
-        .context("failed to read secrets/dev/build.cfg")?;
-
-    // Dev's own ports, in the environment and in Consul, where build.cfg sets them.
-    let manifest = manifest.with_ports_from(&cmd.project, &env);
-    env.extend(manifest.to_port_env_vars(&cmd.project));
-    env.insert(
-        "TYPESOFANTS_SECRET_DIR".to_string(),
-        repo_root
-            .join("secrets")
-            .join("dev")
-            .to_string_lossy()
-            .into_owned(),
-    );
-    // Each dev.sh builds the way its Makefile's target of the same name does.
-    env.insert(
-        "BUILD_MODE".to_string(),
-        if cmd.release { "release" } else { "debug" }.to_string(),
-    );
-    env.insert(
-        "PERSIST_DIR".to_string(),
-        project_dir.join("dev-fs").to_string_lossy().into_owned(),
-    );
+    let env = dev_env(&repo_root, &cmd.project, &manifest, cmd.release)?;
 
     let processes = DevProcesses::new(repo_root.join("dev-fs").join("processes"));
     let key = DevProcesses::key(&cmd.project, &cmd.args);
@@ -94,7 +71,7 @@ pub async fn dev(cmd: DevCmd) -> Result<(), anyhow::Error> {
         );
     }
 
-    start_dependencies(&repo_root.join("projects"), &processes, &cmd.project, &env).await?;
+    start_dependencies(&repo_root.join("projects"), &processes, &cmd.project).await?;
 
     let _claim = processes.claim(
         &key,
@@ -104,6 +81,40 @@ pub async fn dev(cmd: DevCmd) -> Result<(), anyhow::Error> {
         },
     )?;
     procs::spawn_and_wait(&project_dir, &manifest, &env, &cmd.args).await
+}
+
+/// The environment `ah dev` runs `project`'s dev.sh in: secrets/dev/build.cfg, and the project's
+/// own ports from its anthill.json, which it's also registered in Consul with.
+fn dev_env(
+    repo_root: &Path,
+    project: &str,
+    manifest: &AnthillManifest,
+    release: bool,
+) -> Result<std::collections::HashMap<String, String>, anyhow::Error> {
+    let secrets_dev_dir = repo_root.join("secrets").join("dev");
+    let mut env = ant_library::env::env_vars_to_map(&secrets_dev_dir.join("build.cfg"))
+        .context("failed to read secrets/dev/build.cfg")?;
+
+    env.extend(manifest.to_port_env_vars());
+    env.insert(
+        "TYPESOFANTS_SECRET_DIR".to_string(),
+        secrets_dev_dir.to_string_lossy().into_owned(),
+    );
+    // Each dev.sh builds the way its Makefile's target of the same name does.
+    env.insert(
+        "BUILD_MODE".to_string(),
+        if release { "release" } else { "debug" }.to_string(),
+    );
+    env.insert(
+        "PERSIST_DIR".to_string(),
+        repo_root
+            .join("projects")
+            .join(project)
+            .join("dev-fs")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    Ok(env)
 }
 
 /// How long a dependency has to listen on its port, from its first build on.
@@ -116,7 +127,6 @@ async fn start_dependencies(
     projects_dir: &Path,
     processes: &DevProcesses,
     project: &str,
-    env: &std::collections::HashMap<String, String>,
 ) -> Result<(), anyhow::Error> {
     let manifest_of =
         |p: &str| AnthillManifest::from_file(&projects_dir.join(p).join("anthill.json"));
@@ -129,10 +139,7 @@ async fn start_dependencies(
             continue;
         }
 
-        let port = manifest_of(&dependency)?
-            .with_ports_from(&dependency, env)
-            .ports
-            .and_then(|p| p.primary);
+        let port = manifest_of(&dependency)?.ports.and_then(|p| p.primary);
         if let Some(port) = port {
             if listening(port).await {
                 eprintln!("{dependency} is already running outside of ah dev, on port {port}");
@@ -244,7 +251,9 @@ mod tests {
 
     use clap::Parser;
 
-    use super::{start_order, DevCmd};
+    use anthill_manifest::{AnthillBuild, AnthillManifest};
+
+    use super::{dev_env, start_order, DevCmd};
 
     fn graph(edges: &[(&str, &[&str])]) -> impl Fn(&str) -> Result<Vec<String>, anyhow::Error> {
         let edges: HashMap<String, Vec<String>> = edges
@@ -377,25 +386,44 @@ mod tests {
         assert_eq!(cmd.args, vec!["--reset"]);
     }
 
-    /// `ah dev` of any Docker project renders the whole shared Compose file, whose every service
-    /// Docker Compose reads: one port left empty, like `":"`, stops them all.
+    /// Each Docker project's dev.sh renders its own docker-compose.yml with `mo --fail-not-set`,
+    /// from what `ah dev` gives it and what dev.sh itself sets: where it keeps its data, its
+    /// secrets and its version.
     #[test]
-    fn dev_build_cfg_defines_every_port_the_shared_compose_names() {
+    fn dev_defines_every_variable_each_docker_projects_compose_names() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let compose = std::fs::read_to_string(
-            root.join("projects/ant-zookeeper/dev-fs/dev-fs/envs/docker-compose.yml"),
-        )
-        .unwrap();
-        let build_cfg =
-            ant_library::env::env_vars_to_map(&root.join("secrets/dev/build.cfg")).unwrap();
+        let projects = root.join("projects");
 
-        let undefined: std::collections::BTreeSet<&str> = compose
-            .split("{{")
-            .skip(1)
-            .filter_map(|rest| rest.split_once("}}").map(|(name, _)| name))
-            .filter(|name| name.ends_with("_PORT") && !build_cfg.contains_key(*name))
-            .collect();
+        let mut checked = 0;
+        for entry in std::fs::read_dir(&projects).unwrap() {
+            let project_dir = entry.unwrap().path();
+            let manifest_path = project_dir.join("anthill.json");
+            if !manifest_path.exists() {
+                continue;
+            }
+            let manifest = AnthillManifest::from_file(&manifest_path).unwrap();
+            // Without a dev.sh, like ant-naming-domains, `ah dev` never renders it.
+            if !matches!(manifest.build, AnthillBuild::Docker)
+                || !project_dir.join(".anthill/dev.sh").exists()
+            {
+                continue;
+            }
+            let project = manifest.project.clone();
+            let compose = std::fs::read_to_string(project_dir.join("docker-compose.yml"))
+                .unwrap_or_else(|e| panic!("{project}'s docker-compose.yml: {e}"));
+            let env = dev_env(&root, &project, &manifest, false).unwrap();
 
-        assert!(undefined.is_empty(), "{undefined:?}");
+            let undefined: std::collections::BTreeSet<&str> = compose
+                .split("{{")
+                .skip(1)
+                .filter_map(|rest| rest.split_once("}}").map(|(name, _)| name.trim()))
+                .filter(|name| !["PERSIST_DIR", "SECRETS_DIR", "VERSION"].contains(name))
+                .filter(|name| !env.contains_key(*name))
+                .collect();
+
+            assert!(undefined.is_empty(), "{project}: {undefined:?}");
+            checked += 1;
+        }
+        assert!(checked > 0, "no Docker projects found");
     }
 }

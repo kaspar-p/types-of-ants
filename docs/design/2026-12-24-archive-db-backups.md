@@ -43,7 +43,7 @@ and its retention, `save_backup` and the metrics.
 `ant_backing_it_up_backup_size_limit_bytes` records per project.
 
 ant-archive-db is dumped like ant-data-farm, through its hand,
-`ant-archive-db-hand` in the shared Compose file, on ports 3282 (`hand`) and
+`ant-archive-db-hand` in `projects/ant-archive-db/docker-compose.yml`, on ports 3282 (`hand`) and
 3283 (`metrics`).
 
 `StorageNodes` (`src/storage_nodes.rs`):

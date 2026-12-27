@@ -5,9 +5,6 @@
   "build": "docker",
   "archetype": {
     "postgres": {
-      "database_secret_name": "ant_data_silo_db",
-      "username_secret_name": "ant_data_silo_user",
-      "password_secret_name": "ant_data_silo_password",
       "monitoring_database": "ant_data_silo"
     }
   },

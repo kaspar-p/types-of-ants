@@ -20,8 +20,7 @@ tests build it the same way.
 
 A database's hand is a second container in its Compose project, on the
 database's own image, so its `pg_dump` is the server's. ant-data-farm's is
-`ant-data-farm-hand`, in
-`projects/ant-zookeeper/dev-fs/dev-fs/envs/docker-compose.yml`, started by
+`ant-data-farm-hand`, in `projects/ant-data-farm/docker-compose.yml`, started by
 ant-data-farm's `.anthill/run.sh`.
 
 - **`GET /dump`** streams `pg_dump --create --clean --if-exists

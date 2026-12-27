@@ -3,7 +3,7 @@
 auth_enabled: false
 
 server:
-  http_listen_port: ${ANT_SAWMILL_PRIMARY_PORT}
+  http_listen_port: ${PRIMARY_PORT}
   # Only Loki's own components talk gRPC, within this process.
   grpc_listen_address: 127.0.0.1
   grpc_listen_port: 3271

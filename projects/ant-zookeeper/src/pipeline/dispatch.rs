@@ -166,9 +166,7 @@ pub async fn dispatch(state: AntZookeeperState, d: Dispatch) -> Result<(), anyho
             service_id,
             environment,
         } => match &d.direction {
-            DispatchDirection::Deploy => {
-                sync_schema_step(&state, &d.revision_id, &service_id, &environment).await
-            }
+            DispatchDirection::Deploy => sync_schema_step(&state, &service_id, &environment).await,
             // Like the migrations it follows, the silo's schema only grows.
             DispatchDirection::Unwind { .. } => Ok(()),
         },

@@ -158,7 +158,7 @@ fn env_variables(
     );
     variables.insert("VERSION".to_string(), version.to_string());
 
-    variables.extend(manifest.to_port_env_vars(project));
+    variables.extend(manifest.to_port_env_vars());
 
     Ok(variables)
 }
@@ -445,13 +445,11 @@ mod test {
 
     use super::{env_variables, undefined_variables};
 
-    /// Every Docker project ships the one docker-compose.yml, so each one's deploy renders every
-    /// project's services: prod's and beta's build.cfg must define every variable it names, or
-    /// artifact_replication refuses them all.
+    /// Each Docker project ships its own docker-compose.yml, rendered with the variables its deploy
+    /// gets: its own ports from its anthill.json, the rest from beta's and prod's build.cfg.
     #[test]
     fn every_docker_projects_compose_renders_in_beta_and_prod() {
         let root_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dev-fs/dev-fs");
-        let compose = std::fs::read_to_string(root_dir.join("envs/docker-compose.yml")).unwrap();
         let projects = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
 
         let mut docker_projects = Vec::new();
@@ -468,6 +466,10 @@ mod test {
         assert!(!docker_projects.is_empty());
 
         for manifest in &docker_projects {
+            let compose_path = projects.join(&manifest.project).join("docker-compose.yml");
+            let compose = std::fs::read_to_string(&compose_path)
+                .unwrap_or_else(|e| panic!("{}: {e}", compose_path.display()));
+
             for environment in ["beta", "prod"] {
                 let variables =
                     env_variables(&root_dir, manifest, &manifest.project, "v1", environment)

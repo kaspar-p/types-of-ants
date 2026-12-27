@@ -1,0 +1,63 @@
+services:
+  ant-archive-db:
+    image: ant-archive-db:{{VERSION}}
+    container_name: ant-archive-db
+    build:
+      context: ./projects/ant-archive-db
+      dockerfile: Dockerfile
+    restart: always
+    ports:
+      - "{{PRIMARY_PORT}}:5432"
+    environment:
+      VERSION: "{{VERSION}}"
+      POSTGRES_DB_FILE: /run/secrets/ant_archive_db_db
+      POSTGRES_USER_FILE: /run/secrets/ant_archive_db_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/ant_archive_db_password
+      PGDATA: /var/lib/postgresql/data/
+    volumes:
+      - "{{PERSIST_DIR}}/ant-archive-db/:/var/lib/postgresql/data"
+    secrets:
+      - ant_archive_db_db
+      - ant_archive_db_user
+      - ant_archive_db_password
+      - ant_db_monitoring_password
+
+  # ant-archive-db's hand, which ant-backing-it-up dumps it through, to the storage nodes.
+  ant-archive-db-hand:
+    image: ant-archive-db:{{VERSION}}
+    container_name: ant-archive-db-hand
+    entrypoint: ["ant-db-hand"]
+    working_dir: /var/lib/ant-db-hand
+    restart: always
+    healthcheck:
+      test: ["CMD", "ant-db-hand", "health"]
+    ports:
+      - "{{HAND_PORT}}:{{HAND_PORT}}"
+      - "{{METRICS_PORT}}:{{METRICS_PORT}}"
+    environment:
+      VERSION: "{{VERSION}}"
+      HAND_PORT: "{{HAND_PORT}}"
+      METRICS_PORT: "{{METRICS_PORT}}"
+      DATABASE_HOST: ant-archive-db
+      DATABASE_PORT: "5432"
+      POSTGRES_DB_FILE: /run/secrets/ant_archive_db_db
+      POSTGRES_USER_FILE: /run/secrets/ant_archive_db_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/ant_archive_db_password
+      HAND_CLIENTS_FILE: /run/secrets/ant_db_hand_clients
+    secrets:
+      - ant_archive_db_db
+      - ant_archive_db_user
+      - ant_archive_db_password
+      - ant_db_hand_clients
+
+secrets:
+  ant_archive_db_db:
+    file: "{{SECRETS_DIR}}/ant_archive_db_db.secret"
+  ant_archive_db_user:
+    file: "{{SECRETS_DIR}}/ant_archive_db_user.secret"
+  ant_archive_db_password:
+    file: "{{SECRETS_DIR}}/ant_archive_db_password.secret"
+  ant_db_monitoring_password:
+    file: "{{SECRETS_DIR}}/ant_db_monitoring_password.secret"
+  ant_db_hand_clients:
+    file: "{{SECRETS_DIR}}/ant_db_hand_clients.secret"

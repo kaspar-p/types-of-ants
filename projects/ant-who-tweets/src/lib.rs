@@ -1,5 +1,4 @@
 use ant_data_farm::{ants::Ant, ants::Tweeted, tweets::ScheduledTweet, AntDataFarmClient};
-use ant_library::db::{DatabaseConfig, TypesOfAntsDatabase};
 use ant_library::secret::{format::Text, load_secret};
 use anyhow::Context;
 use chrono::{DateTime, Utc};
@@ -113,14 +112,14 @@ async fn choose_random_ant(client: &AntDataFarmClient) -> Result<Ant, anyhow::Er
     return Ok(ant);
 }
 
-pub async fn cron_tweet(config: Config) -> Result<Vec<twitter_v2::Tweet>, anyhow::Error> {
+pub async fn cron_tweet(
+    config: Config,
+    client: &AntDataFarmClient,
+) -> Result<Vec<twitter_v2::Tweet>, anyhow::Error> {
     info!("Starting cron_tweet()...");
 
-    info!("Beginning database connection...");
-    let client = AntDataFarmClient::connect(&config.database).await?;
-
     info!("Getting random ant choice...");
-    if let Some(tweet) = choose_scheduled_ants(&client).await? {
+    if let Some(tweet) = choose_scheduled_ants(client).await? {
         info!("Tweeting scheduled tweet...");
 
         let mut tweet_content: String = "".to_owned();
@@ -155,7 +154,7 @@ pub async fn cron_tweet(config: Config) -> Result<Vec<twitter_v2::Tweet>, anyhow
         info!("Cron tasks done, exiting...");
         return Ok(tweets);
     } else {
-        let random_ant = choose_random_ant(&client).await?;
+        let random_ant = choose_random_ant(client).await?;
 
         info!("Tweeting...");
         let tweets = post_tweet(config.twitter, random_ant.ant_name, vec![]).await?;
@@ -182,7 +181,6 @@ pub async fn scheduled_tweet<T>(
 #[derive(Debug, Clone)]
 pub struct Config {
     pub twitter: TwitterCredentials,
-    pub database: DatabaseConfig,
 }
 
 pub fn get_config() -> Result<Config, anyhow::Error> {
@@ -199,17 +197,6 @@ pub fn get_config() -> Result<Config, anyhow::Error> {
             access_token_secret: load_secret("twitter_access_token_secret")?
                 .parse::<Text>()?
                 .0,
-        },
-        database: DatabaseConfig {
-            database_name: load_secret("ant_data_farm_db")?.parse::<Text>()?.0,
-            database_user: load_secret("ant_data_farm_user")?.parse::<Text>()?.0,
-            database_password: load_secret("ant_data_farm_password")?.parse::<Text>()?.0,
-            host: dotenv::var("ANT_DATA_FARM_HOST")
-                .with_context(|| format!("Missing ANT_DATA_FARM_HOST"))?,
-            port: dotenv::var("ANT_DATA_FARM_PORT")
-                .with_context(|| format!("Missing ANT_DATA_FARM_PORT"))?
-                .parse::<u16>()?,
-            migration_dirs: vec![],
         },
     };
 

@@ -1,11 +1,14 @@
 use std::fs;
 
+use ant_library::sd::Role;
+use ant_library_test::db::TestDatabase;
 use ant_zookeeper::{
     dns::RecordContent,
     pipeline::dispatch::dispatch,
     pipeline_engine::engine::{Dispatch, DispatchDirection, Node},
     routes::service::{UpsertRevisionRequest, UpsertRevisionResponse},
 };
+use anthill_manifest::PostgresSecrets;
 use assertables::assert_contains;
 use http::StatusCode;
 use stdext::function_name;
@@ -761,6 +764,11 @@ async fn service_artifact_returns_200_routed_project_gets_route_steps() {
 #[traced_test]
 async fn service_artifact_returns_200_database_project_gets_migration_steps() {
     let fixture = Fixture::new(function_name!()).await;
+    for env in ["beta", "prod"] {
+        for name in PostgresSecrets::of("ant-host-agent").names() {
+            fixture.secret(env, name, b"x");
+        }
+    }
 
     revision_of_archive(&fixture, "ant-host-agent-database-v1", b"hunter2").await;
 
@@ -787,6 +795,79 @@ async fn service_artifact_returns_200_database_project_gets_migration_steps() {
         "{:?}",
         nodes.iter().map(|n| &n.event).collect::<Vec<_>>()
     );
+}
+
+/// The database_migration step migrates the database Consul has for the project in the
+/// environment, reached with the secrets named after the project.
+#[test]
+#[traced_test]
+async fn dispatch_database_migration_migrates_the_database_registered_in_consul() {
+    let fixture = Fixture::new(function_name!()).await;
+    let db = TestDatabase::new("ant-host-agent").await;
+    let names = PostgresSecrets::of("ant-host-agent");
+    // The artifact's upload checks every environment that runs it has its secrets.
+    for env in ["beta", "prod"] {
+        fixture.secret(env, &names.database, db.config.database_name.as_bytes());
+        fixture.secret(env, &names.user, db.config.database_user.as_bytes());
+        fixture.secret(env, &names.password, db.config.database_password.as_bytes());
+    }
+    fixture
+        .ant_host_agent_state
+        .sd
+        .register_local_service(
+            "ant-host-agent",
+            db.config.port,
+            Role::Prod,
+            Some("postgres"),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let revision_id = revision_of_archive(&fixture, "ant-host-agent-database-v1", b"hunter2").await;
+
+    dispatch(
+        fixture.state.clone(),
+        Dispatch {
+            direction: DispatchDirection::Deploy,
+            revision_id: revision_id.clone(),
+            node: Node {
+                node_id: "test-node-migration".to_string(),
+                revision_id,
+                event: serde_json::json!({
+                    "type": "database_migration",
+                    "service_id": "ant-host-agent",
+                    "environment": "prod",
+                })
+                .to_string(),
+                state: "executable".to_string(),
+                resource_key: None,
+            },
+        },
+    )
+    .await
+    .unwrap();
+
+    let (client, connection) = tokio_postgres::connect(
+        &format!(
+            "host={} port={} dbname={} user={} password={}",
+            db.config.host,
+            db.config.port,
+            db.config.database_name,
+            db.config.database_user,
+            db.config.database_password
+        ),
+        tokio_postgres::NoTls,
+    )
+    .await
+    .unwrap();
+    tokio::spawn(connection);
+    let row = client
+        .query_one("select migration_label from migration", &[])
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, String>(0), "bootstrap");
 }
 
 /// A revision whose anthill.json has observability.log_metrics and alerts.

@@ -11,8 +11,9 @@ ARG VERSION
 
 RUN apt-get -y update; apt-get -y install curl
 
-# The metrics listener is required at startup. ant-monitor scrapes it on nodes outside the network
-# wherever their owner serves it (docs/adding-remote-ant-archive-storage.md).
+# Its anthill.json's ports: a node outside the network gets no .env from ant-zookeeper. ant-monitor
+# scrapes the metrics listener wherever its owner serves it (docs/adding-remote-ant-archive-storage.md).
+ENV PRIMARY_PORT=3253
 ENV METRICS_PORT=3254
 ENV VERSION=${VERSION}
 

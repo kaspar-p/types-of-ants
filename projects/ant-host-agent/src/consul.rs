@@ -93,7 +93,7 @@ mod test {
     fn role_for_isolated_environment_is_its_typesofants_env() {
         let (dir, manifest) = installation(
             r#"{ "project": "ant-on-the-web", "build": "makefile" }"#,
-            "PORT=\"3231\"\nTYPESOFANTS_ENV=\"beta\"\n",
+            "PRIMARY_PORT=\"3231\"\nTYPESOFANTS_ENV=\"beta\"\n",
         );
 
         assert_eq!(role_for(&manifest, dir.path()).unwrap(), Role::Beta);
@@ -103,7 +103,7 @@ mod test {
     fn role_for_isolated_environment_without_typesofants_env_is_an_error() {
         let (dir, manifest) = installation(
             r#"{ "project": "ant-on-the-web", "build": "makefile" }"#,
-            "PORT=\"3231\"\n",
+            "PRIMARY_PORT=\"3231\"\n",
         );
 
         assert!(role_for(&manifest, dir.path()).is_err());
