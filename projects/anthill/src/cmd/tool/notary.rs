@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use ant_library::identity;
 use ant_zookeeper::{
-    notary::Server,
+    notary::{self, Server},
     secrets::{SecretId, SecretStore},
 };
 use anyhow::Context;
@@ -20,7 +20,7 @@ use openssl::{
 };
 use serde::Deserialize;
 
-use super::zookeeper_secrets;
+use super::{zookeeper_root, zookeeper_secrets};
 use crate::git::GitState;
 
 /// ant-notary, the fleet's CA (spire-server): its root, kept as prod's secrets, and the hosts its
@@ -47,9 +47,27 @@ enum Action {
     /// Makes the next root the one spire-server signs with: notary_root_key and
     /// notary_root_certificate.
     SwitchRoot,
-    /// Takes a root out of notary_roots, by its subject key ID as `spire-server localauthority
-    /// x509 show` prints it. It refuses the root that signs, and the next one.
+    /// Takes a root out of notary_roots, by its subject key ID as list-roots prints it. It refuses
+    /// the root that signs, and the next one.
     DropRoot { subject_key_id: String },
+    /// Prints each root in notary_roots: the one that signs, the next one, and those switched
+    /// away from, `retired`, with the subject key ID the other root commands take.
+    ListRoots,
+    /// Signs a new intermediate with notary_root_key and makes it the one that signs. A deploy of
+    /// new root files changes nothing until this: spire-server reads them only when it signs an
+    /// intermediate. Also gives certificates the intermediate's full year, before a long trip.
+    RotateIntermediate,
+    /// Makes every certificate signed under a retired root be replaced, within seconds, by one
+    /// under the root that signs. It refuses the root that signs, and the next one.
+    TaintRoot { subject_key_id: String },
+    /// Mints the laptop's certificates again, yours and ant-zookeeper's, now, with the roots every
+    /// host holds. They're otherwise minted only when 2 days old, so after a root is added they'd
+    /// trust only the roots before it. ant-zookeeper reads them at its next call.
+    MintLaptop,
+    /// Takes a root out of every host's roots.pem, so nothing trusts it. It refuses a root still
+    /// in notary_roots, which would come back at the next intermediate: drop-root it and deploy
+    /// ant-notary first.
+    RevokeRoot { subject_key_id: String },
     /// Makes a single-use join token for node/<host>, valid 10 minutes, and writes it into
     /// ant-notary-agent's PERSIST_DIR on the host, where its next start joins with it, and the
     /// host's machine.<host> entry, ant-host-agent's. The host's agent from before, if any, is
@@ -107,7 +125,7 @@ pub async fn notary(cmd: NotaryCmd) -> Result<(), anyhow::Error> {
             secrets.write(ROOTS, &roots)?;
             println!(
                 "Made the next root {} and added it to {ROOTS}. Deploy ant-notary, then \
-                 `spire-server localauthority x509 prepare`.",
+                 `ah tool notary rotate-intermediate`.",
                 subject_key_id(&certificate)?
             );
         }
@@ -125,8 +143,8 @@ pub async fn notary(cmd: NotaryCmd) -> Result<(), anyhow::Error> {
             secrets.remove(NEXT_ROOT_KEY)?;
             secrets.remove(NEXT_ROOT_CERTIFICATE)?;
             println!(
-                "The root {next} signs now. Deploy ant-notary, then `spire-server localauthority \
-                 x509 prepare` and `activate`."
+                "The root {next} signs now. Deploy ant-notary, then `ah tool notary \
+                 rotate-intermediate`."
             );
         }
         Action::DropRoot { subject_key_id: id } => {
@@ -139,9 +157,89 @@ pub async fn notary(cmd: NotaryCmd) -> Result<(), anyhow::Error> {
             let roots = drop_from_bundle(&secrets.read(ROOTS)?, &id, &in_use)?;
             secrets.write(ROOTS, &roots)?;
             println!(
-                "Took {id} out of {ROOTS}. Deploy ant-notary, then `spire-server \
-                 upstreamauthority revoke -subjectKeyID {id}`."
+                "Took {id} out of {ROOTS}. Deploy ant-notary, then `ah tool notary revoke-root \
+                 {id}`."
             );
+        }
+        Action::ListRoots => {
+            let secrets = env.secrets()?;
+            let next = match secrets.exists(NEXT_ROOT_CERTIFICATE)? {
+                true => Some(secrets.read(NEXT_ROOT_CERTIFICATE)?),
+                false => None,
+            };
+            for line in list_roots(
+                &secrets.read(ROOTS)?,
+                &secrets.read(ROOT_CERTIFICATE)?,
+                next.as_deref(),
+            )? {
+                println!("{line}");
+            }
+        }
+        Action::RotateIntermediate => {
+            let server = env.server()?;
+            let before = active_authority(&server).await?;
+            let prepared: Prepared = serde_json::from_str(
+                &server
+                    .run(&["localauthority", "x509", "prepare", "-output", "json"])
+                    .await?,
+            )
+            .context("reading spire-server's prepared authority")?;
+            server
+                .run(&[
+                    "localauthority",
+                    "x509",
+                    "activate",
+                    "-authorityID",
+                    &prepared.prepared_authority.authority_id,
+                ])
+                .await?;
+            let after = active_authority(&server).await?;
+            println!(
+                "The intermediate {} signs now, under the root {}, until {}. {} signed before it.",
+                after.authority_id,
+                after.upstream_authority_subject_key_id,
+                after.expires()?,
+                before.authority_id
+            );
+        }
+        Action::TaintRoot { subject_key_id: id } => {
+            let secrets = env.secrets()?;
+            let mut in_use = vec![subject_key_id(&secrets.read(ROOT_CERTIFICATE)?)?];
+            if secrets.exists(NEXT_ROOT_CERTIFICATE)? {
+                in_use.push(subject_key_id(&secrets.read(NEXT_ROOT_CERTIFICATE)?)?);
+            }
+            anyhow::ensure!(
+                !in_use.contains(&id),
+                "{id} is the root that signs, or the next one: taint only a retired root"
+            );
+            env.server()?
+                .run(&["upstreamauthority", "taint", "-subjectKeyID", &id])
+                .await?;
+            println!(
+                "Tainted {id}: every certificate under it is replaced within seconds. Then \
+                 `ah tool notary drop-root {id}`."
+            );
+        }
+        Action::MintLaptop => {
+            let server = env.server()?;
+            let (user, zookeeper) = (notary::user_name()?, notary::zookeeper_name());
+            for (files, name) in [
+                (notary::laptop_files(&env.root, &user), user),
+                (
+                    notary::laptop_files(&zookeeper_root()?, &zookeeper),
+                    zookeeper,
+                ),
+            ] {
+                server.mint(&name).await?.write(&files)?;
+                println!("Minted {name} into {}", files.dir().display());
+            }
+        }
+        Action::RevokeRoot { subject_key_id: id } => {
+            ensure_dropped(&env.secrets()?.read(ROOTS)?, &id)?;
+            env.server()?
+                .run(&["upstreamauthority", "revoke", "-subjectKeyID", &id])
+                .await?;
+            println!("Revoked {id}: every host's roots.pem drops it within minutes.");
         }
         Action::Join { host } => {
             let server = env.server()?;
@@ -236,6 +334,57 @@ fn root_name(env: &str) -> String {
         "ant-notary {env} root {}",
         chrono::Utc::now().format("%Y-%m-%d")
     )
+}
+
+/// The intermediate that signs now, as spire-server shows it.
+async fn active_authority(server: &Server) -> Result<Authority, anyhow::Error> {
+    let shown: Authorities = serde_json::from_str(
+        &server
+            .run(&["localauthority", "x509", "show", "-output", "json"])
+            .await?,
+    )
+    .context("reading spire-server's authorities")?;
+    shown
+        .active
+        .context("spire-server has no active intermediate")
+}
+
+/// `localauthority x509 show`'s answer.
+#[derive(Deserialize)]
+struct Authorities {
+    active: Option<Authority>,
+}
+
+/// `localauthority x509 prepare`'s answer.
+#[derive(Deserialize)]
+struct Prepared {
+    prepared_authority: Authority,
+}
+
+/// An intermediate: its subject key ID, when it expires, in Unix seconds, and its root's.
+#[derive(Deserialize)]
+struct Authority {
+    authority_id: String,
+    expires_at: String,
+    upstream_authority_subject_key_id: String,
+}
+
+impl Authority {
+    fn expires(&self) -> Result<String, anyhow::Error> {
+        let seconds: i64 = self
+            .expires_at
+            .parse()
+            .with_context(|| format!("an intermediate expiring at {}", self.expires_at))?;
+        day(seconds)
+    }
+}
+
+/// A Unix time's UTC day, as YYYY-MM-DD.
+fn day(seconds: i64) -> Result<String, anyhow::Error> {
+    Ok(chrono::DateTime::from_timestamp(seconds, 0)
+        .with_context(|| format!("a time out of range, {seconds}"))?
+        .format("%Y-%m-%d")
+        .to_string())
 }
 
 #[derive(Deserialize)]
@@ -366,6 +515,53 @@ fn drop_from_bundle(bundle: &[u8], id: &str, in_use: &[&str]) -> Result<Vec<u8>,
     to_bundle(&kept)
 }
 
+/// A line for each root in the bundle, in order: its role, subject key ID, name and the day it
+/// expires. `signing` is notary_root_certificate, `next` notary_next_root_certificate.
+fn list_roots(
+    bundle: &[u8],
+    signing: &[u8],
+    next: Option<&[u8]>,
+) -> Result<Vec<String>, anyhow::Error> {
+    let signing = subject_key_id(signing)?;
+    let next = next.map(subject_key_id).transpose()?;
+    let epoch = Asn1Time::from_unix(0)?;
+    X509::stack_from_pem(bundle)
+        .context("reading notary_roots")?
+        .iter()
+        .map(|root| {
+            let id = of_certificate(root)?;
+            let role = if id == signing {
+                "signs"
+            } else if Some(&id) == next.as_ref() {
+                "next"
+            } else {
+                "retired"
+            };
+            let name = root
+                .subject_name()
+                .entries_by_nid(Nid::COMMONNAME)
+                .next()
+                .context("a root without a common name")?
+                .data()
+                .to_string()?;
+            let until = epoch.diff(root.not_after())?;
+            let until = day(i64::from(until.days) * 86400 + i64::from(until.secs))?;
+            Ok(format!("{role:<7}  {id}  {name}  until {until}"))
+        })
+        .collect()
+}
+
+/// Refuses a root still in the bundle: revoked, it would come back at the next intermediate.
+fn ensure_dropped(bundle: &[u8], id: &str) -> Result<(), anyhow::Error> {
+    anyhow::ensure!(
+        !bundle_subject_key_ids(bundle)?
+            .iter()
+            .any(|held| held == id),
+        "notary_roots still holds {id}: drop-root it and deploy ant-notary first"
+    );
+    Ok(())
+}
+
 fn to_bundle(roots: &[X509]) -> Result<Vec<u8>, anyhow::Error> {
     let mut bundle = Vec::new();
     for root in roots {
@@ -457,8 +653,8 @@ mod test {
     use openssl::x509::X509;
 
     use super::{
-        add_to_bundle, bundle_subject_key_ids, drop_from_bundle, make_root, subject_key_id,
-        Entries, ROOT_DAYS,
+        add_to_bundle, bundle_subject_key_ids, drop_from_bundle, ensure_dropped, list_roots,
+        make_root, subject_key_id, Authorities, Entries, Prepared, ROOT_DAYS,
     };
 
     #[test]
@@ -564,6 +760,79 @@ mod test {
         let other_id = subject_key_id(&other).unwrap();
         let old_id = subject_key_id(&old).unwrap();
         assert!(drop_from_bundle(&old, &other_id, &[&old_id]).is_err());
+    }
+
+    #[test]
+    fn list_roots_names_each_roots_role_id_name_and_expiry() {
+        let (_, retired) = make_root("ant-notary test root 1").unwrap();
+        let (_, signs) = make_root("ant-notary test root 2").unwrap();
+        let (_, next) = make_root("ant-notary test root 3").unwrap();
+        let bundle = add_to_bundle(&add_to_bundle(&retired, &signs).unwrap(), &next).unwrap();
+        let ids = [&retired, &signs, &next].map(|c| subject_key_id(c).unwrap());
+        let until = (chrono::Utc::now() + chrono::Days::new(ROOT_DAYS.into()))
+            .format("%Y-%m-%d")
+            .to_string();
+
+        let lines = list_roots(&bundle, &signs, Some(&next)).unwrap();
+
+        assert_eq!(
+            lines,
+            vec![
+                format!("retired  {}  ant-notary test root 1  until {until}", ids[0]),
+                format!("signs    {}  ant-notary test root 2  until {until}", ids[1]),
+                format!("next     {}  ant-notary test root 3  until {until}", ids[2]),
+            ]
+        );
+    }
+
+    #[test]
+    fn list_roots_without_a_next_root() {
+        let (_, signs) = make_root("ant-notary test root").unwrap();
+
+        let lines = list_roots(&signs, &signs, None).unwrap();
+
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("signs    "));
+    }
+
+    #[test]
+    fn ensure_dropped_refuses_a_root_still_held() {
+        let (_, old) = make_root("old").unwrap();
+        let (_, new) = make_root("new").unwrap();
+        let bundle = add_to_bundle(&old, &new).unwrap();
+        let old_id = subject_key_id(&old).unwrap();
+
+        assert!(ensure_dropped(&bundle, &old_id).is_err());
+        assert!(ensure_dropped(&new, &old_id).is_ok());
+    }
+
+    #[test]
+    fn authorities_read_spire_servers_json() {
+        let json = r#"{"active":{"authority_id":"b661448d9cd31db614c82c57ce485c9512deab94","expires_at":"1829873257","upstream_authority_subject_key_id":"da7d9acef023441bdafac248ab8ecd1078900202"}}"#;
+
+        let active = serde_json::from_str::<Authorities>(json)
+            .unwrap()
+            .active
+            .unwrap();
+
+        assert_eq!(
+            active.authority_id,
+            "b661448d9cd31db614c82c57ce485c9512deab94"
+        );
+        assert_eq!(
+            active.upstream_authority_subject_key_id,
+            "da7d9acef023441bdafac248ab8ecd1078900202"
+        );
+        assert_eq!(active.expires().unwrap(), "2027-12-27");
+    }
+
+    #[test]
+    fn prepared_reads_spire_servers_json() {
+        let json = r#"{"prepared_authority":{"authority_id":"0f3a","expires_at":"1829873257","upstream_authority_subject_key_id":"3ff8"}}"#;
+
+        let prepared: Prepared = serde_json::from_str(json).unwrap();
+
+        assert_eq!(prepared.prepared_authority.authority_id, "0f3a");
     }
 
     #[test]

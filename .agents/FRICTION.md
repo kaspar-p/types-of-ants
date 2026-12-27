@@ -255,6 +255,24 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Running the stack safely
 
+- [ ] **The root replacement's last deploy failed on the laptop's stale
+      roots.** (`knowledge`) ant-zookeeper's and `ah curl`'s certificates
+      were minted before `add-root`, so their `roots.pem` held only the old
+      root, and once the hosts moved to the new one ant-zookeeper refused
+      antworker004 (`invalid peer certificate: UnknownIssuer`, at
+      `artifact_replication`). The runbook said laptops "mint again within 2
+      days", true but too late: they must trust the new root before hosts
+      serve under it. Now `ah tool notary mint-laptop`, twice in the runbook.
+      Seen 2026-12-27 1x.
+- [ ] **`revoke-root` checks secrets-db's `notary_roots`, not antworker004's.**
+      (`bug`) After `drop-root` and a failed deploy, it would revoke a root
+      antworker004 still holds, which comes back at the next intermediate.
+      Seen 2026-12-27 1x.
+- [ ] **A `pgrep -f` wait loop matched itself.** (`knowledge`) `while pgrep
+      -f "scratchpad/wt"` found its own shell, whose command line holds the
+      pattern, and `pgrep -x cargo` found another session's builds. Wait on a
+      background task's notification instead. Seen 2026-12-27 2x.
+
 - [ ] **`ah dev` gives up on a dependency still compiling.** (`env`) `ah dev
       ant-looking-pretty` waited 15 minutes for ant-on-the-web on port 3231 and
       exited 1 while cargo was still on a cold build; the dependency kept
@@ -793,7 +811,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       added to `tests/integration/main.rs`** (46 tests, 6 matched). The same
       command with another filter right after compiled them. Check that a new
       test shows up in the run before trusting a pass.
-- [ ] **`ah` doesn't run while the working tree doesn't compile.** `bin/ah` rebuilds anthill before every command, so another session's half-finished change (`SecretError` in `ant_data_farm.rs`) stopped `ah curl`, `ah tool cluster` and `ah dev ant-matchmaker client`, whose run.sh calls `ah tool secret read`. That held up an operation that had nothing to do with the change. I got around it with a shim earlier on PATH that runs the last good `target/debug/anthill`.
+- [ ] **`ah` doesn't run while the working tree doesn't compile.** `bin/ah` rebuilds anthill before every command, so another session's half-finished change (`SecretError` in `ant_data_farm.rs`) stopped `ah curl`, `ah tool cluster` and `ah dev ant-matchmaker client`, whose run.sh calls `ah tool secret read`. That held up an operation that had nothing to do with the change. I got around it with a shim earlier on PATH that runs the last good `target/debug/anthill`. Seen 2026-12-27 1x: another session's half-done bollard 0.22 / testcontainers 0.29 bump didn't compile ant-host-agent (`BuildInfo` has no `error`), which anthill depends on, so no anthill test ran. I tested in a `git worktree` at HEAD with only my file copied in, sharing `CARGO_TARGET_DIR`.
 - [ ] **`ah curl` prints the response body as a DEBUG log line on stderr** (`[ant-host-agent stdout] {...}`), not on its own stdout. `2>/dev/null` hides the answer, and `-s -w '%{http_code}'` prints nothing. Seen 2026-12-25 2x (checking ant-archive-fe's prod token against `/buckets`, where only the exit status, 22 or 0, told 401 from 200), 2026-12-26 1x (Loki's JSON from each ant-sawmill came
       back on stderr).
 - [ ] **`cargo fmt -p <crate>` formats every file in the crate**, not the ones

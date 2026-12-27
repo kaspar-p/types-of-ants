@@ -51,7 +51,7 @@ pub async fn curl(cmd: CurlCmd) -> Result<(), anyhow::Error> {
         // connects to its address and requires a certificate naming it.
         Some("https") => {
             let root = GitState::new()?.root;
-            let user = identity::user_name(&std::env::var("USER").context("USER")?);
+            let user = notary::user_name()?;
             let files = notary::laptop_files(&root, &user);
             if notary::keep(&Server::new("prod", &root)?, &files, &user).await? {
                 info!("Minted {user} into {}", files.dir().display());
