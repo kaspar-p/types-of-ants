@@ -1,8 +1,8 @@
 #!/bin/bash
 
 # SPIRE has no macOS build: dev runs the release that deploys, through its own run.sh, in an Ubuntu
-# container like the hosts. It joins ant-notary's dev container's network, where ant-notary is
-# 127.0.0.1 as Consul has it. Without systemd in the container, it identifies no workload.
+# container like the hosts. Consul and ant-notary are on the laptop, which the container reaches as
+# host.docker.internal. Without systemd in the container, it identifies no workload.
 
 set -euo pipefail
 
@@ -35,9 +35,9 @@ if [[ ! -f "$PERSIST_DIR/persist/data/agent-data.json" ]]; then
 fi
 
 docker rm -f ant-notary-agent-dev >/dev/null 2>&1 || true
-exec docker run --rm --name ant-notary-agent-dev --network container:ant-notary-dev \
+exec docker run --rm --name ant-notary-agent-dev -p "$METRICS_PORT:$METRICS_PORT" \
   -v "$build:/service:ro" -v "$TYPESOFANTS_SECRET_DIR:/secrets:ro" -v "$PERSIST_DIR/persist:/persist" \
   -w /service \
   -e METRICS_PORT -e PERSIST_DIR=/persist -e TYPESOFANTS_SECRET_DIR=/secrets \
-  -e ANT_MATCHMAKER_HTTP_PORT -e ANT_MATCHMAKER_HOST=host.docker.internal \
+  -e ANT_MATCHMAKER_HTTP_PORT -e LOOPBACK_HOST=host.docker.internal \
   ubuntu:22.04 ./run.sh

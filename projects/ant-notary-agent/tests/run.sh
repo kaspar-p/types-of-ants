@@ -2,7 +2,8 @@
 
 # Renders ant-notary-agent's config from a throwaway Consul, as consul-template does on a host:
 # the agent dials the ant-notary registered as infra, never another role's, and with none
-# registered dials nowhere, so it fails until one is. Then checks spire-agent accepts the config.
+# registered dials nowhere, so it fails until one is. One registered on loopback, as the laptop's
+# Consul has dev's, it dials at LOOPBACK_HOST. Then checks spire-agent accepts the config.
 
 set -euo pipefail
 
@@ -41,6 +42,13 @@ consul services register -id ant-notary -name ant-notary -address 10.0.0.1 -port
   -meta role=infra >/dev/null
 [[ "$(render)" == 'server_address = "10.0.0.1" server_port = "3285"' ]] ||
   fail "it dials [$(render)], not the infra ant-notary"
+
+consul services register -id ant-notary -name ant-notary -address 127.0.0.1 -port 3285 \
+  -meta role=infra >/dev/null
+[[ "$(LOOPBACK_HOST=host.docker.internal render)" == 'server_address = "host.docker.internal" server_port = "3285"' ]] ||
+  fail "with LOOPBACK_HOST, an ant-notary on loopback is dialed at [$(LOOPBACK_HOST=host.docker.internal render)]"
+[[ "$(render)" == 'server_address = "127.0.0.1" server_port = "3285"' ]] ||
+  fail "without LOOPBACK_HOST, an ant-notary on loopback is dialed at [$(render)]"
 
 grep -q 'trust_bundle_path = "/secrets/notary_roots.secret"' "$work/agent.conf" ||
   fail "the trust bundle isn't the notary_roots secret"

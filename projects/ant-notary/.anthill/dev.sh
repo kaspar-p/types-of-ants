@@ -21,12 +21,11 @@ install -m 755 "$project_dir/.anthill/run.sh" "$build/run.sh"
 docker rm -f ant-notary-dev >/dev/null 2>&1 || true
 # Its state is in a Docker volume, not under PERSIST_DIR: spire-server can't make its API's unix
 # socket on a macOS directory mounted into the container, and stops serving without saying why.
-# ant-notary-agent's dev container joins this one's network, where ant-notary is 127.0.0.1 as
-# Consul has it: so its metrics port is published here too.
+# Consul and ant-notary-db are on the laptop, which the container reaches as host.docker.internal.
 exec docker run --rm --name ant-notary-dev \
-  -p "$PORT:$PORT" -p "$METRICS_PORT:$METRICS_PORT" -p "$ANT_NOTARY_AGENT_METRICS_PORT:$ANT_NOTARY_AGENT_METRICS_PORT" \
+  -p "$PORT:$PORT" -p "$METRICS_PORT:$METRICS_PORT" \
   -v "$build:/service:ro" -v "$TYPESOFANTS_SECRET_DIR:/secrets:ro" -v ant-notary-dev:/persist \
   -w /service \
   -e PORT -e METRICS_PORT -e PERSIST_DIR=/persist -e TYPESOFANTS_SECRET_DIR=/secrets \
-  -e ANT_NOTARY_DB_PORT -e ANT_NOTARY_DB_HOST=host.docker.internal \
+  -e TYPESOFANTS_ENV -e ANT_MATCHMAKER_HTTP_PORT -e LOOPBACK_HOST=host.docker.internal \
   ubuntu:22.04 ./run.sh

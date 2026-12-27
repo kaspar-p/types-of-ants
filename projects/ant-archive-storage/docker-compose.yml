@@ -7,7 +7,7 @@ services:
     restart: always
     environment:
       TYPESOFANTS_SECRET_DIR: /run/secrets
-      PRIMARY_PORT: 3253
+      PORT: 3253
       METRICS_PORT: 3254
       PERSIST_DIR: "/app/persist-dir"
     ports:

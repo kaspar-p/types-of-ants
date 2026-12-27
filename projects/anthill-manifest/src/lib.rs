@@ -471,13 +471,15 @@ impl AnthillManifest {
     }
 
     /// Each port the project declares, as a variable named after its key: PRIMARY_PORT,
-    /// METRICS_PORT, CONFIG_PORT and HAND_PORT.
+    /// METRICS_PORT, CONFIG_PORT and HAND_PORT. The primary port is PORT too, the name Node's
+    /// servers and the images run outside the fleet, like ant-archive-storage's, listen on.
     pub fn to_port_env_vars(&self) -> HashMap<String, String> {
         let Some(ports) = self.ports.as_ref() else {
             return HashMap::new();
         };
         [
             ("PRIMARY_PORT", ports.primary),
+            ("PORT", ports.primary),
             ("METRICS_PORT", ports.metrics.as_ref().map(|m| m.port())),
             ("CONFIG_PORT", ports.config),
             ("HAND_PORT", ports.hand),
@@ -668,8 +670,9 @@ mod test {
 
         let mut names: Vec<&str> = vars.keys().map(String::as_str).collect();
         names.sort();
-        assert_eq!(names, vec!["HAND_PORT", "METRICS_PORT", "PRIMARY_PORT"]);
+        assert_eq!(names, vec!["HAND_PORT", "METRICS_PORT", "PORT", "PRIMARY_PORT"]);
         assert_eq!(vars["PRIMARY_PORT"], "3236");
+        assert_eq!(vars["PORT"], "3236");
     }
 
     fn database(secrets: serde_json::Value) -> AnthillManifest {

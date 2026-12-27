@@ -49,8 +49,8 @@ is ephemeral but just to ensure that the router service is sending only
 encrypted content. The `payload` is directly stored and the TEK is discarded
 from memory.
 
-The main listening port is set via the `PRIMARY_PORT` environment variable, 3253
-in the image.
+The main listening port is set via the `PORT` environment variable, not
+optional.
 
 ## Metrics
 

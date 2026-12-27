@@ -1,7 +1,7 @@
 {
   "project": "ant-notary",
   "description": "the typesofants CA, spire-server: signs every host's and service's certificate",
-  "dependencies": ["ant-notary-db"],
+  "dependencies": ["ant-matchmaker", "ant-notary-db"],
   "build": "makefile",
   "cluster": "global_infrastructure",
   "ports": {

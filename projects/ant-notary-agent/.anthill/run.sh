@@ -15,10 +15,10 @@ fi
 
 echo "Starting service..."
 # consul-template follows where ant-notary is registered, and starts the agent again when it moves:
-# spire-agent reads its config only at start. In dev, the agent runs in a container and Consul on
-# the laptop, which it reaches as host.docker.internal.
+# spire-agent reads its config only at start. LOOPBACK_HOST is this host as the process reaches it,
+# 127.0.0.1, or the laptop as host.docker.internal from dev's container.
 exec "${CONSUL_TEMPLATE_BIN:-./consul-template}" \
-  -consul-addr "${ANT_MATCHMAKER_HOST:-127.0.0.1}:$ANT_MATCHMAKER_HTTP_PORT" \
+  -consul-addr "${LOOPBACK_HOST:-127.0.0.1}:$ANT_MATCHMAKER_HTTP_PORT" \
   -template "$config_dir/agent.conf.ctmpl:$PERSIST_DIR/agent.conf" \
   -exec "${SPIRE_AGENT_BIN:-./spire-agent} run -config $PERSIST_DIR/agent.conf ${join[*]}" \
   -exec-kill-signal SIGTERM

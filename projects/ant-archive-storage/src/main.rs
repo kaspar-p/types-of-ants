@@ -15,10 +15,10 @@ async fn main() {
         .await
         .expect("failed to create blobs directory");
 
-    let port: u16 = dotenv::var("PRIMARY_PORT")
-        .expect("PRIMARY_PORT environment variable not found")
+    let port: u16 = dotenv::var("PORT")
+        .expect("PORT environment variable not found")
         .parse()
-        .expect("PRIMARY_PORT was not u16");
+        .expect("PORT was not u16");
 
     let mut telemetry = ant_library::metrics::Telemetry::new("ant-archive-storage");
     let metrics = telemetry.register(ant_archive_storage::metrics::Metrics::register);

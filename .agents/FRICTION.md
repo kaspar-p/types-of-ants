@@ -170,7 +170,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] `env` **Docker's published port listens before the program does.** `ah
       dev` waits for a dependency's port, which Docker opens at once: ant-notary
       started during ant-notary-db's first start, and spire-server got "EOF".
-      Seen 2026-12-26 2x.
+      Seen 2026-12-26 3x.
 - [ ] `knowledge` **A new SPIRE entry takes a few seconds to reach the agent.**
       `spire-agent api fetch x509` right after `entry create` said "no identity
       issued"; it worked 5 seconds later. Seen 2026-12-26 1x.

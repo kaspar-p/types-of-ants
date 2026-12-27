@@ -4,10 +4,7 @@
   "build": "docker",
   "archetype": {
     "postgres": {
-      "database_secret_name": "ant_notary_db_db",
-      "username_secret_name": "ant_notary_db_user",
-      "password_secret_name": "ant_notary_db_password",
-      "monitoring_database": "notary"
+      "monitoring_database": "typesofants"
     }
   },
   "ports": {
