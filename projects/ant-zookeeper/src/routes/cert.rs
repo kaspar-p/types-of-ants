@@ -6,11 +6,20 @@ use std::{
 use ant_library::secret::format::PemCertificate;
 use chrono::{DateTime, Utc};
 
-use acme_lib::Directory;
 use ant_library::rng::{RandAdapter, Rng};
 use ant_library::routes::Routes;
 use axum::{extract::State, response::IntoResponse, routing::post, Json};
 use http::StatusCode;
+use instant_acme::{
+    Account, AuthorizationStatus, ChallengeType, Identifier, NewAccount, NewOrder, OrderStatus,
+    RetryPolicy,
+};
+use openssl::{
+    hash::MessageDigest,
+    pkey::PKey,
+    stack::Stack,
+    x509::{extension::SubjectAlternativeName, X509ReqBuilder},
+};
 use rsa::{pkcs1::EncodeRsaPrivateKey, PrivateKey};
 use serde::{Deserialize, Serialize};
 use tokio::time::sleep;
@@ -71,6 +80,48 @@ fn acme_domain(owned_domain: &str) -> String {
 fn private_key_pem(rng: &dyn Rng) -> Result<String, anyhow::Error> {
     let key = PrivateKey::new(&mut RandAdapter(rng), 2048)?;
     Ok(key.to_pkcs1_pem(base64ct::LineEnding::LF)?.to_string())
+}
+
+/// The CSR, DER, that finalizes an order: every domain as a DNS name, signed with `key_pem`, the
+/// certificate's private key.
+fn certificate_request(key_pem: &str, domains: &[String]) -> Result<Vec<u8>, anyhow::Error> {
+    let key = PKey::private_key_from_pem(key_pem.as_bytes())?;
+    let mut builder = X509ReqBuilder::new()?;
+    builder.set_pubkey(&key)?;
+    let mut names = SubjectAlternativeName::new();
+    for domain in domains {
+        names.dns(domain);
+    }
+    let mut extensions = Stack::new()?;
+    extensions.push(names.build(&builder.x509v3_context(None))?)?;
+    builder.add_extensions(&extensions)?;
+    builder.sign(&key, MessageDigest::sha256())?;
+    Ok(builder.build().to_der()?)
+}
+
+/// ant-zookeeper's ACME account, from certs-db, or registered with the contact email and kept
+/// there when there's none yet.
+async fn acme_account(state: &AntZookeeperState) -> Result<Account, anyhow::Error> {
+    let store = CertStore::new(&state.root_dir, state.secrets.clone());
+    if let Some(credentials) = store.account()? {
+        return Ok(Account::builder()?.from_credentials(credentials).await?);
+    }
+
+    info!("No ACME account in certs-db, registering one...");
+    let contact = format!("mailto:{}", state.acme_contact_email);
+    let (account, credentials) = Account::builder()?
+        .create(
+            &NewAccount {
+                contact: &[&contact],
+                terms_of_service_agreed: true,
+                only_return_existing: false,
+            },
+            state.acme_url.clone(),
+            None,
+        )
+        .await?;
+    store.save_account(&credentials)?;
+    Ok(account)
 }
 
 /// Ok when an attempt may start, otherwise when the next one may.
@@ -263,10 +314,7 @@ async fn provision_certificate(
     // Recorded before issuing, so a failed attempt counts too.
     record_attempt(&certs_dir, now)?;
 
-    let persist = CertStore::new(&state.root_dir, state.secrets.clone());
-    let dir = Directory::from_url(persist, state.acme_url.clone())?;
-
-    let acc = dir.account(&state.acme_contact_email)?;
+    let account = acme_account(&state).await?;
 
     // Clean old ACME records because LetsEncrypt won't validate if there is more than 1 record there...
     let cleaned = clean_acme_records(&state, &req.domains).await?;
@@ -277,87 +325,82 @@ async fn provision_certificate(
     }
 
     info!("Creating new order...");
-    let mut order = acc.new_order(
-        &req.domains[0],
-        &req.domains[1..]
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<&str>>(),
-    )?;
+    let identifiers: Vec<Identifier> = req
+        .domains
+        .iter()
+        .map(|domain| Identifier::Dns(domain.clone()))
+        .collect();
+    let mut order = account.new_order(&NewOrder::new(&identifiers)).await?;
 
-    if order.is_validated() {
-        info!("Order confirmed to be valid based on certificate store, returning early...");
-        return Ok((StatusCode::OK, "Certificate provisioned.".to_string()));
-    }
-
-    let csr = loop {
-        if let Some(csr) = order.confirm_validations() {
-            info!("Challenge met, moving to providing private key material...");
-            break csr;
+    let mut authorizations = order.authorizations();
+    while let Some(authorization) = authorizations.next().await {
+        let mut authorization = authorization?;
+        match authorization.status {
+            // Let's Encrypt keeps a validated domain's authorization for a while.
+            AuthorizationStatus::Valid => continue,
+            AuthorizationStatus::Pending => {}
+            status => {
+                return Err(anyhow::anyhow!("ACME authorization is {status:?}").into());
+            }
         }
 
-        let auths = order.authorizations()?;
+        let mut challenge = authorization
+            .challenge(ChallengeType::Dns01)
+            .ok_or_else(|| anyhow::anyhow!("ACME offered no DNS challenge"))?;
+        let name = acme_domain(&challenge.identifier().to_string());
+        let proof = challenge.key_authorization().dns_value();
 
-        for auth in auths {
-            let challenge = auth.dns_challenge();
+        info!("Putting DNS record...");
+        state.dns.lock().await.put_txt_record(&name, proof.clone()).await?;
 
-            info!("Putting DNS record...");
-            state
+        loop {
+            info!("Polling dns for presence of record...");
+            if state
                 .dns
                 .lock()
                 .await
-                .put_txt_record(&acme_domain(auth.domain_name()), challenge.dns_proof())
-                .await?;
-
-            loop {
-                info!("Polling dns for presence of record...");
-                if state
-                    .dns
-                    .lock()
-                    .await
-                    .list_txt_records(&acme_domain(auth.domain_name()))
-                    .await?
-                    .iter()
-                    .find(|record| record.content == challenge.dns_proof())
-                    .is_some()
-                {
-                    break;
-                }
-
-                sleep(Duration::from_millis(500)).await;
+                .list_txt_records(&name)
+                .await?
+                .iter()
+                .any(|record| record.content == proof)
+            {
+                break;
             }
 
-            info!("DNS records input, sleeping for propagation...");
-            sleep(Duration::from_millis(30_000)).await;
-
-            info!("Asking ACME to check...");
-            challenge.validate(5_000)?;
-            order.refresh()?;
+            sleep(Duration::from_millis(500)).await;
         }
-    };
+
+        info!("DNS records input, sleeping for propagation...");
+        sleep(Duration::from_millis(30_000)).await;
+
+        info!("Asking ACME to check...");
+        challenge.set_ready().await?;
+    }
+
+    let status = order
+        .poll_ready(&RetryPolicy::new().timeout(Duration::from_secs(120)))
+        .await?;
+    if status != OrderStatus::Ready {
+        return Err(anyhow::anyhow!("ACME order is {status:?}, not ready").into());
+    }
+    info!("Challenge met, moving to providing private key material...");
 
     debug!("Generating private key...");
-    let pem = private_key_pem(&*state.rng)?;
+    let key = private_key_pem(&*state.rng)?;
 
     debug!("Finalizing order...");
-    let order_certificate = csr.finalize(&pem, 5_000)?;
+    order
+        .finalize_csr(&certificate_request(&key, &req.domains)?)
+        .await?;
 
     debug!("Downloading certificate...");
-    let files = order_certificate.download_and_save_cert()?;
+    let certificate = order.poll_certificate(&RetryPolicy::new()).await?;
 
     debug!("Deleting TXT records created during the challenge...");
     clean_acme_records(&state, &req.domains).await?;
 
-    store_certificate(
-        &state.secrets,
-        &req.environments,
-        files.certificate(),
-        files.private_key(),
-    )?;
-    info!(
-        "Certificate valid for {} more days, deploy ant-gateway to install it",
-        files.valid_days_left()
-    );
+    store_certificate(&state.secrets, &req.environments, &certificate, &key)?;
+    info!("Certificate issued, deploy ant-gateway to install it");
 
     Ok((StatusCode::OK, "Certificate provisioned.".to_string()))
 }
@@ -375,8 +418,9 @@ mod test {
     use chrono::{Duration, TimeZone, Utc};
 
     use super::{
-        acme_domain, attempt_allowed, certificate_days_left, gateway_certificate_environments,
-        private_key_pem, read_last_attempt, record_attempt, renewal_due, store_certificate,
+        acme_domain, attempt_allowed, certificate_days_left, certificate_request,
+        gateway_certificate_environments, private_key_pem, read_last_attempt, record_attempt,
+        renewal_due, store_certificate,
     };
 
     /// The certificate's key is what ACME's CSR is signed with, so openssl has to read it back
@@ -388,6 +432,23 @@ mod test {
         let key = openssl::rsa::Rsa::private_key_from_pem(pem.as_bytes()).unwrap();
         assert_eq!(key.size() * 8, 2048);
         assert!(key.check_key().unwrap());
+    }
+
+    /// The CSR asks for every domain, and is signed with the certificate's key.
+    #[test]
+    fn certificate_request_names_every_domain() {
+        let pem = private_key_pem(&ant_library::rng::TestSeededRng::new(1)).unwrap();
+        let domains = super::GATEWAY_CERTIFICATE_DOMAINS.map(String::from);
+
+        let der = certificate_request(&pem, &domains).unwrap();
+
+        let csr = openssl::x509::X509Req::from_der(&der).unwrap();
+        let key = openssl::pkey::PKey::private_key_from_pem(pem.as_bytes()).unwrap();
+        assert!(csr.verify(&key).unwrap());
+        let text = String::from_utf8(csr.to_text().unwrap()).unwrap();
+        for domain in domains {
+            assert!(text.contains(&format!("DNS:{domain}")), "{domain}: {text}");
+        }
     }
 
     /// A wildcard's challenge lives at its base domain's name.

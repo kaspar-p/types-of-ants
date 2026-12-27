@@ -88,6 +88,16 @@ system. Facts go in `DESIGN.md` instead.
       boot counter, so likely not: someone would have to reflash or edit the SD
       card.
 
+- [ ] Does prod's ant-zookeeper deploy with the repository's
+      `projects/ant-zookeeper/dev-fs/dev-fs/envs/{prod,beta}.build.cfg`, or a
+      copy on its host? ant-on-the-web now requires `ANT_ON_THE_WEB_MAILJET_URL`
+      and ant-who-tweets `ANT_WHO_TWEETS_TWITTER_URL`, added there as
+      `ANT_ON_THE_WEB_TWILIO_URL` was; a host copy without them stops both at
+      start.
+- [ ] Is anything left in prod's `certs-db/` from acme-lib (`*.crt.age`,
+      `*.key.age`)? ant-zookeeper now reads only `acme-account.json.age`, so
+      they're unused and can go.
+
 ## Stored data
 
 - [ ] What's currently in the `b-typesofants` bucket under

@@ -519,7 +519,7 @@ impl Fixture {
             dns: Arc::new(Mutex::new(TestDns::new())),
             rng: Arc::new(ant_library::rng::SystemRng),
             services: ServicesFile::new(services_path.clone()),
-            acme_url: acme_lib::DirectoryUrl::LetsEncryptStaging,
+            acme_url: instant_acme::LetsEncrypt::Staging.url().to_string(),
             acme_contact_email: "integ-test@typesofants.org".to_string(),
             root_dir,
             db,

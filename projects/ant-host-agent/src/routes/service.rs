@@ -858,7 +858,7 @@ async fn install_service(
             .await
             .context("opening docker image")?;
         let docker_img_bytes = codec::FramedRead::new(docker_img_file, codec::BytesCodec::new())
-            .map(|r| r.expect("reading docker image").freeze());
+            .map(|r| r.map(|bytes| bytes.freeze()));
 
         debug!("Connecting to docker daemon...");
         let docker = docker()?;
@@ -874,10 +874,10 @@ async fn install_service(
         debug!("Start loading docker image...");
         while let Some(val) = import_out.next().await {
             let build_info = val.context("loading docker image")?;
-            if build_info.error.is_some() || build_info.error_detail.is_some() {
+            if let Some(detail) = &build_info.error_detail {
                 error!(
                     "Failed to load image: {}",
-                    build_info.error.unwrap_or("".to_string())
+                    detail.message.as_deref().unwrap_or("")
                 );
                 return Err(AntHostAgentError::validation_msg(
                     "Failed to load docker image.",

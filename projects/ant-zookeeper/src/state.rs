@@ -1,6 +1,5 @@
 use std::{path::PathBuf, sync::Arc};
 
-use acme_lib::DirectoryUrl;
 use ant_gateway_config::client::AntGatewayConfigClientFactory;
 use ant_host_agent::client::AntHostAgentClientFactory;
 use ant_library::{rng::Rng, tls::Files};
@@ -27,7 +26,8 @@ pub struct AntZookeeperState {
 
     pub dns: Arc<Mutex<dyn Dns>>,
     pub acme_contact_email: String,
-    pub acme_url: DirectoryUrl<'static>,
+    /// The ACME directory certificates are asked for from.
+    pub acme_url: String,
 
     pub rng: Arc<dyn Rng>,
 

@@ -14,7 +14,7 @@ anyhow = "1.0.98"
 clap = { version = "4.6.1", features = ["derive"] }
 clap_complete = { version = "4.5", features = ["unstable-dynamic"] }
 ant-library = { version = "1.0.0", path = "../ant-library" }
-git2 = "0.20.4"
+git2 = "0.22.0"
 chrono = "0.4.44"
 tempfile = "3.27.0"
 tar = "0.4.45"
@@ -24,10 +24,9 @@ dircpy = "0.3.20"
 ant-zookeeper = { version = "1.0.0", path = "../ant-zookeeper" }
 ant-backing-it-up = { version = "1.0.0", path = "../ant-backing-it-up" }
 flate2 = "1.1.9"
-bollard = "^0.19.3"
+bollard = "0.22.0"
 anthill-manifest = { version = "0.1.0", path = "../anthill-manifest" }
 async-tempfile = "0.8.0"
-tokio-tar = "0.3.1"
 async-compression = { version = "0.4.42", features = ["gzip", "tokio"] }
 ignore = "0.4.26"
 pathdiff = "0.2.3"

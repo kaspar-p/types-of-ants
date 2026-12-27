@@ -12,9 +12,10 @@ use axum::{
     Json,
 };
 use base64::Engine;
+use chrono::Utc;
 use hmac::{Hmac, KeyInit, Mac};
+use serde::Deserialize;
 use serde_json::json;
-use stripe::{EventObject, EventType, IssuingAuthorization, Webhook};
 use tracing::debug;
 
 use crate::{
@@ -33,24 +34,25 @@ pub fn routes() -> ApiRoutes {
 async fn stripe_webhook(headers: HeaderMap, body: Bytes) -> Result<Response, AntOnTheWebError> {
     let secret = load_secret("stripe-webhook")?.parse::<Text>()?.0;
 
-    let sig = headers
+    let signature = headers
         .get("stripe-signature")
         .and_then(|v| v.to_str().ok())
         .ok_or(AntOnTheWebError::WebhookSignatureError)?;
+    if !stripe_signature_valid(&secret, signature, &body, Utc::now().timestamp()) {
+        return Err(AntOnTheWebError::WebhookSignatureError);
+    }
 
-    let payload =
-        std::str::from_utf8(&body).map_err(|_| AntOnTheWebError::WebhookSignatureError)?;
+    let event: StripeEvent =
+        serde_json::from_slice(&body).map_err(|_| AntOnTheWebError::WebhookSignatureError)?;
+    let object = &event.data["object"];
 
-    let event = Webhook::construct_event(payload, sig, &secret)
-        .map_err(|_| AntOnTheWebError::WebhookSignatureError)?;
-
-    match event.type_ {
-        EventType::IssuingAuthorizationRequest => {
-            let EventObject::IssuingAuthorization(auth) = event.data.object else {
+    match event.kind.as_str() {
+        "issuing_authorization.request" => {
+            if object["object"] != "issuing.authorization" {
                 return Ok(StatusCode::BAD_REQUEST.into_response());
-            };
+            }
 
-            let approved = decide(&auth);
+            let approved = decide(object);
             let mut resp = Json(json!({ "approved": approved })).into_response();
             resp.headers_mut().insert(
                 HeaderName::from_static("stripe-version"),
@@ -59,22 +61,66 @@ async fn stripe_webhook(headers: HeaderMap, body: Bytes) -> Result<Response, Ant
             Ok(resp)
         }
 
-        EventType::PaymentIntentSucceeded => {
-            if let EventObject::PaymentIntent(pi) = event.data.object {
-                debug!(id = %pi.id, "payment_intent.succeeded");
+        "payment_intent.succeeded" => {
+            if let Some(id) = object["id"].as_str() {
+                debug!(id, "payment_intent.succeeded");
             }
             Ok(StatusCode::OK.into_response())
         }
 
         other => {
-            debug!(?other, "unhandled event type");
+            debug!(other, "unhandled event type");
             Ok(StatusCode::OK.into_response())
         }
     }
 }
 
-fn decide(_auth: &IssuingAuthorization) -> bool {
+/// The part of a Stripe event every handler reads: its type, and `data.object`, the object it's
+/// about, which each type reads only what it needs of.
+#[derive(Deserialize)]
+struct StripeEvent {
+    #[serde(rename = "type")]
+    kind: String,
+    data: serde_json::Value,
+}
+
+/// Whether to approve an Issuing authorization, from its `issuing.authorization` object.
+fn decide(_authorization: &serde_json::Value) -> bool {
     true
+}
+
+/// How far a Stripe signature's timestamp may be from now, Stripe's own libraries' default, so a
+/// captured request can't be replayed later.
+const STRIPE_SIGNATURE_TOLERANCE_SECONDS: i64 = 300;
+
+/// Whether `header`, a `Stripe-Signature` like `t=<unix time>,v1=<hex>,v1=<hex>`, is Stripe's for
+/// `payload` at `now`: HMAC-SHA256, keyed with the endpoint's secret, over `<t>.<payload>`. While
+/// a secret is being rolled Stripe sends a `v1` for each, so any one of them matching is enough.
+fn stripe_signature_valid(secret: &str, header: &str, payload: &[u8], now: i64) -> bool {
+    let mut timestamp = None;
+    let mut signatures = vec![];
+    for (key, value) in header.split(',').filter_map(|part| part.split_once('=')) {
+        match key {
+            "t" => timestamp = value.parse::<i64>().ok(),
+            "v1" => signatures.extend(hex::decode(value).ok()),
+            _ => {}
+        }
+    }
+    let Some(timestamp) = timestamp else {
+        return false;
+    };
+    if (now - timestamp).abs() > STRIPE_SIGNATURE_TOLERANCE_SECONDS {
+        return false;
+    }
+
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes())
+        .expect("HMAC takes a key of any length");
+    mac.update(timestamp.to_string().as_bytes());
+    mac.update(b".");
+    mac.update(payload);
+    signatures
+        .iter()
+        .any(|signature| mac.clone().verify_slice(signature).is_ok())
 }
 
 /// An empty TwiML response, so Twilio sends nothing back to whoever texted.
@@ -146,7 +192,60 @@ fn twilio_signature_valid(
 
 #[cfg(test)]
 mod tests {
-    use super::twilio_signature_valid;
+    use hmac::{Hmac, KeyInit, Mac};
+
+    use super::{stripe_signature_valid, twilio_signature_valid};
+
+    const NOW: i64 = 1_700_000_000;
+
+    /// Stripe's `v1`: HMAC-SHA256 over `<t>.<payload>`, in hex.
+    fn stripe_v1(secret: &str, timestamp: i64, payload: &str) -> String {
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+        mac.update(format!("{timestamp}.{payload}").as_bytes());
+        hex::encode(mac.finalize().into_bytes())
+    }
+
+    /// While a secret is rolled, Stripe signs with the old and new one, and the endpoint may
+    /// have either.
+    #[test]
+    fn stripe_signature_valid_with_any_of_several_v1s() {
+        let header = format!(
+            "t={NOW},v1={},v1={}",
+            stripe_v1("old-secret", NOW, "{}"),
+            stripe_v1("new-secret", NOW, "{}")
+        );
+
+        assert!(stripe_signature_valid("old-secret", &header, b"{}", NOW));
+        assert!(stripe_signature_valid("new-secret", &header, b"{}", NOW));
+        assert!(!stripe_signature_valid("other-secret", &header, b"{}", NOW));
+    }
+
+    /// Only `v1` is Stripe's signature scheme: a `v0` test signature proves nothing.
+    #[test]
+    fn stripe_signature_valid_ignores_v0() {
+        let header = format!("t={NOW},v0={}", stripe_v1("secret", NOW, "{}"));
+
+        assert!(!stripe_signature_valid("secret", &header, b"{}", NOW));
+    }
+
+    /// A timestamp further than five minutes from now, either way, is refused.
+    #[test]
+    fn stripe_signature_valid_within_five_minutes_of_now() {
+        for (timestamp, valid) in [
+            (NOW - 300, true),
+            (NOW + 300, true),
+            (NOW - 301, false),
+            (NOW + 301, false),
+        ] {
+            let header = format!("t={timestamp},v1={}", stripe_v1("secret", timestamp, "{}"));
+
+            assert_eq!(
+                stripe_signature_valid("secret", &header, b"{}", NOW),
+                valid,
+                "{timestamp}"
+            );
+        }
+    }
 
     /// The request and signature Twilio's own helper libraries test their validators with.
     #[test]

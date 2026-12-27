@@ -45,7 +45,7 @@ cloudflare = "0.14.0"
 async-trait = "0.1.89"
 rsa = "0.10.0"
 ant-zookeeper-db = { version = "0.1.0", path = "../ant-zookeeper-db" }
-acme-lib = "0.9.1"
+instant-acme = "0.8.6"
 openssl = "0.10.81"
 reqwest = { version = "0.12.28", features = ["rustls-tls"] }
 humansize = "2.1.3"

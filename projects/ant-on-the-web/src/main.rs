@@ -55,7 +55,9 @@ async fn main() {
         )),
 
         // Mailjet client for sending emails
-        email: Arc::new(MailjetEmailSender::new()),
+        email: Arc::new(MailjetEmailSender::new(
+            &dotenv::var("ANT_ON_THE_WEB_MAILJET_URL").expect("No ANT_ON_THE_WEB_MAILJET_URL."),
+        )),
 
         rng: Arc::new(SystemRng),
         clock: Arc::new(WallClock),

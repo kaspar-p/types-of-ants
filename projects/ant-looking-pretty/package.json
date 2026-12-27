@@ -40,5 +40,10 @@
     "eslint-plugin-better-tailwindcss": "^4.12.0",
     "postcss-import": "^16.1.1",
     "typescript": "6.0.3"
+  },
+  "overrides": {
+    "consul": {
+      "uuid": "^14.0.3"
+    }
   }
 }

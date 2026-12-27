@@ -36,10 +36,12 @@ futures-util = "0.3.31"
 tar = "0.4.44"
 ant-library = { version = "1.0.0", path = "../ant-library" }
 tracing-test = { version = "0.2.5", features = ["no-env-filter"] }
-zbus_systemd = { version = "0.25701.0", features = ["systemd1"] }
+zbus_systemd = { version = "0.26201.0", features = ["systemd1"] }
+# zbus_systemd builds zbus without a runtime, so connecting needs one: Tokio, which the agent runs on.
+zbus = { version = "6.9.0", default-features = false, features = ["tokio"] }
 stdext = "0.3.3"
 flate2 = "1.1.5"
-bollard = "0.19.3"
+bollard = "0.22.0"
 tokio-util = "0.7.17"
 humansize = "2.1.3"
 async-trait = "0.1.89"
@@ -57,4 +59,4 @@ http-body-util = "0.1.3"
 ant-library-test = { path = "../ant-library-test" }
 assertables = "9.9.0"
 tar = "0.4.44"
-testcontainers = "0.25.0"
+testcontainers = "0.29.2"

@@ -91,7 +91,7 @@ async fn main() -> Result<(), anyhow::Error> {
             load_secret("cloudflare")?.parse::<Text>()?.0,
             load_secret("cloudflare_zone_id")?.parse::<Text>()?.0,
         ))),
-        acme_url: acme_lib::DirectoryUrl::LetsEncrypt,
+        acme_url: instant_acme::LetsEncrypt::Production.url().to_string(),
         acme_contact_email: std::env::var("ANT_ZOOKEEPER_ACME_CONTACT_EMAIL")
             .context("ANT_ZOOKEEPER_ACME_CONTACT_EMAIL")?,
 

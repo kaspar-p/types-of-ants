@@ -365,7 +365,10 @@ async fn build_artifact<'a>(
             info!("... exporting docker image");
             let image_path = tmp_packaging_dir.path().join("docker-image.tar");
 
-            let mut stream = docker.export_image(&image_name);
+            let mut stream = docker.export_image(
+                &image_name,
+                None::<bollard::query_parameters::ExportImageOptions>,
+            );
             let mut file = tokio::fs::File::create_new(image_path)
                 .await
                 .context("create docker image")?;

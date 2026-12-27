@@ -118,7 +118,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] `env` **This laptop's npm 11.3 (Node 24.0.1) rewrites every lockfile
       Dependabot wrote, dropping each native package's `libc` field.** A one-
       package `npm install` was a 270-line diff; `npx npm@latest install` (12,
-      which warns about Node 24.0.1) wrote 40 lines. Seen 2026-12-26 1x.
+      which warns about Node 24.0.1) wrote 40 lines. Seen 2026-12-26 1x,
+      2026-12-27 2x.
 
 - [ ] **Tests that apply a `.sh` migration need `psql` on PATH, which nothing
       puts there.** `cargo test -p ant-zookeeper` fails 6 analytics tests at
@@ -436,7 +437,20 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       with it, so main didn't compile until the next commit put it back
       (2026-12-26). Run `git diff --cached --name-only` before committing, or
       `git commit -- <paths>`. Seen 2026-12-26 2x: the staged deletion was
-      my `git rm`; delete with plain `rm` in the shared checkout.
+      my `git rm`; delete with plain `rm` in the shared checkout. Seen
+      2026-12-27 1x: `git rm` again, unstaged before anything was committed.
+- [ ] `knowledge` **`cargo check ... | grep error; echo EXIT ${PIPESTATUS[0]}`
+      read as a pass while ant-host-agent didn't compile.** Short-format
+      errors start with the file path, not `error`, and a backgrounded or
+      timed-out run printed nothing at all. Write cargo's output to a file,
+      `echo $?` straight after, then grep the file (2026-12-27).
+- [ ] `knowledge` **A Dependabot alert's "fixed in" and the lock's version
+      don't say whether it applies.** Its `first_patched_version` is one
+      range's: `time`'s said 0.2.23 while the lock held 0.1.45, whose line has
+      no fix. And rustls and rustls-webpki alerts stayed open with 0.23.49 and
+      0.103.17 locked, because async-stripe kept rustls 0.21 and webpki 0.101
+      beside them. Read the alert's `vulnerable_version_range`, then `cargo tree
+      -i <crate>@<version>` for each copy in Cargo.lock (2026-12-27).
 - [ ] `data` **A Dependabot PR's only check is GitGuardian.** Its green check
       says nothing about whether the bump builds: nodemailer 10, rsa 0.10 and
       tower_governor 0.8 were green and don't compile. Each had to be checked
@@ -889,11 +903,15 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] `bug` **`tailnet::test::rotate_api_key_leaves_only_the_new_key` fails
       in a full `cargo test -p anthill` and passes alone**: it starts a
       throwaway headscale, which seems not to come up in time beside the other
-      tests (panics at tailnet.rs:635 reading its first line).
+      tests (panics at tailnet.rs:635 reading its first line). Seen
+      2026-12-27 1x: all four headscale tests failed with
+      `--test-threads=4`, each passed with `--test-threads=1`.
 - [ ] `env` **Another session's half-made change to the ant-archive crates
       stopped anthill building in the shared checkout** (ant-archive-client
       couldn't find `ant_archive`), so my changes were tested in a git worktree
-      of HEAD with only my files copied in.
+      of HEAD with only my files copied in. Seen 2026-12-27 1x: another
+      session's `notary::user_name` and `zookeeper_name`, half-made in
+      anthill's `curl.rs` and ant-zookeeper's `main.rs`.
 - [ ] `knowledge` **A `[1d]` average hid that antworker003's disk load was one
       event**: averaged over a day, it read 68% busy and 5.1s btrfs commits,
       as if the silo kept the SD card saturated. Over 30m steps it was ~97%
