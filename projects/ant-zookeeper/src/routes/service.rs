@@ -8,7 +8,7 @@ use ant_library::headers::{
 };
 use ant_library::host_architecture::HostArchitecture;
 use ant_library::routes::Routes;
-use anthill_manifest::{AnthillArchetype, AnthillCluster, AnthillManifest, AnthillSecret};
+use anthill_manifest::{AnthillArchetype, AnthillManifest, AnthillSecret};
 use axum::debug_handler;
 use axum::{
     extract::{DefaultBodyLimit, Multipart, State},
@@ -232,7 +232,6 @@ async fn register_artifact(
     );
 
     // From the manifest, which every artifact must contain.
-    let mut global_infrastructure = false;
     let mut has_routes = false;
     let mut has_database = false;
     let mut has_log_metrics = false;
@@ -283,8 +282,6 @@ async fn register_artifact(
                     })?;
 
                 info!("Read manifest: {:?}", manifest);
-                global_infrastructure =
-                    matches!(manifest.cluster, AnthillCluster::GlobalInfrastructure);
                 has_routes = manifest.routing.iter().next().is_some();
                 has_database =
                     matches!(manifest.archetype, Some(AnthillArchetype::Postgres { .. }));
@@ -420,7 +417,6 @@ async fn register_artifact(
                 has_routes,
                 has_alerts,
                 has_log_metrics,
-                global_infrastructure,
                 beta_hosts,
                 prod_hosts,
             };

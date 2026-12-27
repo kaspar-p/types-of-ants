@@ -81,7 +81,7 @@ start() { # <secrets dir>
     -e TYPESOFANTS_SECRET_DIR=/secrets -e TYPESOFANTS_ENV=prod -e ANT_MATCHMAKER_HTTP_PORT=8500 \
     ubuntu:22.04 ./run.sh >/dev/null
 }
-server() { docker exec "$run_id" /service/spire-server "$@" -socketPath /persist/api.sock; }
+server() { docker exec "$run_id" /service/spire-server "$@" -socketPath /persist/admin/api.sock; }
 
 start "$secrets"
 for _ in $(seq 1 150); do

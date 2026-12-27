@@ -82,9 +82,9 @@ pub struct AnthillObservability {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub enum AnthillCluster {
-    /// GlobalInfrastructure projects are projects that EACH host has and are connected to eachother, and have no preprod environments.
-    /// User-facing projects SHOULD NOT communicate with these projects.
-    /// All GlobalInfrastructure projects are registered with a global service store.
+    /// GlobalInfrastructure projects serve every environment, registered with the role `infra`,
+    /// and have no environment of their own. Which hosts run one is services.json alone, and it
+    /// deploys like every other project, a wave at a time with unwind.
     #[serde(rename = "global_infrastructure")]
     GlobalInfrastructure,
 

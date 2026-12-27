@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use ant_library::services::Services;
+use ant_library::{identity, services::Services};
 use ant_zookeeper::secrets::{SecretId, SecretStore};
 use anyhow::Context;
 use openssl::{
@@ -19,7 +19,7 @@ use serde::Deserialize;
 
 use super::zookeeper_secrets;
 use crate::{
-    cmd::system::remote::{run_as_root, sudo_password},
+    cmd::system::remote::run_as_ant,
     git::GitState,
 };
 
@@ -51,15 +51,13 @@ enum Action {
     /// x509 show` prints it. It refuses the root that signs, and the next one.
     DropRoot { subject_key_id: String },
     /// Makes a single-use join token for node/<host>, valid 10 minutes, and writes it into
-    /// ant-notary-agent's PERSIST_DIR on the host, where its next start joins with it. The host's
-    /// agent from before, if any, is evicted.
+    /// ant-notary-agent's PERSIST_DIR on the host, where its next start joins with it, and the
+    /// host's machine.<host> entry, ant-host-agent's. The host's agent from before, if any, is
+    /// evicted, with its entries.
     Join { host: String },
     /// Deletes the host's entries and evicts its agent, for a host that's gone.
     Leave { host: String },
 }
-
-/// server.conf's trust_domain.
-const TRUST_DOMAIN: &str = "typesofants.org";
 
 /// A root lives 10 years; `tls.root_expiring` warns a year ahead.
 const ROOT_DAYS: u32 = 3652;
@@ -164,9 +162,11 @@ pub async fn notary(cmd: NotaryCmd) -> Result<(), anyhow::Error> {
             )
             .context("reading spire-server's token")?;
             let at = server.write_join_token(&host, &token.value).await?;
+            server.run(&machine_entry(&host)).await?;
             println!(
-                "Wrote {host}'s join token to {at}, valid {JOIN_TOKEN_TTL_SECONDS}s: deploy, or \
-                 restart, ant-notary-agent there."
+                "Wrote {host}'s join token to {at}, valid {JOIN_TOKEN_TTL_SECONDS}s, and its \
+                 {} entry: ant-notary-agent joins with it at its next start.",
+                identity::machine_name(&host)
             );
         }
         Action::Leave { host } => {
@@ -207,7 +207,25 @@ async fn evict(server: &Server, host: &str) -> Result<(), anyhow::Error> {
 }
 
 fn node_id(host: &str) -> String {
-    format!("spiffe://{TRUST_DOMAIN}/node/{host}")
+    format!("spiffe://{}/node/{host}", identity::TRUST_DOMAIN)
+}
+
+/// spire-server's arguments for the host's machine.<host> entry: issued under the host's agent,
+/// only to ant-host-agent's identity unit there.
+fn machine_entry(host: &str) -> Vec<String> {
+    let name = identity::machine_name(host);
+    vec![
+        "entry".to_string(),
+        "create".to_string(),
+        "-parentID".to_string(),
+        node_id(host),
+        "-spiffeID".to_string(),
+        identity::spiffe_id(&name),
+        "-dns".to_string(),
+        name,
+        "-selector".to_string(),
+        format!("systemd:id:{}", identity::identity_unit(identity::MACHINE_SERVICE_ID)),
+    ]
 }
 
 fn root_name(env: &str) -> String {
@@ -394,7 +412,6 @@ impl Env {
                 Server::Prod {
                     host: host.to_string(),
                     service_id: service.id().to_string(),
-                    password: sudo_password()?,
                 }
             }
         })
@@ -454,34 +471,33 @@ enum Server {
     Dev {
         agent_persist: PathBuf,
     },
-    Prod {
-        host: String,
-        service_id: String,
-        password: String,
-    },
+    Prod { host: String, service_id: String },
 }
 
-/// Runs spire-server, as ant-host-agent installs it, with the script's arguments.
+/// Runs spire-server, as ant-host-agent installs it, with the script's arguments, as the ant user:
+/// ant-notary's run.sh gives its admin socket ant's group.
 const SPIRE_SERVER_SH: &str = r#"set -euo pipefail
 service_id="$1"; shift
-exec "/home/ant/service/$service_id/current/spire-server" "$@" -socketPath /home/ant/persist/ant-notary/api.sock"#;
+exec "/home/ant/service/$service_id/current/spire-server" "$@" -socketPath /home/ant/persist/ant-notary/admin/api.sock"#;
 
-/// Writes a join token where ant-notary-agent's run.sh reads it, owned by ant as PERSIST_DIR is.
+/// Writes a join token where ant-notary-agent's run.sh reads it, in the join/ directory its run.sh
+/// gives ant's group, readable only by ant and the agent, root.
 const WRITE_JOIN_TOKEN_SH: &str = r#"set -euo pipefail
-persist=/home/ant/persist/ant-notary-agent
-install -d -o ant -g ant "$persist"
-install -o ant -g ant -m 600 /dev/null "$persist/join_token"
-printf '%s' "$1" > "$persist/join_token"
-echo "$persist/join_token""#;
+join=/home/ant/persist/ant-notary-agent/join
+[[ -d "$join" ]] || { echo "$join doesn't exist: deploy ant-notary-agent to this host first" >&2; exit 1; }
+umask 077
+printf '%s' "$1" > "$join/join_token"
+echo "$join/join_token""#;
 
 impl Server {
-    async fn run(&self, args: &[&str]) -> Result<String, anyhow::Error> {
+    async fn run<S: AsRef<str>>(&self, args: &[S]) -> Result<String, anyhow::Error> {
+        let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
         match self {
             Server::Dev { .. } => {
                 let output = tokio::process::Command::new("docker")
                     .args(["exec", "ant-notary-dev", "/service/spire-server"])
-                    .args(args)
-                    .args(["-socketPath", "/persist/api.sock"])
+                    .args(&args)
+                    .args(["-socketPath", "/persist/admin/api.sock"])
                     .output()
                     .await
                     .context("running docker exec")?;
@@ -493,14 +509,10 @@ impl Server {
                 );
                 Ok(String::from_utf8_lossy(&output.stdout).into_owned())
             }
-            Server::Prod {
-                host,
-                service_id,
-                password,
-            } => {
+            Server::Prod { host, service_id } => {
                 let mut script_args = vec![service_id.as_str()];
-                script_args.extend(args);
-                run_as_root(host, password, SPIRE_SERVER_SH, &script_args)
+                script_args.extend(&args);
+                run_as_ant(host, SPIRE_SERVER_SH, &script_args)
                     .await
                     .map_err(|e| anyhow::anyhow!("spire-server {} on {host}: {e}", args.join(" ")))
             }
@@ -511,13 +523,14 @@ impl Server {
     async fn write_join_token(&self, host: &str, token: &str) -> Result<String, anyhow::Error> {
         match self {
             Server::Dev { agent_persist } => {
-                let path = agent_persist.join("join_token");
-                std::fs::create_dir_all(agent_persist)?;
+                let join = agent_persist.join("join");
+                let path = join.join("join_token");
+                std::fs::create_dir_all(&join)?;
                 ant_zookeeper::secrets::write_private(&path, token.as_bytes())?;
                 Ok(path.display().to_string())
             }
-            Server::Prod { password, .. } => {
-                let at = run_as_root(host, password, WRITE_JOIN_TOKEN_SH, &[token])
+            Server::Prod { .. } => {
+                let at = run_as_ant(host, WRITE_JOIN_TOKEN_SH, &[token])
                     .await
                     .map_err(|e| anyhow::anyhow!("writing the join token on {host}: {e}"))?;
                 Ok(format!("{host}:{}", at.trim()))

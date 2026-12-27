@@ -13,9 +13,6 @@ pub struct ProjectConfig {
     pub has_alerts: bool,
     /// anthill.json `observability.log_metrics`.
     pub has_log_metrics: bool,
-    /// Runs on every host for the whole fleet (anthill.json `cluster: global_infrastructure`).
-    /// Hosts deploy all at once and a failure doesn't unwind the others.
-    pub global_infrastructure: bool,
     pub beta_hosts: Vec<String>,
     pub prod_hosts: Vec<String>,
 }
@@ -147,8 +144,6 @@ async fn host_steps(
     host: &String,
     config: &ProjectConfig,
     environment: &ServiceEnv,
-
-    unwind_on_failure: bool,
 ) -> Result<[String; 4], anyhow::Error> {
     let resource = Some(DeploymentResource::HostService {
         host_id: id(host),
@@ -195,10 +190,7 @@ async fn host_steps(
                     environment: environment.to_string(),
                 },
                 resource.clone(),
-                NodeOptions {
-                    unwind_on_failure,
-                    ..Default::default()
-                },
+                NodeOptions::default(),
             ),
         )
         .await?;
@@ -213,10 +205,7 @@ async fn host_steps(
                     environment: environment.to_string(),
                 },
                 resource,
-                NodeOptions {
-                    unwind_on_failure,
-                    ..Default::default()
-                },
+                NodeOptions::default(),
             ),
         )
         .await?;
@@ -234,13 +223,7 @@ async fn build_env_dag(
 ) -> Result<Vec<String>, anyhow::Error> {
     let mut chain_tip: Vec<String> = previous_node_ids;
 
-    let (waves, unwind_on_failure) = if config.global_infrastructure {
-        (vec![hosts.iter().collect()], false)
-    } else {
-        (wave_layout(hosts), true)
-    };
-
-    for wave in waves {
+    for wave in wave_layout(hosts) {
         let mut wave_terminal_nodes = vec![];
 
         for host in wave {
@@ -250,7 +233,6 @@ async fn build_env_dag(
                 host,
                 config,
                 &environment,
-                unwind_on_failure,
             )
             .await?;
 
@@ -457,7 +439,6 @@ mod tests {
             has_routes: false,
             has_alerts: false,
             has_log_metrics: false,
-            global_infrastructure: false,
             beta_hosts: vec!["w2".to_string()],
             prod_hosts: vec!["w1".to_string(), "w3".to_string(), "w4".to_string()],
         };
@@ -533,7 +514,6 @@ mod tests {
             has_routes: false,
             has_alerts: false,
             has_log_metrics: false,
-            global_infrastructure: false,
             beta_hosts: vec!["w2".to_string()],
             prod_hosts: vec!["w1".to_string()],
         };
@@ -600,7 +580,6 @@ mod tests {
             has_routes: true,
             has_alerts: true,
             has_log_metrics: true,
-            global_infrastructure: false,
             beta_hosts: vec!["w2".to_string()],
             prod_hosts: vec!["w1".to_string()],
         };
@@ -677,7 +656,6 @@ mod tests {
             has_routes: true,
             has_alerts: false,
             has_log_metrics: false,
-            global_infrastructure: false,
             beta_hosts: vec![],
             prod_hosts: vec!["w1".to_string()],
         };
@@ -701,11 +679,11 @@ mod tests {
         assert_eq!(replicate.state, "executable");
     }
 
-    /// Global infrastructure runs on every host and doesn't serve users, so one broken host
-    /// shouldn't hold up or roll back the others.
+    /// Global infrastructure deploys like every other project, a wave at a time: a version that
+    /// breaks ant-host-agent or Consul on its first host unwinds there, before it reaches the rest.
     #[tokio::test]
     #[traced_test]
-    async fn dag_global_infrastructure_deploys_hosts_independently() {
+    async fn dag_global_infrastructure_deploys_in_waves_and_unwinds() {
         let f = Fixture::new().await;
         let rev =
             f.db.create_revision("ant-worker-node-metrics-exporter")
@@ -718,7 +696,6 @@ mod tests {
             has_routes: false,
             has_alerts: false,
             has_log_metrics: false,
-            global_infrastructure: true,
             beta_hosts: vec![],
             prod_hosts: vec!["w1".to_string(), "w2".to_string(), "w3".to_string()],
         };
@@ -729,20 +706,34 @@ mod tests {
         let executable: Vec<_> = nodes.iter().filter(|n| n.state == "executable").collect();
         assert_eq!(
             executable.len(),
-            3,
-            "every host starts at once: {executable:?}"
+            1,
+            "the first wave is one host: {executable:?}"
         );
 
-        f.engine
-            .tick(|_| async { Err(anyhow::anyhow!("host is down")) })
-            .await
-            .unwrap()
-            .join()
-            .await
-            .unwrap();
+        // The first host replicates and gets its secrets, then its new version fails to start.
+        for _ in 0..3 {
+            f.engine
+                .tick(|dispatch| async move {
+                    match dispatch.node.event.contains("host_deployment") {
+                        true => Err(anyhow::anyhow!("the new version didn't start")),
+                        false => Ok(()),
+                    }
+                })
+                .await
+                .unwrap()
+                .join()
+                .await
+                .unwrap();
+        }
 
         let pipeline = f.engine.pipeline(&pipeline_id).await.unwrap().unwrap();
-        assert_eq!(pipeline.state, "failed");
+        assert_eq!(pipeline.state, "active", "left for the next tick to unwind");
+        let nodes = f.engine.nodes(&pipeline_id).await.unwrap();
+        let w2 = nodes
+            .iter()
+            .filter(|n| n.event.contains("\"w2\""))
+            .all(|n| n.state == "pending");
+        assert!(w2, "the next wave never started: {nodes:?}");
     }
 
     /// Secrets reach the host on their own, after the artifact and before the unit restarts with
@@ -759,7 +750,6 @@ mod tests {
             has_routes: false,
             has_alerts: false,
             has_log_metrics: false,
-            global_infrastructure: false,
             beta_hosts: vec![],
             prod_hosts: vec!["w1".to_string()],
         };

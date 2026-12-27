@@ -12,11 +12,20 @@ use crate::{fs::artifact_persist_dir, state::AntZookeeperState};
 const KEPT_PER_PROJECT: i64 = 4;
 
 /// Remove every artifact no deployment can need again, its row first, so no row names a file
-/// that's gone.
+/// that's gone. A file another row names stays: a version built again, like one deployed from
+/// changes not yet committed, whose version is HEAD's, has its first build's file name.
 pub async fn prune(state: &AntZookeeperState) -> Result<(), anyhow::Error> {
     let dir = artifact_persist_dir(&state.root_dir);
-    for (artifact_id, path) in state.db.artifacts_past_retention(KEPT_PER_PROJECT).await? {
-        state.db.delete_artifact(&artifact_id).await?;
+    let past = state.db.artifacts_past_retention(KEPT_PER_PROJECT).await?;
+    for (artifact_id, _) in &past {
+        state.db.delete_artifact(artifact_id).await?;
+    }
+    let named: HashSet<_> = state.db.artifact_paths().await?.into_iter().collect();
+    for (artifact_id, path) in past {
+        if named.contains(&path) {
+            info!("Keeping [{}] for another artifact", path.display());
+            continue;
+        }
         let path = dir.join(path);
         info!("Removing artifact [{artifact_id}] at [{}]", path.display());
         match tokio::fs::remove_file(&path).await {

@@ -181,6 +181,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       skipped the CPU test and missed it.
 - [ ] **`ssh antworker001` doesn't resolve.** Hosts are
       `antworker001.hosts.typesofants.org`; the short name works only in `ah`.
+      Seen 2026-12-27 1x.
 - [ ] **Next's standalone server drops idle connections after 5s.** Node's
       default `keepAliveTimeout`, unless `KEEP_ALIVE_TIMEOUT` is set, while the
       gateway's upstream pool kept them for nginx's default 60s.
@@ -853,3 +854,15 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       later commit that reshaped the same lines**: moving the Twilio
       key SID into a secret at 4c7337e conflicted at b866386, which made every
       `load_secret` `.parse::<Text>()`.
+- [ ] `bug` **deployment_verification passed an ant-notary that never
+      started.** Its 893 deploy finished at 01:52 with every step green while
+      spire-server exited at once on its config ("strconv.ParseInt: parsing
+      \"\"") and systemd gave up restarting it (2026-12-27).
+- [ ] `knowledge` **ant-zookeeper writes each host's `.env` with the manifest
+      code it was built with.** One started before 81837ac2 replicated
+      ant-notary without `PORT`, though HEAD's anthill-manifest exports it, so
+      a manifest change reaches deploys only once ant-zookeeper restarts
+      (2026-12-27).
+- [ ] `knowledge` **`ah tool logs` reads one environment at a time.**
+      `ah tool logs ant-notary:infra systemd:host` fails "services read
+      together are in one environment"; run one per environment (2026-12-27).

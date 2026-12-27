@@ -21,17 +21,17 @@ install -m 755 "$project_dir/.anthill/run.sh" "$build/run.sh"
 
 # What `ah tool notary join` does for a host: a single-use token, until the agent has its own
 # certificate.
-mkdir -p "$PERSIST_DIR/persist"
+mkdir -p "$PERSIST_DIR/persist/join"
 # Docker listens on ant-notary's published port before spire-server does: `ah dev` saw it
 # listening, so wait until spire-server itself answers.
-until docker exec ant-notary-dev /service/spire-server healthcheck -socketPath /persist/api.sock \
+until docker exec ant-notary-dev /service/spire-server healthcheck -socketPath /persist/admin/api.sock \
   >/dev/null 2>&1; do
   sleep 1
 done
 if [[ ! -f "$PERSIST_DIR/persist/data/agent-data.json" ]]; then
   docker exec ant-notary-dev /service/spire-server token generate \
-    -spiffeID spiffe://typesofants.org/node/dev -ttl 600 -socketPath /persist/api.sock |
-    awk '{print $2}' >"$PERSIST_DIR/persist/join_token"
+    -spiffeID spiffe://typesofants.org/node/dev -ttl 600 -socketPath /persist/admin/api.sock |
+    awk '{print $2}' >"$PERSIST_DIR/persist/join/join_token"
 fi
 
 docker rm -f ant-notary-agent-dev >/dev/null 2>&1 || true

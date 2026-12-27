@@ -8,7 +8,7 @@ pub mod writer;
 ///
 /// Applications belong to their environment (`TYPESOFANTS_ENV`), so prod services find prod
 /// services and beta finds beta. Infra services (`"cluster": "global_infrastructure"` in
-/// anthill.json) run on every host for every environment.
+/// anthill.json) serve every environment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     Prod,

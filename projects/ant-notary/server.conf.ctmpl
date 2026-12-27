@@ -19,8 +19,9 @@ server {
   bind_port = "${PORT}"
   trust_domain = "typesofants.org"
   data_dir = "${PERSIST_DIR}/data"
-  # Where `spire-server` commands on this host reach it.
-  socket_path = "${PERSIST_DIR}/api.sock"
+  # Where `spire-server` commands on this host reach it: run.sh makes admin/ the ant user's group's,
+  # whom `ah tool notary` and ant-zookeeper SSH in as.
+  socket_path = "${PERSIST_DIR}/admin/api.sock"
   log_level = "INFO"
 
   # The intermediate, signed by the root secret, replaced every year.

@@ -1,5 +1,5 @@
-//! Running a script as root on the fleet's hosts over SSH, as the ant user with its sudo password,
-//! for every `ah system` command and `ah tool notary`.
+//! Running a script on the fleet's hosts over SSH: as root, as the ant user with its sudo password,
+//! for every `ah system` command, or as ant itself, for `ah tool notary`.
 
 use std::{path::Path, process::Stdio};
 
@@ -12,6 +12,11 @@ use tokio::io::AsyncWriteExt;
 /// so nothing it runs can read the script, or the password. The arguments are the script's, words
 /// that split on spaces.
 const REMOTE_COMMAND: &str = r#"IFS= read -r password; IFS= read -r args; script="$(cat)"; printf '%s\n' "$password" | sudo -S -p '' bash -c "$script" ant-host $args"#;
+
+/// Run by the ant user's login shell, like REMOTE_COMMAND without sudo: the arguments' line, then the
+/// script, from stdin, which the script itself then can't read.
+const REMOTE_COMMAND_AS_ANT: &str =
+    r#"IFS= read -r args; script="$(cat)"; bash -c "$script" ant-host $args </dev/null"#;
 
 /// The hosts named, each as 008, antworker008 or antworker008.hosts.typesofants.org, in order and
 /// once each. Without any, every host ant-host-agent deploys to.
@@ -44,24 +49,45 @@ pub(crate) async fn run_as_root(
     script: &str,
     args: &[&str],
 ) -> Result<String, String> {
+    run(
+        host,
+        REMOTE_COMMAND,
+        format!("{password}\n{}\n{script}", args.join(" ")),
+    )
+    .await
+}
+
+/// Runs `script` on `host` as the ant user, with `args`, each without spaces. Its stdout, or why it
+/// failed.
+pub(crate) async fn run_as_ant(host: &str, script: &str, args: &[&str]) -> Result<String, String> {
+    run(
+        host,
+        REMOTE_COMMAND_AS_ANT,
+        format!("{}\n{script}", args.join(" ")),
+    )
+    .await
+}
+
+/// Runs `command` in the ant user's login shell on `host`, with `stdin`.
+async fn run(host: &str, command: &str, stdin: String) -> Result<String, String> {
     let home = std::env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
     let mut child = tokio::process::Command::new("ssh")
         // An unknown host key or a missing key fails, never prompts.
         .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-i"])
         .arg(format!("{home}/.ssh/id_typesofants_ed25519"))
         .arg(format!("ant@{}", host_address(host)))
-        .arg(REMOTE_COMMAND)
+        .arg(command)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("running ssh: {e}"))?;
-    let mut stdin = child.stdin.take().expect("stdin is piped");
-    stdin
-        .write_all(format!("{password}\n{}\n{script}", args.join(" ")).as_bytes())
+    let mut input = child.stdin.take().expect("stdin is piped");
+    input
+        .write_all(stdin.as_bytes())
         .await
         .map_err(|e| format!("writing to ssh: {e}"))?;
-    drop(stdin);
+    drop(input);
 
     let output = child
         .wait_with_output()

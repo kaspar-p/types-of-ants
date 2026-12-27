@@ -5,6 +5,10 @@ set -euo pipefail
 config_dir="${CONFIG_DIR:-.}"
 
 mkdir -p "$PERSIST_DIR/data"
+# The admin API's socket is in admin/, whose group is the persist directory's, the ant user's on a
+# host: `ah tool notary` and ant-zookeeper run spire-server over SSH as ant, without sudo. The setgid
+# bit gives the socket spire-server makes there that group, and spire-server makes it 0770.
+install -d -m 2770 -g "$(stat -c %g "$(dirname "$PERSIST_DIR")")" "$PERSIST_DIR/admin"
 
 secret() {
   cat "$TYPESOFANTS_SECRET_DIR/$1.secret"

@@ -4,16 +4,19 @@ ant-notary is the fleet's CA: spire-server on antworker004, with ant-notary-db
 as its datastore and ant-notary-agent (spire-agent) on every host. Why it works
 this way is in `docs/design/2026-12-13-mtls.md`; this is what to do.
 
-`spire-server` commands run on ant-notary's host, as
-`ssh antworker004 sudo spire-server ...`.
+`spire-server` commands run on ant-notary's host as the ant user, without sudo:
+its admin socket, `/home/ant/persist/ant-notary/admin/api.sock`, is in ant's
+group, as
+`ssh antworker004 /home/ant/service/ant-notary/current/spire-server ... -socketPath /home/ant/persist/ant-notary/admin/api.sock`.
 
 ## If: a new host
 
 1. The bootstrap in `docs/libre-notes.md`.
 2. `ah tool notary join <host>`. It makes a single-use join token for
    `node/<host>`, valid 10 minutes, writes it over SSH into ant-notary-agent's
-   `PERSIST_DIR` on the host, deploys ant-notary-agent there, and writes the
-   host's `machine.<host>` entry.
+   `PERSIST_DIR/join/` on the host, where the agent joins with it at its next
+   start, and writes the host's `machine.<host>` entry. ant-notary-agent must
+   be deployed there first.
 3. Deploy as usual.
 
 ## If: a host is gone

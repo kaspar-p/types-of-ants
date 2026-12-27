@@ -17,6 +17,7 @@ pub mod errors;
 pub mod find_up;
 pub mod headers;
 pub mod host_architecture;
+pub mod identity;
 pub mod manifest_file;
 pub mod metrics;
 pub mod middleware;

@@ -231,3 +231,17 @@ async fn prune_artifacts_at_startup_removes_files_no_artifact_names() {
 
     assert_eq!(kept(&fixture).await, versions(&["v1"]));
 }
+
+/// A version built again names the same file as its first build, like `ah deploy` from changes not
+/// yet committed, whose version is HEAD's: the first build's revision goes, the file stays.
+#[test]
+#[traced_test]
+async fn service_artifact_returns_200_activation_keeps_a_file_a_newer_revision_names() {
+    let fixture = Fixture::new(function_name!()).await;
+
+    for version in ["v1", "v2", "v3", "v4", "v1"] {
+        deploy_and_cancel(&fixture, version).await;
+    }
+
+    assert_eq!(kept(&fixture).await, versions(&["v1", "v2", "v3", "v4"]));
+}

@@ -51,6 +51,10 @@
         },
         {
           "env": "prod",
+          "project": "ant-notary-agent"
+        },
+        {
+          "env": "prod",
           "project": "ant-measuring-the-database"
         },
         {
@@ -113,6 +117,10 @@
         {
           "env": "prod",
           "project": "ant-host-agent"
+        },
+        {
+          "env": "prod",
+          "project": "ant-notary-agent"
         },
         {
           "env": "beta",
@@ -182,6 +190,10 @@
         {
           "env": "prod",
           "project": "ant-host-agent"
+        },
+        {
+          "env": "prod",
+          "project": "ant-notary-agent"
         },
         {
           "env": "prod",
@@ -307,6 +319,10 @@
         },
         {
           "env": "prod",
+          "project": "ant-notary-agent"
+        },
+        {
+          "env": "prod",
           "project": "ant-measuring-the-database"
         },
         {
@@ -368,6 +384,10 @@
         },
         {
           "env": "prod",
+          "project": "ant-notary-agent"
+        },
+        {
+          "env": "prod",
           "project": "ant-measuring-the-database"
         },
         {
@@ -421,6 +441,10 @@
         },
         {
           "env": "prod",
+          "project": "ant-notary-agent"
+        },
+        {
+          "env": "prod",
           "project": "ant-measuring-the-database"
         },
         {
@@ -470,6 +494,10 @@
         },
         {
           "env": "prod",
+          "project": "ant-notary-agent"
+        },
+        {
+          "env": "prod",
           "project": "ant-measuring-the-database"
         },
         {
@@ -509,6 +537,10 @@
         {
           "env": "prod",
           "project": "ant-host-agent"
+        },
+        {
+          "env": "prod",
+          "project": "ant-notary-agent"
         },
         {
           "env": "prod",

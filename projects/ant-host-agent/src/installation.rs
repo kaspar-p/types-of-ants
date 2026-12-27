@@ -13,7 +13,7 @@ use crate::systemd::Systemd;
 
 /// The agent's own service: it enables itself without waiting on its restart, and has a
 /// rollback of its own.
-pub const AGENT_SERVICE_ID: &str = "ant-host-agent";
+pub const AGENT_SERVICE_ID: &str = ant_library::identity::MACHINE_SERVICE_ID;
 pub const AGENT_UNIT: &str = "ant-host-agent.service";
 
 /// Points `link` at `to`, replacing it in one rename, so nothing sees it missing.
