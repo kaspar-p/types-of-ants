@@ -5,10 +5,13 @@ set -euo pipefail
 config_dir="${CONFIG_DIR:-.}"
 
 mkdir -p "$PERSIST_DIR/data" /run/spire
-# `ah tool notary join` writes a single-use token into join/ over SSH as the ant user, without sudo:
-# its group is the persist directory's, ant's on a host. Once the agent has its own certificate, in
-# data/, it renews with that and ignores the token.
-install -d -m 2770 -g "$(stat -c %g "$(dirname "$PERSIST_DIR")")" "$PERSIST_DIR/join"
+# `ah tool notary join` writes a single-use token into join/ over SSH as the ant user, without sudo,
+# so its group is ant's. Dev's container has no ant, and only root. Once the agent has its own
+# certificate, in data/, it renews with that and ignores the token.
+group=root
+getent group ant >/dev/null && group=ant
+install -d -m 2770 -g "$group" "$PERSIST_DIR/join"
+chgrp "$group" "$PERSIST_DIR/join"
 join=()
 if [[ -f "$PERSIST_DIR/join/join_token" ]]; then
   join=(-joinToken "$(cat "$PERSIST_DIR/join/join_token")")

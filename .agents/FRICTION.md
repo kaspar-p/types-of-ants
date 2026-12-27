@@ -866,3 +866,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] `knowledge` **`ah tool logs` reads one environment at a time.**
       `ah tool logs ant-notary:infra systemd:host` fails "services read
       together are in one environment"; run one per environment (2026-12-27).
+- [ ] `knowledge` **A host's `/home/ant/persist` isn't always ant's group.** It's
+      `ant:ant` on antworker004, `ant:docker` on 001 and 003, `root:root` on
+      002, 005, 006 and 007, so a directory made in "the persist directory's
+      group" was ant's only on 004. Group `ant` (gid 1001) exists on every host
+      (2026-12-27).
