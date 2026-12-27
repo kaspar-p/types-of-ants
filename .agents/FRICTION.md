@@ -254,6 +254,12 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Running the stack safely
 
+- [ ] **`ah dev` gives up on a dependency still compiling.** (`env`) `ah dev
+      ant-looking-pretty` waited 15 minutes for ant-on-the-web on port 3231 and
+      exited 1 while cargo was still on a cold build; the dependency kept
+      building in its own process group, so running `ah dev` again once it
+      listened worked. Seen 2026-12-27 1x.
+
 - [ ] `knowledge` **Projects that need each other are still separate
       projects.** I wrote one test running ant-notary, ant-notary-db and
       ant-notary-agent together, because none runs without the next. Each
