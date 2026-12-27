@@ -47,6 +47,14 @@ pub struct AnthillManifest {
     /// may only have the config port, or only have a metrics port.
     pub ports: Option<Ports>,
 
+    /// The project's identity, and who may call its primary port, which then serves mutual TLS
+    /// only (docs/design/2026-12-13-mtls.md, Authorization):
+    /// ```json
+    /// { "tls": { "callers": ["service.ant-zookeeper", "user.*"] } }
+    /// ```
+    /// ant-host-agent keeps its certificate's files current, and registers it as `https`.
+    pub tls: Option<AnthillTls>,
+
     /// The secrets that will be exposed to this project at deploy-time, each with its format.
     /// The project can expect that {installation-dir}/secrets/{name}.secret will exist
     /// if configured as:
@@ -78,6 +86,28 @@ pub struct AnthillObservability {
     /// environment's series: an alert's `role` label says which one it's about. Alerts are named
     /// `{project}.snake_case.nested`.
     pub alerts: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnthillTls {
+    /// Each a project, `service.<project>`, admitted in the project's own environment or as
+    /// `infra`; each of a project's services, `service.<project>.*`; or every person, `user.*`.
+    pub callers: Vec<String>,
+}
+
+impl AnthillTls {
+    /// Whether `caller` is an entry that admits anyone. Naming an environment can't: one manifest
+    /// serves prod and beta.
+    fn is_caller(caller: &str) -> bool {
+        if caller == "user.*" {
+            return true;
+        }
+        let project = caller.strip_suffix(".*").unwrap_or(caller);
+        project
+            .strip_prefix("service.")
+            .is_some_and(|project| !project.is_empty() && !project.contains('.'))
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -512,6 +542,22 @@ impl AnthillManifest {
             )));
         }
 
+        if let Some(tls) = &self.tls {
+            for caller in &tls.callers {
+                anyhow::ensure!(
+                    AnthillTls::is_caller(caller),
+                    "{}'s tls.callers names {caller:?}, which is no service.<project>, \
+                     service.<project>.* or user.*",
+                    self.project
+                );
+            }
+            anyhow::ensure!(
+                self.ports.as_ref().and_then(|p| p.primary).is_some(),
+                "{} has tls without ports.primary, the port it serves mutual TLS on",
+                self.project
+            );
+        }
+
         // A database's container loads its secrets, and ant-zookeeper reaches it with them, from
         // the environment's secrets: Consul, where it finds another environment's database, says
         // nothing of a host's own.
@@ -572,6 +618,57 @@ mod test {
     fn route(domain: &str) -> Route {
         serde_json::from_value(serde_json::json!({ "domain": domain, "visibility": "public" }))
             .unwrap()
+    }
+
+    fn with_tls(tls: serde_json::Value, ports: serde_json::Value) -> AnthillManifest {
+        serde_json::from_value(serde_json::json!({
+            "project": "ant-host-agent",
+            "build": "makefile",
+            "ports": ports,
+            "tls": tls,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn tls_project_naming_projects_and_people_is_valid() {
+        let manifest = with_tls(
+            serde_json::json!({ "callers": ["service.ant-zookeeper", "service.ant-archive.*", "user.*"] }),
+            serde_json::json!({ "primary": 3232 }),
+        );
+
+        manifest.validate().unwrap();
+    }
+
+    /// An entry names a project, in the caller's own environment: naming the environment, or
+    /// something not a project or person, can't admit anyone.
+    #[test]
+    fn tls_caller_naming_an_environment_or_no_project_is_invalid() {
+        for caller in [
+            "service.ant-zookeeper.infra",
+            "service.",
+            "machine.antworker004",
+            "user.kaspar",
+            "*",
+        ] {
+            let manifest = with_tls(
+                serde_json::json!({ "callers": [caller] }),
+                serde_json::json!({ "primary": 3232 }),
+            );
+
+            assert!(manifest.validate().is_err(), "{caller} was accepted");
+        }
+    }
+
+    /// The callers are who may call the primary port, which serves mutual TLS.
+    #[test]
+    fn tls_project_without_a_primary_port_is_invalid() {
+        let manifest = with_tls(
+            serde_json::json!({ "callers": ["user.*"] }),
+            serde_json::json!({ "metrics": 3233 }),
+        );
+
+        assert!(manifest.validate().is_err());
     }
 
     /// Every secret says what's in it, so `ah tool secret create` can refuse a malformed one.
@@ -689,7 +786,10 @@ mod test {
 
         let mut names: Vec<&str> = vars.keys().map(String::as_str).collect();
         names.sort();
-        assert_eq!(names, vec!["HAND_PORT", "METRICS_PORT", "PORT", "PRIMARY_PORT"]);
+        assert_eq!(
+            names,
+            vec!["HAND_PORT", "METRICS_PORT", "PORT", "PRIMARY_PORT"]
+        );
         assert_eq!(vars["PRIMARY_PORT"], "3236");
         assert_eq!(vars["PORT"], "3236");
     }
@@ -701,7 +801,10 @@ mod test {
         )
     }
 
-    fn database_with_ports(secrets: serde_json::Value, ports: serde_json::Value) -> AnthillManifest {
+    fn database_with_ports(
+        secrets: serde_json::Value,
+        ports: serde_json::Value,
+    ) -> AnthillManifest {
         serde_json::from_value(serde_json::json!({
             "project": "ant-data-farm",
             "build": "docker",
@@ -823,8 +926,8 @@ mod test {
                 continue;
             }
 
-            let compose = std::fs::read_to_string(project_dir.join("docker-compose.yml"))
-                .unwrap_or_default();
+            let compose =
+                std::fs::read_to_string(project_dir.join("docker-compose.yml")).unwrap_or_default();
             let hand = compose
                 .split(&format!("\n  {}-hand:\n", manifest.project))
                 .nth(1)

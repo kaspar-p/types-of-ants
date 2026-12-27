@@ -59,19 +59,32 @@ pub struct MetricsEndpoint {
     pub path: Option<String>,
 }
 
+/// What a service registers besides its name, port and role.
+#[derive(Debug, Default)]
+pub struct Registration<'a> {
+    /// Like "postgres" or "webservice".
+    pub archetype: Option<&'a str>,
+    pub monitoring_database: Option<&'a str>,
+    pub metrics: Option<&'a MetricsEndpoint>,
+    pub hand_port: Option<u16>,
+    /// Whether its port serves mutual TLS, anthill.json `tls`.
+    pub tls: bool,
+}
+
 /// `role` scopes lookups to a part of the fleet, `archetype` (e.g. "postgres") lets tooling like
 /// Prometheus find every service of a kind, and `metrics` tells Prometheus where to scrape: a
 /// service's port is the one its consumers use, which isn't always where its metrics are.
 /// `monitoring_database` is the database a postgres service is probed through. `hand_port` is
 /// where a database's hand listens, on the database's host. A webservice is reached with plain
-/// HTTP, its `scheme`: TLS ends at ant-gateway.
-fn service_meta(
-    role: Role,
-    archetype: Option<&str>,
-    monitoring_database: Option<&str>,
-    metrics: Option<&MetricsEndpoint>,
-    hand_port: Option<u16>,
-) -> HashMap<String, String> {
+/// HTTP, its `scheme`, and one with `tls` with mutual TLS, `https`: its callers choose by it.
+fn service_meta(role: Role, registration: &Registration) -> HashMap<String, String> {
+    let Registration {
+        archetype,
+        monitoring_database,
+        metrics,
+        hand_port,
+        tls,
+    } = *registration;
     let mut meta = HashMap::from([("role".to_string(), role.to_string())]);
     if let Some(archetype) = archetype {
         meta.insert("archetype".to_string(), archetype.to_string());
@@ -90,6 +103,9 @@ fn service_meta(
     }
     if let Some(port) = hand_port {
         meta.insert(HAND_PORT_META.to_string(), port.to_string());
+    }
+    if tls {
+        meta.insert(SCHEME_META.to_string(), "https".to_string());
     }
     meta
 }
@@ -157,7 +173,7 @@ impl ServiceDiscoveryWriter {
                 ID: None,
                 TaggedAddresses: HashMap::new(),
                 Tags: vec![],
-                Meta: service_meta(role, None, None, None, None),
+                Meta: service_meta(role, &Registration::default()),
                 Port: Some(port),
             }),
             TaggedAddresses: HashMap::new(),
@@ -218,17 +234,14 @@ impl ServiceDiscoveryWriter {
         service: &str,
         port: u16,
         role: Role,
-        archetype: Option<&str>,
-        monitoring_database: Option<&str>,
-        metrics: Option<&MetricsEndpoint>,
-        hand_port: Option<u16>,
+        registration: Registration<'_>,
     ) -> Result<(), anyhow::Error> {
         let req = RegisterServiceRequest {
             address: None,
             name: service.to_string(),
             port,
             tags: vec![SERVICE_TAG.to_string()],
-            meta: service_meta(role, archetype, monitoring_database, metrics, hand_port),
+            meta: service_meta(role, &registration),
         };
 
         self.register_service(req).await

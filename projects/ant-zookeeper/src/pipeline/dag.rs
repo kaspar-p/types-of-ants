@@ -227,14 +227,8 @@ async fn build_env_dag(
         let mut wave_terminal_nodes = vec![];
 
         for host in wave {
-            let [replicate, push_secrets, deploy, verify] = host_steps(
-                engine,
-                pipeline_id,
-                host,
-                config,
-                &environment,
-            )
-            .await?;
+            let [replicate, push_secrets, deploy, verify] =
+                host_steps(engine, pipeline_id, host, config, &environment).await?;
 
             for prev in &chain_tip {
                 engine.add_edge(prev, &replicate).await?;

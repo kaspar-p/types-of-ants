@@ -1,6 +1,6 @@
 use std::fs;
 
-use ant_library::sd::Role;
+use ant_library::sd::{writer::Registration, Role};
 use ant_library_test::db::TestDatabase;
 use ant_zookeeper::{
     dns::RecordContent,
@@ -850,10 +850,10 @@ async fn dispatch_database_migration_migrates_the_database_registered_in_consul(
             "ant-host-agent",
             db.config.port,
             Role::Prod,
-            Some("postgres"),
-            None,
-            None,
-            None,
+            Registration {
+                archetype: Some("postgres"),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();

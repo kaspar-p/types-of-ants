@@ -29,6 +29,7 @@ pub mod sd;
 pub mod secret;
 pub mod serve;
 pub mod services;
+pub mod tls;
 
 /// The standard ping that all typesofants web servers should use.
 pub async fn api_ping() -> (StatusCode, String) {

@@ -8,9 +8,15 @@ use std::{
 };
 
 use ant_host_agent::routes::service::{EnableServiceRequest, InstallServiceRequest};
+use ant_library::{
+    identity::{self, CERTIFICATE_FILE, KEY_FILE, NOTARY_AGENT_SERVICE_ID, ROOTS_FILE},
+    tls::Files,
+};
+use ant_library_test::tls_fixture::Ca;
 use anthill_manifest::AnthillManifest;
 use flate2::{write::GzEncoder, Compression};
 use reqwest::StatusCode;
+use tempfile::TempDir;
 use testcontainers::{
     core::{CgroupnsMode, ContainerPort, ExecCommand, Mount},
     runners::AsyncRunner,
@@ -25,6 +31,21 @@ const INSTALL_ROOT: &str = "/home/ant/service";
 const PORT: u16 = 3232;
 /// Where a temporary agent listens while it installs the host's first real one.
 const BOOTSTRAP_PORT: u16 = 3299;
+/// The host's name in its certificate, machine.e2e.
+const HOST: &str = "e2e";
+/// Where the fake spiffe-helper copies the host's identity from.
+const ISSUED: &str = "/opt/identity";
+
+/// spiffe-helper as an identity unit runs it, `-config <file>`: it writes the identity the test's
+/// CA issued into the config's cert_dir, then stays, as spiffe-helper does in daemon mode. The
+/// host has no spire-agent to ask.
+const FAKE_SPIFFE_HELPER: &str = r#"#!/bin/sh
+set -eu
+dir=$(sed -n 's/^cert_dir = "\(.*\)"$/\1/p' "$2")
+mkdir -p "$dir"
+cp /opt/identity/cert.pem /opt/identity/roots.pem /opt/identity/key.pem "$dir/"
+exec sleep infinity
+"#;
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -182,7 +203,11 @@ impl Artifact {
 /// host gets its first agent: a temporary agent outside the unit deploys it.
 pub struct Host {
     container: ContainerAsync<GenericImage>,
+    /// The temporary agent's, which has no identity and serves plaintext.
     client: reqwest::Client,
+    /// The agent's, as user.e2e: with its identity, the agent serves mutual TLS.
+    mtls: reqwest::Client,
+    _caller: TempDir,
 }
 
 impl Host {
@@ -198,14 +223,32 @@ impl Host {
             .start()
             .await
             .expect("start the host's container");
+        let ca = Ca::new("e2e root");
+        let issued = ca.issue(&identity::machine_name(HOST));
+        let caller = ca.issue(&identity::user_name(HOST));
         let host = Host {
             container,
             client: reqwest::Client::builder()
                 .timeout(Duration::from_secs(120))
+                .no_proxy()
                 .build()
                 .unwrap(),
+            mtls: ant_library::tls::client(&Files::new(caller.path()), "127.0.0.1").unwrap(),
+            _caller: caller,
         };
         host.sh("systemctl is-system-running --wait || true").await;
+
+        for file in [CERTIFICATE_FILE, KEY_FILE, ROOTS_FILE] {
+            host.copy(
+                &format!("{ISSUED}/{file}"),
+                std::fs::read(issued.path().join(file)).unwrap(),
+            )
+            .await;
+        }
+        let helper = format!("{INSTALL_ROOT}/{NOTARY_AGENT_SERVICE_ID}/current/spiffe-helper");
+        host.copy(&helper, FAKE_SPIFFE_HELPER.as_bytes().to_vec())
+            .await;
+        host.sh(&format!("chmod 755 {helper}")).await;
 
         // The temporary agent runs from a copy of the first version, outside any unit of its own.
         let bootstrap = "/opt/bootstrap";
@@ -257,16 +300,33 @@ impl Host {
         out.trim().to_string()
     }
 
+    /// The agent's port over mutual TLS, by its name; the temporary agent's over plaintext.
     async fn url(&self, port: u16, path: &str) -> String {
-        let port = self.container.get_host_port_ipv4(port).await.unwrap();
-        format!("http://127.0.0.1:{port}{path}")
+        let mapped = self.container.get_host_port_ipv4(port).await.unwrap();
+        match port {
+            PORT => format!("https://{}:{mapped}{path}", identity::machine_name(HOST)),
+            _ => format!("http://127.0.0.1:{mapped}{path}"),
+        }
+    }
+
+    fn client(&self, port: u16) -> &reqwest::Client {
+        match port {
+            PORT => &self.mtls,
+            _ => &self.client,
+        }
     }
 
     async fn wait_for_port(&self, port: u16) {
         let url = self.url(port, "/ping").await;
         self.wait_until("the agent answers", |h| {
             let url = url.clone();
-            async move { h.client.get(&url).send().await.is_ok() }
+            async move {
+                h.client(port)
+                    .get(&url)
+                    .send()
+                    .await
+                    .is_ok_and(|r| r.status().is_success())
+            }
         })
         .await;
     }
@@ -308,7 +368,7 @@ impl Host {
     ) -> Result<StatusCode, reqwest::Error> {
         let form = reqwest::multipart::Form::new()
             .part("file", reqwest::multipart::Part::bytes(artifact.tarball()));
-        self.client
+        self.client(port)
             .post(self.url(port, "/service/service-registration").await)
             .header("X-Ant-Service-Id", SERVICE)
             .header("X-Ant-Version", &artifact.version)
@@ -316,7 +376,7 @@ impl Host {
             .send()
             .await?
             .error_for_status()?;
-        self.client
+        self.client(port)
             .post(self.url(port, "/service/service-installation").await)
             .json(&InstallServiceRequest {
                 service_id: SERVICE.to_string(),
@@ -326,7 +386,7 @@ impl Host {
             .await?
             .error_for_status()?;
         Ok(self
-            .client
+            .client(port)
             .post(self.url(port, "/service/service").await)
             .json(&EnableServiceRequest {
                 service_id: SERVICE.to_string(),
@@ -341,7 +401,7 @@ impl Host {
     /// of the agent meanwhile.
     pub async fn ping_continuously(&self) -> Pings {
         let url = self.url(PORT, "/ping").await;
-        let client = self.client.clone();
+        let client = self.client(PORT).clone();
         let (stop, mut stopped) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             let mut failures = vec![];

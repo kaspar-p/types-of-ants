@@ -534,6 +534,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-postgres",
+ "tokio-rustls 0.26.4",
  "tower",
  "tower-http 0.7.1",
  "tracing",
@@ -559,12 +560,14 @@ dependencies = [
 name = "ant-library-test"
 version = "1.0.0"
 dependencies = [
+ "ant-library",
  "ant-library-db",
  "ant-library-process",
  "anyhow",
  "axum",
  "bytes",
  "http 1.6.0",
+ "openssl",
  "portpicker",
  "postgresql_embedded",
  "reqwest 0.12.28",

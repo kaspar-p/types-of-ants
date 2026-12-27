@@ -23,18 +23,31 @@ pub struct AntHostAgentClient {
 pub struct AntHostAgentClientConfig {
     pub endpoint: String,
     pub port: u16,
+    /// For an agent serving mutual TLS: the caller's identity, and the agent's name.
+    pub tls: Option<ClientTls>,
+}
+
+#[derive(Clone)]
+pub struct ClientTls {
+    pub files: ant_library::tls::Files,
+    /// The name the agent's certificate carries, like machine.antworker001.
+    pub server_name: String,
 }
 
 impl AntHostAgentClient {
-    pub fn new(cfg: AntHostAgentClientConfig) -> Self {
-        Self {
-            client: Client::new(),
-            cfg,
-        }
+    pub fn new(cfg: AntHostAgentClientConfig) -> Result<Self, anyhow::Error> {
+        let client = match &cfg.tls {
+            Some(tls) => ant_library::tls::client(&tls.files, &cfg.endpoint)?,
+            None => Client::new(),
+        };
+        Ok(Self { client, cfg })
     }
 
     fn endpoint(&self, path: &str) -> String {
-        format!("http://{}:{}{path}", self.cfg.endpoint, self.cfg.port)
+        match &self.cfg.tls {
+            Some(tls) => format!("https://{}:{}{path}", tls.server_name, self.cfg.port),
+            None => format!("http://{}:{}{path}", self.cfg.endpoint, self.cfg.port),
+        }
     }
 
     /// Streams the deployment file, never holding all of it in memory: a Docker project's is
@@ -146,12 +159,16 @@ impl AntHostAgentClient {
 
 #[async_trait]
 pub trait AntHostAgentClientFactory: Send {
-    fn new_client(&self, cfg: AntHostAgentClientConfig) -> AntHostAgentClient;
+    fn new_client(&self, cfg: AntHostAgentClientConfig)
+        -> Result<AntHostAgentClient, anyhow::Error>;
 }
 pub struct RemoteAntHostAgentClientFactory;
 
 impl AntHostAgentClientFactory for RemoteAntHostAgentClientFactory {
-    fn new_client(&self, cfg: AntHostAgentClientConfig) -> AntHostAgentClient {
+    fn new_client(
+        &self,
+        cfg: AntHostAgentClientConfig,
+    ) -> Result<AntHostAgentClient, anyhow::Error> {
         AntHostAgentClient::new(cfg)
     }
 }

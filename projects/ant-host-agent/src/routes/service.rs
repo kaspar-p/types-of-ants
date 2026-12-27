@@ -28,6 +28,11 @@ use tracing::{debug, error, info, instrument, warn};
 
 use std::default::Default;
 
+use ant_library::identity::{
+    identity_unit, AGENT_SOCKET, CERTIFICATE_FILE, KEY_FILE, NOTARY_AGENT_SERVICE_ID, ROOTS_FILE,
+    TLS_DIR_VAR,
+};
+
 use crate::{
     err::AntHostAgentError,
     installation::{restore_symlink, run_again, symlink, AGENT_SERVICE_ID},
@@ -41,6 +46,16 @@ fn unit_name(service_id: &str) -> String {
 
 fn socket_name(service_id: &str) -> String {
     format!("{service_id}.socket")
+}
+
+/// The directory a service's identity's files are in, beside its secrets.
+fn tls_dir(credstore_dir: &Path, service_id: &str) -> PathBuf {
+    credstore_dir.join(service_id).join("tls")
+}
+
+/// spiffe-helper's config for a service's identity.
+fn identity_config_path(credstore_dir: &Path, service_id: &str) -> PathBuf {
+    credstore_dir.join(service_id).join("identity.conf")
 }
 
 /// Service IDs and versions become file names, directory names and systemd unit names, so they
@@ -65,11 +80,13 @@ pub struct EnableServiceRequest {
 /// Every project has the same-looking systemd file. It delegates to the relevant version by
 /// resolving through symlinks in the ExecStart declaration. Each of the manifest's `secrets` is
 /// loaded from the credstore by systemd, visible only to this unit while it runs. A webservice
-/// takes its ports from `{service_id}.socket`, and is started once it says it's ready.
+/// takes its ports from `{service_id}.socket`, and is started once it says it's ready. A project
+/// with an identity finds its certificate's files at TYPESOFANTS_TLS_DIR.
 fn systemd_unit_file_content(
     service_id: &str,
     webservice: bool,
     secrets: &[&str],
+    identity: bool,
     credstore_dir: &Path,
 ) -> String {
     let credentials: String = secrets
@@ -96,6 +113,14 @@ fn systemd_unit_file_content(
         ("simple", String::new())
     };
 
+    let tls = match identity {
+        true => format!(
+            "Environment={TLS_DIR_VAR}={}\n",
+            tls_dir(credstore_dir, service_id).display()
+        ),
+        false => String::new(),
+    };
+
     format!(
         "[Unit]
 Description={service_id}
@@ -104,7 +129,7 @@ Description={service_id}
 Type={service_type}
 {sockets}EnvironmentFile=/home/ant/service/{service_id}/current/.env
 {credentials}Environment=TYPESOFANTS_SECRET_DIR=/run/credentials/%n
-ExecStart=/home/ant/service/{service_id}/current/run.sh
+{tls}ExecStart=/home/ant/service/{service_id}/current/run.sh
 WorkingDirectory=/home/ant/service/{service_id}/current
 Slice={SLICE_NAME}
 Restart=always
@@ -113,6 +138,72 @@ Restart=always
 WantedBy=multi-user.target
 "
     )
+}
+
+/// spiffe-helper's config: it asks the host's agent for the identity unit's certificate, and
+/// writes it, its key and the roots into the service's `tls/` directory, again before each
+/// expires, renaming new files over the old.
+fn identity_config_content(tls_dir: &Path) -> String {
+    format!(
+        r#"agent_address = "{AGENT_SOCKET}"
+cert_dir = "{}"
+svid_file_name = "{CERTIFICATE_FILE}"
+svid_key_file_name = "{KEY_FILE}"
+svid_bundle_file_name = "{ROOTS_FILE}"
+daemon_mode = true
+"#,
+        tls_dir.display()
+    )
+}
+
+/// The identity unit beside a service's, which ant-notary issues the service's certificate to,
+/// by its unit name. It runs on its own: the service starts from the files whatever the renewer
+/// is doing, and a crashing service doesn't stop renewal.
+fn identity_unit_file_content(service_id: &str, helper: &Path, config: &Path) -> String {
+    format!(
+        "[Unit]
+Description={service_id}'s certificate
+After={NOTARY_AGENT_SERVICE_ID}.service
+
+[Service]
+Type=simple
+ExecStart={} -config {}
+Slice={SLICE_NAME}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+",
+        helper.display(),
+        config.display()
+    )
+}
+
+/// Stops and removes a service's identity unit. Already gone is fine.
+async fn remove_identity_unit(
+    systemd: &dyn Systemd,
+    unit_dir: &Path,
+    service_id: &str,
+) -> Result<(), anyhow::Error> {
+    let unit = identity_unit(service_id);
+    systemd.disable_unit_file(&unit).await?;
+    systemd.stop_unit(&unit).await?;
+    systemd.reset_failed_unit(&unit).await?;
+    remove_unit_file(&unit_dir.join(&unit))
+}
+
+/// Waits for spiffe-helper to write the identity's files, false when they didn't come in `wait`.
+async fn identity_written(credstore_dir: &Path, service_id: &str, wait: Duration) -> bool {
+    let files = ant_library::tls::Files::new(tls_dir(credstore_dir, service_id));
+    let deadline = tokio::time::Instant::now() + wait;
+    while !files.written() {
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    true
 }
 
 /// The socket holding every port the project listens on, across its process's restarts.
@@ -193,9 +284,41 @@ async fn ensure_systemd(
     service_id: &str,
     manifest: &AnthillManifest,
     credstore_dir: &Path,
+    install_root_dir: &Path,
     unit_dir: &Path,
 ) -> Result<(), anyhow::Error> {
     let mut changed = false;
+
+    // The identity unit starts before the service does, to write the files it starts with.
+    let identity = manifest.tls.is_some();
+    let identity_path = unit_dir.join(identity_unit(service_id));
+    let mut start_identity = false;
+    if identity {
+        let tls_dir = tls_dir(credstore_dir, service_id);
+        std::fs::create_dir_all(&tls_dir)
+            .with_context(|| format!("create {}", tls_dir.display()))?;
+        let config = identity_config_path(credstore_dir, service_id);
+        let config_changed = write_unit_file(&config, &identity_config_content(&tls_dir))?;
+        let helper = install_root_dir
+            .join(NOTARY_AGENT_SERVICE_ID)
+            .join("current")
+            .join("spiffe-helper");
+        let content = identity_unit_file_content(service_id, &helper, &config);
+        if write_unit_file(&identity_path, &content)? {
+            info!(
+                "The identity unit {} didn't exist or was outdated",
+                identity_path.display()
+            );
+            systemd.enable_unit_file(&identity_path).await?;
+            changed = true;
+        }
+        start_identity =
+            config_changed || changed || !systemd.is_active(&identity_unit(service_id)).await?;
+    } else if identity_path.exists() {
+        info!("{service_id} has no identity, removing its identity unit");
+        remove_identity_unit(systemd, unit_dir, service_id).await?;
+        changed = true;
+    }
 
     let socket_path = socket_path(unit_dir, service_id);
     if manifest.is_webservice() {
@@ -223,6 +346,7 @@ async fn ensure_systemd(
         service_id,
         manifest.is_webservice(),
         &secrets,
+        identity,
         credstore_dir,
     );
     if write_unit_file(&unit_path, &content)? {
@@ -238,6 +362,13 @@ async fn ensure_systemd(
         systemd.reload().await?;
     } else {
         info!("The systemd files were healthy, skipping.");
+    }
+
+    if start_identity {
+        let unit = identity_unit(service_id);
+        if let Err(e) = systemd.restart_unit(&unit).await? {
+            anyhow::bail!("{unit} didn't start: {e:?}");
+        }
     }
 
     return Ok(());
@@ -289,26 +420,48 @@ async fn enable_service(
     info!("Symlinking new current...");
     symlink(&current_dir, &incoming_version_dir).context("symlink current")?;
 
-    let started = match ensure_systemd(
+    let ensured = match ensure_systemd(
         state.systemd.as_ref(),
         &req.service_id,
         &manifest,
         &state.credstore_dir,
+        &state.install_root_dir,
         &state.unit_dir,
     )
     .await
     .context("ensure systemd")
     {
-        Ok(()) if req.service_id == AGENT_SERVICE_ID => {
+        // A project with an identity starts only once it has its certificate, which it serves
+        // and dials with. Without it, it's a version that didn't start.
+        Ok(())
+            if manifest.tls.is_some()
+                && !identity_written(
+                    &state.credstore_dir,
+                    &req.service_id,
+                    state.identity_wait,
+                )
+                .await =>
+        {
+            warn!(
+                "ANT-ERR-217: {}'s identity unit wrote no certificate in {:?}",
+                req.service_id, state.identity_wait
+            );
+            Ok(false)
+        }
+        other => other.map(|()| true),
+    };
+    let started = match ensured {
+        Ok(true) if req.service_id == AGENT_SERVICE_ID => {
             // Waiting on its own restart would wait on the process systemd stops: this one. Its
             // drain answers this request first, and the new agent reports what runs.
             state.systemd.queue_restart_unit(&unit_name).await?;
             return Ok((StatusCode::ACCEPTED, "Agent restarting."));
         }
-        Ok(()) => {
+        Ok(true) => {
             info!("Starting service...");
             bounce(state.systemd.as_ref(), &unit_name).await
         }
+        Ok(false) => Ok(false),
         Err(e) => Err(e.into()),
     };
     if !matches!(started, Ok(true)) {
@@ -327,6 +480,7 @@ async fn enable_service(
                 &req.service_id,
                 &manifest,
                 &state.credstore_dir,
+                &state.install_root_dir,
                 &state.unit_dir,
             )
             .await
@@ -706,6 +860,26 @@ async fn disable_service(
     systemd.reset_failed_unit(&unit_name).await?;
     remove_unit_file(&unit_path(&state.unit_dir, &req.service_id))?;
     remove_socket(systemd, &state.unit_dir, &req.service_id).await?;
+    // A copy of its certificate would work until it expired.
+    remove_identity_unit(systemd, &state.unit_dir, &req.service_id).await?;
+    for path in [
+        tls_dir(&state.credstore_dir, &req.service_id),
+        identity_config_path(&state.credstore_dir, &req.service_id),
+    ] {
+        let removed = match path.is_dir() {
+            true => std::fs::remove_dir_all(&path),
+            false => std::fs::remove_file(&path),
+        };
+        match removed {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(anyhow::Error::from(e)
+                    .context(format!("remove {}", path.display()))
+                    .into())
+            }
+        }
+    }
     // A stopped service's installations are only code and logs, ~/persist keeps its data.
     crate::eviction::remove_service(
         &state.install_root_dir,
@@ -896,6 +1070,7 @@ mod test {
             "ant-on-the-web",
             false,
             &["jwt", "db_password"],
+            false,
             std::path::Path::new("/etc/credstore/typesofants"),
         );
 
@@ -915,6 +1090,7 @@ mod test {
             "ant-host-agent",
             false,
             &[],
+            false,
             std::path::Path::new("/etc/credstore/typesofants"),
         );
 

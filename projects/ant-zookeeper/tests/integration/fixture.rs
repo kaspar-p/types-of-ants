@@ -266,6 +266,7 @@ impl TestAntHostAgentService {
         let cfg = AntHostAgentClientConfig {
             endpoint: addr.ip().to_string(),
             port: addr.port(),
+            tls: None,
         };
 
         let closed = TcpListener::bind("127.0.0.1:0")
@@ -274,6 +275,7 @@ impl TestAntHostAgentService {
         let unreachable = AntHostAgentClientConfig {
             endpoint: "127.0.0.1".to_string(),
             port: closed.local_addr().unwrap().port(),
+            tls: None,
         };
         drop(closed);
 
@@ -290,7 +292,10 @@ impl TestAntHostAgentService {
 }
 
 impl AntHostAgentClientFactory for TestAntHostAgentService {
-    fn new_client(&self, cfg: AntHostAgentClientConfig) -> AntHostAgentClient {
+    fn new_client(
+        &self,
+        cfg: AntHostAgentClientConfig,
+    ) -> Result<AntHostAgentClient, anyhow::Error> {
         if self.addresses.contains(&cfg.endpoint) {
             AntHostAgentClient::new(self.cfg.clone())
         } else {
@@ -337,6 +342,7 @@ impl Fixture {
             install_root_dir: root_dir.join("hostagent-install"),
             credstore_dir: root_dir.join("hostagent-credstore"),
             unit_dir: root_dir.join("hostagent-systemd"),
+            identity_wait: std::time::Duration::from_millis(300),
         };
         create_dir_all(&ant_host_agent_state.archive_root_dir)
             .await
@@ -494,6 +500,7 @@ impl Fixture {
                 "http://127.0.0.1:{}",
                 consul.port()
             )])),
+            identity: None,
         };
 
         let routes = make_routes(state.clone()).unwrap();

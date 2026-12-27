@@ -112,5 +112,6 @@ lowercase without colons, as `spire-server localauthority x509 show` prints it.
 1. From another machine, remove its SSH key from every host's `authorized_keys`,
    as `docs/design/2026-12-21-headscale.md`'s stolen-laptop runbook does. Its
    SSH key could mint any identity.
-2. The certificates it minted work until they expire, at most 47 days. To end
-   them sooner, replace the root.
+2. The certificates it minted, in its `secrets/dev/tls/`, `user.<name>` and
+   `service.ant-zookeeper.infra`, work until they expire, at most 47 days. To
+   end them sooner, replace the root.

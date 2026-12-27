@@ -1,4 +1,11 @@
-use ant_library::sd::reader::{ServiceDiscovery, ServiceEndpoint};
+use ant_library::{
+    identity,
+    sd::{
+        reader::{ServiceDiscovery, ServiceEndpoint},
+        writer::SCHEME_META,
+    },
+};
+use ant_zookeeper::notary::{self, Server};
 use anyhow::Context;
 use clap_complete::engine::{ArgValueCandidates, ArgValueCompleter};
 use tracing::{debug, info};
@@ -29,14 +36,49 @@ pub struct CurlCmd {
 pub async fn curl(cmd: CurlCmd) -> Result<(), anyhow::Error> {
     let (service, env, path) = parse_arg(&cmd.service_env);
 
-    let (address, port) = resolve(&service, &env, cmd.host.as_deref()).await?;
+    let (sd, _) = service_discovery(&env)?;
+    let endpoint = resolve(&service, &env, cmd.host.as_deref()).await?;
+    let instance = sd
+        .resolve_catalog(&service)
+        .await?
+        .into_iter()
+        .find(|instance| instance.node == endpoint.node)
+        .with_context(|| format!("{service} on {} isn't in the catalog", endpoint.node))?;
 
-    let url = format!("http://{}:{}{}", address, port, path);
+    let mut curl = tokio::process::Command::new("curl");
+    match instance.meta.get(SCHEME_META).map(String::as_str) {
+        // Mutual TLS, as the person at the laptop: the URL names the server's identity, and curl
+        // connects to its address and requires a certificate naming it.
+        Some("https") => {
+            let root = GitState::new()?.root;
+            let user = identity::user_name(&std::env::var("USER").context("USER")?);
+            let files = notary::laptop_files(&root, &user);
+            if notary::keep(&Server::new("prod", &root)?, &files, &user).await? {
+                info!("Minted {user} into {}", files.dir().display());
+            }
+            let role = instance.meta.get("role").context("no role in its meta")?;
+            let name = identity::server_name(&service, &endpoint.node, role);
+            let port = endpoint.port;
+            let url = format!("https://{name}:{port}{path}");
+            debug!("Calling: {url}");
+            curl.arg(&url)
+                .arg("--connect-to")
+                .arg(format!("{name}:{port}:{}:{port}", endpoint.address))
+                .arg("--cert")
+                .arg(files.dir().join(identity::CERTIFICATE_FILE))
+                .arg("--key")
+                .arg(files.dir().join(identity::KEY_FILE))
+                .arg("--cacert")
+                .arg(files.dir().join(identity::ROOTS_FILE));
+        }
+        _ => {
+            let url = format!("http://{}:{}{path}", endpoint.address, endpoint.port);
+            debug!("Calling: {url}");
+            curl.arg(&url);
+        }
+    }
 
-    debug!("Calling: {url}");
-
-    let mut child = tokio::process::Command::new("curl")
-        .arg(&url)
+    let mut child = curl
         .arg("--no-progress-meter")
         .arg("--fail-with-body")
         .args(&cmd.args)
@@ -106,16 +148,14 @@ pub(crate) async fn resolve(
     service: &str,
     env: &str,
     host: Option<&str>,
-) -> Result<(String, u16), anyhow::Error> {
+) -> Result<ServiceEndpoint, anyhow::Error> {
     let (sd, not_running_hint) = service_discovery(env)?;
     let endpoints = sd.resolve_all(service).await;
     anyhow::ensure!(
         !endpoints.is_empty(),
         "service '{service}' not found in {env} Consul — {not_running_hint}"
     );
-    let endpoint = choose(endpoints, host)?;
-
-    Ok((endpoint.address, endpoint.port))
+    choose(endpoints, host)
 }
 
 /// The instance on `host`, or any instance without one.

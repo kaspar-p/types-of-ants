@@ -1,0 +1,328 @@
+//! ant-notary, the fleet's CA (spire-server), as the laptop reaches it: `ah tool notary` and
+//! ant-zookeeper run its CLI, in `ah dev ant-notary`'s container or over SSH on its host, and mint
+//! the laptop's certificates with it, which SPIRE has no macOS agent to.
+//! docs/design/2026-12-13-mtls.md, The laptop.
+
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use ant_library::{identity, services::Services, tls::Files};
+use anyhow::Context;
+use base64ct::{Base64, Encoding};
+use openssl::{asn1::Asn1Time, pkey::PKey, x509::X509};
+use serde::Deserialize;
+
+/// How long a laptop certificate lives, as long as any SVID: ant-notary's default_x509_svid_ttl.
+const MINTED_TTL: &str = "1128h";
+
+/// A laptop certificate older than this is minted again, so one that's in use always has 45 days
+/// left, and a week away from ant-notary costs nothing.
+pub const RENEW_AFTER: Duration = Duration::from_secs(2 * 24 * 60 * 60);
+
+/// spire-server's CLI: in `ah dev ant-notary`'s container, or on ant-notary's host over SSH.
+pub enum Server {
+    Dev { agent_persist: PathBuf },
+    Prod { host: String, service_id: String },
+}
+
+/// Runs spire-server, as ant-host-agent installs it, with the script's arguments, as the ant user:
+/// ant-notary's run.sh gives its admin socket ant's group.
+const SPIRE_SERVER_SH: &str = r#"set -euo pipefail
+service_id="$1"; shift
+exec "/home/ant/service/$service_id/current/spire-server" "$@" -socketPath /home/ant/persist/ant-notary/admin/api.sock"#;
+
+/// Writes a join token where ant-notary-agent's run.sh reads it, in the join/ directory its run.sh
+/// gives ant's group, readable only by ant and the agent, root.
+const WRITE_JOIN_TOKEN_SH: &str = r#"set -euo pipefail
+join=/home/ant/persist/ant-notary-agent/join
+[[ -d "$join" ]] || { echo "$join doesn't exist: deploy ant-notary-agent to this host first" >&2; exit 1; }
+umask 077
+printf '%s' "$1" > "$join/join_token"
+echo "$join/join_token""#;
+
+impl Server {
+    pub async fn run<S: AsRef<str>>(&self, args: &[S]) -> Result<String, anyhow::Error> {
+        let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
+        match self {
+            Server::Dev { .. } => {
+                let output = tokio::process::Command::new("docker")
+                    .args(["exec", "ant-notary-dev", "/service/spire-server"])
+                    .args(&args)
+                    .args(["-socketPath", "/persist/admin/api.sock"])
+                    .output()
+                    .await
+                    .context("running docker exec")?;
+                anyhow::ensure!(
+                    output.status.success(),
+                    "spire-server {}: {}",
+                    args.join(" "),
+                    String::from_utf8_lossy(&output.stderr).trim()
+                );
+                Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+            }
+            Server::Prod { host, service_id } => {
+                let mut script_args = vec![service_id.as_str()];
+                script_args.extend(&args);
+                crate::remote::run_as_ant(host, SPIRE_SERVER_SH, &script_args)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("spire-server {} on {host}: {e}", args.join(" ")))
+            }
+        }
+    }
+
+    /// Writes `token` where `host`'s ant-notary-agent reads it, and says where.
+    pub async fn write_join_token(&self, host: &str, token: &str) -> Result<String, anyhow::Error> {
+        match self {
+            Server::Dev { agent_persist } => {
+                let join = agent_persist.join("join");
+                let path = join.join("join_token");
+                std::fs::create_dir_all(&join)?;
+                crate::secrets::write_private(&path, token.as_bytes())?;
+                Ok(path.display().to_string())
+            }
+            Server::Prod { .. } => {
+                let at = crate::remote::run_as_ant(host, WRITE_JOIN_TOKEN_SH, &[token])
+                    .await
+                    .map_err(|e| anyhow::anyhow!("writing the join token on {host}: {e}"))?;
+                Ok(format!("{host}:{}", at.trim()))
+            }
+        }
+    }
+}
+
+impl Server {
+    /// dev's, `ah dev ant-notary`'s container, or prod's, ant-notary's host in services.json, the
+    /// one CA for every environment.
+    pub fn new(env: &str, root: &Path) -> Result<Self, anyhow::Error> {
+        Ok(match env {
+            "dev" => Server::Dev {
+                agent_persist: root.join("projects/ant-notary-agent/dev-fs/persist"),
+            },
+            _ => {
+                let services = Services::from_path(&root.join("services.json"))
+                    .context("reading services.json")?;
+                let (host, service) = services
+                    .list_hosts_with_project("ant-notary")
+                    .into_iter()
+                    .next()
+                    .context("ant-notary is on no host in services.json")?;
+                Server::Prod {
+                    host: host.to_string(),
+                    service_id: service.id().to_string(),
+                }
+            }
+        })
+    }
+
+    /// A certificate for the dotted `name`, valid MINTED_TTL, with its key and the roots.
+    pub async fn mint(&self, name: &str) -> Result<Minted, anyhow::Error> {
+        let output = self
+            .run(&[
+                "x509",
+                "mint",
+                "-spiffeID",
+                &identity::spiffe_id(name),
+                "-dns",
+                name,
+                "-ttl",
+                MINTED_TTL,
+                "-output",
+                "json",
+            ])
+            .await?;
+        Minted::from_json(&output)
+    }
+}
+
+/// `spire-server x509 mint -output json`'s answer: base64 DER, the certificate then its chain, a
+/// PKCS #8 key, and the roots.
+#[derive(Deserialize)]
+pub struct Minted {
+    x509_svid: Vec<String>,
+    private_key: String,
+    root_cas: Vec<String>,
+}
+
+impl Minted {
+    pub fn from_json(output: &str) -> Result<Self, anyhow::Error> {
+        let minted: Minted =
+            serde_json::from_str(output).context("reading spire-server's certificate")?;
+        anyhow::ensure!(
+            !minted.x509_svid.is_empty(),
+            "spire-server minted no certificate"
+        );
+        anyhow::ensure!(!minted.root_cas.is_empty(), "spire-server sent no roots");
+        Ok(minted)
+    }
+
+    /// Writes the identity's files as PEM, like spiffe-helper writes a service's, the key
+    /// readable only by its owner. The key goes last: a reader sees the files written once all
+    /// three are.
+    pub fn write(&self, files: &Files) -> Result<(), anyhow::Error> {
+        std::fs::create_dir_all(files.dir())
+            .with_context(|| format!("making {}", files.dir().display()))?;
+        let dir = files.dir();
+        crate::secrets::write_private(
+            &dir.join(identity::CERTIFICATE_FILE),
+            &certificates(&self.x509_svid)?,
+        )?;
+        crate::secrets::write_private(
+            &dir.join(identity::ROOTS_FILE),
+            &certificates(&self.root_cas)?,
+        )?;
+        let key = PKey::private_key_from_pkcs8(&der(&self.private_key)?)
+            .context("reading the minted key")?;
+        crate::secrets::write_private(
+            &dir.join(identity::KEY_FILE),
+            &key.private_key_to_pem_pkcs8()?,
+        )
+    }
+}
+
+fn der(base64: &str) -> Result<Vec<u8>, anyhow::Error> {
+    Base64::decode_vec(base64).map_err(|e| anyhow::anyhow!("base64: {e}"))
+}
+
+fn certificates(each: &[String]) -> Result<Vec<u8>, anyhow::Error> {
+    let mut pem = Vec::new();
+    for certificate in each {
+        pem.extend(X509::from_der(&der(certificate)?)?.to_pem()?);
+    }
+    Ok(pem)
+}
+
+/// Mints the dotted `name`'s certificate into `files` when there's none or it's older than
+/// RENEW_AFTER. Whether it minted one.
+pub async fn keep(server: &Server, files: &Files, name: &str) -> Result<bool, anyhow::Error> {
+    if files.written() && !due(files)? {
+        return Ok(false);
+    }
+    server.mint(name).await?.write(files)?;
+    Ok(true)
+}
+
+/// The certificate in `files` was issued over RENEW_AFTER ago.
+fn due(files: &Files) -> Result<bool, anyhow::Error> {
+    let path = files.dir().join(identity::CERTIFICATE_FILE);
+    let pem = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    let certificate = X509::from_pem(&pem)?;
+    let age = certificate
+        .not_before()
+        .diff(&*Asn1Time::days_from_now(0)?)?;
+    let age = Duration::from_secs(age.days.max(0) as u64 * 86400 + age.secs.max(0) as u64);
+    Ok(age > RENEW_AFTER)
+}
+
+/// Where the laptop keeps the dotted `name`'s identity: secrets/dev/tls/<name>/, gitignored.
+pub fn laptop_files(root: &Path, name: &str) -> Files {
+    Files::new(root.join("secrets/dev/tls").join(name))
+}
+
+#[cfg(test)]
+mod test {
+    use ant_library::tls::Files;
+    use base64ct::{Base64, Encoding};
+    use openssl::{
+        asn1::Asn1Time,
+        ec::{EcGroup, EcKey},
+        hash::MessageDigest,
+        nid::Nid,
+        pkey::{PKey, Private},
+        x509::{extension::SubjectAlternativeName, X509NameBuilder, X509},
+    };
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    use super::{due, Minted};
+
+    fn key() -> PKey<Private> {
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap()
+    }
+
+    /// A certificate for the dotted `name`, signed by `signer`, issued `days_ago`.
+    fn certificate(name: &str, key: &PKey<Private>, signer: &PKey<Private>, days_ago: u32) -> X509 {
+        let mut subject = X509NameBuilder::new().unwrap();
+        subject.append_entry_by_nid(Nid::COMMONNAME, name).unwrap();
+        let subject = subject.build();
+        let mut builder = X509::builder().unwrap();
+        builder.set_version(2).unwrap();
+        builder.set_subject_name(&subject).unwrap();
+        builder.set_issuer_name(&subject).unwrap();
+        builder.set_pubkey(key).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        builder
+            .set_not_before(&Asn1Time::from_unix(now - i64::from(days_ago) * 86400).unwrap())
+            .unwrap();
+        builder
+            .set_not_after(&Asn1Time::days_from_now(47).unwrap())
+            .unwrap();
+        let san = SubjectAlternativeName::new()
+            .dns(name)
+            .build(&builder.x509v3_context(None, None))
+            .unwrap();
+        builder.append_extension(san).unwrap();
+        builder.sign(signer, MessageDigest::sha256()).unwrap();
+        builder.build()
+    }
+
+    /// spire-server's answer for `name`, issued `days_ago`.
+    fn minted(name: &str, days_ago: u32) -> String {
+        let root_key = key();
+        let root = certificate("root", &root_key, &root_key, 0);
+        let leaf_key = key();
+        let leaf = certificate(name, &leaf_key, &root_key, days_ago);
+        let der = |c: &X509| Base64::encode_string(&c.to_der().unwrap());
+        json!({
+            "x509_svid": [der(&leaf), der(&root)],
+            "private_key": Base64::encode_string(&leaf_key.private_key_to_pkcs8().unwrap()),
+            "root_cas": [der(&root)],
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn minted_files_are_the_identitys() {
+        let dir = TempDir::new().unwrap();
+        let files = Files::new(dir.path().join("service.ant-zookeeper.infra"));
+
+        Minted::from_json(&minted("service.ant-zookeeper.infra", 0))
+            .unwrap()
+            .write(&files)
+            .unwrap();
+
+        assert!(files.written());
+        assert_eq!(files.name().unwrap(), "service.ant-zookeeper.infra");
+        // A client reads the certificate's chain, its key and the roots.
+        assert!(ant_library::tls::client(&files, "localhost").is_ok());
+    }
+
+    #[test]
+    fn minted_without_roots_is_refused() {
+        let mut answer: serde_json::Value =
+            serde_json::from_str(&minted("user.kaspar", 0)).unwrap();
+        answer["root_cas"] = json!([]);
+
+        assert!(Minted::from_json(&answer.to_string()).is_err());
+    }
+
+    #[test]
+    fn due_after_two_days() {
+        let dir = TempDir::new().unwrap();
+        let fresh = Files::new(dir.path().join("fresh"));
+        let old = Files::new(dir.path().join("old"));
+        Minted::from_json(&minted("user.kaspar", 1))
+            .unwrap()
+            .write(&fresh)
+            .unwrap();
+        Minted::from_json(&minted("user.kaspar", 3))
+            .unwrap()
+            .write(&old)
+            .unwrap();
+
+        assert!(!due(&fresh).unwrap());
+        assert!(due(&old).unwrap());
+    }
+}

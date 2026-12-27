@@ -2,7 +2,7 @@ use std::{collections::HashMap, time::Duration};
 
 use ant_library::sd::{
     reader::ServiceDiscovery,
-    writer::{MetricsEndpoint, ServiceDiscoveryWriter},
+    writer::{MetricsEndpoint, Registration, ServiceDiscoveryWriter},
     Role,
 };
 use ant_library_test::consul_fixture::ConsulFixture;
@@ -29,7 +29,7 @@ async fn service_discovery_finds_service_if_writer_before_reader() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-matchmaker", 20012, Role::Prod, None, None, None, None)
+        .register_local_service("ant-matchmaker", 20012, Role::Prod, Registration::default())
         .await
         .unwrap();
 
@@ -54,7 +54,7 @@ async fn service_discovery_finds_if_reader_before_writer() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-matchmaker", 20013, Role::Prod, None, None, None, None)
+        .register_local_service("ant-matchmaker", 20013, Role::Prod, Registration::default())
         .await
         .unwrap();
 
@@ -80,7 +80,7 @@ async fn service_discovery_finds_nothing_when_removed() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-matchmaker", 20013, Role::Prod, None, None, None, None)
+        .register_local_service("ant-matchmaker", 20013, Role::Prod, Registration::default())
         .await
         .unwrap();
 
@@ -136,7 +136,7 @@ async fn register_local_service_sets_role_meta() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-on-the-web", 20014, Role::Beta, None, None, None, None)
+        .register_local_service("ant-on-the-web", 20014, Role::Beta, Registration::default())
         .await
         .unwrap();
 
@@ -157,10 +157,10 @@ async fn register_local_service_sets_archetype_meta() {
             "ant-data-farm",
             20015,
             Role::Prod,
-            Some("postgres"),
-            None,
-            None,
-            None,
+            Registration {
+                archetype: Some("postgres"),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
@@ -204,7 +204,7 @@ async fn list_local_services_skips_services_registered_by_hand() {
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
 
     sd_writer
-        .register_local_service("ant-on-the-web", 20017, Role::Prod, None, None, None, None)
+        .register_local_service("ant-on-the-web", 20017, Role::Prod, Registration::default())
         .await
         .unwrap();
     // Like ant-fs-greg01 on the hosts: registered on the agent by hand, without the tag.
@@ -304,13 +304,13 @@ async fn register_local_service_sets_metrics_meta() {
             "ant-on-the-web",
             20018,
             Role::Prod,
-            None,
-            None,
-            Some(&MetricsEndpoint {
-                port: 20019,
-                path: None,
-            }),
-            None,
+            Registration {
+                metrics: Some(&MetricsEndpoint {
+                    port: 20019,
+                    path: None,
+                }),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
@@ -319,13 +319,13 @@ async fn register_local_service_sets_metrics_meta() {
             "ant-matchmaker",
             20020,
             Role::Prod,
-            None,
-            None,
-            Some(&MetricsEndpoint {
-                port: 20020,
-                path: Some("/v1/agent/metrics".to_string()),
-            }),
-            None,
+            Registration {
+                metrics: Some(&MetricsEndpoint {
+                    port: 20020,
+                    path: Some("/v1/agent/metrics".to_string()),
+                }),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
@@ -359,10 +359,11 @@ async fn register_local_service_sets_hand_meta() {
             "ant-data-farm",
             20021,
             Role::Prod,
-            Some("postgres"),
-            None,
-            None,
-            Some(20022),
+            Registration {
+                archetype: Some("postgres"),
+                hand_port: Some(20022),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
@@ -390,10 +391,11 @@ async fn register_local_service_sets_monitoring_database_meta() {
             "ant-data-silo",
             20025,
             Role::Prod,
-            Some("postgres"),
-            Some("ant_data_silo"),
-            None,
-            None,
+            Registration {
+                archetype: Some("postgres"),
+                monitoring_database: Some("ant_data_silo"),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
@@ -421,10 +423,11 @@ async fn service_discovery_finds_a_databases_hand() {
             "ant-data-farm",
             20023,
             Role::Prod,
-            Some("postgres"),
-            None,
-            None,
-            Some(20024),
+            Registration {
+                archetype: Some("postgres"),
+                hand_port: Some(20024),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
@@ -446,10 +449,10 @@ async fn service_discovery_finds_no_hand_for_a_database_without_one() {
             "ant-data-farm",
             20025,
             Role::Prod,
-            Some("postgres"),
-            None,
-            None,
-            None,
+            Registration {
+                archetype: Some("postgres"),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
@@ -469,10 +472,11 @@ async fn service_discovery_finds_no_hand_in_another_role() {
             "ant-data-farm",
             20026,
             Role::Beta,
-            Some("postgres"),
-            None,
-            None,
-            Some(20027),
+            Registration {
+                archetype: Some("postgres"),
+                hand_port: Some(20027),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
@@ -495,7 +499,15 @@ async fn service_discovery_lists_its_roles_databases() {
         ("ant-data-silo", 20033, Role::Beta, "postgres"),
     ] {
         sd_writer
-            .register_local_service(service, port, role, Some(archetype), None, None, None)
+            .register_local_service(
+                service,
+                port,
+                role,
+                Registration {
+                    archetype: Some(archetype),
+                    ..Default::default()
+                },
+            )
             .await
             .unwrap();
     }
@@ -520,10 +532,10 @@ async fn register_local_service_sets_scheme_meta_for_a_webservice() {
             "ant-archive-storage",
             20028,
             Role::Prod,
-            Some("webservice"),
-            None,
-            None,
-            None,
+            Registration {
+                archetype: Some("webservice"),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
@@ -534,6 +546,37 @@ async fn register_local_service_sets_scheme_meta_for_a_webservice() {
             ("role".to_string(), "prod".to_string()),
             ("archetype".to_string(), "webservice".to_string()),
             ("scheme".to_string(), "http".to_string()),
+        ])
+    );
+}
+
+/// A service with an identity serves mutual TLS, and its callers dial it with TLS by its scheme.
+#[test]
+#[traced_test]
+async fn register_local_service_sets_https_scheme_meta_for_tls() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+
+    sd_writer
+        .register_local_service(
+            "ant-host-agent",
+            20034,
+            Role::Infra,
+            Registration {
+                archetype: Some("webservice"),
+                tls: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        service_meta(&consul, "ant-host-agent").await,
+        HashMap::from([
+            ("role".to_string(), "infra".to_string()),
+            ("archetype".to_string(), "webservice".to_string()),
+            ("scheme".to_string(), "https".to_string()),
         ])
     );
 }
@@ -550,10 +593,10 @@ async fn service_discovery_lists_every_instance_in_the_catalog() {
             "ant-archive-storage",
             20029,
             Role::Prod,
-            Some("webservice"),
-            None,
-            None,
-            None,
+            Registration {
+                archetype: Some("webservice"),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();

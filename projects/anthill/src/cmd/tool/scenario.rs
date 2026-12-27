@@ -62,9 +62,9 @@ pub(crate) fn migration_dir(project: &Path) -> Result<PathBuf, anyhow::Error> {
 /// from secrets/dev.
 async fn dev_target(root: &Path, project: &str) -> Result<MigrationTarget, anyhow::Error> {
     let secrets = root.join("secrets").join("dev");
-    let (address, port) = crate::cmd::curl::resolve(project, "dev", None).await?;
+    let endpoint = crate::cmd::curl::resolve(project, "dev", None).await?;
 
-    database_target(project, &address, port, |name| {
+    database_target(project, &endpoint.address, endpoint.port, |name| {
         match load_secret_in(&secrets, name) {
             Ok(secret) => Ok(Some(secret.parse::<Text>()?.0)),
             Err(SecretError::SecretNotFound { .. }) => Ok(None),

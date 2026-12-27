@@ -883,3 +883,104 @@ async fn service_bounce_returns_404_not_installed() {
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
+
+/// proj1 with an identity: anthill.json `tls`.
+async fn install_with_identity(fixture: &TestFixture, version: &str) {
+    install_archive(fixture, "deployment.proj1.v1.tls", version).await
+}
+
+/// proj1's `tls/` directory.
+fn tls_dir(fixture: &TestFixture) -> std::path::PathBuf {
+    fixture.credstore_dir.join("proj1").join("tls")
+}
+
+/// What spiffe-helper writes once the agent issues the identity unit its certificate.
+fn issue(fixture: &TestFixture) {
+    let dir = tls_dir(fixture);
+    std::fs::create_dir_all(&dir).unwrap();
+    for file in ["cert.pem", "key.pem", "roots.pem"] {
+        std::fs::write(dir.join(file), "PEM").unwrap();
+    }
+}
+
+#[test]
+#[traced_test]
+async fn enable_service_returns_200_runs_a_tls_projects_identity_unit() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_with_identity(&fixture, "v1").await;
+    issue(&fixture);
+
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    assert_eq!(
+        fixture
+            .systemd
+            .unit("proj1-identity.service")
+            .map(|u| u.active),
+        Some("active".to_string())
+    );
+    let unit = std::fs::read_to_string(fixture.unit_dir.join("proj1.service")).unwrap();
+    assert_contains!(
+        unit,
+        &format!(
+            "Environment=TYPESOFANTS_TLS_DIR={}\n",
+            tls_dir(&fixture).display()
+        )
+    );
+    let identity =
+        std::fs::read_to_string(fixture.unit_dir.join("proj1-identity.service")).unwrap();
+    assert_contains!(identity, "ant-notary-agent/current/spiffe-helper -config ");
+    let config =
+        std::fs::read_to_string(fixture.credstore_dir.join("proj1").join("identity.conf")).unwrap();
+    assert_contains!(
+        config,
+        &format!("cert_dir = \"{}\"", tls_dir(&fixture).display())
+    );
+    assert_eq!(fixture.systemd.unit("proj1.service"), running("v1.1"));
+}
+
+/// Its certificate never came, like with ant-notary-agent down: the version before keeps running
+/// as it did, without an identity unit.
+#[test]
+#[traced_test]
+async fn enable_service_returns_422_keeps_the_version_before_when_a_tls_project_gets_no_certificate(
+) {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_webservice(&fixture, "v1").await;
+    install_with_identity(&fixture, "v2").await;
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    assert_eq!(
+        enable(&fixture, "v2").await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    assert_eq!(linked(&fixture, "current").as_deref(), Some("v1.1"));
+    assert_eq!(fixture.systemd.unit("proj1.service"), running("v1.1"));
+    assert_eq!(fixture.systemd.unit("proj1-identity.service"), None);
+    let unit = std::fs::read_to_string(fixture.unit_dir.join("proj1.service")).unwrap();
+    assert!(!unit.contains("TYPESOFANTS_TLS_DIR"), "{unit}");
+}
+
+/// A service gone from the host takes its identity with it: its unit, and the files a copy of
+/// would work until they expired.
+#[test]
+#[traced_test]
+async fn disable_service_returns_200_removes_the_identity() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_with_identity(&fixture, "v1").await;
+    issue(&fixture);
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    let response = fixture
+        .client
+        .delete("/service/service")
+        .json(&json!({ "service_id": "proj1" }))
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(fixture.systemd.unit("proj1-identity.service"), None);
+    assert!(!fixture.unit_dir.join("proj1-identity.service").exists());
+    assert!(!tls_dir(&fixture).exists());
+}

@@ -6,6 +6,9 @@
   "cluster": "global_infrastructure",
   "archetype": "webservice",
   "secrets": [],
+  "tls": {
+    "callers": ["service.ant-zookeeper", "user.*"]
+  },
   "ports": {
     "primary": 3232,
     "metrics": 3263

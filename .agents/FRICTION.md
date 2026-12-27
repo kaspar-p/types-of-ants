@@ -125,7 +125,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       test. Deploys too: ant-zookeeper's database_migration ran ant-notary-db's
       003 with "psql: command not found", its PATH having Intel Homebrew's
       /usr/local/opt/libpq/bin where this laptop's is
-      /opt/homebrew/opt/libpq/bin. Seen 2026-12-26 3x. (env, bug)
+      /opt/homebrew/opt/libpq/bin. Seen 2026-12-26 3x, 2026-12-27 1x: 17
+      ant-zookeeper tests and anthill's db schema test again. (env, bug)
 
 - [ ] `name` **anthill's binary is `anthill`, not `ah`.** `cargo test --bin ah`
       failed "no bin target named `ah`"; `ah` is a wrapper script around it.
@@ -881,3 +882,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       002, 005, 006 and 007, so a directory made in "the persist directory's
       group" was ant's only on 004. Group `ant` (gid 1001) exists on every host
       (2026-12-27).
+- [ ] `env` **Building a reqwest client takes over a minute on this laptop.**
+      ant-library's tls tests took 60 to 80 seconds each, nearly all of it in
+      `reqwest::Client::new()` reading the system's proxies; with `.no_proxy()`
+      it's 5 ms. Took a timing test to find, since nothing logs it (2026-12-27).

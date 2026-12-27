@@ -1,7 +1,10 @@
 use std::path::PathBuf;
 
-use ant_library::{identity, services::Services};
-use ant_zookeeper::secrets::{SecretId, SecretStore};
+use ant_library::identity;
+use ant_zookeeper::{
+    notary::Server,
+    secrets::{SecretId, SecretStore},
+};
 use anyhow::Context;
 use openssl::{
     asn1::Asn1Time,
@@ -18,10 +21,7 @@ use openssl::{
 use serde::Deserialize;
 
 use super::zookeeper_secrets;
-use crate::{
-    cmd::system::remote::run_as_ant,
-    git::GitState,
-};
+use crate::git::GitState;
 
 /// ant-notary, the fleet's CA (spire-server): its root, kept as prod's secrets, and the hosts its
 /// agents join as. `docs/operating-ant-notary.md` says when to use each.
@@ -224,7 +224,10 @@ fn machine_entry(host: &str) -> Vec<String> {
         "-dns".to_string(),
         name,
         "-selector".to_string(),
-        format!("systemd:id:{}", identity::identity_unit(identity::MACHINE_SERVICE_ID)),
+        format!(
+            "systemd:id:{}",
+            identity::identity_unit(identity::MACHINE_SERVICE_ID)
+        ),
     ]
 }
 
@@ -397,24 +400,7 @@ impl Env {
     }
 
     fn server(&self) -> Result<Server, anyhow::Error> {
-        Ok(match self.name.as_str() {
-            "dev" => Server::Dev {
-                agent_persist: self.root.join("projects/ant-notary-agent/dev-fs/persist"),
-            },
-            _ => {
-                let services = Services::from_path(&self.root.join("services.json"))
-                    .context("reading services.json")?;
-                let (host, service) = services
-                    .list_hosts_with_project("ant-notary")
-                    .into_iter()
-                    .next()
-                    .context("ant-notary is on no host in services.json")?;
-                Server::Prod {
-                    host: host.to_string(),
-                    service_id: service.id().to_string(),
-                }
-            }
-        })
+        Server::new(&self.name, &self.root)
     }
 }
 
@@ -463,79 +449,6 @@ impl Secrets {
             Secrets::Prod(store) => store.encrypted_path(SecretId::new("prod", name, None))?,
         };
         std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))
-    }
-}
-
-/// spire-server's CLI: in `ah dev ant-notary`'s container, or on ant-notary's host over SSH.
-enum Server {
-    Dev {
-        agent_persist: PathBuf,
-    },
-    Prod { host: String, service_id: String },
-}
-
-/// Runs spire-server, as ant-host-agent installs it, with the script's arguments, as the ant user:
-/// ant-notary's run.sh gives its admin socket ant's group.
-const SPIRE_SERVER_SH: &str = r#"set -euo pipefail
-service_id="$1"; shift
-exec "/home/ant/service/$service_id/current/spire-server" "$@" -socketPath /home/ant/persist/ant-notary/admin/api.sock"#;
-
-/// Writes a join token where ant-notary-agent's run.sh reads it, in the join/ directory its run.sh
-/// gives ant's group, readable only by ant and the agent, root.
-const WRITE_JOIN_TOKEN_SH: &str = r#"set -euo pipefail
-join=/home/ant/persist/ant-notary-agent/join
-[[ -d "$join" ]] || { echo "$join doesn't exist: deploy ant-notary-agent to this host first" >&2; exit 1; }
-umask 077
-printf '%s' "$1" > "$join/join_token"
-echo "$join/join_token""#;
-
-impl Server {
-    async fn run<S: AsRef<str>>(&self, args: &[S]) -> Result<String, anyhow::Error> {
-        let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
-        match self {
-            Server::Dev { .. } => {
-                let output = tokio::process::Command::new("docker")
-                    .args(["exec", "ant-notary-dev", "/service/spire-server"])
-                    .args(&args)
-                    .args(["-socketPath", "/persist/admin/api.sock"])
-                    .output()
-                    .await
-                    .context("running docker exec")?;
-                anyhow::ensure!(
-                    output.status.success(),
-                    "spire-server {}: {}",
-                    args.join(" "),
-                    String::from_utf8_lossy(&output.stderr).trim()
-                );
-                Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-            }
-            Server::Prod { host, service_id } => {
-                let mut script_args = vec![service_id.as_str()];
-                script_args.extend(&args);
-                run_as_ant(host, SPIRE_SERVER_SH, &script_args)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("spire-server {} on {host}: {e}", args.join(" ")))
-            }
-        }
-    }
-
-    /// Writes `token` where `host`'s ant-notary-agent reads it, and says where.
-    async fn write_join_token(&self, host: &str, token: &str) -> Result<String, anyhow::Error> {
-        match self {
-            Server::Dev { agent_persist } => {
-                let join = agent_persist.join("join");
-                let path = join.join("join_token");
-                std::fs::create_dir_all(&join)?;
-                ant_zookeeper::secrets::write_private(&path, token.as_bytes())?;
-                Ok(path.display().to_string())
-            }
-            Server::Prod { .. } => {
-                let at = run_as_ant(host, WRITE_JOIN_TOKEN_SH, &[token])
-                    .await
-                    .map_err(|e| anyhow::anyhow!("writing the join token on {host}: {e}"))?;
-                Ok(format!("{host}:{}", at.trim()))
-            }
-        }
     }
 }
 

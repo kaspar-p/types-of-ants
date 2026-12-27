@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use ant_library::sd::writer::ServiceDiscoveryWriter;
 
@@ -27,4 +27,8 @@ pub struct AntHostAgentState {
 
     /// Where unit files are written, /etc/systemd/system on a host.
     pub unit_dir: PathBuf,
+
+    /// How long a deployed project with an identity waits for its certificate's files before it
+    /// starts, which it doesn't without them.
+    pub identity_wait: Duration,
 }

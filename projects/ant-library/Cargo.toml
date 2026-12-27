@@ -43,6 +43,7 @@ reqwest = { version = "0.12.25", default-features = false, features = [
 # ] } # aws-lc-sys fails to build on x86 without this.
 rs-consul = "0.16.0"
 rustls = "0.23.49"
+tokio-rustls = { version = "0.26.4", default-features = false, features = ["logging", "tls12", "aws_lc_rs"] }
 serde = "1.0.219"
 serde_json = "1.0.140"
 serde_with = "3.18.0"

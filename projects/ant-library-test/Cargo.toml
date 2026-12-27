@@ -4,6 +4,8 @@ version = "1.0.0"
 edition = "2024"
 
 [dependencies]
+ant-library = { path = "../ant-library" }
+openssl = "0.10.81"
 ant-library-db = { version = "0.1.0", path = "../ant-library-db" }
 ant-library-process = { version = "0.1.0", path = "../ant-library-process" }
 anyhow = "1.0.102"

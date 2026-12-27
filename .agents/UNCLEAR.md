@@ -185,4 +185,9 @@ system. Facts go in `DESIGN.md` instead.
       once: its log lines, its jobs' heartbeats, and the upload ant-host-agent
       was receiving. It logs to stdout as well as its file, and stdout was a
       terminal (ttys007); a write to a terminal that stops reading blocks the
-      thread writing it.
+      thread writing it. Or reqwest: on this laptop `reqwest::Client::new()`
+      took 66 to 78 seconds in a test, every time, and 5 ms with `.no_proxy()`,
+      while `scutil --proxy` answers at once. Building a client reads macOS's
+      proxy settings synchronously, on the async thread that builds it, and
+      `AntHostAgentClient::new` builds one for each step. Why does that lookup
+      take a minute, and only in Rust's?

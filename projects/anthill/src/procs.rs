@@ -1,7 +1,7 @@
 use std::{collections::HashMap, path::PathBuf};
 
 use ant_library::sd::{
-    writer::{MetricsEndpoint, ServiceDiscoveryWriter},
+    writer::{MetricsEndpoint, Registration, ServiceDiscoveryWriter},
     Role,
 };
 use anthill_manifest::{AnthillCluster, AnthillManifest};
@@ -114,13 +114,16 @@ pub async fn maybe_register(
             &manifest.project,
             primary_port,
             role,
-            manifest.archetype.as_ref().map(|a| a.name()),
-            manifest
-                .archetype
-                .as_ref()
-                .and_then(|a| a.monitoring_database()),
-            metrics.as_ref(),
-            manifest.ports.as_ref().and_then(|p| p.hand),
+            Registration {
+                archetype: manifest.archetype.as_ref().map(|a| a.name()),
+                monitoring_database: manifest
+                    .archetype
+                    .as_ref()
+                    .and_then(|a| a.monitoring_database()),
+                metrics: metrics.as_ref(),
+                hand_port: manifest.ports.as_ref().and_then(|p| p.hand),
+                ..Default::default()
+            },
         )
         .await
     {

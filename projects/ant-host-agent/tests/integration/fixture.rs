@@ -60,6 +60,7 @@ impl TestFixture {
             install_root_dir: install_root_dir.clone(),
             credstore_dir: credstore_dir.clone(),
             unit_dir: unit_dir.clone(),
+            identity_wait: std::time::Duration::from_millis(300),
         };
 
         let client = TestClient::new(make_routes(state.clone()).unwrap()).await;

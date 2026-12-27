@@ -1,4 +1,7 @@
-use ant_library::sd::{writer::ServiceDiscoveryWriter, Role};
+use ant_library::sd::{
+    writer::{Registration, ServiceDiscoveryWriter},
+    Role,
+};
 use ant_library_test::consul_fixture::ConsulFixture;
 use ant_zookeeper::consul::{Consul, RegisteredDatabase};
 
@@ -10,7 +13,15 @@ async fn register(
     archetype: &str,
 ) {
     writer
-        .register_local_service(service, port, role, Some(archetype), None, None, None)
+        .register_local_service(
+            service,
+            port,
+            role,
+            Registration {
+                archetype: Some(archetype),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
 }
@@ -39,4 +50,48 @@ async fn databases_are_the_roles_postgres_services() {
         vec![("ant-data-farm", 7000), ("ant-data-silo", 3279)]
     );
     assert!(databases.iter().all(|d| !d.address.is_empty()));
+}
+
+/// How a host's ant-host-agent is reached, by the scheme it registered: https once it serves mutual
+/// TLS, none on a host without it.
+#[tokio::test]
+async fn scheme_is_the_hosts_registered_scheme() {
+    let consul = ConsulFixture::new().await;
+    let writer = ServiceDiscoveryWriter::new(consul.port());
+    writer
+        .register_local_service(
+            "ant-host-agent",
+            3232,
+            Role::Infra,
+            Registration {
+                archetype: Some("webservice"),
+                tls: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    register(&writer, "ant-on-the-web", 3231, Role::Prod, "webservice").await;
+    let client = Consul::new(vec![format!("http://localhost:{}", consul.port())]);
+
+    assert_eq!(
+        client
+            .scheme("ant-host-agent", "test-node1")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("https")
+    );
+    assert_eq!(
+        client
+            .scheme("ant-on-the-web", "test-node1")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("http")
+    );
+    assert_eq!(
+        client.scheme("ant-host-agent", "antworker009").await.unwrap(),
+        None
+    );
 }

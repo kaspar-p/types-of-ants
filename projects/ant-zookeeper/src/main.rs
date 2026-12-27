@@ -5,12 +5,15 @@ use ant_library::rng::SystemRng;
 use ant_library::secret::{format::Text, load_secret};
 use ant_library::{
     find_up::find_up,
+    identity,
     sd::{reader::ServiceDiscovery, Role},
     services::host_address,
+    tls::Files,
 };
 use ant_zookeeper::{
     consul::Consul,
     dns::CloudFlareDns,
+    notary::{self, Server},
     secrets::{Keychain, SecretStore},
     services::ServicesFile,
     state::AntZookeeperState,
@@ -19,7 +22,7 @@ use ant_zookeeper_db::AntZooStorageClient;
 use anyhow::Context;
 use tokio::{signal, sync::Mutex};
 use tokio_cron_scheduler::{Job, JobScheduler};
-use tracing::{debug, error};
+use tracing::{debug, error, info};
 
 #[tokio::main]
 async fn main() -> Result<(), anyhow::Error> {
@@ -58,6 +61,14 @@ async fn main() -> Result<(), anyhow::Error> {
             .collect(),
     );
 
+    // Its identity, minted by prod's ant-notary, the one CA, before any deployment reaches a host's
+    // ant-host-agent with it, and again each hour it's due. Without ant-notary it starts anyway:
+    // plaintext agents don't need it.
+    let notary = Arc::new(Server::new("prod", &root_dir)?);
+    let identity_name = identity::service_name("ant-zookeeper", Role::Infra.as_str());
+    let identity_files = notary::laptop_files(&root_dir, &identity_name);
+    keep_identity(&notary, &identity_files, &identity_name).await;
+
     let secrets = SecretStore::new(root_dir.clone(), Arc::new(Keychain::secrets_db()));
     let renewal_secrets = secrets.clone();
     let state = AntZookeeperState {
@@ -84,6 +95,7 @@ async fn main() -> Result<(), anyhow::Error> {
             ant_gateway_config::client::RemoteAntGatewayConfigClientFactory,
         ),
         consul: Arc::new(consul),
+        identity: Some(identity_files.clone()),
     };
 
     let renewal_services = state.services.clone();
@@ -114,6 +126,18 @@ async fn main() -> Result<(), anyhow::Error> {
                     )
                     .await;
                 })
+            })
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    scheduler
+        .add(
+            Job::new_async("every 1 hour", move |_, _| {
+                let notary = notary.clone();
+                let files = identity_files.clone();
+                let name = identity_name.clone();
+                Box::pin(async move { keep_identity(&notary, &files, &name).await })
             })
             .unwrap(),
         )
@@ -169,6 +193,15 @@ async fn main() -> Result<(), anyhow::Error> {
         .expect("server failed");
 
     Ok(())
+}
+
+/// Mints ant-zookeeper's certificate if it has none or it's due, saying so either way.
+async fn keep_identity(notary: &Server, files: &Files, name: &str) {
+    match notary::keep(notary, files, name).await {
+        Ok(true) => info!("Minted {name} into {}", files.dir().display()),
+        Ok(false) => {}
+        Err(e) => error!("ANT-ERR-218: Can't mint {name}: {e:#}"),
+    }
 }
 
 async fn shutdown_signal() {

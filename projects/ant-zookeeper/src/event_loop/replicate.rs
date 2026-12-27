@@ -72,7 +72,7 @@ pub async fn push_secrets_step(
         tokio::task::spawn_blocking(move || artifact_manifest(&artifact_path)).await??
     };
 
-    let ant_host_agent = ant_host_agent(state, host).await;
+    let ant_host_agent = ant_host_agent(state, host).await?;
 
     for secret in manifest.secrets {
         // Bytes, not text: a secret can be key material, the application decides how to read it.
@@ -405,7 +405,7 @@ pub async fn replicate_artifact_step(
     let service_file = tokio::fs::File::open(service_file_path).await?;
 
     // Send the service file to ant-host-agent
-    let ant_host_agent = ant_host_agent(state, host).await;
+    let ant_host_agent = ant_host_agent(state, host).await?;
 
     info!("Replicating service file to: {host}");
     ant_host_agent

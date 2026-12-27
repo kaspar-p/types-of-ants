@@ -1,6 +1,9 @@
 use std::path::Path;
 
-use ant_library::sd::{writer::MetricsEndpoint, Role};
+use ant_library::sd::{
+    writer::{MetricsEndpoint, Registration},
+    Role,
+};
 use anthill_manifest::{AnthillCluster, AnthillManifest};
 use anyhow::Context;
 
@@ -30,7 +33,7 @@ pub fn metrics_endpoint(manifest: &AnthillManifest) -> Option<MetricsEndpoint> {
 }
 
 /// Register an installed service with Consul, tagged with its role, archetype, where its metrics
-/// are and, for a database, where its hand is. Every service
+/// are, for a database where its hand is, and with an identity that it serves mutual TLS. Every service
 /// registers with the host's one Consul agent; the role tells global infrastructure apart.
 pub async fn register(
     state: &AntHostAgentState,
@@ -52,10 +55,13 @@ pub async fn register(
             service_id,
             port,
             role,
-            archetype,
-            monitoring_database,
-            metrics_endpoint(manifest).as_ref(),
-            manifest.ports.as_ref().and_then(|p| p.hand),
+            Registration {
+                archetype,
+                monitoring_database,
+                metrics: metrics_endpoint(manifest).as_ref(),
+                hand_port: manifest.ports.as_ref().and_then(|p| p.hand),
+                tls: manifest.tls.is_some(),
+            },
         )
         .await
         .with_context(|| format!("register {service_id} as {role} with Consul"))

@@ -5,7 +5,7 @@ use ant_host_agent::{
     systemd::{rollback::ensure_rollback_unit, slice::SLICE_NAME},
 };
 use ant_library::sd::writer::ServiceDiscoveryWriter;
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{fs, path::PathBuf, sync::Arc, time::Duration};
 use tracing::{debug, error, info, instrument};
 
 #[tokio::main]
@@ -33,6 +33,8 @@ async fn main() {
         ),
         credstore_dir: PathBuf::from("/etc/credstore/typesofants"),
         unit_dir: PathBuf::from("/etc/systemd/system"),
+        // spiffe-helper asks the agent at once, which answers in a second or two.
+        identity_wait: Duration::from_secs(60),
     };
 
     info!("Init directory: {}", state.archive_root_dir.display());
@@ -95,9 +97,15 @@ async fn main() {
     // Started and listening: this version is one the rollback can go back to.
     started(&state).await;
 
-    ant_library::serve::serve(listener, api)
-        .await
-        .expect("server failed");
+    // With an identity, it serves mutual TLS to the callers its anthill.json names.
+    match ant_library::tls::serving().expect("reading the agent's identity") {
+        Some(mtls) => {
+            info!("Serving mutual TLS");
+            ant_library::serve::serve_mtls(listener, api, mtls).await
+        }
+        None => ant_library::serve::serve(listener, api).await,
+    }
+    .expect("server failed");
 }
 
 /// Marks the installation this agent runs from as `last-good`, and writes the rollback unit that

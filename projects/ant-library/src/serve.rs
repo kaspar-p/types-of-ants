@@ -1,7 +1,8 @@
 //! Serving a service's ports the way systemd starts it. With a socket unit, systemd holds the
 //! ports across restarts and hands them to each process (`LISTEN_FDS`): connections queue in the
 //! kernel until the next one accepts. Without one, like in dev and tests, the process binds them
-//! itself. Under `Type=notify`, systemd counts the service started once it says it's ready.
+//! itself. Under `Type=notify`, systemd counts the service started once it says it's ready. A
+//! service with an identity serves mutual TLS on them, with [`serve_mtls`].
 
 use std::{
     net::SocketAddr,
@@ -13,8 +14,8 @@ use std::{
 };
 
 use anyhow::Context;
-use axum::{body::Body, extract::State, middleware, Router};
-use http::{header, HeaderValue, Request};
+use axum::{body::Body, extract::State, middleware, Extension, Router};
+use http::{header, HeaderValue, Request, StatusCode};
 use hyper::body::Incoming;
 use hyper_util::{
     rt::{TokioExecutor, TokioIo},
@@ -23,6 +24,8 @@ use hyper_util::{
 };
 use tower::ServiceExt;
 use tracing::{debug, info, warn};
+
+use crate::tls::{name_of, Caller, Mtls};
 
 /// The listening sockets systemd passed this process, until each is taken.
 fn inherited() -> &'static Mutex<Vec<std::net::TcpListener>> {
@@ -86,6 +89,29 @@ const GRACE: Duration = Duration::from_millis(500);
 /// requests for [`GRACE`] more, each with `Connection: close` so no client sends another on it,
 /// then finishes the requests in flight and returns.
 pub async fn serve(listener: tokio::net::TcpListener, router: Router) -> Result<(), anyhow::Error> {
+    run(listener, router, None).await
+}
+
+/// How long a caller has to finish its handshake.
+const HANDSHAKE: Duration = Duration::from_secs(10);
+
+/// [`serve`], with mutual TLS on every connection: the handshake presents the service's
+/// certificate and refuses a caller without one from the roots. A caller `mtls` doesn't admit
+/// gets 403 for every request, logged with its name; an admitted one's requests carry its
+/// [`Caller`].
+pub async fn serve_mtls(
+    listener: tokio::net::TcpListener,
+    router: Router,
+    mtls: Mtls,
+) -> Result<(), anyhow::Error> {
+    run(listener, router, Some(Arc::new(mtls))).await
+}
+
+async fn run(
+    listener: tokio::net::TcpListener,
+    router: Router,
+    mtls: Option<Arc<Mtls>>,
+) -> Result<(), anyhow::Error> {
     ready();
 
     let stopping = Arc::new(AtomicBool::new(false));
@@ -108,15 +134,29 @@ pub async fn serve(listener: tokio::net::TcpListener, router: Router) -> Result<
                         continue;
                     }
                 };
-                let service = TowerToHyperService::new(
-                    router.clone().map_request(|req: Request<Incoming>| req.map(Body::new)),
-                );
-                let connection = builder
-                    .serve_connection_with_upgrades(TokioIo::new(stream), service)
-                    .into_owned();
-                let connection = graceful.watch(connection);
+                let Some(mtls) = mtls.clone() else {
+                    let connection = builder
+                        .serve_connection_with_upgrades(TokioIo::new(stream), hyper_service(router.clone()))
+                        .into_owned();
+                    let connection = graceful.watch(connection);
+                    tokio::spawn(async move {
+                        if let Err(e) = connection.await {
+                            debug!("connection ended: {e}");
+                        }
+                    });
+                    continue;
+                };
+                // The handshake happens in the connection's own task, so a slow caller holds up
+                // no other.
+                let (router, builder, watcher) = (router.clone(), builder.clone(), graceful.watcher());
                 tokio::spawn(async move {
-                    if let Err(e) = connection.await {
+                    let Some((stream, router)) = handshake(&mtls, stream, router).await else {
+                        return;
+                    };
+                    let connection = builder
+                        .serve_connection_with_upgrades(TokioIo::new(stream), hyper_service(router))
+                        .into_owned();
+                    if let Err(e) = watcher.watch(connection).await {
                         debug!("connection ended: {e}");
                     }
                 });
@@ -130,6 +170,73 @@ pub async fn serve(listener: tokio::net::TcpListener, router: Router) -> Result<
     graceful.shutdown().await;
     info!("Drained, exiting.");
     Ok(())
+}
+
+fn hyper_service(
+    router: Router,
+) -> TowerToHyperService<
+    tower::util::MapRequest<Router, impl FnMut(Request<Incoming>) -> Request<Body> + Clone>,
+> {
+    TowerToHyperService::new(router.map_request(|req: Request<Incoming>| req.map(Body::new)))
+}
+
+/// The connection after its handshake, with the router its caller gets: `router` for one `mtls`
+/// admits, carrying its [`Caller`], or one answering 403 to everything. None when the handshake
+/// failed, which closes the connection.
+async fn handshake(
+    mtls: &Mtls,
+    stream: tokio::net::TcpStream,
+    router: Router,
+) -> Option<(
+    tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
+    Router,
+)> {
+    let config = match mtls.config() {
+        Ok(config) => config,
+        Err(e) => {
+            warn!("ANT-ERR-215: can't serve TLS, reading the identity's files: {e:#}");
+            return None;
+        }
+    };
+    let accepted = tokio::time::timeout(
+        HANDSHAKE,
+        tokio_rustls::TlsAcceptor::from(config).accept(stream),
+    )
+    .await;
+    let stream = match accepted {
+        Ok(Ok(stream)) => stream,
+        Ok(Err(e)) => {
+            debug!("handshake failed: {e}");
+            return None;
+        }
+        Err(_) => {
+            debug!("handshake took longer than {HANDSHAKE:?}");
+            return None;
+        }
+    };
+    let name = stream
+        .get_ref()
+        .1
+        .peer_certificates()
+        .and_then(|chain| chain.first())
+        .and_then(name_of);
+    let router = match name {
+        Some(name) if mtls.callers().admits(&name) => router.layer(Extension(Caller(name))),
+        name => {
+            let name = name.unwrap_or_else(|| "a certificate naming no one".to_string());
+            warn!("ANT-ERR-216: refusing {name}, not among the service's tls.callers");
+            Router::new().fallback(move || {
+                let name = name.clone();
+                async move {
+                    (
+                        StatusCode::FORBIDDEN,
+                        format!("{name} may not call this service."),
+                    )
+                }
+            })
+        }
+    };
+    Some((stream, router))
 }
 
 async fn close_when_stopping(
