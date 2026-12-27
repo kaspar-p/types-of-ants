@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use ant_library::sd::{writer::SCHEME_META, Role};
+use ant_library::sd::Role;
 use anyhow::Context;
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
@@ -25,8 +25,6 @@ struct CatalogService {
     address: String,
     service_address: String,
     service_port: u16,
-    #[serde(default)]
-    service_meta: HashMap<String, String>,
 }
 
 pub struct Consul {
@@ -141,26 +139,6 @@ impl Consul {
             });
         }
         Ok(databases)
-    }
-
-    /// The scheme `service`'s instance on `host` is reached with, its registered `scheme`; none
-    /// when there's no instance there.
-    pub async fn scheme(&self, service: &str, host: &str) -> Result<Option<String>, anyhow::Error> {
-        let filter = format!(r#"Node == "{host}""#);
-        let instances: Vec<CatalogService> = self
-            .catalog(|endpoint| {
-                self.client
-                    .get(format!("{endpoint}/v1/catalog/service/{service}"))
-                    .query(&[("filter", &filter)])
-            })
-            .await?;
-        Ok(instances.into_iter().next().map(|instance| {
-            instance
-                .service_meta
-                .get(SCHEME_META)
-                .cloned()
-                .unwrap_or_else(|| "http".to_string())
-        }))
     }
 
     /// A catalog query's answer, from the first agent that answers.

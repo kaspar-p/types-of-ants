@@ -290,68 +290,93 @@ sudo password.
 Record the host in `services.jsonc` to receive deployments. Mark at least
 `ant-host-agent` being deployed `prod`-ly there.
 
-## Deploy deployment support server `ant-host-agent`
+## Install the bootstrap services
 
-The ant-host-agent server is responsible for responding to requests for service
-installations and deployments. However, since it's the first run, it's not
-available and needs to be done manually.
+ant-host-agent serves only mutual TLS, as `machine.<host>`, so it answers
+nothing until the host has its certificate, and the host gets it from
+ant-notary-agent, which finds ant-notary through Consul. So the three come first,
+by hand, before anything can be deployed: ant-matchmaker (Consul),
+ant-notary-agent (spire-agent) and ant-host-agent. Each is whatever build is
+current that day; the first deploy of each replaces it, and from then on they're
+deployed like every project. Their identity survives that: spire-agent keeps its
+key and certificate in its `PERSIST_DIR`.
 
-```bash
-ah build ant-host-agent
-```
-
-which should output a path for each architecture built.
-
-And, run:
-
-```bash
-export DEPL_PATH=<path>
-export ANTWORKER=antworker009
-```
-
-and
+From the repository's root:
 
 ```bash
-ssh2ant $ANTWORKER "mkdir -p ~/persist/ant-host-agent/fs/archives"
-scp $DEPL_PATH $ANTWORKER.hosts.typesofants.org:~/persist/ant-host-agent/fs/archives/deployment.ant-host-agent.bootstrap.tar.gz
-ssh2ant $ANTWORKER "mkdir -p ~/service/ant-host-agent/bootstrap"
-ssh2ant $ANTWORKER "tar -C ~/service/ant-host-agent/bootstrap/ -xvf ~/persist/ant-host-agent/fs/archives/deployment.ant-host-agent.bootstrap.tar.gz"
+export ANTWORKER=antworker010
+export HOST=$ANTWORKER.hosts.typesofants.org
+for project in ant-matchmaker ant-notary-agent ant-host-agent; do
+  ah build $project   # prints the artifact's path for each architecture
+done
 ```
 
-Then log into the box and copy-paste the systemd contents into
-`/etc/systemd/system/ant-host-agent.service`. Then run:
+For each project, with `ARTIFACT` the path printed for the host's architecture:
 
 ```bash
-sudo systemctl enable ant-host-agent
-ln -s ~/service/ant-host-agent/bootstrap ~/service/ant-host-agent/current
+export PROJECT=ant-matchmaker ARTIFACT=<path>
+scp $ARTIFACT $HOST:/tmp/$PROJECT.tar.gz
+ssh $HOST "mkdir -p ~/service/$PROJECT/bootstrap ~/persist/$PROJECT \
+  && tar -C ~/service/$PROJECT/bootstrap -xzf /tmp/$PROJECT.tar.gz \
+  && ln -sfn ~/service/$PROJECT/bootstrap ~/service/$PROJECT/current"
 ```
+
+Their secrets, where ant-host-agent writes a deployed project's, readable only by
+root:
 
 ```bash
-$ cd ~/persist/ant-host-agent/fs/archives
-
-$ ls
-deployment.ant-host-agent.467-2025-11-28-19-51-48310c0.tar.gz
-
-$ mkdir -p ~/service/ant-host-agent/467-2025-11-28-19-51-48310c0
-$ cd ~/service/ant-host-agent/467-2025-11-28-19-51-48310c0
-
-$ tar -xvf ~/persist/ant-host-agent/fs/archives/deployment.ant-host-agent.467-2025-11-28-19-51-48310c0.tar.gz .
-
-$ pwd
-/home/ant/service/ant-host-agent/467-2025-11-28-19-51-48310c0
-
-$ sudo systemctl enable /home/ant/service/ant-host-agent/467-2025-11-28-19-51-48310c0/ant-host-agent.service
-
-$ sudo systemctl start /home/ant/service/ant-host-agent/467-2025-11-28-19-51-48310c0/ant-host-agent.service
-
-$ sudo systemctl status ant-host-agent.service
-● ant-host-agent.service - The typesofants host agent!
-  Active: active (running) since Sun 2025-11-30 02:17:18 UTC; 6s ago
-  ...
+ah tool secret read prod consul_gossip_encryption_key \
+  | ssh $HOST 'sudo install -D -m 0400 /dev/stdin /etc/credstore/typesofants/ant-matchmaker/consul_gossip_encryption_key.secret'
+ah tool secret read prod notary_roots \
+  | ssh $HOST 'sudo install -D -m 0400 /dev/stdin /etc/credstore/typesofants/ant-notary-agent/notary_roots.secret'
 ```
 
-And test it by installing itself the same script from before, from your Mac:
+A unit for each, on the host, as root, like the ones ant-host-agent writes but
+simpler, which the first deploy of each rewrites:
 
 ```bash
-./scripts/build.sh ant-host-agent dest-environment ant-host-num
+for project in ant-matchmaker ant-notary-agent ant-host-agent; do
+  credentials=$(for f in /etc/credstore/typesofants/$project/*.secret; do
+    [ -e "$f" ] && echo "LoadCredential=$(basename $f):$f"; done)
+  sudo tee /etc/systemd/system/$project.service >/dev/null <<UNIT
+[Unit]
+Description=$project
+
+[Service]
+Type=simple
+EnvironmentFile=/home/ant/service/$project/current/.env
+$credentials
+Environment=TYPESOFANTS_SECRET_DIR=/run/credentials/%n
+ExecStart=/home/ant/service/$project/current/run.sh
+WorkingDirectory=/home/ant/service/$project/current
+Slice=typesofants.slice
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+done
+sudo systemctl daemon-reload
+sudo systemctl enable --now ant-matchmaker ant-notary-agent ant-host-agent
 ```
+
+Then, from the laptop, the host's join token and `machine.<host>` entry
+(`docs/operating-ant-notary.md`, a new host):
+
+```bash
+ah tool notary join $ANTWORKER
+ssh $HOST 'sudo systemctl restart ant-notary-agent'   # within the token's 10 minutes
+```
+
+ant-notary-agent joins with the token at its next start, the restart.
+ant-host-agent has written its own identity unit,
+`ant-host-agent-identity.service`, and starts serving once spiffe-helper writes
+its certificate; until then it logs ANT-ERR-220 each minute. Check it answers:
+
+```bash
+ah dev ant-matchmaker client   # once, in another terminal
+ah curl ant-host-agent:infra/ping --host $ANTWORKER
+```
+
+Then deploy as usual: the first deploy of each bootstrap service puts it under
+ant-host-agent like every other project.

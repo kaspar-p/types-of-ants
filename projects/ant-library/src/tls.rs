@@ -239,25 +239,28 @@ impl<T: Clone> Reloading<T> {
 /// `tls/` files, and its anthill.json's callers in its role. None for a service without an
 /// identity, which serves plain HTTP.
 pub fn serving() -> Result<Option<Mtls>, anyhow::Error> {
-    let Some(files) = Files::from_env() else {
-        return Ok(None);
-    };
+    Files::from_env().map(serving_as).transpose()
+}
+
+/// The running service's server side with `files`, its callers from its installation's
+/// anthill.json, its working directory.
+pub fn serving_as(files: Files) -> Result<Mtls, anyhow::Error> {
     let path = std::env::current_dir()?.join("anthill.json");
     let manifest = anthill_manifest::AnthillManifest::from_file(&path)
         .with_context(|| format!("reading {}", path.display()))?;
     let tls = manifest
         .tls
         .as_ref()
-        .with_context(|| format!("{TLS_DIR_VAR} is set, but {} has no tls", path.display()))?;
+        .with_context(|| format!("{} has no tls", path.display()))?;
     let role = match manifest.cluster {
         anthill_manifest::AnthillCluster::GlobalInfrastructure => crate::sd::Role::Infra,
         anthill_manifest::AnthillCluster::IsolatedEnvironment => crate::sd::Role::from_env()?,
     };
-    Ok(Some(Mtls::new(
+    Ok(Mtls::new(
         &manifest.project,
         files,
         Callers::new(tls.callers.clone(), role.as_str()),
-    )))
+    ))
 }
 
 /// A server's side: its certificate, who it admits, and the service its refusals count for.

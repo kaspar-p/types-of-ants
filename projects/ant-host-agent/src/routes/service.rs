@@ -193,6 +193,80 @@ async fn remove_identity_unit(
     remove_unit_file(&unit_dir.join(&unit))
 }
 
+/// Writes a service's identity unit and spiffe-helper's config for it: whether systemd must
+/// reload, and whether the unit must start again, being new, changed or stopped.
+async fn write_identity(
+    systemd: &dyn Systemd,
+    service_id: &str,
+    credstore_dir: &Path,
+    install_root_dir: &Path,
+    unit_dir: &Path,
+) -> Result<(bool, bool), anyhow::Error> {
+    let tls_dir = tls_dir(credstore_dir, service_id);
+    std::fs::create_dir_all(&tls_dir).with_context(|| format!("create {}", tls_dir.display()))?;
+    let config = identity_config_path(credstore_dir, service_id);
+    let config_changed = write_unit_file(&config, &identity_config_content(&tls_dir))?;
+    let helper = install_root_dir
+        .join(NOTARY_AGENT_SERVICE_ID)
+        .join("current")
+        .join("spiffe-helper");
+    let identity_path = unit_dir.join(identity_unit(service_id));
+    let content = identity_unit_file_content(service_id, &helper, &config);
+    let changed = write_unit_file(&identity_path, &content)?;
+    if changed {
+        info!(
+            "The identity unit {} didn't exist or was outdated",
+            identity_path.display()
+        );
+        systemd.enable_unit_file(&identity_path).await?;
+    }
+    let start = config_changed || changed || !systemd.is_active(&identity_unit(service_id)).await?;
+    Ok((changed, start))
+}
+
+/// The agent's own certificate, `machine.<host>`, which it serves only mutual TLS with. Its
+/// identity unit is written here rather than by a deploy, since a host's first agent is installed
+/// by hand, beside ant-notary-agent (docs/libre-notes.md). It waits for the files as long as
+/// they take: ant-notary-agent not yet joined, the agent has nothing it may serve.
+pub async fn own_identity(
+    state: &AntHostAgentState,
+) -> Result<ant_library::tls::Files, anyhow::Error> {
+    let (changed, start) = write_identity(
+        state.systemd.as_ref(),
+        AGENT_SERVICE_ID,
+        &state.credstore_dir,
+        &state.install_root_dir,
+        &state.unit_dir,
+    )
+    .await?;
+    if changed {
+        state.systemd.reload().await?;
+    }
+    let unit = identity_unit(AGENT_SERVICE_ID);
+    if start {
+        if let Err(e) = state.systemd.restart_unit(&unit).await? {
+            // Restart=always starts it again, once ant-notary-agent is there.
+            warn!("ANT-ERR-221: {unit} didn't start: {e:?}");
+        }
+    }
+    while !identity_written(
+        &state.credstore_dir,
+        AGENT_SERVICE_ID,
+        Duration::from_secs(60),
+    )
+    .await
+    {
+        warn!(
+            "ANT-ERR-220: no certificate from {unit} yet, serving nothing until ant-notary-agent \
+             is installed and joined (ah tool notary join)"
+        );
+    }
+    Ok(ant_library::tls::Files::new(tls_dir(
+        &state.credstore_dir,
+        AGENT_SERVICE_ID,
+    )))
+}
+
 /// Waits for spiffe-helper to write the identity's files, false when they didn't come in `wait`.
 async fn identity_written(credstore_dir: &Path, service_id: &str, wait: Duration) -> bool {
     let files = ant_library::tls::Files::new(tls_dir(credstore_dir, service_id));
@@ -287,38 +361,24 @@ async fn ensure_systemd(
     install_root_dir: &Path,
     unit_dir: &Path,
 ) -> Result<(), anyhow::Error> {
-    let mut changed = false;
-
     // The identity unit starts before the service does, to write the files it starts with.
     let identity = manifest.tls.is_some();
-    let identity_path = unit_dir.join(identity_unit(service_id));
-    let mut start_identity = false;
-    if identity {
-        let tls_dir = tls_dir(credstore_dir, service_id);
-        std::fs::create_dir_all(&tls_dir)
-            .with_context(|| format!("create {}", tls_dir.display()))?;
-        let config = identity_config_path(credstore_dir, service_id);
-        let config_changed = write_unit_file(&config, &identity_config_content(&tls_dir))?;
-        let helper = install_root_dir
-            .join(NOTARY_AGENT_SERVICE_ID)
-            .join("current")
-            .join("spiffe-helper");
-        let content = identity_unit_file_content(service_id, &helper, &config);
-        if write_unit_file(&identity_path, &content)? {
-            info!(
-                "The identity unit {} didn't exist or was outdated",
-                identity_path.display()
-            );
-            systemd.enable_unit_file(&identity_path).await?;
-            changed = true;
-        }
-        start_identity =
-            config_changed || changed || !systemd.is_active(&identity_unit(service_id)).await?;
-    } else if identity_path.exists() {
+    let (mut changed, start_identity) = if identity {
+        write_identity(
+            systemd,
+            service_id,
+            credstore_dir,
+            install_root_dir,
+            unit_dir,
+        )
+        .await?
+    } else if unit_dir.join(identity_unit(service_id)).exists() {
         info!("{service_id} has no identity, removing its identity unit");
         remove_identity_unit(systemd, unit_dir, service_id).await?;
-        changed = true;
-    }
+        (true, false)
+    } else {
+        (false, false)
+    };
 
     let socket_path = socket_path(unit_dir, service_id);
     if manifest.is_webservice() {

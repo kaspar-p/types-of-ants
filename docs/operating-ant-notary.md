@@ -11,12 +11,14 @@ group, as
 
 ## If: a new host
 
-1. The bootstrap in `docs/libre-notes.md`.
-2. `ah tool notary join <host>`. It makes a single-use join token for
-   `node/<host>`, valid 10 minutes, writes it over SSH into ant-notary-agent's
-   `PERSIST_DIR/join/` on the host, where the agent joins with it at its next
-   start, and writes the host's `machine.<host>` entry. ant-notary-agent must
-   be deployed there first.
+1. The bootstrap in `docs/libre-notes.md`, which installs ant-matchmaker,
+   ant-notary-agent and ant-host-agent by hand: ant-host-agent serves only
+   mutual TLS, so nothing can be deployed there before the host has its
+   certificate.
+2. `ah tool notary join <host>`, as its last step. It makes a single-use join
+   token for `node/<host>`, valid 10 minutes, writes it over SSH into
+   ant-notary-agent's `PERSIST_DIR/join/` on the host, where the agent joins
+   with it at its next start, and writes the host's `machine.<host>` entry.
 3. Deploy as usual.
 
 ## If: a host is gone

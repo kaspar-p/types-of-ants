@@ -37,7 +37,7 @@ pub struct AntZookeeperState {
     /// Where projects' observability goes for the monitoring services to pick up.
     pub consul: Arc<Consul>,
 
-    /// ant-zookeeper's own identity, service.ant-zookeeper.infra, which it reaches mutual TLS
-    /// ant-host-agents as. None in tests, whose agents serve plaintext.
-    pub identity: Option<Files>,
+    /// ant-zookeeper's own identity, service.ant-zookeeper.infra, which it reaches every
+    /// ant-host-agent as: they serve only mutual TLS.
+    pub identity: Files,
 }

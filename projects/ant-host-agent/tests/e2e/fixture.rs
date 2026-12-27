@@ -203,9 +203,7 @@ impl Artifact {
 /// host gets its first agent: a temporary agent outside the unit deploys it.
 pub struct Host {
     container: ContainerAsync<GenericImage>,
-    /// The temporary agent's, which has no identity and serves plaintext.
-    client: reqwest::Client,
-    /// The agent's, as user.e2e: with its identity, the agent serves mutual TLS.
+    /// Every agent's, the temporary one's too, as user.e2e: agents serve only mutual TLS.
     mtls: reqwest::Client,
     _caller: TempDir,
 }
@@ -228,11 +226,6 @@ impl Host {
         let caller = ca.issue(&identity::user_name(HOST));
         let host = Host {
             container,
-            client: reqwest::Client::builder()
-                .timeout(Duration::from_secs(120))
-                .no_proxy()
-                .build()
-                .unwrap(),
             mtls: ant_library::tls::client(&Files::new(caller.path()), "127.0.0.1").unwrap(),
             _caller: caller,
         };
@@ -300,20 +293,10 @@ impl Host {
         out.trim().to_string()
     }
 
-    /// The agent's port over mutual TLS, by its name; the temporary agent's over plaintext.
+    /// An agent's port, the agent's or the temporary one's, over mutual TLS by the host's name.
     async fn url(&self, port: u16, path: &str) -> String {
         let mapped = self.container.get_host_port_ipv4(port).await.unwrap();
-        match port {
-            PORT => format!("https://{}:{mapped}{path}", identity::machine_name(HOST)),
-            _ => format!("http://127.0.0.1:{mapped}{path}"),
-        }
-    }
-
-    fn client(&self, port: u16) -> &reqwest::Client {
-        match port {
-            PORT => &self.mtls,
-            _ => &self.client,
-        }
+        format!("https://{}:{mapped}{path}", identity::machine_name(HOST))
     }
 
     async fn wait_for_port(&self, port: u16) {
@@ -321,7 +304,7 @@ impl Host {
         self.wait_until("the agent answers", |h| {
             let url = url.clone();
             async move {
-                h.client(port)
+                h.mtls
                     .get(&url)
                     .send()
                     .await
@@ -368,7 +351,7 @@ impl Host {
     ) -> Result<StatusCode, reqwest::Error> {
         let form = reqwest::multipart::Form::new()
             .part("file", reqwest::multipart::Part::bytes(artifact.tarball()));
-        self.client(port)
+        self.mtls
             .post(self.url(port, "/service/service-registration").await)
             .header("X-Ant-Service-Id", SERVICE)
             .header("X-Ant-Version", &artifact.version)
@@ -376,7 +359,7 @@ impl Host {
             .send()
             .await?
             .error_for_status()?;
-        self.client(port)
+        self.mtls
             .post(self.url(port, "/service/service-installation").await)
             .json(&InstallServiceRequest {
                 service_id: SERVICE.to_string(),
@@ -386,7 +369,7 @@ impl Host {
             .await?
             .error_for_status()?;
         Ok(self
-            .client(port)
+            .mtls
             .post(self.url(port, "/service/service").await)
             .json(&EnableServiceRequest {
                 service_id: SERVICE.to_string(),
@@ -401,7 +384,7 @@ impl Host {
     /// of the agent meanwhile.
     pub async fn ping_continuously(&self) -> Pings {
         let url = self.url(PORT, "/ping").await;
-        let client = self.client(PORT).clone();
+        let client = self.mtls.clone();
         let (stop, mut stopped) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             let mut failures = vec![];

@@ -5,7 +5,6 @@ use ant_host_agent::{
     routes::service::{EnableServiceRequest, GetServiceRequest},
 };
 use ant_library::{identity, sd::Role, services::host_address};
-use anyhow::Context;
 use tokio::time::Instant;
 use tracing::info;
 
@@ -15,31 +14,12 @@ use crate::state::AntZookeeperState;
 /// onto its own new version.
 const UNREACHABLE_FOR: Duration = Duration::from_secs(60);
 
-/// The ant-host-agent on `host`, by its full name, which resolves off the LAN too. Over mutual
-/// TLS, as ant-zookeeper's identity, when its registration says it serves it, like after a
-/// deployment of it with `tls`; plaintext before.
+/// The ant-host-agent on `host`, by its full name, which resolves off the LAN too, over mutual
+/// TLS as ant-zookeeper's identity: an agent serves nothing else.
 pub(crate) async fn ant_host_agent(
     state: &AntZookeeperState,
     host: &str,
 ) -> Result<AntHostAgentClient, anyhow::Error> {
-    let scheme = state
-        .consul
-        .scheme(identity::MACHINE_SERVICE_ID, host)
-        .await
-        .with_context(|| format!("how {host}'s ant-host-agent is reached"))?;
-    let tls = match scheme.as_deref() {
-        Some("https") => Some(ClientTls {
-            files: state.identity.clone().with_context(|| {
-                format!("{host}'s ant-host-agent serves mutual TLS, ant-zookeeper has no identity")
-            })?,
-            server_name: identity::server_name(
-                identity::MACHINE_SERVICE_ID,
-                host,
-                Role::Infra.as_str(),
-            ),
-        }),
-        _ => None,
-    };
     state
         .ant_host_agent_factory
         .lock()
@@ -47,7 +27,14 @@ pub(crate) async fn ant_host_agent(
         .new_client(AntHostAgentClientConfig {
             endpoint: host_address(host),
             port: 3232,
-            tls,
+            tls: ClientTls {
+                files: state.identity.clone(),
+                server_name: identity::server_name(
+                    identity::MACHINE_SERVICE_ID,
+                    host,
+                    Role::Infra.as_str(),
+                ),
+            },
         })
 }
 
@@ -81,8 +68,7 @@ pub async fn verify_deployment(
         let req = GetServiceRequest {
             service_id: project.to_string(),
         };
-        // Looked up each time: ant-host-agent restarting onto a version with `tls` registers
-        // https once it's up, and the agent before served plaintext.
+        // Built each time: an agent restarting itself may refuse the first connections.
         let answer = match ant_host_agent(state, host).await {
             Ok(ant_host_agent) => ant_host_agent.get_service(req).await,
             Err(e) => Err(e),

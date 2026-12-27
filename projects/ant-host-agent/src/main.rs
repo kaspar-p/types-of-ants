@@ -112,18 +112,19 @@ async fn main() {
         .await
         .unwrap_or_else(|e| panic!("failed to listen on {port}: {e:#}"));
 
-    // Started and listening: this version is one the rollback can go back to.
-    started(&state).await;
+    // Only mutual TLS, as machine.<host>, to the callers its anthill.json names: it serves nothing
+    // until it has its certificate.
+    let files = ant_host_agent::routes::service::own_identity(&state)
+        .await
+        .expect("the agent's identity unit");
+    let mtls = ant_library::tls::serving_as(files).expect("reading the agent's anthill.json");
 
-    // With an identity, it serves mutual TLS to the callers its anthill.json names.
-    match ant_library::tls::serving().expect("reading the agent's identity") {
-        Some(mtls) => {
-            info!("Serving mutual TLS");
-            ant_library::serve::serve_mtls(listener, api, mtls).await
-        }
-        None => ant_library::serve::serve(listener, api).await,
-    }
-    .expect("server failed");
+    // Listening, with its certificate: this version is one the rollback can go back to.
+    started(&state).await;
+    info!("Serving mutual TLS");
+    ant_library::serve::serve_mtls(listener, api, mtls)
+        .await
+        .expect("server failed");
 }
 
 /// Marks the installation this agent runs from as `last-good`, and writes the rollback unit that

@@ -11,17 +11,19 @@ use ant_gateway_config::{
     state::AntGatewayConfigState,
 };
 use ant_host_agent::{
-    client::{AntHostAgentClient, AntHostAgentClientConfig, AntHostAgentClientFactory},
+    client::{AntHostAgentClient, AntHostAgentClientConfig, AntHostAgentClientFactory, ClientTls},
     state::AntHostAgentState,
     systemd::memory::MemorySystemd,
 };
 use ant_library::{
     db::TypesOfAntsDatabase,
     sd::writer::ServiceDiscoveryWriter,
+    serve::serve_mtls,
     services::{host_address, Services},
+    tls::{Callers, Files, Mtls},
 };
 use ant_library_test::{
-    axum_test_client::TestClient, consul_fixture::ConsulFixture, db::TestDatabase,
+    axum_test_client::TestClient, consul_fixture::ConsulFixture, db::TestDatabase, tls_fixture::Ca,
 };
 use ant_zookeeper::{
     consul::Consul,
@@ -238,15 +240,21 @@ impl Drop for Fixture {
 
 /// Every host's ant-host-agent, answering only at the hosts' full names, as DNS does off the LAN.
 /// A bare host ID resolves only on the LAN, so a client asked for one gets a port nothing listens
-/// on.
+/// on. It serves only mutual TLS, as an agent does, with certificates from a test CA: one agent
+/// for every host, so the one name its certificate carries.
 #[derive(Clone)]
 struct TestAntHostAgentService {
     _ant_host_agent_handle: Arc<JoinHandle<()>>,
+    /// The agent's and ant-zookeeper's certificates, kept until the fixture drops.
+    _certificates: Arc<(tempfile::TempDir, tempfile::TempDir)>,
 
     cfg: AntHostAgentClientConfig,
     addresses: HashSet<String>,
     unreachable: AntHostAgentClientConfig,
 }
+
+/// The name the test agent's certificate carries.
+const TEST_AGENT_NAME: &str = "machine.test-agent";
 
 impl TestAntHostAgentService {
     pub async fn new(
@@ -258,15 +266,28 @@ impl TestAntHostAgentService {
             .expect("Could not bind ephemeral socket");
         let addr = listener.local_addr().unwrap();
 
+        let ca = Ca::new("test root");
+        let agent = ca.issue(TEST_AGENT_NAME);
+        let zookeeper = ca.issue("service.ant-zookeeper.infra");
+        let mtls = Mtls::new(
+            "ant-host-agent",
+            Files::new(agent.path()),
+            Callers::new(vec!["service.ant-zookeeper".to_string()], "infra"),
+        );
         let handle = tokio::spawn(async move {
-            let server = axum::serve(listener, ant_host_agent_service);
-            server.await.expect("server error");
+            serve_mtls(listener, ant_host_agent_service, mtls)
+                .await
+                .expect("server error");
         });
 
+        let tls = ClientTls {
+            files: Files::new(zookeeper.path()),
+            server_name: TEST_AGENT_NAME.to_string(),
+        };
         let cfg = AntHostAgentClientConfig {
             endpoint: addr.ip().to_string(),
             port: addr.port(),
-            tls: None,
+            tls: tls.clone(),
         };
 
         let closed = TcpListener::bind("127.0.0.1:0")
@@ -275,12 +296,13 @@ impl TestAntHostAgentService {
         let unreachable = AntHostAgentClientConfig {
             endpoint: "127.0.0.1".to_string(),
             port: closed.local_addr().unwrap().port(),
-            tls: None,
+            tls,
         };
         drop(closed);
 
         Ok(Self {
             _ant_host_agent_handle: Arc::new(handle),
+            _certificates: Arc::new((agent, zookeeper)),
             cfg,
             addresses: services
                 .hosts()
@@ -288,6 +310,13 @@ impl TestAntHostAgentService {
                 .collect(),
             unreachable,
         })
+    }
+}
+
+impl TestAntHostAgentService {
+    /// ant-zookeeper's identity, which the agent admits.
+    fn identity(&self) -> Files {
+        self.cfg.tls.files.clone()
     }
 }
 
@@ -455,6 +484,7 @@ impl Fixture {
             TestAntHostAgentService::new(ant_host_agent_service, &services)
                 .await
                 .unwrap();
+        let identity = ant_host_agent_factory.identity();
 
         let db = AntZooStorageClient::connect(&_guard.config).await.unwrap();
         let engine = Arc::new(
@@ -500,7 +530,7 @@ impl Fixture {
                 "http://127.0.0.1:{}",
                 consul.port()
             )])),
-            identity: None,
+            identity,
         };
 
         let routes = make_routes(state.clone()).unwrap();

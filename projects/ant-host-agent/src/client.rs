@@ -23,8 +23,8 @@ pub struct AntHostAgentClient {
 pub struct AntHostAgentClientConfig {
     pub endpoint: String,
     pub port: u16,
-    /// For an agent serving mutual TLS: the caller's identity, and the agent's name.
-    pub tls: Option<ClientTls>,
+    /// The caller's identity, and the agent's name: an agent serves only mutual TLS.
+    pub tls: ClientTls,
 }
 
 #[derive(Clone)]
@@ -36,18 +36,15 @@ pub struct ClientTls {
 
 impl AntHostAgentClient {
     pub fn new(cfg: AntHostAgentClientConfig) -> Result<Self, anyhow::Error> {
-        let client = match &cfg.tls {
-            Some(tls) => ant_library::tls::client(&tls.files, &cfg.endpoint)?,
-            None => Client::new(),
-        };
+        let client = ant_library::tls::client(&cfg.tls.files, &cfg.endpoint)?;
         Ok(Self { client, cfg })
     }
 
     fn endpoint(&self, path: &str) -> String {
-        match &self.cfg.tls {
-            Some(tls) => format!("https://{}:{}{path}", tls.server_name, self.cfg.port),
-            None => format!("http://{}:{}{path}", self.cfg.endpoint, self.cfg.port),
-        }
+        format!(
+            "https://{}:{}{path}",
+            self.cfg.tls.server_name, self.cfg.port
+        )
     }
 
     /// Streams the deployment file, never holding all of it in memory: a Docker project's is

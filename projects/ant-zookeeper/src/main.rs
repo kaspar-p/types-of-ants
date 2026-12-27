@@ -67,8 +67,8 @@ async fn main() -> Result<(), anyhow::Error> {
     );
 
     // Its identity, minted by prod's ant-notary, the one CA, before any deployment reaches a host's
-    // ant-host-agent with it, and again each hour it's due. Without ant-notary it starts anyway:
-    // plaintext agents don't need it.
+    // ant-host-agent with it, and again each hour it's due. Without ant-notary it starts anyway,
+    // with the certificate it has, if any.
     let notary = Arc::new(Server::new("prod", &repository)?);
     let identity_name = identity::service_name("ant-zookeeper", Role::Infra.as_str());
     let identity_files = notary::laptop_files(&root_dir, &identity_name);
@@ -100,7 +100,7 @@ async fn main() -> Result<(), anyhow::Error> {
             ant_gateway_config::client::RemoteAntGatewayConfigClientFactory,
         ),
         consul: Arc::new(consul),
-        identity: Some(identity_files.clone()),
+        identity: identity_files.clone(),
     };
 
     let renewal_services = state.services.clone();

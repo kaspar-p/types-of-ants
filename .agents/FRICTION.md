@@ -907,3 +907,12 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       ant-measuring-the-database manifests name secrets as strings, without
       `format`, so ANT-ERR-151 skips them and they keep the registration from
       before. Seen 2026-12-27 1x.
+- [ ] `knowledge` **`ah tool notary join` writes a token and returns; the agent
+      joins only at its next start.** Writing new-host steps, I first wrote
+      that `join` waits for the agent; it restarts nothing, so the bootstrap
+      restarts ant-notary-agent within the 10 minutes. Seen 2026-12-27 1x.
+- [ ] `knowledge` **ant-notary-agent needs Consul to find ant-notary.** Its
+      server address comes only from consul-template, so a new host needs
+      ant-matchmaker before it can get a certificate, and with ant-host-agent
+      mTLS-only, before anything can be deployed. Found 2026-12-27 while
+      writing the bootstrap.

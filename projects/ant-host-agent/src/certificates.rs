@@ -144,7 +144,9 @@ fn files(credstore_dir: &Path) -> Read {
 fn agent_certificate(agent_data: &Path) -> Option<CertificateDer<'static>> {
     let data: serde_json::Value = serde_json::from_slice(&std::fs::read(agent_data).ok()?).ok()?;
     let leaf = data.get("svid")?.as_array()?.first()?.as_str()?;
-    let pem = base64::engine::general_purpose::STANDARD.decode(leaf).ok()?;
+    let pem = base64::engine::general_purpose::STANDARD
+        .decode(leaf)
+        .ok()?;
     CertificateDer::from_pem_slice(&pem).ok()
 }
 
