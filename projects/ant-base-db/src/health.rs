@@ -9,6 +9,10 @@ pub async fn check(base_url: &str) -> Result<(), anyhow::Error> {
     let res = reqwest::get(&url)
         .await
         .with_context(|| format!("GET {url}"))?;
-    ensure!(res.status().is_success(), "GET {url} returned {}", res.status());
+    ensure!(
+        res.status().is_success(),
+        "GET {url} returned {}",
+        res.status()
+    );
     Ok(())
 }

@@ -82,8 +82,8 @@ mod test {
             .get()
     }
 
-    /// Each backup's time stays on the dashboard until the next, saved or not: a backup taking
-    /// close to its hour shows before they start overlapping.
+    /// Each backup's time stays until the next that ended the same way: a backup taking close to
+    /// its hour shows before they start overlapping.
     #[test]
     fn backups_record_how_long_they_took_by_project_and_result() {
         let metrics = Metrics::register(&mut Registry::default());
@@ -100,8 +100,8 @@ mod test {
         assert_eq!(duration(&metrics, "failed"), 140);
     }
 
-    /// Each database's backups count by how they ended, so a dashboard shows every database's
-    /// hours of saved and failed backups.
+    /// Each database's backups count by how they ended, so a dashboard draws a failed backup's
+    /// time only while the failure is recent.
     #[test]
     fn backups_count_by_project_and_result() {
         let metrics = Metrics::register(&mut Registry::default());

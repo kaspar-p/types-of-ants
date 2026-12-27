@@ -28,18 +28,17 @@ system. Facts go in `DESIGN.md` instead.
       (docs/design/2026-12-06-kernel-logs.md).
 - [ ] Lines per day at `err` or worse outside `typesofants.slice`:
       `journalctl -p 3 --since -1d | wc -l`.
-- [ ] What's in antworker005's corrupt blocks besides `/var/log/syslog.1`
-      (5.07 GB, rotated 2026-10-25, inode 11346415)? Every corruption since
-      2026-12-06 is a csum failure in it, about 4 a week at Sunday 00:49 UTC,
-      355 by 2026-12-20: logrotate reads it to compress it, fails, and so
+- [ ] What's in antworker005's corrupt blocks besides `/var/log/syslog.1` (5.07
+      GB, rotated 2026-10-25, inode 11346415)? Every corruption since 2026-12-06
+      is a csum failure in it, about 4 a week at Sunday 00:49 UTC, 355 by
+      2026-12-20: logrotate reads it to compress it, fails, and so
       `/var/log/syslog` has grown to 24.7 GB unrotated (`/var/log` 33 GB). The
-      Dec 4-5 burst of 300 isn't attributed. `sudo btrfs scrub start -B /`
-      would list every bad file.
+      Dec 4-5 burst of 300 isn't attributed. `sudo btrfs scrub start -B /` would
+      list every bad file.
 - [ ] What corrupted antworker006's btrfs? Its count has stayed at 66 since
-      2026-11-26 (`node_btrfs_device_errors_total{type="corruption"}`); a
-      scrub would say which files. It holds prod's ant-data-farm and
-      ant-archive-db, whose Postgres data checksums are off, so btrfs's are
-      their only check.
+      2026-11-26 (`node_btrfs_device_errors_total{type="corruption"}`); a scrub
+      would say which files. It holds prod's ant-data-farm and ant-archive-db,
+      whose Postgres data checksums are off, so btrfs's are their only check.
 - [ ] Do antworker008 and 009 (x86) allow what docs/design/2026-12-22-egress.md
       needs: cgroup eBPF, the BPF JIT, cgroup v2, tracefs's
       `cgroup:cgroup_mkdir`, no lockdown refusing BPF? `ah system probe 008 009`
@@ -58,8 +57,8 @@ system. Facts go in `DESIGN.md` instead.
       CPU burst took 6.9ms p50 / 17.7ms p90 when spaced 300ms apart on 001 and
       006 under `schedutil` (cores read 100-250MHz at wake), and a Postgres
       query on 006 2.4ms back to back but 11ms p50 / 28ms p90 spaced.
-      `ah system probe --test performance_approximately.cpu` measures all
-      three in `images/hosts.describe.json`.
+      `ah system probe --test performance_approximately.cpu` measures all three
+      in `images/hosts.describe.json`.
 - [ ] Does the router support UPnP or NAT-PMP, and is it on? It decides how
       often tailnet connections from outside go direct instead of through the
       DERP.
@@ -73,6 +72,21 @@ system. Facts go in `DESIGN.md` instead.
       Prometheus.
 - [ ] Does the headscale ant-switchboard runs fail clients over between two
       subnet routers advertising the same route?
+- [ ] Why did antworker001 to 005 and 007 all boot at 05:33 UTC on 2026-12-25,
+      within seconds of each other, while 006 kept its boot from 2026-12-23
+      23:49? Not a power cut, since 006 stayed up. Each host has had a pending
+      `libc6` reboot (`/var/run/reboot-required`) since unattended-upgrades ran
+      right after.
+- [ ] Does Ubuntu's generic arm64 kernel (`linux-image-generic-hwe-22.04`, 6.8)
+      boot an AML-S905X-CC with the u-boot and device tree it has now, with
+      ethernet, the SD card, zswap and cgroup eBPF working? grub.cfg passes no
+      `devicetree`, so the kernel uses whatever u-boot hands it.
+- [ ] Is a host's u-boot on the SD card or in SPI flash, and does a new kernel
+      or a 24.04 userland ever need it changed?
+- [ ] Do the hosts fall back to the last kernel when a new one doesn't boot?
+      GRUB's timeout is 0 and hidden, and nothing sets `GRUB_DEFAULT=saved` or a
+      boot counter, so likely not: someone would have to reflash or edit the SD
+      card.
 
 ## Stored data
 
@@ -97,6 +111,7 @@ system. Facts go in `DESIGN.md` instead.
       `env_variables` reads one after the global build.cfg, but the repository
       holds only the test fixture's, so nothing shows whether a deploy depends
       on one.
+
 - [ ] When is a trait with an in-memory fake enough, and when is a real-service
       integration test required?
 - [ ] What backs up headscale's state (ant-switchboard's `db.sqlite` and its
@@ -136,26 +151,26 @@ system. Facts go in `DESIGN.md` instead.
       (antworker006) and 21 MB on beta, on 2026-12-24
       (`pg_database_size_bytes`)? Which tables hold it, and is it live rows or
       bloat? It sizes any copy for analytics (CDC) and its initial snapshot.
-- [ ] Does the SendGrid account behind kasparpoland.com's
-      `/api/ant-newsletter` (kaspar-p/personal-website) still exist, and did
-      its contact list get signups after the 2023-12-31 export in
-      `projects/ant-using-email/data/emails.csv`? The static site posted
-      signups there until it went offline on 2026-02-28, and none of the
-      export's 26 addresses are in ant-data-farm (migrations, or the prod dumps
-      of 2025-10-19 and 2026-03-19). The dashboard says the free trial has
-      ended, its API key in personal-website's `.env.local` gets 401, and the v2
-      API is gone (404).
-- [ ] Does ant-data-silo fit on antworker003? Over the day before 2026-12-24
-      its available memory never went below 586 MiB of 1947 (node exporter),
-      and `/` had 95 GiB free. The silo adds a Postgres and its hand, holding
-      a mirror of every prod database; how much it uses under prod's load is
-      unknown until it runs.
-- [ ] Where are the hosts physically? ant-archive-db runs only on
-      antworker006 and ant-archive-storage on three hosts. If they share a
-      building, nothing in the fleet survives losing that site.
+- [ ] Does the SendGrid account behind kasparpoland.com's `/api/ant-newsletter`
+      (kaspar-p/personal-website) still exist, and did its contact list get
+      signups after the 2023-12-31 export in
+      `projects/ant-using-email/data/emails.csv`? The static site posted signups
+      there until it went offline on 2026-02-28, and none of the export's 26
+      addresses are in ant-data-farm (migrations, or the prod dumps of
+      2025-10-19 and 2026-03-19). The dashboard says the free trial has ended,
+      its API key in personal-website's `.env.local` gets 401, and the v2 API is
+      gone (404).
+- [ ] Does ant-data-silo fit on antworker003? Over the day before 2026-12-24 its
+      available memory never went below 586 MiB of 1947 (node exporter), and `/`
+      had 95 GiB free. The silo adds a Postgres and its hand, holding a mirror
+      of every prod database; how much it uses under prod's load is unknown
+      until it runs.
+- [ ] Where are the hosts physically? ant-archive-db runs only on antworker006
+      and ant-archive-storage on three hosts. If they share a building, nothing
+      in the fleet survives losing that site.
 - [ ] Is ant-zookeeper's secrets-db, which holds `ant_archive_kek`, kept
-      somewhere ant-archive doesn't depend on? `secrets/` has a plaintext
-      export of 2026-12-22. How it's kept and refreshed isn't in the repo.
+      somewhere ant-archive doesn't depend on? `secrets/` has a plaintext export
+      of 2026-12-22. How it's kept and refreshed isn't in the repo.
 - [ ] Do hosts still keep installations from 2026-06-27 to 2026-11-26 with a
       `secrets/` directory in them? ant-zookeeper's artifacts carried every
       secret in plaintext then (135 of `services-db/`'s 460 tarballs on
@@ -166,20 +181,21 @@ system. Facts go in `DESIGN.md` instead.
       service since; friends' hosts are updated by hand. Nothing lists a host's
       old installations.
 - [ ] Why did ant-data-farm's backups stop between 2026-12-16 and 2026-12-21?
-      `ant_backing_it_up_last_backup_timestamp_seconds` stayed at 1797404944
-      the whole time, and ant-archive-db's size stayed flat at 106895027 bytes.
-- [ ] Why does prod's secrets-db hold no `hosts/antworker005/ant_archive_storage_auth`
-      when antworker005 runs prod ant-archive-storage, while antworker000, 001,
-      004, 006 and 007, which don't, each hold one? (ant-zookeeper's
+      `ant_backing_it_up_last_backup_timestamp_seconds` stayed at 1797404944 the
+      whole time, and ant-archive-db's size stayed flat at 106895027 bytes.
+- [ ] Why does prod's secrets-db hold no
+      `hosts/antworker005/ant_archive_storage_auth` when antworker005 runs prod
+      ant-archive-storage, while antworker000, 001, 004, 006 and 007, which
+      don't, each hold one? (ant-zookeeper's
       `dev-fs/dev-fs/secrets-db/prod/hosts/`, file names only, 2026-12-24.)
 - [ ] What cut the power to antworker001, 002, 003, 004, 005 and 007 at
-      2026-12-25 05:33 UTC, while antworker006 stayed up? All six booted
-      within 4 seconds (`node_boot_time_seconds` 1798176834 to 1798176838,
-      05:33:54 to 05:33:58), with no shutdown record before it in
-      antworker003's wtmp (`last -x`) and btrfs replaying its tree log on
-      mount: a power loss or reset, not a crash of one host. Each had been
-      scraped normally every 15 seconds until 05:33. Do the six share a power
-      strip, USB hub or switch that antworker006 isn't on, and is there a UPS?
+      2026-12-25 05:33 UTC, while antworker006 stayed up? All six booted within
+      4 seconds (`node_boot_time_seconds` 1798176834 to 1798176838, 05:33:54 to
+      05:33:58), with no shutdown record before it in antworker003's wtmp
+      (`last -x`) and btrfs replaying its tree log on mount: a power loss or
+      reset, not a crash of one host. Each had been scraped normally every 15
+      seconds until 05:33. Do the six share a power strip, USB hub or switch
+      that antworker006 isn't on, and is there a UPS?
 - [ ] What froze ant-zookeeper for 100, 357 and 862 seconds at a time on
       2026-12-26, while it replicated ant-notary-db? Everything stopped at
       once: its log lines, its jobs' heartbeats, and the upload ant-host-agent

@@ -243,9 +243,9 @@ where
         match request_claims(parts, state).await? {
             RequestClaims::Valid(claims) => Ok(claims),
             RequestClaims::Missing => Err(AntOnTheWebError::NotLoggedIn),
-            RequestClaims::Invalid => Err(AntOnTheWebError::ValidationError(
-                ValidationError::one(ValidationMessage::msg("Invalid authorization token.")),
-            )),
+            RequestClaims::Invalid => Err(AntOnTheWebError::ValidationError(ValidationError::one(
+                ValidationMessage::msg("Invalid authorization token."),
+            ))),
         }
     }
 }

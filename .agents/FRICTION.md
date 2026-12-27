@@ -10,7 +10,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 - [ ] **`ant-data-farm-client`'s crate is `ant-data-farm`.** `cargo -p
       ant-data-farm-client` fails with "did not match any packages", and
-      `projects/ant-data-farm` is the database itself, not the crate.
+      `projects/ant-data-farm` is the database itself, not the crate. Seen
+      2026-12-26 1x.
 - [ ] **Ops' "DB queries per API request" counts transactions.** It is
       `xact_commit` over requests, and a query outside a transaction is one, so
       it reads like a query count but isn't per-query time or a query count.
@@ -114,17 +115,22 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       400; the fixture's fake area code is the trap.
 ## Commands
 
+- [ ] `env` **This laptop's npm 11.3 (Node 24.0.1) rewrites every lockfile
+      Dependabot wrote, dropping each native package's `libc` field.** A one-
+      package `npm install` was a 270-line diff; `npx npm@latest install` (12,
+      which warns about Node 24.0.1) wrote 40 lines. Seen 2026-12-26 1x.
+
 - [ ] **Tests that apply a `.sh` migration need `psql` on PATH, which nothing
       puts there.** `cargo test -p ant-zookeeper` fails 6 analytics tests at
       ant-data-silo's `003_reset_monitoring_user_password.sh` unless
       `build/pgtmp/18.3.0/bin` is on PATH; anthill's
       `storage_explorer_scenario_applies_again` prepends the test Postgres's
-      `binary_dir()` itself, one place. Seen 2026-12-25 2x, 2026-12-26 1x: 17
-      analytics and migrate tests failed, and with them three dispatch tests
-      that pass on every run with `psql` on PATH, which read like a flaky new
-      test. Deploys too: ant-zookeeper's database_migration ran ant-notary-db's
-      003 with "psql: command not found", its PATH having Intel Homebrew's
-      /usr/local/opt/libpq/bin where this laptop's is
+      `binary_dir()` itself, one place. Seen 2026-12-25 2x, 2026-12-26 2x: the
+      second time 17 analytics and migrate tests failed, and with them three
+      dispatch tests that pass on every run with `psql` on PATH, which read
+      like a flaky new test. Deploys too: ant-zookeeper's database_migration
+      ran ant-notary-db's 003 with "psql: command not found", its PATH having
+      Intel Homebrew's /usr/local/opt/libpq/bin where this laptop's is
       /opt/homebrew/opt/libpq/bin. Seen 2026-12-26 3x, 2026-12-27 1x: 17
       ant-zookeeper tests and anthill's db schema test again. (env, bug)
 
@@ -153,7 +159,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       backslashes.
 - [ ] `env` **zsh expands an unquoted `--include=*.md`.** `grep -r ...
       --include=*.md` or `*.tsx` fails "no matches found" before grep runs;
-      quote it, `--include='*.md'`. Seen 2026-12-26 4x.
+      quote it, `--include='*.md'`. Seen 2026-12-26 5x.
 - [ ] `knowledge` **macOS sed has no `\b`.** A `s/word\b/.../` silently
       matches nothing there; use Python or perl for word-boundary renames. Seen
       2026-12-26 2x: a `ConsulKv` rename did nothing.
@@ -214,19 +220,29 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       `ops`, not `Ops`.
 - [ ] **Turbopack refuses a symlinked `node_modules`.** A copy of a Next
       project to build elsewhere needs `cp -cR` (APFS clone) of it instead.
+- [ ] `env` **`ah tool metrics query 'time() - node_boot_time_seconds'` ran
+      past the 120s Bash timeout** and went to the background; with a second
+      `changes(node_boot_time_seconds[90d])` query it took several minutes to
+      answer (2026-12-26). ssh to each host was faster.
+- [ ] `bug` **An ssh loop over the hosts hung on antworker003 past
+      `timeout 20`.** `timeout` didn't end it; ssh with
+      `-o ServerAliveInterval=5 -o ServerAliveCountMax=2`, run per host in
+      parallel, answered in seconds (2026-12-26).
+- [ ] `env` **`ah` hangs without a word while another cargo holds the build
+      lock.** `bin/ah` runs `cargo build --quiet` first and hides its output, so
+      with rust-analyzer's `cargo check` and a `cargo test` running, `ah tool
+      metrics query` printed nothing for minutes; `target/debug/anthill` ran at
+      once. Seen 2026-12-26 3x (`ah tool ant-monitor list` ran past 120s; `ah tool
+      logs` behind a `cargo test`).
+- [ ] `name` **`ah tool deployments show` takes a pipe id, not the deployment's
+      id.** `list` prints `828-2026-12-26-6-35-a2895b54`, and `show` with it says
+      "isn't a service in services.json"; the pipe ids (`pipe-...`) only show
+      after `show <service>`. Seen 2026-12-26 1x.
 - [ ] **ant-zookeeper's 400 for an artifact names no field.** `ah deploy
       ant-notary-db` got "Project configuration file 'anthill.json' was
       malformed." for `database_secret_user` where the postgres archetype reads
       `username_secret_name`; serde's error, which names it, isn't in the
       answer. Seen 2026-12-26 1x.
-- [ ] **A slow artifact_replication runs again beside itself.** Uploading
-      ant-notary-db's 273 MB to antworker004 stopped the job's heartbeat past
-      60s, so release_stale_nodes (ANT-ERR-080) made the node executable and
-      started it again while the first upload went on: four runs, two installs
-      of 889 (`889-...1`, `889-...2`), and the runs' results landing on jobs no
-      longer theirs (ANT-ERR-071, 072). ant-host-agent's eviction then removed
-      `.1` and the docker image tag `.2` runs, so the unit couldn't start; that
-      eviction is fixed, the duplicate runs aren't. Seen 2026-12-26 1x.
 - [ ] **A slow artifact_replication runs again beside itself.** Uploading
       ant-notary-db's 273 MB to antworker004 stopped the job's heartbeat past
       60s, so release_stale_nodes (ANT-ERR-080) made the node executable and
@@ -246,6 +262,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       together is `ah dev <project>`, which starts those first. Nothing in
       CLAUDE.md says a test never spans projects; it only says how `ah dev`
       starts dependencies. Seen 2026-12-26 1x.
+
 - [ ] **Dev and prod zookeeper share one database.** `secrets/dev/build.cfg`
       and `dev-fs/dev-fs/envs/prod.build.cfg` both point at `localhost:3234`,
       the container that holds the real deployment state. There is no dev
@@ -311,8 +328,34 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       metrics query` ran past 60-120s Bash timeouts** and went to the
       background, mid-outage; a 7-day `metrics query` never came back in 100s.
       Seen 2026-12-26 5x.
+- [ ] `knowledge` **A host's boot time disagrees with itself.** On antworker007,
+      `who -b` said 05:16, `uptime -s` 05:33 and `journalctl --list-boots`
+      19:53 for the same boot on 2026-12-25, and `last -x reboot` shows every
+      boot "still running". The clock is set after boot, so wtmp and the journal
+      record different moments; `uptime -s` (or `node_boot_time_seconds`) is the
+      one to read.
+- [ ] `name` **The kernel package's name doesn't say how old it is.**
+      `linux-image-lc-lts-arm64` reads like a maintained LTS track, but Libre
+      Computer's repo has published nothing on it since 6.1.54 (2023-09-22),
+      and its "stable" track is older still, 6.1.26. `apt list --upgradable`
+      never lists it, so the hosts look up to date.
+- [ ] `knowledge` **An alert shorter than the step is missing from `ALERTS
+      --since 1d --changes`.** At the default ~12m step the 5m-long
+      ant-on-the-web.http.errors firing didn't show at all; `--step 1m` found it.
+      Seen 2026-12-26 1x.
+- [ ] `knowledge` **anthill.json's `dependencies` order only `ah dev`.**
+      ant-on-the-web lists ant-data-farm, but ant-zookeeper runs each service's
+      pipeline on its own, so ant-on-the-web reached prod 10 minutes before the
+      migration its code needed (2026-12-26 06:45 vs 06:55 UTC). Seen 2026-12-26
+      1x.
 
 ## Seeing the page
+
+- [ ] `knowledge` **react-tooltip 6 measures a tooltip's first show before it
+      applies the `border` prop,** so the first show sits 2px lower than later
+      ones, and a synthetic mouseover sometimes never opens it while `isOpen` and
+      the DevTools hover do. Measuring only `isOpen` probes hid it. Seen
+      2026-12-26 1x.
 
 - [ ] **No browser an agent can drive.** Only the Chrome CLI
       (`--headless --screenshot`, `--dump-dom`): no clicking or navigation, a
@@ -347,6 +390,10 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       a page that doesn't scroll, `document.documentElement.clientWidth`
       read the whole window (400) while the footer stopped at 385. Measure the
       kept space from an element's box, not from `clientWidth`.
+- [ ] `env` **ant-looking-pretty's e2e fails tests while cargo compiles.** With
+      a workspace `cargo check` running, the suite took 15.6m and 5 of 214
+      tests didn't pass; alone it took 16s and all passed (2026-12-26). Don't
+      run it next to a Rust build.
 
 ## Finding things
 
@@ -365,6 +412,30 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       ant-zookeeper failed before any change, so the suite couldn't show whether
       a change broke something.
       Want: CI running `cargo test -p ant-zookeeper` on `main`.
+- [ ] `env` **`cargo test --workspace --lib` fails 13 ant-zookeeper tests.**
+      They panic at `pg.start()` in `ant-library-test/src/db.rs`, with every
+      crate's embedded Postgres starting at once; `cargo test -p ant-zookeeper
+      --lib` alone passes all 117 (2026-12-26). Test it per package. Seen
+      2026-12-26 again: `cargo test -p ant-zookeeper --test '*'` alone failed
+      27 at the same `pg.start()`, and passed all 93 with `--test-threads=4`.
+- [ ] `knowledge` **Dependabot PRs merged one after another can leave
+      Cargo.lock unresolvable.** Each was made against the old lock, and git
+      merges their hunks without conflict, so tower-http's and rs-consul's
+      entries kept naming rustls, http and http-body versions the minor group
+      had just replaced; `cargo check --locked` on main refused the lock
+      (2026-12-26). Run it after each batch of merges.
+- [ ] `knowledge` **`git add <my files> && git commit` also commits what another
+      session already staged.** The checkout is shared, and 62c10088 took
+      another session's staged deletion of ant-on-the-web's `routes/metrics.rs`
+      with it, so main didn't compile until the next commit put it back
+      (2026-12-26). Run `git diff --cached --name-only` before committing, or
+      `git commit -- <paths>`. Seen 2026-12-26 2x: the staged deletion was
+      my `git rm`; delete with plain `rm` in the shared checkout.
+- [ ] `data` **A Dependabot PR's only check is GitGuardian.** Its green check
+      says nothing about whether the bump builds: nodemailer 10, rsa 0.10 and
+      tower_governor 0.8 were green and don't compile. Each had to be checked
+      out and built by hand (2026-12-26).
+      Want: CI building and testing the projects a PR touches.
 - [ ] **Secrets live inside the repo tree.** `secrets/` and `dev-fs/…/secrets-db`
       sit next to code, so agent tooling refuses or asks before broad listings
       or greps. That slows down even safe reads like "which `build.cfg` sets
@@ -442,7 +513,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       a secret read's streams to inspect it; print only its length or a hash.
 - [ ] **zsh doesn't split an unquoted variable into words.** `set -- $pair` put
       the whole string in `$1`, so a loop read an empty secret and Twilio said
-      401. Use `${=pair}` or an array.
+      401. Use `${=pair}` or an array. Seen 2026-12-26 1x, a `for p in "3309
+      ant-looking-pretty"` loop cd'd into a path with the space in it.
 - [ ] **`head` and `curl` weren't on the shell's PATH** partway through the
       session; `/usr/bin/curl` worked. Check a failing command exists before
       reading its silence as an answer.
@@ -530,7 +602,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **ant-looking-pretty's build fails without `commit_sha`.**
       `next.config.js` returns it as the build id, and Next.js refuses an
       undefined one ("generateBuildId did not return a string"); `ah build`
-      sets it, and `build:standalone` sets it to `test`.
+      sets it, and `build:standalone` sets it to `test`. Seen 2026-12-26 1x.
 - [ ] **Grepping a cargo build's output for "error" matches crate names.** A
       wait loop stopped at `Compiling thiserror`; `^error` is cargo's.
 - [ ] **ant-data-farm's migrations' history starts at 2025-08-04.** Commit
@@ -865,6 +937,10 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       later commit that reshaped the same lines**: moving the Twilio
       key SID into a secret at 4c7337e conflicted at b866386, which made every
       `load_secret` `.parse::<Text>()`.
+- [ ] `data` **Headless Chrome can't see ant-monitor-fe's dashboards.**
+      Grafana redirects to /login, and the agents' service account token is
+      only for `ah tool ant-monitor`, so a dashboard change is checked by its
+      queries with `ah tool metrics query`, not looked at (2026-12-26).
 - [ ] `bug` **deployment_verification passed an ant-notary that never
       started.** Its 893 deploy finished at 01:52 with every step green while
       spire-server exited at once on its config ("strconv.ParseInt: parsing
