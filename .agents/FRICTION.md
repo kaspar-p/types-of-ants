@@ -272,12 +272,17 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       -f "scratchpad/wt"` found its own shell, whose command line holds the
       pattern, and `pgrep -x cargo` found another session's builds. Wait on a
       background task's notification instead. Seen 2026-12-27 2x.
+- [ ] **A foreground `ah dev`'s recorded pid isn't a process group.** (`bug`)
+      `kill -INT -<pid>` from `dev-fs/processes/ant-looking-pretty.json` failed
+      with "no such process" while the site listened; only stopping the shell
+      that ran it worked, and that left the `.json` behind. Its dependencies'
+      pids were groups and stopped cleanly. Seen 2026-12-27 1x. #3360.
 
 - [ ] **`ah dev` gives up on a dependency still compiling.** (`env`) `ah dev
       ant-looking-pretty` waited 15 minutes for ant-on-the-web on port 3231 and
       exited 1 while cargo was still on a cold build; the dependency kept
       building in its own process group, so running `ah dev` again once it
-      listened worked. Seen 2026-12-27 1x.
+      listened worked. Seen 2026-12-27 2x (also #3165).
 
 - [ ] `knowledge` **Projects that need each other are still separate
       projects.** I wrote one test running ant-notary, ant-notary-db and
@@ -505,7 +510,14 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       /sys/kernel/slab/vmap_area links to the merged cache's directory, as do
       the other names sharing it.
 - [ ] **ah system probe is for what a host can do, not what it's doing.** I
-      first put merged cache names and a sample of allocations in it.
+      first put merged cache names and a sample of allocations in it. Seen
+      2026-12-27 1x: I counted it as host setup when weighing mise bootstrap;
+      it isn't setup, every host needs it either way.
+- [ ] `name` **Only `ah system apply-boot-unit` sets up hosts.** `ah tool
+      secret` handles local secrets and `ah tool notary` handles mTLS and the
+      CA, even though docs/libre-notes.md runs both while bootstrapping. I first
+      listed all three as host-setup tooling that mise bootstrap would overlap.
+      Seen 2026-12-27 1x.
 - [ ] **tp_btf refuses a tracepoint's void * argument.** kmem_cache_alloc's
       `const void *ptr` failed the verifier ("arg1 type UNKNOWN is not a
       struct"); raw_tp reads every argument as a u64 instead.
@@ -1034,3 +1046,10 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       ant-matchmaker before it can get a certificate, and with ant-host-agent
       mTLS-only, before anything can be deployed. Found 2026-12-27 while
       writing the bootstrap.
+- [ ] `env` **`gh issue view <n> --comments` printed nothing** for #3107 and
+      #3147, no body and no error; `gh issue view <n> --json title,body,comments`
+      worked. Seen 2026-12-27 2x (also #3165).
+- [ ] `name` **A comment in `cancel_outstanding_verifications` says "phone
+      numbers are unique, so they only belong to a single user"**, but pending
+      codes aren't unique per user, so it cancels other users' codes (#3107).
+      Seen 2026-12-27 1x.
