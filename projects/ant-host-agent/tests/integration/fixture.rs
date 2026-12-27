@@ -14,7 +14,9 @@ use tempfile::NamedTempFile;
 pub struct TestFixture {
     pub archive_root_dir: PathBuf,
     /// Kept so the agent stays up until the fixture drops.
-    _consul: ConsulFixture,
+    pub consul: ConsulFixture,
+    /// The agent's own state, for what it does outside a route, like at startup.
+    pub state: AntHostAgentState,
 
     pub test_root_dir: PathBuf,
     /// Where secrets go, /etc/credstore/typesofants in prod.
@@ -68,7 +70,8 @@ impl TestFixture {
         TestFixture {
             client,
             systemd,
-            _consul: consul,
+            consul,
+            state,
             test_root_dir,
             credstore_dir,
             archive_root_dir,

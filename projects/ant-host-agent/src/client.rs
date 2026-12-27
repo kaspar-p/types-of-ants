@@ -159,8 +159,10 @@ impl AntHostAgentClient {
 
 #[async_trait]
 pub trait AntHostAgentClientFactory: Send {
-    fn new_client(&self, cfg: AntHostAgentClientConfig)
-        -> Result<AntHostAgentClient, anyhow::Error>;
+    fn new_client(
+        &self,
+        cfg: AntHostAgentClientConfig,
+    ) -> Result<AntHostAgentClient, anyhow::Error>;
 }
 pub struct RemoteAntHostAgentClientFactory;
 

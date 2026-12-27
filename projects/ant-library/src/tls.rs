@@ -8,17 +8,20 @@
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::SystemTime,
 };
 
 use anyhow::Context;
+use prometheus_client::encoding::EncodeLabelSet;
 use rustls::{
     crypto::CryptoProvider,
     pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer},
     server::WebPkiClientVerifier,
-    ClientConfig, RootCertStore, ServerConfig,
+    CertificateError, ClientConfig, RootCertStore, ServerConfig,
 };
+
+use crate::metrics::{Counter, Family};
 
 use crate::identity::{CERTIFICATE_FILE, KEY_FILE, ROOTS_FILE, TLS_DIR_VAR};
 
@@ -125,6 +128,35 @@ pub fn name_of(certificate: &CertificateDer) -> Option<String> {
         .find_map(|name| name.dnsname().map(str::to_string))
 }
 
+/// Who a certificate is: its dotted name, or its SPIFFE ID for one without, like a SPIRE agent's.
+pub fn identity_of(certificate: &CertificateDer) -> Option<String> {
+    name_of(certificate).or_else(|| {
+        let x509 = openssl::x509::X509::from_der(certificate).ok()?;
+        x509.subject_alt_names()?
+            .iter()
+            .find_map(|name| name.uri().map(str::to_string))
+    })
+}
+
+/// When a certificate was issued and when it expires, as Unix timestamps.
+pub fn validity(certificate: &CertificateDer) -> Option<(i64, i64)> {
+    let x509 = openssl::x509::X509::from_der(certificate).ok()?;
+    let epoch = openssl::asn1::Asn1Time::from_unix(0).ok()?;
+    let unix = |time: &openssl::asn1::Asn1TimeRef| {
+        let diff = epoch.diff(time).ok()?;
+        Some(i64::from(diff.days) * 86_400 + i64::from(diff.secs))
+    };
+    Some((unix(x509.not_before())?, unix(x509.not_after())?))
+}
+
+/// A certificate's SHA-256, in hex, what tells two roots apart.
+pub fn fingerprint(certificate: &CertificateDer) -> String {
+    openssl::sha::sha256(certificate)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// Who a server admits: its anthill.json's `tls.callers`, in its own role.
 #[derive(Debug, Clone)]
 pub struct Callers {
@@ -222,23 +254,30 @@ pub fn serving() -> Result<Option<Mtls>, anyhow::Error> {
         anthill_manifest::AnthillCluster::IsolatedEnvironment => crate::sd::Role::from_env()?,
     };
     Ok(Some(Mtls::new(
+        &manifest.project,
         files,
         Callers::new(tls.callers.clone(), role.as_str()),
     )))
 }
 
-/// A server's side: its certificate, and who it admits.
+/// A server's side: its certificate, who it admits, and the service its refusals count for.
 pub struct Mtls {
+    service: String,
     config: Reloading<Arc<ServerConfig>>,
     callers: Callers,
 }
 
 impl Mtls {
-    pub fn new(files: Files, callers: Callers) -> Self {
+    pub fn new(service: &str, files: Files, callers: Callers) -> Self {
         Mtls {
+            service: service.to_string(),
             config: Reloading::new(files, server_config),
             callers,
         }
+    }
+
+    pub fn service(&self) -> &str {
+        &self.service
     }
 
     /// The config for the next handshake, with the files as they are now.
@@ -248,6 +287,60 @@ impl Mtls {
 
     pub fn callers(&self) -> &Callers {
         &self.callers
+    }
+}
+
+/// Refusals, counted for the process, served by [`crate::metrics::Telemetry`] as `ant_tls_*`
+/// beside every service's own metrics, so one query covers every service.
+#[derive(Clone, Debug, Default)]
+pub struct TlsMetrics {
+    /// Handshakes refused, by the serving service and why.
+    pub handshake_failures: Family<Failure, Counter>,
+    /// Callers whose handshake passed but whom `tls.callers` doesn't name, answered 403.
+    pub denied: Family<Denied, Counter>,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+pub struct Failure {
+    pub service: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+pub struct Denied {
+    pub service: String,
+    pub caller: String,
+}
+
+pub fn metrics() -> &'static TlsMetrics {
+    static METRICS: OnceLock<TlsMetrics> = OnceLock::new();
+    METRICS.get_or_init(TlsMetrics::default)
+}
+
+/// Why a handshake failed, as `ant_tls_handshake_failures_total`'s `reason`: the design's
+/// `no_client_cert`, `unknown_ca`, `expired` and `wrong_name`, and `not_tls` for a plaintext
+/// caller, `client_refused` for a caller that refused this server's certificate, and `other`.
+pub fn reason(e: &std::io::Error) -> &'static str {
+    let Some(e) = e.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>()) else {
+        return "other";
+    };
+    match e {
+        rustls::Error::NoCertificatesPresented => "no_client_cert",
+        rustls::Error::InvalidCertificate(
+            CertificateError::UnknownIssuer | CertificateError::BadSignature,
+        ) => "unknown_ca",
+        rustls::Error::InvalidCertificate(
+            CertificateError::Expired
+            | CertificateError::ExpiredContext { .. }
+            | CertificateError::NotValidYet
+            | CertificateError::NotValidYetContext { .. },
+        ) => "expired",
+        rustls::Error::InvalidCertificate(
+            CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
+        ) => "wrong_name",
+        rustls::Error::InvalidMessage(_) | rustls::Error::InappropriateMessage { .. } => "not_tls",
+        rustls::Error::AlertReceived(_) => "client_refused",
+        _ => "other",
     }
 }
 
@@ -283,6 +376,87 @@ pub fn client(files: &Files, address: &str) -> Result<reqwest::Client, anyhow::E
         .no_proxy()
         .build()
         .context("building the client")
+}
+
+/// The certificate the server at `address` presents, read in a handshake as the identity's
+/// `files`, whatever it is: it's read to compare with the server's files, not to trust.
+pub async fn served(
+    files: &Files,
+    address: SocketAddr,
+) -> Result<CertificateDer<'static>, anyhow::Error> {
+    let config = ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(Reading(provider())))
+        .with_client_auth_cert(files.chain()?, files.key()?)
+        .context("the client's certificate and key")?;
+    let stream = tokio::net::TcpStream::connect(address)
+        .await
+        .with_context(|| format!("connecting to {address}"))?;
+    let name = rustls::pki_types::ServerName::IpAddress(address.ip().into());
+    let stream = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, stream),
+    )
+    .await
+    .with_context(|| format!("{address}'s handshake took over 10 seconds"))?
+    .with_context(|| format!("the handshake with {address}"))?;
+    stream
+        .get_ref()
+        .1
+        .peer_certificates()
+        .and_then(|chain| chain.first())
+        .map(|certificate| certificate.clone().into_owned())
+        .with_context(|| format!("{address} presented no certificate"))
+}
+
+/// Accepts any server's certificate, checking only its handshake signatures, for [`served`].
+#[derive(Debug)]
+struct Reading(Arc<CryptoProvider>);
+
+impl rustls::client::danger::ServerCertVerifier for Reading {
+    fn verify_server_cert(
+        &self,
+        _: &CertificateDer<'_>,
+        _: &[CertificateDer<'_>],
+        _: &rustls::pki_types::ServerName<'_>,
+        _: &[u8],
+        _: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        certificate: &CertificateDer<'_>,
+        signature: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            certificate,
+            signature,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        certificate: &CertificateDer<'_>,
+        signature: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            certificate,
+            signature,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
 }
 
 /// Resolves every name to one address's: a server's identity, like machine.antworker001, is a

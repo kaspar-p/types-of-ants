@@ -5,6 +5,7 @@ use std::{net::SocketAddr, sync::Arc};
 
 use ant_library::{
     identity,
+    metrics::Telemetry,
     serve::serve_mtls,
     tls::{self, Caller, Callers, Files, Mtls},
 };
@@ -12,9 +13,16 @@ use ant_library_test::tls_fixture::Ca;
 use axum::{routing::get, Extension, Router};
 use http::StatusCode;
 use tempfile::TempDir;
+use rustls::pki_types::pem::PemObject;
+use tower::ServiceExt;
 
 /// A server whose only route says who called, admitting `callers` in `role`.
 async fn server(files: &TempDir, callers: &[&str], role: &str) -> SocketAddr {
+    server_of("test-service", files, callers, role).await
+}
+
+/// The same, counting its refusals as `service`'s: one test's, since the counts are the process's.
+async fn server_of(service: &str, files: &TempDir, callers: &[&str], role: &str) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let router = Router::new().route(
@@ -22,6 +30,7 @@ async fn server(files: &TempDir, callers: &[&str], role: &str) -> SocketAddr {
         get(|Extension(Caller(name)): Extension<Caller>| async move { name }),
     );
     let mtls = Mtls::new(
+        service,
         Files::new(files.path()),
         Callers::new(callers.iter().map(|c| c.to_string()).collect(), role),
     );
@@ -211,5 +220,150 @@ fn files_name_is_the_certificates_dotted_name() {
     assert_eq!(
         Files::new(files.path()).name().unwrap(),
         "service.ant-zookeeper.infra"
+    );
+}
+
+/// What every service serves at /metrics, from this process's counts.
+async fn metrics() -> String {
+    let res = Telemetry::new("ant-library-test")
+        .metrics_router()
+        .oneshot(
+            http::Request::get("/metrics")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = http_body_util::BodyExt::collect(res.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    String::from_utf8(body.to_vec()).unwrap()
+}
+
+/// A client that trusts the server but has no certificate of ours, by the reason it was refused.
+#[tokio::test]
+async fn serve_mtls_counts_a_handshake_failure_by_its_reason() {
+    let ca = Ca::new("test root");
+    let server_files = ca.issue("machine.antworker004");
+    let address = server_of("counts-a-failure", &server_files, &["user.*"], "infra").await;
+    let client = Ca::new("other root").issue("user.kaspar");
+    std::fs::copy(
+        server_files.path().join(identity::ROOTS_FILE),
+        client.path().join(identity::ROOTS_FILE),
+    )
+    .unwrap();
+
+    assert!(call(&client, "machine.antworker004", address)
+        .await
+        .is_err());
+
+    let metrics = metrics().await;
+    assert!(
+        metrics.contains(
+            r#"ant_tls_handshake_failures_total{service="counts-a-failure",reason="unknown_ca"} 1"#
+        ),
+        "{metrics}"
+    );
+}
+
+/// A caller whose handshake passed but who isn't in `tls.callers`, answered 403.
+#[tokio::test]
+async fn serve_mtls_counts_a_denied_caller() {
+    let ca = Ca::new("test root");
+    let server_files = ca.issue("machine.antworker004");
+    let address = server_of(
+        "counts-a-denial",
+        &server_files,
+        &["service.ant-zookeeper"],
+        "infra",
+    )
+    .await;
+
+    let res = call(
+        &ca.issue("service.ant-on-the-web.infra"),
+        "machine.antworker004",
+        address,
+    )
+    .await
+    .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+    let metrics = metrics().await;
+    assert!(
+        metrics.contains(
+            r#"ant_tls_denied_total{service="counts-a-denial",caller="service.ant-on-the-web.infra"} 1"#
+        ),
+        "{metrics}"
+    );
+}
+
+/// What a port serves, read by dialing it, so a program that didn't reload its files shows.
+#[tokio::test]
+async fn served_is_the_certificate_a_server_presents() {
+    let ca = Ca::new("test root");
+    let server_files = ca.issue("machine.antworker004");
+    let address = server(&server_files, &["user.*"], "infra").await;
+    let caller = ca.issue("machine.antworker005");
+    let client = Files::new(caller.path());
+
+    let served = tls::served(&client, address).await.unwrap();
+    assert_eq!(
+        tls::name_of(&served).as_deref(),
+        Some("machine.antworker004")
+    );
+
+    ca.issue_into("machine.renamed", server_files.path());
+
+    let served = tls::served(&client, address).await.unwrap();
+    assert_eq!(tls::name_of(&served).as_deref(), Some("machine.renamed"));
+}
+
+#[test]
+fn validity_is_when_the_certificate_was_issued_and_expires() {
+    let ca = Ca::new("test root");
+    let files = ca.issue("service.ant-zookeeper.infra");
+    let certificate = rustls::pki_types::CertificateDer::from_pem_file(
+        files.path().join(identity::CERTIFICATE_FILE),
+    )
+    .unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+
+    let (issued, expires) = tls::validity(&certificate).unwrap();
+
+    assert!((now - 60..=now + 60).contains(&issued), "{issued} vs {now}");
+    assert!(
+        (now + 86_400 - 60..=now + 86_400 + 60).contains(&expires),
+        "{expires} vs {now}"
+    );
+}
+
+/// ant-host-agent reads every service's certificate each minute as its machine, which few
+/// services admit: a caller that asks for nothing is refused nothing.
+#[tokio::test]
+async fn served_counts_no_denial() {
+    let ca = Ca::new("test root");
+    let server_files = ca.issue("service.ant-on-the-web.prod");
+    let address = server_of(
+        "reads-count-no-denial",
+        &server_files,
+        &["service.ant-zookeeper"],
+        "prod",
+    )
+    .await;
+    let caller = ca.issue("machine.antworker004");
+
+    tls::served(&Files::new(caller.path()), address)
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    let metrics = metrics().await;
+    assert!(
+        !metrics.contains(r#"service="reads-count-no-denial""#),
+        "{metrics}"
     );
 }

@@ -76,13 +76,18 @@ pub async fn verify_deployment(
     version: &str,
     host: &str,
 ) -> Result<(), anyhow::Error> {
-    let ant_host_agent = ant_host_agent(state, host).await?;
     let deadline = Instant::now() + UNREACHABLE_FOR;
     let service = loop {
         let req = GetServiceRequest {
             service_id: project.to_string(),
         };
-        match ant_host_agent.get_service(req).await {
+        // Looked up each time: ant-host-agent restarting onto a version with `tls` registers
+        // https once it's up, and the agent before served plaintext.
+        let answer = match ant_host_agent(state, host).await {
+            Ok(ant_host_agent) => ant_host_agent.get_service(req).await,
+            Err(e) => Err(e),
+        };
+        match answer {
             Ok(res) => break res.service,
             Err(e) if Instant::now() < deadline => {
                 info!(host = %host, service_id = %project, "ant-host-agent not answering yet: {e}");

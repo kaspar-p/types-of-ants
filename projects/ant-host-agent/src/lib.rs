@@ -1,3 +1,4 @@
+pub mod certificates;
 pub mod client;
 mod consul;
 mod err;

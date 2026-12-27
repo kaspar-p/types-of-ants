@@ -25,7 +25,7 @@ use hyper_util::{
 use tower::ServiceExt;
 use tracing::{debug, info, warn};
 
-use crate::tls::{name_of, Caller, Mtls};
+use crate::tls::{self, name_of, Caller, Denied, Failure, Mtls};
 
 /// The listening sockets systemd passed this process, until each is taken.
 fn inherited() -> &'static Mutex<Vec<std::net::TcpListener>> {
@@ -203,14 +203,25 @@ async fn handshake(
         tokio_rustls::TlsAcceptor::from(config).accept(stream),
     )
     .await;
+    let failed = |reason: &str| {
+        tls::metrics()
+            .handshake_failures
+            .get_or_create(&Failure {
+                service: mtls.service().to_string(),
+                reason: reason.to_string(),
+            })
+            .inc();
+    };
     let stream = match accepted {
         Ok(Ok(stream)) => stream,
         Ok(Err(e)) => {
             debug!("handshake failed: {e}");
+            failed(tls::reason(&e));
             return None;
         }
         Err(_) => {
             debug!("handshake took longer than {HANDSHAKE:?}");
+            failed("timeout");
             return None;
         }
     };
@@ -224,10 +235,20 @@ async fn handshake(
         Some(name) if mtls.callers().admits(&name) => router.layer(Extension(Caller(name))),
         name => {
             let name = name.unwrap_or_else(|| "a certificate naming no one".to_string());
-            warn!("ANT-ERR-216: refusing {name}, not among the service's tls.callers");
+            let service = mtls.service().to_string();
+            // Counted per request refused: a caller that only reads the certificate, like
+            // ant-host-agent's ops reads, asks for nothing.
             Router::new().fallback(move || {
-                let name = name.clone();
+                let (name, service) = (name.clone(), service.clone());
                 async move {
+                    warn!("ANT-ERR-216: refusing {name}, not among the service's tls.callers");
+                    tls::metrics()
+                        .denied
+                        .get_or_create(&Denied {
+                            service,
+                            caller: name.clone(),
+                        })
+                        .inc();
                     (
                         StatusCode::FORBIDDEN,
                         format!("{name} may not call this service."),

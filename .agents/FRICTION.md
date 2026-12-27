@@ -886,3 +886,24 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       ant-library's tls tests took 60 to 80 seconds each, nearly all of it in
       `reqwest::Client::new()` reading the system's proxies; with `.no_proxy()`
       it's 5 ms. Took a timing test to find, since nothing logs it (2026-12-27).
+      Seen 2026-12-27 2x: `ah tool metrics labels` hung past 120s, while the
+      same tool's queries a minute before answered at once.
+- [ ] `bug` **Unwinding a deployment of the version already running changes
+      nothing.** A version is its commit's, so a second deploy of the same
+      commit (`898-...-b694df9a` twice, installed as `.1` and `.2`) unwinds to
+      "the version before", which is itself: ant-zookeeper reported ant-host-agent
+      "unwound" while antworker001 kept running `.2`, serving TLS that Consul
+      didn't say it served. Seen 2026-12-27 1x.
+- [ ] `knowledge` **promtool sees no series between samples more than 5 minutes
+      apart.** An alert test with `interval: 1h` or `10m` found nothing at most
+      eval times: an instant query looks back 5 minutes. Sample every minute.
+      Seen 2026-12-27 1x.
+- [ ] `data` **ant-host-agent's lines aren't in Loki.** `ah tool logs
+      ant-host-agent:infra` and `:prod` found none in 3 hours; its log file on
+      antworker001 (`current/logs/`) had them, like "handshake failed" each
+      second. Seen 2026-12-27 1x.
+- [ ] `bug` **ant-host-agent's startup scan skips services deployed with an
+      older anthill.json.** antworker001's ant-matchmaker, ant-tunneler and
+      ant-measuring-the-database manifests name secrets as strings, without
+      `format`, so ANT-ERR-151 skips them and they keep the registration from
+      before. Seen 2026-12-27 1x.

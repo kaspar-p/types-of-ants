@@ -211,3 +211,140 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, job: ant-data-farm, instance: antworker006, role: prod}
             exp_annotations: {summary: "ant-data-farm's database on antworker006 is down"}
+
+  - name: a workload certificate issued over 3 days ago is a stalled renewal, an agent's after 16
+    interval: 1m
+    input_series:
+      # Issued at time 0, never again.
+      - series: 'ant_tls_certificate_issued_timestamp_seconds{instance="antworker004", identity="service.ant-on-the-web.prod", service="ant-on-the-web", source="file"}'
+        values: "0x6000"
+      - series: 'ant_tls_certificate_issued_timestamp_seconds{instance="antworker004", identity="spiffe://typesofants.org/spire/agent/join_token/x", service="ant-notary-agent", source="file"}'
+        values: "0x6000"
+    alert_rule_test:
+      - eval_time: 2d
+        alertname: tls.renewal_stalled
+        exp_alerts: []
+      - eval_time: 4d
+        alertname: tls.renewal_stalled
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: antworker004, identity: service.ant-on-the-web.prod, service: ant-on-the-web, source: file}
+            exp_annotations: {summary: "service.ant-on-the-web.prod on antworker004 was issued 4d 0h 0m 0s ago and isn't being renewed"}
+
+  - name: a service serving a certificate other than its files for an hour didn't reload
+    interval: 1m
+    input_series:
+      - series: 'ant_tls_certificate_expiry_timestamp_seconds{instance="antworker004", identity="service.ant-on-the-web.prod", service="ant-on-the-web", source="file"}'
+        values: "2000000x120"
+      - series: 'ant_tls_certificate_expiry_timestamp_seconds{instance="antworker004", identity="service.ant-on-the-web.prod", service="ant-on-the-web", source="served"}'
+        values: "1000000x120"
+      - series: 'ant_tls_certificate_expiry_timestamp_seconds{instance="antworker004", identity="machine.antworker004", service="ant-host-agent", source="file"}'
+        values: "2000000x120"
+      - series: 'ant_tls_certificate_expiry_timestamp_seconds{instance="antworker004", identity="machine.antworker004", service="ant-host-agent", source="served"}'
+        values: "2000000x120"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: tls.not_reloaded
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: tls.not_reloaded
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: antworker004, service: ant-on-the-web}
+            exp_annotations: {summary: "ant-on-the-web on antworker004 serves a certificate other than its files"}
+
+  - name: a certificate with under 14 days left is expiring
+    interval: 1m
+    input_series:
+      # Expires 13 days after time 0.
+      - series: 'ant_tls_certificate_expiry_timestamp_seconds{instance="antworker004", identity="machine.antworker004", service="ant-host-agent", source="file"}'
+        values: "1123200x120"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: tls.certificate_expiring
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: antworker004, identity: machine.antworker004, service: ant-host-agent, source: file}
+            exp_annotations: {summary: "machine.antworker004 on antworker004 (file) expires in 13 days"}
+
+  - name: a root one host lacks for an hour is a disagreement
+    interval: 1m
+    input_series:
+      - series: 'ant_tls_roots{instance="antworker001", fingerprint="aa"}'
+        values: "999999999999x120"
+      - series: 'ant_tls_roots{instance="antworker002", fingerprint="aa"}'
+        values: "999999999999x120"
+      - series: 'ant_tls_roots{instance="antworker001", fingerprint="bb"}'
+        values: "999999999999x120"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: tls.roots_disagree
+        exp_alerts:
+          - exp_labels: {severity: warning, fingerprint: bb}
+            exp_annotations: {summary: "Only 1 hosts hold the root bb"}
+
+  - name: a root with under a year left is expiring
+    interval: 1m
+    input_series:
+      # Expires 300 days after time 0, on two hosts.
+      - series: 'ant_tls_roots{instance="antworker001", fingerprint="aa"}'
+        values: "25920000x120"
+      - series: 'ant_tls_roots{instance="antworker002", fingerprint="aa"}'
+        values: "25920000x120"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: tls.root_expiring
+        exp_alerts:
+          - exp_labels: {severity: warning, fingerprint: aa}
+            exp_annotations: {summary: "The root aa expires in 300 days, replace it (docs/operating-ant-notary.md)"}
+
+  - name: any refused handshake or denied caller is a rejection
+    interval: 1m
+    input_series:
+      - series: 'ant_tls_handshake_failures_total{instance="antworker004", job="ant-host-agent", service="ant-host-agent", reason="not_tls"}'
+        values: "0 0 3 3 3"
+      - series: 'ant_tls_denied_total{instance="antworker004", job="ant-host-agent", service="ant-host-agent", caller="service.ant-on-the-web.prod"}'
+        values: "0 0 0 1 1"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: tls.rejections
+        exp_alerts:
+          - exp_labels: {severity: warning, service: ant-host-agent, reason: not_tls}
+            exp_annotations: {summary: "ant-host-agent refused 3 callers in 10 minutes: not_tls"}
+          - exp_labels: {severity: warning, service: ant-host-agent, caller: service.ant-on-the-web.prod}
+            exp_annotations: {summary: "ant-host-agent refused 1 callers in 10 minutes: service.ant-on-the-web.prod"}
+
+  - name: ant-notary unreachable for 10 minutes is down
+    interval: 1m
+    input_series:
+      - series: 'up{job="ant-notary", instance="antworker004", role="infra"}'
+        values: "1 0x15"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: notary.down
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: notary.down
+        exp_alerts:
+          - exp_labels: {severity: warning, job: ant-notary, instance: antworker004, role: infra}
+            exp_annotations: {summary: "ant-notary on antworker004 is unreachable, no certificate is being replaced"}
+
+  - name: an agent with no good sync for an hour is down, one syncing isn't
+    interval: 1m
+    input_series:
+      # antworker001 synced until 10m, then never again; antworker002 keeps syncing; antworker003
+      # restarted and never synced.
+      - series: 'spire_agent_manager_sync_fetch_entries_updates{instance="antworker001", status="OK"}'
+        values: "0+1x10 10x120"
+      - series: 'spire_agent_manager_sync_fetch_entries_updates{instance="antworker002", status="OK"}'
+        values: "0+1x130"
+      - series: 'up{job="ant-notary-agent", instance="antworker003"}'
+        values: "1x130"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: notary.agent_down
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: notary.agent_down
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: antworker001}
+            exp_annotations: {summary: "ant-notary-agent on antworker001 can't reach ant-notary, its host's certificates aren't being replaced"}
+          - exp_labels: {severity: warning, instance: antworker003}
+            exp_annotations: {summary: "ant-notary-agent on antworker003 can't reach ant-notary, its host's certificates aren't being replaced"}

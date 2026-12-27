@@ -47,7 +47,22 @@ async fn main() {
     info!("Initializing routes...");
     let api = make_routes(state.clone()).expect("init api");
 
-    let telemetry = ant_library::metrics::Telemetry::new("ant-host-agent");
+    let mut telemetry = ant_library::metrics::Telemetry::new("ant-host-agent");
+    // spire-agent's data, beside the agent's own PERSIST_DIR.
+    let agent_data = PathBuf::from(dotenv::var("PERSIST_DIR").expect("No PERSIST_DIR variable."))
+        .parent()
+        .expect("PERSIST_DIR has a parent")
+        .join(ant_library::identity::NOTARY_AGENT_SERVICE_ID)
+        .join("data")
+        .join("agent-data.json");
+    let certificates = ant_host_agent::certificates::Certificates::new(
+        state.credstore_dir.clone(),
+        state.install_root_dir.clone(),
+        agent_data,
+    );
+    telemetry
+        .register_shared(|registry| registry.register_collector(Box::new(certificates.clone())));
+    certificates.spawn();
     let api = telemetry.instrument(api);
     telemetry.serve().await.expect("failed to serve metrics");
 
@@ -75,6 +90,9 @@ async fn main() {
     let (slice, scan) = tokio::try_join!(slice_handle, scan_handle).expect("join error");
     if let Err(scan) = scan {
         error!("ANT-ERR-027: Failed to scan for existing typesofants services: {scan}");
+    }
+    if let Err(e) = ant_host_agent::systemd::scan::register_agent(&state).await {
+        error!("ANT-ERR-219: Failed to register ant-host-agent itself with Consul: {e:#}");
     }
     if let Err(slice) = slice {
         error!("ANT-ERR-028: Failed to ensure {SLICE_NAME} exists: {slice}");

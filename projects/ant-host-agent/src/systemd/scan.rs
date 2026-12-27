@@ -6,7 +6,7 @@ use anyhow::Context;
 use tracing::{debug, info, instrument, warn};
 use zbus_systemd::{systemd1::ServiceProxy, zbus};
 
-use crate::{state::AntHostAgentState, systemd::slice::SLICE_NAME};
+use crate::{installation::AGENT_SERVICE_ID, state::AntHostAgentState, systemd::slice::SLICE_NAME};
 
 /// A deployed service on this host.
 pub(crate) struct Installation {
@@ -72,6 +72,17 @@ async fn deregister_stale(install_root: &Path, sd: &ServiceDiscoveryWriter) {
         deregistered.len(),
         deregistered.join(", ")
     );
+}
+
+/// Register the agent itself from its `current` installation. Restarting onto a new version, it
+/// starts before its own unit is active, so the scan of active units misses it, and Consul would
+/// keep the version before's registration, like a scheme of http for an agent now serving TLS.
+pub async fn register_agent(state: &AntHostAgentState) -> Result<(), anyhow::Error> {
+    let found = installation(
+        &state.install_root_dir,
+        &format!("{AGENT_SERVICE_ID}.service"),
+    )?;
+    crate::consul::register(state, &found.service_id, &found.manifest, &found.dir).await
 }
 
 /// On startup, scan for all ACTIVE systemd units in the typesofants slice and register them with

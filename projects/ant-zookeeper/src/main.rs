@@ -37,7 +37,12 @@ async fn main() -> Result<(), anyhow::Error> {
     create_dir_all(&root_dir)?;
 
     // Read again whenever it's needed: only ant-matchmaker's hosts, the Consul agents, are read once.
-    let services = ServicesFile::new(find_up("services.json"));
+    let services_json = find_up("services.json");
+    let repository = services_json
+        .parent()
+        .context("services.json has no directory")?
+        .to_path_buf();
+    let services = ServicesFile::new(services_json);
     let matchmakers = services.read()?;
 
     // ant-zookeeper-db, in the laptop's own Consul, where `ah dev` registers it.
@@ -64,7 +69,7 @@ async fn main() -> Result<(), anyhow::Error> {
     // Its identity, minted by prod's ant-notary, the one CA, before any deployment reaches a host's
     // ant-host-agent with it, and again each hour it's due. Without ant-notary it starts anyway:
     // plaintext agents don't need it.
-    let notary = Arc::new(Server::new("prod", &root_dir)?);
+    let notary = Arc::new(Server::new("prod", &repository)?);
     let identity_name = identity::service_name("ant-zookeeper", Role::Infra.as_str());
     let identity_files = notary::laptop_files(&root_dir, &identity_name);
     keep_identity(&notary, &identity_files, &identity_name).await;

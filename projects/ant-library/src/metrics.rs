@@ -30,7 +30,10 @@ use http::{header::CONTENT_TYPE, HeaderValue, StatusCode};
 use http_body::{Frame, SizeHint};
 use prometheus_client::{
     collector::Collector,
-    encoding::{text::encode, DescriptorEncoder, EncodeLabelSet, EncodeMetric},
+    encoding::{
+        text::{encode_eof, encode_registry},
+        DescriptorEncoder, EncodeLabelSet, EncodeMetric,
+    },
     metrics::{
         counter::ConstCounter, gauge::ConstGauge, histogram::exponential_buckets, MetricType,
     },
@@ -198,6 +201,10 @@ fn request_buckets() -> Histogram {
 /// same names from two services never mix: ant-on-the-web's are ant_on_the_web_*.
 pub struct Telemetry {
     registry: Arc<RwLock<Registry>>,
+    /// Metrics named the same in every service, `ant_*`, each labeled with what it's about, like
+    /// `ant_tls_handshake_failures_total{service}`: the service's prefix would make them one
+    /// name per service.
+    shared: Arc<RwLock<Registry>>,
     http: HttpMetrics,
 }
 
@@ -254,10 +261,30 @@ impl Telemetry {
             .set(1);
         registry.register("build_info", "The running build.", build);
 
+        let mut shared = Registry::with_prefix("ant");
+        let tls = crate::tls::metrics();
+        shared.register(
+            "tls_handshake_failures",
+            "TLS handshakes refused, by the serving service and why.",
+            tls.handshake_failures.clone(),
+        );
+        shared.register(
+            "tls_denied",
+            "Callers whose handshake passed but whom tls.callers doesn't name, by service.",
+            tls.denied.clone(),
+        );
+
         Self {
             registry: Arc::new(RwLock::new(registry)),
+            shared: Arc::new(RwLock::new(shared)),
             http,
         }
+    }
+
+    /// Register metrics named the same in every service, under `ant_`.
+    pub fn register_shared<M>(&mut self, register: impl FnOnce(&mut Registry) -> M) -> M {
+        let mut shared = self.shared.write().expect("metrics registry poisoned");
+        register(&mut shared)
     }
 
     /// Register a service's `metrics!` struct, named under the service: `Metrics::register`.
@@ -285,7 +312,7 @@ impl Telemetry {
     pub fn metrics_router(&self) -> Router {
         Router::new()
             .route("/metrics", get(render))
-            .with_state(self.registry.clone())
+            .with_state((self.registry.clone(), self.shared.clone()))
     }
 
     /// Serve `/metrics` on `METRICS_PORT`, its own listener: gateway routes only ever point at
@@ -444,11 +471,16 @@ async fn record_request(State(http): State<HttpMetrics>, req: Request, next: Nex
     )
 }
 
-async fn render(State(registry): State<Arc<RwLock<Registry>>>) -> Response {
+type Registries = (Arc<RwLock<Registry>>, Arc<RwLock<Registry>>);
+
+async fn render(State((registry, shared)): State<Registries>) -> Response {
     let mut text = String::new();
     let encoded = {
         let registry = registry.read().expect("metrics registry poisoned");
-        encode(&mut text, &registry)
+        let shared = shared.read().expect("metrics registry poisoned");
+        encode_registry(&mut text, &registry)
+            .and_then(|()| encode_registry(&mut text, &shared))
+            .and_then(|()| encode_eof(&mut text))
     };
     match encoded {
         Ok(()) => (
