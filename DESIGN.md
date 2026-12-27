@@ -86,7 +86,15 @@ flowchart LR
 ```
 
 - **Replicate** unpacks the build tarball, injects `.env` (including the
-  instance's `additional_vars`) and a `VERSION` file, and sends it to the host.
+  instance's `additional_vars`) and a `VERSION` file, and sends it to the host,
+  from a directory under ant-zookeeper's `tmp/` that's removed when the step
+  ends.
+- ant-zookeeper keeps a project's builds in `artifacts-db/` for its 4 newest
+  activated revisions, its revision still collecting artifacts, and each
+  revision a deployment can still need: one still running, failed or
+  retryable, and on each resource the revision that finished there last and
+  the one an unwind would put back (`src/artifacts.rs`). It removes the rest at
+  each activation, and on startup also every file no artifact row names.
 - **Deploy** calls `enable_service` on the host's ant-host-agent (port 3232),
   which installs to `~/service/<service_id>/<version>/` and restarts the systemd
   unit.

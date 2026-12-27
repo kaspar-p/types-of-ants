@@ -152,7 +152,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       backslashes.
 - [ ] `env` **zsh expands an unquoted `--include=*.md`.** `grep -r ...
       --include=*.md` failed "no matches found" before grep ran; quote the
-      glob. Seen 2026-12-26 1x.
+      glob. Seen 2026-12-26 2x.
 - [ ] `knowledge` **macOS sed has no `\b`.** A `s/word\b/.../` silently
       matches nothing there; use Python or perl for word-boundary renames. Seen
       2026-12-26 2x: a `ConsulKv` rename did nothing.
@@ -640,6 +640,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **ANT-ERR numbers have no registry.** I picked ANT-ERR-189 as "next" from
       a grep that missed ant-base-db's `dump.rs`, which has it. The next free
       number is only `git grep -hoE 'ANT-ERR-[0-9]+' | sort -t- -k3 -n | tail`.
+      Seen 2026-12-26 1x: 213 was free when I looked and another session's
+      uncommitted work had it by my commit; look again just before committing.
 - [ ] **The shell is zsh: `$VAR` holding several paths is one word.** `rustfmt
       $FILES` and `psql` wrappers in a variable failed as one path; `set --`
       and `"$@"` split them.

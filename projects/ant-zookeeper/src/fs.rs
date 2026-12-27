@@ -31,13 +31,8 @@ pub fn global_envs_file_name(environment: &str) -> String {
     format!("{environment}.build.cfg")
 }
 
-pub(crate) fn services_persist_dir(root_dir: &PathBuf) -> PathBuf {
-    root_dir.join("services-db")
-}
-
-/// Scratch space for unpacking and repacking artifacts, on the same filesystem as `artifacts-db`
-/// and `services-db` so a finished tarball is moved out, not copied. Nothing in it outlives the
-/// request or step that made it.
+/// Scratch space for unpacking and repacking artifacts, on the same filesystem as `artifacts-db`.
+/// Nothing in it outlives the request or step that made it.
 pub(crate) fn scratch_dir(root_dir: &Path) -> PathBuf {
     root_dir.join("tmp")
 }
@@ -52,14 +47,6 @@ pub fn clear_scratch(root_dir: &Path) -> Result<(), std::io::Error> {
         Err(e) => return Err(e),
     }
     std::fs::create_dir_all(&scratch)
-}
-
-pub(crate) fn services_file_name(
-    project: &str,
-    arch: Option<&HostArchitecture>,
-    version: &str,
-) -> String {
-    format!("{}.deployable", artifact_file_name(project, arch, version))
 }
 
 #[cfg(test)]

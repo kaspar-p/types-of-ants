@@ -58,7 +58,6 @@ async fn main() -> Result<(), anyhow::Error> {
             .collect(),
     );
 
-    let state_root_dir = root_dir.clone();
     let secrets = SecretStore::new(root_dir.clone(), Arc::new(Keychain::secrets_db()));
     let renewal_secrets = secrets.clone();
     let state = AntZookeeperState {
@@ -88,6 +87,7 @@ async fn main() -> Result<(), anyhow::Error> {
     };
 
     let renewal_services = state.services.clone();
+    let startup_state = state.clone();
     let app = ant_zookeeper::make_routes(state)?;
 
     // Setup the iteration thread, to slowly progress the pipeline
@@ -157,7 +157,12 @@ async fn main() -> Result<(), anyhow::Error> {
         .unwrap_or_else(|_| panic!("failed to bind server to {port}"));
     // Holding the port, this is the only ant-zookeeper on the laptop, so no step or upload is
     // using the scratch directory yet: whatever's there, a killed run left.
-    ant_zookeeper::fs::clear_scratch(&state_root_dir).context("clear the scratch directory")?;
+    ant_zookeeper::fs::clear_scratch(&startup_state.root_dir)
+        .context("clear the scratch directory")?;
+    // No upload is running either, so a file no artifact names is no upload's.
+    ant_zookeeper::artifacts::prune_at_startup(&startup_state)
+        .await
+        .context("prune artifacts")?;
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await

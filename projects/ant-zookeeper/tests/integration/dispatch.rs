@@ -198,6 +198,31 @@ async fn dispatch_artifact_replication_leaves_no_scratch_behind() {
     assert_eq!(scratch(&fixture), Vec::<String>::new());
 }
 
+/// The tarball made for a host is sent to it and needed again by no one: a copy kept of each was
+/// 23 GB, the oldest holding the secrets artifacts carried until 2026-11-26.
+#[test]
+#[traced_test]
+async fn dispatch_artifact_replication_keeps_no_copy_of_what_it_sends() {
+    let fixture = Fixture::new(function_name!()).await;
+    for env in ["beta", "prod"] {
+        fixture.secret(env, "jwt", b"secret");
+    }
+    let revision_id = upsert_revision(&fixture).await;
+    upload_artifact(&fixture, &revision_id, "aarch64", "v1").await;
+
+    dispatch(
+        fixture.state.clone(),
+        artifact_replication_dispatch(&revision_id, "antworker001", "v1"),
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        !fixture.state.root_dir.join("services-db").exists(),
+        "ant-zookeeper kept the tarball it sent"
+    );
+}
+
 #[test]
 #[traced_test]
 async fn dispatch_artifact_replication_leaves_no_scratch_behind_when_it_fails() {

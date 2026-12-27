@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use tar::Archive;
 use tempfile::tempdir_in;
 use tokio::fs::create_dir_all;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::fs::{
     artifact_file_name, artifact_persist_dir, envs_persist_dir, project_envs_file_name, scratch_dir,
@@ -429,6 +429,12 @@ async fn register_artifact(
                 crate::pipeline::dag::build_dag(&state.engine, &revision.0, &config).await?;
 
             info!("Created deployment pipeline: {pipeline_id}");
+
+            // An activation is when a project's revisions grow by one, so the oldest can go. The
+            // upload succeeded either way: what's left is only disk.
+            if let Err(e) = crate::artifacts::prune(&state).await {
+                error!("ANT-ERR-214: Can't remove artifacts past retention: {e:#}");
+            }
         } else {
             info!(
                 "Revision not active: registered {versions:?}, requires {required_service_arches:?}, has {registered_global_arches:?}, missing architectures: {missing_service_arches:?}",

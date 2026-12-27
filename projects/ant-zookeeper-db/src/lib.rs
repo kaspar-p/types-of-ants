@@ -316,6 +316,122 @@ impl AntZooStorageClient {
         Ok(())
     }
 
+    /// Every artifact no deployment can need again, as (artifact id, local path). Each project
+    /// keeps its revision still collecting artifacts, its `kept_per_project` newest activated ones,
+    /// those whose deployment can still run, fail or be retried, and on each resource, what
+    /// finished there last and what an unwind of a deployment still going would put back: the
+    /// newest revision older than it that finished there, as `build_unwind_dispatches` finds it.
+    pub async fn artifacts_past_retention(
+        &self,
+        kept_per_project: i64,
+    ) -> Result<Vec<(String, PathBuf)>, anyhow::Error> {
+        let con = self.db.get().await?;
+
+        let rows = con
+            .query(
+                "
+                with going as (
+                    select p.pipeline_id, p.revision_id, r.revision_seq
+                    from pipeline_engine_pipeline p
+                        join revision r on p.revision_id = r.revision_id
+                    where
+                        p.state in ('building', 'active', 'failed', 'unwinding')
+                        or exists (
+                            select 1 from pipeline_engine_node n
+                            where n.pipeline_id = p.pipeline_id and (
+                                n.state in ('pending', 'executable', 'in_progress')
+                                or (p.state <> 'superseded' and n.state = 'unwind_failed')
+                            )
+                        )
+                ),
+                finished as (
+                    select n.resource_key, p.revision_id, r.revision_seq
+                    from pipeline_engine_node n
+                        join pipeline_engine_pipeline p on n.pipeline_id = p.pipeline_id
+                        join revision r on p.revision_id = r.revision_id
+                    where n.resource_key is not null and n.state = 'finished'
+                ),
+                kept as (
+                    select revision_id from revision where activated_at is null
+                    union
+                    select revision_id from (
+                        select
+                            revision_id,
+                            row_number() over (
+                                partition by project_id order by revision_seq desc
+                            ) as newest
+                        from revision
+                        where activated_at is not null
+                    ) activated
+                    where newest <= $1
+                    union
+                    select revision_id from going
+                    union
+                    (
+                        select distinct on (resource_key) revision_id
+                        from finished
+                        order by resource_key, revision_seq desc
+                    )
+                    union
+                    select restored.revision_id
+                    from going
+                        join pipeline_engine_node n on n.pipeline_id = going.pipeline_id
+                        cross join lateral (
+                            select f.revision_id
+                            from finished f
+                            where f.resource_key = n.resource_key
+                                and f.revision_seq < going.revision_seq
+                            order by f.revision_seq desc
+                            limit 1
+                        ) restored
+                    where n.resource_key is not null
+                )
+                select artifact_id, local_path
+                from artifact
+                where revision_id not in (select revision_id from kept)
+                ",
+                &[&kept_per_project],
+            )
+            .await
+            .with_context(|| format!("{}: {kept_per_project}", function_name!()))?;
+
+        rows.iter()
+            .map(|row| -> Result<_, anyhow::Error> {
+                Ok((
+                    row.get("artifact_id"),
+                    PathBuf::from_str(row.get("local_path"))?,
+                ))
+            })
+            .collect()
+    }
+
+    /// Every artifact's local path, relative to where artifacts are stored.
+    pub async fn artifact_paths(&self) -> Result<Vec<PathBuf>, anyhow::Error> {
+        let con = self.db.get().await?;
+
+        let rows = con
+            .query("select local_path from artifact", &[])
+            .await
+            .with_context(|| function_name!().to_string())?;
+
+        rows.iter()
+            .map(|row| Ok(PathBuf::from_str(row.get("local_path"))?))
+            .collect()
+    }
+
+    pub async fn delete_artifact(&self, artifact_id: &str) -> Result<(), anyhow::Error> {
+        let con = self.db.get().await?;
+
+        con.execute(
+            "delete from artifact where artifact_id = $1",
+            &[&artifact_id],
+        )
+        .await
+        .with_context(|| format!("{}: {artifact_id}", function_name!()))?;
+
+        Ok(())
+    }
+
     pub async fn register_new_secret_version(
         &self,
         secret_name: &str,

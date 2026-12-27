@@ -11,17 +11,14 @@ use anyhow::Context;
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use tar::Archive;
 use tempfile::tempdir_in;
-use tokio::{
-    fs::{create_dir_all, OpenOptions},
-    io::AsyncWriteExt,
-};
+use tokio::{fs::OpenOptions, io::AsyncWriteExt};
 use tracing::info;
 
 use crate::{
     event_loop::deploy::ant_host_agent,
     fs::{
         artifact_persist_dir, envs_persist_dir, global_envs_file_name, project_envs_file_name,
-        scratch_dir, services_file_name, services_persist_dir,
+        scratch_dir,
     },
     secrets::SecretId,
     state::AntZookeeperState,
@@ -322,11 +319,12 @@ pub async fn replicate_artifact_step(
 
     let artifact_path = artifact_persist_dir(&state.root_dir).join(artifact_relative_path);
 
+    // The host's tarball is made and sent from here, and removed with it when the step ends, failed
+    // or not: no one needs it again, the host keeps its own copy.
+    let dir = tempdir_in(scratch_dir(&state.root_dir))?;
+
     // Construct a new tarball using the build artifact in artifact_path and inject .env and other files.
     let service_file_path = {
-        // Removed when it's dropped, the step failing or not: the tarball it makes is moved out.
-        let dir = tempdir_in(scratch_dir(&state.root_dir))?;
-
         // Unpack to a directory
         let unpack_dir_path = {
             let unpack_dir_path = dir.path().join("unpack");
@@ -401,19 +399,7 @@ pub async fn replicate_artifact_step(
             pack_file_path
         };
 
-        create_dir_all(services_persist_dir(&state.root_dir)).await?;
-        let service_file_path = services_persist_dir(&state.root_dir).join(services_file_name(
-            project,
-            Some(&host_arch),
-            &version,
-        ));
-        info!(
-            "Moving tarball to final location [{}]",
-            service_file_path.display()
-        );
-        tokio::fs::rename(pack_file_path, &service_file_path).await?;
-
-        service_file_path
+        pack_file_path
     };
 
     let service_file = File::open(service_file_path)?;

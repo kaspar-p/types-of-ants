@@ -11,6 +11,7 @@ use tracing::debug;
 
 use crate::state::AntZookeeperState;
 
+pub mod artifacts;
 pub mod certs;
 pub mod client;
 pub mod consul;
