@@ -32,10 +32,7 @@ pub fn make_routes(state: AntHostAgentState) -> Result<Router, anyhow::Error> {
                 .layer(ant_library::middleware::http_log_layer())
                 .layer(CatchPanicLayer::custom(
                     ant_library::middleware::catch_panic,
-                ))
-                .layer(ServiceBuilder::new().layer(axum::middleware::from_fn(
-                    ant_library::middleware::print_request_response,
-                ))),
+                )),
         );
 
     Ok(api)

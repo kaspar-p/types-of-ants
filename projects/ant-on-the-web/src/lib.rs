@@ -105,9 +105,6 @@ pub fn make_routes(
         .allow_credentials(true)
         .allow_headers([header::CONTENT_TYPE]);
 
-    // Public routes: logging applied here.
-    // Sensitive routes (users, webhooks): carry their own logging + redaction layers
-    // with the correct ordering (redaction outermost so it runs before logging).
     let api_routes = Routes::new()
         .merge_routes(version::routes())
         .nest_routes("/ants", ants::routes())
@@ -118,9 +115,6 @@ pub fn make_routes(
         .nest_routes("/prints", prints::routes())
         // .nest("/tests", tests::router())
         // .nest("/deployments", deployments::router())
-        .layer(axum::middleware::from_fn(
-            ant_library::middleware::print_request_response,
-        ))
         .merge_routes(
             Routes::new()
                 .nest_routes("/users", users::routes())

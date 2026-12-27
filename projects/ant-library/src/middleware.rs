@@ -1,11 +1,5 @@
-use axum::{
-    body::{Body, Bytes},
-    http::{Request, StatusCode},
-    middleware::Next,
-    response::{IntoResponse, Response},
-};
-use http::header;
-use http_body_util::{BodyExt, Full};
+use axum::{body::Bytes, http::StatusCode, response::Response};
+use http_body_util::Full;
 use tracing::error;
 
 #[derive(Clone)]
@@ -49,83 +43,4 @@ pub fn catch_panic(err: Box<dyn std::any::Any + Send + 'static>) -> Response<Ful
             "Internal server error, please retry.".to_string(),
         ))
         .unwrap()
-}
-
-const MAX_BODY_LOG_BYTES: usize = 64 * 1024;
-
-async fn buffer_and_print<B>(direction: &str, body: B) -> Result<Bytes, (StatusCode, String)>
-where
-    B: axum::body::HttpBody<Data = Bytes>,
-    B::Error: std::fmt::Display,
-{
-    let bytes = match body.collect().await {
-        Ok(collection) => collection.to_bytes(),
-        Err(err) => {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                format!("failed to read {direction} body: {err}"),
-            ));
-        }
-    };
-
-    if !bytes.is_empty() && bytes.len() < 1024 {
-        if let Ok(body) = std::str::from_utf8(&bytes) {
-            tracing::debug!("{} body = {:?}", direction, body)
-        }
-    }
-
-    Ok(bytes)
-}
-
-/// Axum middleware for printing requests and responses.
-/// Routes with sensitive bodies (credentials, PII) should apply the
-/// `redaction()` middleware before this layer.
-pub async fn print_request_response(
-    req: Request<Body>,
-    next: Next,
-) -> Result<impl IntoResponse, (StatusCode, String)> {
-    let too_large = req
-        .headers()
-        .get(header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(0)
-        > MAX_BODY_LOG_BYTES;
-
-    if too_large || req.extensions().get::<Redaction>().is_some() {
-        return Ok(next.run(req).await);
-    }
-
-    let (parts, body) = req.into_parts();
-    let bytes = buffer_and_print("request", body).await?;
-    let request = Request::from_parts(parts, Body::from(bytes));
-
-    let res = next.run(request).await;
-
-    let (parts, body) = res.into_parts();
-    let bytes = buffer_and_print("response", body).await?;
-    let response = Response::from_parts(parts, Body::from(bytes));
-
-    Ok(response)
-}
-
-// Marker type inserted into request extensions by `redaction()`.
-// `print_request_response` skips buffering when it finds this extension.
-#[derive(Clone)]
-struct Redaction;
-
-/// Marks a route group's bodies as redacted so `print_request_response` skips logging them.
-///
-/// **Layer ordering is critical.** `redaction()` must be the *outermost* layer (added last)
-/// so it runs before `print_request_response` and inserts the extension in time:
-///
-/// ```rust,ignore
-/// Routes::new()
-///     .post("/login", post(login))
-///     .layer(print_request_response)  // inner — runs second, sees the extension
-///     .layer(redaction())             // outer — runs first, inserts the extension
-/// ```
-pub async fn redaction(mut req: Request<Body>, next: Next) -> Response {
-    req.extensions_mut().insert(Redaction);
-    next.run(req).await
 }

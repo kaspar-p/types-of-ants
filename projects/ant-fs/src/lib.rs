@@ -220,9 +220,6 @@ pub fn make_routes(root: PathBuf) -> Result<Router, anyhow::Error> {
                 .layer(CatchPanicLayer::custom(
                     ant_library::middleware::catch_panic,
                 ))
-                .layer(ServiceBuilder::new().layer(axum::middleware::from_fn(
-                    ant_library::middleware::print_request_response,
-                )))
                 .layer(DefaultBodyLimit::disable())
                 .layer(RequestBodyLimitLayer::new(1024 * 1024 * 1024)),
         );

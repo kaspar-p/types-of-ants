@@ -332,10 +332,7 @@ pub fn make_routes(s: AntBackingItUpState) -> Result<Router, anyhow::Error> {
                 .layer(cors)
                 .layer(CatchPanicLayer::custom(
                     ant_library::middleware::catch_panic,
-                ))
-                .layer(ServiceBuilder::new().layer(axum::middleware::from_fn(
-                    ant_library::middleware::print_request_response,
-                ))),
+                )),
         );
 
     Ok(app)

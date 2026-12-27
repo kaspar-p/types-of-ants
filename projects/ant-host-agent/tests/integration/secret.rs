@@ -43,6 +43,23 @@ async fn secret_returns_200_written_readable_only_by_root() {
     assert_eq!(mode(&service_dir), 0o700);
 }
 
+/// A secret's value never reaches the logs, which every host ships to ant-sawmill.
+#[test]
+#[traced_test]
+async fn secret_returns_200_value_never_logged() {
+    let fixture = TestFixture::new(function_name!()).await;
+
+    let response = fixture
+        .client
+        .post(&put_url("ant-on-the-web", "jwt"))
+        .body("sentinel-xk9z-value".as_bytes().to_vec())
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!logs_contain("sentinel-xk9z-value"));
+}
+
 #[test]
 #[traced_test]
 async fn secret_returns_200_overwritten() {

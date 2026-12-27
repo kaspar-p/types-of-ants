@@ -28,12 +28,6 @@ pub fn routes() -> ApiRoutes {
     Routes::new()
         .post("/stripe", post(stripe_webhook))
         .post("/twilio", post(twilio_webhook))
-        .layer(axum::middleware::from_fn(
-            ant_library::middleware::print_request_response,
-        ))
-        .layer(axum::middleware::from_fn(
-            ant_library::middleware::redaction,
-        ))
 }
 
 async fn stripe_webhook(headers: HeaderMap, body: Bytes) -> Result<Response, AntOnTheWebError> {

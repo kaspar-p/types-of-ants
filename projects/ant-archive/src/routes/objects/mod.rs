@@ -30,9 +30,6 @@ pub fn make_routes(state: AntArchiveState) -> Router {
                 .layer(CatchPanicLayer::custom(
                     ant_library::middleware::catch_panic,
                 ))
-                .layer(ServiceBuilder::new().layer(axum::middleware::from_fn(
-                    ant_library::middleware::print_request_response,
-                )))
                 .layer(DefaultBodyLimit::disable())
                 .layer(RequestBodyLimitLayer::new(MAX_OBJECT_BYTES as usize)),
         )
