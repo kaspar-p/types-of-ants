@@ -115,6 +115,30 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       400; the fixture's fake area code is the trap.
 ## Commands
 
+- [ ] `bug` **Nothing checks a project's `.anthill/run.sh` before it runs on a
+      host.** An apostrophe in a `${VAR:?message}` inside double quotes made
+      ant-measuring-the-database's run.sh a syntax error (exit 2), found only
+      when every host's unit failed and the deployment unwound. `shellcheck`
+      and `bash -n` both catch it. Seen 2026-12-28 1x.
+
+- [ ] `knowledge` **`clientcert=verify-ca` refuses `sslmode=prefer` clients.**
+      postgresql_embedded's sqlx and libpq's default take TLS without a
+      certificate and never fall back to plaintext, so a `hostssl` line that
+      requires one refused the test helper's own connection (PoolTimedOut).
+      Seen 2026-12-27 1x.
+- [ ] `bug` **postgresql_embedded's sqlx (macOS native TLS) is sometimes
+      refused by a Postgres whose `ssl_ca_file` is set**, error -9806
+      "connection closed via error", in some runs and not others with the
+      same code. TestDatabase::serving_tls turns TLS on by reload after the
+      database exists. Seen 2026-12-27 3x.
+- [ ] `knowledge` **tokio-postgres's `Config::host` adds a host, it doesn't
+      replace one.** Setting the address, then the name for TLS, made two
+      hosts with one `hostaddr`: "invalid configuration". Seen 2026-12-27 1x.
+- [ ] `knowledge` **Postgres won't start with a key file others can read**,
+      and the test CA wrote `key.pem` as 0644 ("pg_ctl: could not start
+      server", nothing else). It writes 0600 now, as spiffe-helper does. Seen
+      2026-12-27 1x.
+
 - [ ] `env` **This laptop's npm 11.3 (Node 24.0.1) rewrites every lockfile
       Dependabot wrote, dropping each native package's `libc` field.** A one-
       package `npm install` was a 270-line diff; `npx npm@latest install` (12,
@@ -315,6 +339,14 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       Want: process env wins over `build.cfg`, or `ah dev --env KEY=VAL`.
 
 ## Getting data to look at
+
+- [ ] `data` **`ah tool logs` says "No lines" for every service when Loki's
+      reads reach an instance holding nothing.** On 2026-12-28 ant-sawmill ran
+      on antworker004 (services.json, 0 streams, the one queries reached) and
+      antworker005 (129 streams, the one Vector writes to). "No lines" read
+      like a quiet service, not a broken read; only
+      `loki_ingester_memory_streams` per instance told them apart. Seen
+      2026-12-28 1x.
 
 - [ ] **The silo's mirror shows NULL for a column added to rows that existed before.**
       `ant_archive_db.archive_client.capability_can_read_all_metadata` is

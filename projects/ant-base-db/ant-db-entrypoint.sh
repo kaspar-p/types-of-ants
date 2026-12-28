@@ -15,4 +15,20 @@ if [[ "$(id -u)" == 0 && -d /run/secrets ]]; then
   done
 fi
 
+# A database with an identity, its directory mounted as TYPESOFANTS_TLS_DIR, serves TLS from the
+# hand's copies in ANT_DB_TLS_COPIES: Postgres refuses a key its own user doesn't own, and these are
+# root's. It waits for them, the hand starting beside it.
+if [[ -n "${TYPESOFANTS_TLS_DIR:-}" && -s "$TYPESOFANTS_TLS_DIR/cert.pem" ]]; then
+  copies="${ANT_DB_TLS_COPIES:?ANT_DB_TLS_COPIES}"
+  until [[ -s "$copies/cert.pem" && -s "$copies/key.pem" && -s "$copies/roots.pem" ]]; do
+    echo "Waiting for the hand's copies of the identity in $copies..."
+    sleep 1
+  done
+  set -- "$@" \
+    -c ssl=on \
+    -c "ssl_cert_file=$copies/cert.pem" \
+    -c "ssl_key_file=$copies/key.pem" \
+    -c "ssl_ca_file=$copies/roots.pem"
+fi
+
 exec /usr/local/bin/docker-entrypoint.sh "$@"

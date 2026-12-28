@@ -230,6 +230,7 @@ pub(crate) mod test {
             user: db.config.database_user.clone(),
             password: db.config.database_password.clone(),
             monitoring_password: Some("monitoring".to_string()),
+            tls: None,
         };
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
         apply_pending(&target, &root.join("ant-data-silo/migrations"))

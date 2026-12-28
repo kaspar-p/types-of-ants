@@ -38,6 +38,7 @@ fn target(db: &TestDatabase) -> MigrationTarget {
         user: db.config.database_user.clone(),
         password: db.config.database_password.clone(),
         monitoring_password: Some("monitoring".to_string()),
+        tls: None,
     }
 }
 

@@ -18,6 +18,7 @@ pub mod auth;
 pub mod copies;
 mod dump;
 pub mod health;
+pub mod identity;
 pub mod metrics;
 pub mod query;
 pub mod state;

@@ -60,7 +60,7 @@ pub async fn register(
                 monitoring_database,
                 metrics: metrics_endpoint(manifest).as_ref(),
                 hand_port: manifest.ports.as_ref().and_then(|p| p.hand),
-                tls: manifest.tls.is_some(),
+                tls: manifest.tls.as_ref().is_some_and(|tls| tls.serves()),
             },
         )
         .await

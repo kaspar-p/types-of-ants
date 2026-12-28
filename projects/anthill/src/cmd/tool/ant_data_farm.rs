@@ -32,11 +32,11 @@ pub async fn ant_data_farm(cmd: AntDataFarmCmd) -> Result<(), anyhow::Error> {
 mod test {
     use std::path::PathBuf;
 
+    use crate::cmd::tool::scenario::{migration_dir, scenario_path};
     use ant_data_farm::AntDataFarmClient;
     use ant_library::db::{DatabaseConfig, TypesOfAntsDatabase};
     use ant_library_test::db::TestDatabase;
     use ant_zookeeper::event_loop::migrate::{apply_one, apply_pending, MigrationTarget};
-    use crate::cmd::tool::scenario::{migration_dir, scenario_path};
 
     fn project() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -56,6 +56,7 @@ mod test {
             user: db.config.database_user.clone(),
             password: db.config.database_password.clone(),
             monitoring_password: Some("monitoring".to_string()),
+            tls: None,
         };
         let scenario = scenario_path(&project().join("scenarios"), "profile-contacts").unwrap();
 

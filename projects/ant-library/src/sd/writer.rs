@@ -76,7 +76,8 @@ pub struct Registration<'a> {
 /// service's port is the one its consumers use, which isn't always where its metrics are.
 /// `monitoring_database` is the database a postgres service is probed through. `hand_port` is
 /// where a database's hand listens, on the database's host. A webservice is reached with plain
-/// HTTP, its `scheme`, and one with `tls` with mutual TLS, `https`: its callers choose by it.
+/// HTTP, its `scheme`, and one serving mutual TLS, `tls`, with `https`: its callers choose by it.
+/// A database serving TLS has no scheme, its clients negotiate TLS with Postgres itself.
 fn service_meta(role: Role, registration: &Registration) -> HashMap<String, String> {
     let Registration {
         archetype,
@@ -89,7 +90,8 @@ fn service_meta(role: Role, registration: &Registration) -> HashMap<String, Stri
     if let Some(archetype) = archetype {
         meta.insert("archetype".to_string(), archetype.to_string());
         if archetype == "webservice" {
-            meta.insert(SCHEME_META.to_string(), "http".to_string());
+            let scheme = if tls { "https" } else { "http" };
+            meta.insert(SCHEME_META.to_string(), scheme.to_string());
         }
     }
     if let Some(database) = monitoring_database {
@@ -103,9 +105,6 @@ fn service_meta(role: Role, registration: &Registration) -> HashMap<String, Stri
     }
     if let Some(port) = hand_port {
         meta.insert(HAND_PORT_META.to_string(), port.to_string());
-    }
-    if tls {
-        meta.insert(SCHEME_META.to_string(), "https".to_string());
     }
     meta
 }

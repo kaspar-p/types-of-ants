@@ -358,9 +358,9 @@ mod test {
             user: db.config.database_user.clone(),
             password: db.config.database_password.clone(),
             monitoring_password: Some("monitoring".to_string()),
+            tls: None,
         };
-        let scenario =
-            scenario_path(&project.join("scenarios"), "storage-explorer").unwrap();
+        let scenario = scenario_path(&project.join("scenarios"), "storage-explorer").unwrap();
 
         apply_pending(&target, &migration_dir(&project).unwrap())
             .await

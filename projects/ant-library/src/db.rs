@@ -82,14 +82,20 @@ pub async fn database_connection_dynamic(
     let service = service.into();
     debug!("Connecting to database '{}' via service discovery", service);
 
+    // A service with an identity reaches its database over TLS with it.
+    let identity = crate::tls::Files::from_env();
     let manager = || {
-        PostgresManager::new_dynamic(
+        let manager = PostgresManager::new_dynamic(
             sd.clone(),
             service.clone(),
             &config.database_name,
             &config.database_user,
             &config.database_password,
-        )
+        );
+        match &identity {
+            Some(files) => manager.with_identity(files.clone()),
+            None => manager,
+        }
     };
     migrated_pool(manager, &config.migration_dirs).await
 }

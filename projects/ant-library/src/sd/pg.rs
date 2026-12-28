@@ -4,10 +4,12 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::task::JoinHandle;
-use tokio_postgres::{Client, NoTls};
+use tokio_postgres::{config::SslMode, Client, NoTls};
 use tracing::debug;
 
+use crate::identity;
 use crate::sd::reader::{ServiceDiscovery, ServiceEndpoint};
+use crate::tls::{Files, PostgresClient};
 
 pub struct TrackedConnection {
     _handle: JoinHandle<Result<(), tokio_postgres::Error>>,
@@ -61,6 +63,9 @@ pub struct PostgresManager {
     user: String,
     password: String,
     held_seconds: Histogram,
+    /// The service's identity, which it reaches the database with over TLS, requiring the
+    /// database's certificate to carry the database's name. None without one, like in dev.
+    tls: Option<(PostgresClient, String)>,
 }
 
 /// Half a millisecond to 8 seconds: a query on the LAN is a few milliseconds.
@@ -86,6 +91,7 @@ impl PostgresManager {
             user: user.into(),
             password: password.into(),
             held_seconds: held_buckets(),
+            tls: None,
         }
     }
 
@@ -107,7 +113,19 @@ impl PostgresManager {
             user: user.into(),
             password: password.into(),
             held_seconds: held_buckets(),
+            tls: None,
         }
+    }
+
+    /// Reaches the database over TLS with `files`, the service's identity, requiring the
+    /// database's certificate to name it: `service.<database>.<role>`, in the caller's role. A
+    /// database found at a fixed address has no name to require, and stays as it was.
+    pub fn with_identity(mut self, files: Files) -> Self {
+        if let ServiceRef::Dynamic { sd, service } = &self.source {
+            let name = identity::service_name(service, sd.role().as_str());
+            self.tls = Some((PostgresClient::new(files), name));
+        }
+        self
     }
 
     /// Seconds each checkout held its connection, recorded as it's given back. A DAO checks out
@@ -130,6 +148,9 @@ pub enum PoolError {
 
     #[error("connection closed")]
     ConnectionClosed,
+
+    #[error("{0:#}")]
+    Tls(anyhow::Error),
 }
 
 impl From<tokio_postgres::Error> for PoolError {
@@ -148,6 +169,19 @@ pub fn make_connection_string(
     format!("postgresql://{username}:{password}@{host}:{port}/{db_name}")
 }
 
+/// The endpoint's address as an IP: Consul's, or the first its host name resolves to.
+async fn address(ep: &ServiceEndpoint) -> Result<std::net::IpAddr, PoolError> {
+    if let Ok(ip) = ep.address.parse() {
+        return Ok(ip);
+    }
+    tokio::net::lookup_host((ep.address.as_str(), ep.port))
+        .await
+        .ok()
+        .and_then(|mut addresses| addresses.next())
+        .map(|address| address.ip())
+        .ok_or_else(|| PoolError::ServiceNotFound(ep.address.clone()))
+}
+
 impl ManageConnection for PostgresManager {
     type Connection = TrackedConnection;
     type Error = PoolError;
@@ -161,7 +195,6 @@ impl ManageConnection for PostgresManager {
         })?;
 
         let mut config = tokio_postgres::Config::new();
-        config.host(&ep.address);
         config.port(ep.port);
         config.dbname(&self.dbname);
         config.user(&self.user);
@@ -172,8 +205,24 @@ impl ManageConnection for PostgresManager {
             make_connection_string(&self.user, "[redacted]", &ep.address, ep.port, &self.dbname)
         );
 
-        let (client, connection) = config.connect(NoTls).await?;
-        let handle = tokio::spawn(connection);
+        let (client, handle) = match &self.tls {
+            None => {
+                config.host(&ep.address);
+                let (client, connection) = config.connect(NoTls).await?;
+                (client, tokio::spawn(connection))
+            }
+            // The certificate is checked against `host`, the database's name; `hostaddr` is
+            // where it is.
+            Some((tls, name)) => {
+                config
+                    .host(name)
+                    .hostaddr(address(&ep).await?)
+                    .ssl_mode(SslMode::Require);
+                let connector = tls.connector().map_err(PoolError::Tls)?;
+                let (client, connection) = config.connect(connector).await?;
+                (client, tokio::spawn(connection))
+            }
+        };
 
         Ok(TrackedConnection {
             _handle: handle,

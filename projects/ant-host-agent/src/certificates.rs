@@ -150,7 +150,7 @@ fn agent_certificate(agent_data: &Path) -> Option<CertificateDer<'static>> {
     CertificateDer::from_pem_slice(&pem).ok()
 }
 
-/// What each installed service with an identity presents on its primary port, dialed as `own`.
+/// What each installed service serving mutual TLS presents on its primary port, dialed as `own`.
 async fn served(own: &Files, install_root_dir: &Path) -> Vec<Certificate> {
     let mut certificates = Vec::new();
     let Ok(entries) = std::fs::read_dir(install_root_dir) else {
@@ -166,6 +166,7 @@ async fn served(own: &Files, install_root_dir: &Path) -> Vec<Certificate> {
         let Some(port) = manifest
             .tls
             .as_ref()
+            .filter(|tls| tls.serves())
             .and(manifest.ports.as_ref())
             .and_then(|ports| ports.primary)
         else {

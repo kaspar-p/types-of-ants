@@ -29,6 +29,7 @@ use ant_zookeeper::{
     consul::Consul,
     dns::{Dns, DnsRecord, RecordContent, TxtRecord},
     make_routes,
+    notary::Registrar,
     secrets::{IdentityStore, SecretId, SecretStore},
     services::ServicesFile,
     state::AntZookeeperState,
@@ -168,9 +169,42 @@ pub struct Fixture {
     pub ant_gateway_config_state: AntGatewayConfigState,
     /// The test's own copy of tests/integration/services.json, which it can edit while running.
     pub services_path: PathBuf,
+    /// The entries replication wrote to ant-notary.
+    pub registrar: Arc<RecordingRegistrar>,
+    /// The root ant-zookeeper's identity is issued under, which also issues a test database's.
+    pub ca: Arc<Ca>,
 
     _guard: TestDatabase,
     _consul: ConsulFixture,
+}
+
+/// ant-notary's entries, as replication writes them: (host, name, service_id), each once. With
+/// `down`, ant-notary can't be reached.
+#[derive(Default)]
+pub struct RecordingRegistrar {
+    pub entries: std::sync::Mutex<Vec<(String, String, String)>>,
+    pub down: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait]
+impl Registrar for RecordingRegistrar {
+    async fn ensure_entry(
+        &self,
+        host: &str,
+        name: &str,
+        service_id: &str,
+    ) -> Result<bool, anyhow::Error> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            anyhow::bail!("ant-notary is down");
+        }
+        let entry = (host.to_string(), name.to_string(), service_id.to_string());
+        let mut entries = self.entries.lock().unwrap();
+        if entries.contains(&entry) {
+            return Ok(false);
+        }
+        entries.push(entry);
+        Ok(true)
+    }
 }
 
 /// Accepts every config: what nginx makes of it is ant-gateway-config's own tests' business.
@@ -245,6 +279,7 @@ impl Drop for Fixture {
 #[derive(Clone)]
 struct TestAntHostAgentService {
     _ant_host_agent_handle: Arc<JoinHandle<()>>,
+    ca: Arc<Ca>,
     /// The agent's and ant-zookeeper's certificates, kept until the fixture drops.
     _certificates: Arc<(tempfile::TempDir, tempfile::TempDir)>,
 
@@ -266,7 +301,7 @@ impl TestAntHostAgentService {
             .expect("Could not bind ephemeral socket");
         let addr = listener.local_addr().unwrap();
 
-        let ca = Ca::new("test root");
+        let ca = Arc::new(Ca::new("test root"));
         let agent = ca.issue(TEST_AGENT_NAME);
         let zookeeper = ca.issue("service.ant-zookeeper.infra");
         let mtls = Mtls::new(
@@ -302,6 +337,7 @@ impl TestAntHostAgentService {
 
         Ok(Self {
             _ant_host_agent_handle: Arc::new(handle),
+            ca,
             _certificates: Arc::new((agent, zookeeper)),
             cfg,
             addresses: services
@@ -485,6 +521,7 @@ impl Fixture {
                 .await
                 .unwrap();
         let identity = ant_host_agent_factory.identity();
+        let ca = ant_host_agent_factory.ca.clone();
 
         let db = AntZooStorageClient::connect(&_guard.config).await.unwrap();
         let engine = Arc::new(
@@ -514,6 +551,7 @@ impl Fixture {
 
         let identities = MemoryIdentities::default();
         identities.put(&age::pq::Identity::generate()).unwrap();
+        let registrar = Arc::new(RecordingRegistrar::default());
         let state = AntZookeeperState {
             secrets: SecretStore::new(root_dir.clone(), Arc::new(identities)),
             dns: Arc::new(Mutex::new(TestDns::new())),
@@ -531,6 +569,7 @@ impl Fixture {
                 consul.port()
             )])),
             identity,
+            registrar: registrar.clone(),
         };
 
         let routes = make_routes(state.clone()).unwrap();
@@ -543,6 +582,8 @@ impl Fixture {
             ant_host_agent_state,
             ant_gateway_config_state,
             services_path,
+            registrar,
+            ca,
             _consul: consul,
             _guard,
         }

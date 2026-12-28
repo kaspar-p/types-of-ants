@@ -52,6 +52,7 @@ subtle = "2.6"
 thiserror = "2.0.18"
 tokio = { version = "1.45.0", features = ["macros", "net", "signal"] }
 tokio-postgres = "0.7.15"
+tokio-postgres-rustls = "0.14.0"
 tower = { version = "0.5", features = ["util"] }
 prometheus-client = "0.26.0"
 futures-util = "0.3"

@@ -8,6 +8,7 @@ use tokio::sync::Mutex;
 
 use crate::consul::Consul;
 use crate::dns::Dns;
+use crate::notary::Registrar;
 use crate::pipeline_engine::engine::PipelineEngine;
 use crate::secrets::SecretStore;
 use crate::services::ServicesFile;
@@ -40,4 +41,7 @@ pub struct AntZookeeperState {
     /// ant-zookeeper's own identity, service.ant-zookeeper.infra, which it reaches every
     /// ant-host-agent as: they serve only mutual TLS.
     pub identity: Files,
+
+    /// ant-notary, which a project with an identity gets its entry from as it's replicated.
+    pub registrar: Arc<dyn Registrar>,
 }

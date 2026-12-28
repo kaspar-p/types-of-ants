@@ -125,6 +125,67 @@ async fn dispatch_artifact_replication_registers_and_installs_service() {
     );
 }
 
+/// A project with an identity gets its entry on the host before the host gets the project, so
+/// the identity unit finds it when the version starts. ant-host-agent's own is machine.<host>.
+#[test]
+#[traced_test]
+async fn dispatch_artifact_replication_writes_the_identity_entry() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = revision_of_archive(&fixture, "ant-host-agent-tls-v1", b"secret").await;
+
+    dispatch(
+        fixture.state.clone(),
+        artifact_replication_dispatch(&revision_id, "antworker001", "v1"),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        *fixture.registrar.entries.lock().unwrap(),
+        vec![(
+            "antworker001".to_string(),
+            "machine.antworker001".to_string(),
+            "ant-host-agent".to_string(),
+        )]
+    );
+}
+
+/// Certificates outlive a dead ant-notary, and so does deploying: a host that already has its
+/// entry gets its certificate, one without fails at enable_service (ANT-ERR-217).
+#[test]
+#[traced_test]
+async fn dispatch_artifact_replication_replicates_with_ant_notary_down() {
+    let fixture = Fixture::new(function_name!()).await;
+    fixture
+        .registrar
+        .down
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let revision_id = revision_of_archive(&fixture, "ant-host-agent-tls-v1", b"secret").await;
+
+    dispatch(
+        fixture.state.clone(),
+        artifact_replication_dispatch(&revision_id, "antworker001", "v1"),
+    )
+    .await
+    .unwrap();
+}
+
+#[test]
+#[traced_test]
+async fn dispatch_artifact_replication_writes_no_entry_without_tls() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = revision_with_secret(&fixture, b"secret").await;
+
+    dispatch(
+        fixture.state.clone(),
+        artifact_replication_dispatch(&revision_id, "antworker001", "v1"),
+    )
+    .await
+    .unwrap();
+
+    assert!(fixture.registrar.entries.lock().unwrap().is_empty());
+}
+
 /// A compose file naming a variable no build.cfg defines would render it empty, like ports `":"`,
 /// which docker-compose refuses: the host must never get it.
 #[test]
@@ -832,7 +893,8 @@ async fn service_artifact_returns_200_database_project_gets_migration_steps() {
 #[traced_test]
 async fn dispatch_database_migration_migrates_the_database_registered_in_consul() {
     let fixture = Fixture::new(function_name!()).await;
-    let db = TestDatabase::new("ant-host-agent").await;
+    let identity = fixture.ca.issue("service.ant-host-agent.prod");
+    let db = TestDatabase::serving_tls("ant-host-agent", identity.path()).await;
     let names = PostgresSecrets::of("ant-host-agent");
     // The artifact's upload checks every environment that runs it has its secrets.
     for env in ["beta", "prod"] {

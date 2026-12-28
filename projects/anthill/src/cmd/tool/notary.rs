@@ -250,7 +250,7 @@ pub async fn notary(cmd: NotaryCmd) -> Result<(), anyhow::Error> {
                         "token",
                         "generate",
                         "-spiffeID",
-                        &node_id(&host),
+                        &notary::node_id(&host),
                         "-ttl",
                         JOIN_TOKEN_TTL_SECONDS,
                         "-output",
@@ -260,7 +260,13 @@ pub async fn notary(cmd: NotaryCmd) -> Result<(), anyhow::Error> {
             )
             .context("reading spire-server's token")?;
             let at = server.write_join_token(&host, &token.value).await?;
-            server.run(&machine_entry(&host)).await?;
+            server
+                .run(&notary::entry_args(
+                    &host,
+                    &identity::machine_name(&host),
+                    identity::MACHINE_SERVICE_ID,
+                ))
+                .await?;
             println!(
                 "Wrote {host}'s join token to {at}, valid {JOIN_TOKEN_TTL_SECONDS}s, and its \
                  {} entry: ant-notary-agent joins with it at its next start.",
@@ -277,20 +283,7 @@ pub async fn notary(cmd: NotaryCmd) -> Result<(), anyhow::Error> {
 
 /// Deletes node/<host>'s entries, and evicts the agents they're aliases of.
 async fn evict(server: &Server, host: &str) -> Result<(), anyhow::Error> {
-    let entries: Entries = serde_json::from_str(
-        &server
-            .run(&[
-                "entry",
-                "show",
-                "-spiffeID",
-                &node_id(host),
-                "-output",
-                "json",
-            ])
-            .await?,
-    )
-    .context("reading spire-server's entries")?;
-    for entry in entries.entries {
+    for entry in server.entries(&notary::node_id(host)).await?.entries {
         server
             .run(&["entry", "delete", "-entryID", &entry.id])
             .await?;
@@ -302,31 +295,6 @@ async fn evict(server: &Server, host: &str) -> Result<(), anyhow::Error> {
         }
     }
     Ok(())
-}
-
-fn node_id(host: &str) -> String {
-    format!("spiffe://{}/node/{host}", identity::TRUST_DOMAIN)
-}
-
-/// spire-server's arguments for the host's machine.<host> entry: issued under the host's agent,
-/// only to ant-host-agent's identity unit there.
-fn machine_entry(host: &str) -> Vec<String> {
-    let name = identity::machine_name(host);
-    vec![
-        "entry".to_string(),
-        "create".to_string(),
-        "-parentID".to_string(),
-        node_id(host),
-        "-spiffeID".to_string(),
-        identity::spiffe_id(&name),
-        "-dns".to_string(),
-        name,
-        "-selector".to_string(),
-        format!(
-            "systemd:id:{}",
-            identity::identity_unit(identity::MACHINE_SERVICE_ID)
-        ),
-    ]
 }
 
 fn root_name(env: &str) -> String {
@@ -390,30 +358,6 @@ fn day(seconds: i64) -> Result<String, anyhow::Error> {
 #[derive(Deserialize)]
 struct Token {
     value: String,
-}
-
-#[derive(Deserialize)]
-struct Entries {
-    #[serde(default)]
-    entries: Vec<Entry>,
-}
-
-#[derive(Deserialize)]
-struct Entry {
-    id: String,
-    parent_id: SpiffeId,
-}
-
-#[derive(Deserialize)]
-struct SpiffeId {
-    trust_domain: String,
-    path: String,
-}
-
-impl SpiffeId {
-    fn uri(&self) -> String {
-        format!("spiffe://{}{}", self.trust_domain, self.path)
-    }
 }
 
 /// A root CA: its P-256 key and self-signed certificate, both PEM, valid ROOT_DAYS, as SPIRE's
@@ -654,7 +598,7 @@ mod test {
 
     use super::{
         add_to_bundle, bundle_subject_key_ids, drop_from_bundle, ensure_dropped, list_roots,
-        make_root, subject_key_id, Authorities, Entries, Prepared, ROOT_DAYS,
+        make_root, subject_key_id, Authorities, Prepared, ROOT_DAYS,
     };
 
     #[test]
@@ -833,21 +777,5 @@ mod test {
         let prepared: Prepared = serde_json::from_str(json).unwrap();
 
         assert_eq!(prepared.prepared_authority.authority_id, "0f3a");
-    }
-
-    #[test]
-    fn entries_read_spire_servers_json() {
-        let json = r#"{"entries":[{"admin":false,"id":"4ebbb971-e547-4b70-b977-7bf8b57835b2","parent_id":{"path":"/spire/agent/join_token/eb68a501","trust_domain":"typesofants.org"},"spiffe_id":{"path":"/node/dev","trust_domain":"typesofants.org"}}],"next_page_token":""}"#;
-
-        let entries: Entries = serde_json::from_str(json).unwrap();
-
-        assert_eq!(
-            entries.entries[0].id,
-            "4ebbb971-e547-4b70-b977-7bf8b57835b2"
-        );
-        assert_eq!(
-            entries.entries[0].parent_id.uri(),
-            "spiffe://typesofants.org/spire/agent/join_token/eb68a501"
-        );
     }
 }

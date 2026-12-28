@@ -11,12 +11,15 @@
 //! The step runs only DDL. Every row reaches the silo through replication: a new table's copy, then
 //! each change.
 
+use std::net::IpAddr;
+
+use ant_library::identity::{CERTIFICATE_FILE, KEY_FILE, ROOTS_FILE};
 use anyhow::Context;
 use tokio_postgres::Client;
 use tracing::info;
 
 use crate::{
-    event_loop::migrate::{connect, databases, MigrationTarget},
+    event_loop::migrate::{address, connect, databases, MigrationTarget},
     state::AntZookeeperState,
 };
 
@@ -409,7 +412,9 @@ async fn point(silo: &Client, name: &str, conninfo: &str) -> Result<(), anyhow::
 }
 
 /// The silo's subscription to the source at `conninfo`: made, or, already pointed at the source
-/// by `point`, refreshed for any table the source published since.
+/// by `point`, refreshed for any table the source published since. A source made again, a new
+/// database, has no slot for the subscription to stream from: it's subscribed to again, as a new
+/// source is.
 async fn subscribe(
     silo: &Client,
     source: &Client,
@@ -418,13 +423,33 @@ async fn subscribe(
     tables: &[Table],
 ) -> Result<(), anyhow::Error> {
     if subscribed(silo, name).await? {
-        silo.batch_execute(&format!(
-            "alter subscription {} refresh publication",
-            ident(name)
-        ))
-        .await
-        .context("refresh the subscription")?;
-        return Ok(());
+        let slot = source
+            .query_opt(
+                "select 1 from pg_replication_slots where slot_name = $1",
+                &[&name],
+            )
+            .await
+            .context("find the subscription's slot")?
+            .is_some();
+        if slot {
+            silo.batch_execute(&format!(
+                "alter subscription {} refresh publication",
+                ident(name)
+            ))
+            .await
+            .context("refresh the subscription")?;
+            return Ok(());
+        }
+        info!("{name}'s source has no slot for its subscription, made again: subscribing again");
+        // Without its slot, which is gone with the source it was on.
+        for statement in ["disable", "set (slot_name = none)"] {
+            silo.batch_execute(&format!("alter subscription {} {statement}", ident(name)))
+                .await
+                .context("detach the subscription from its slot")?;
+        }
+        silo.batch_execute(&format!("drop subscription {}", ident(name)))
+            .await
+            .context("drop the subscription")?;
     }
 
     // A new subscription copies every table from a slot of its own. A slot left on the source by
@@ -471,9 +496,9 @@ async fn subscribe(
 /// changes along with the mapping's, in one transaction too: the import logs in with it, from a
 /// session of its own, so it's committed first.
 ///
-/// The mapping doesn't require the server to ask for the password: the Postgres image trusts
-/// connections from its own host, and postgres_fdw otherwise refuses the query role, which isn't
-/// a superuser, a connection that wasn't asked for one.
+/// The silo asks for the reader's password over loopback, as ant-base-db's pg_hba.conf asks every
+/// TCP connection, which postgres_fdw requires of a role that isn't a superuser, like the query
+/// role.
 async fn expose(
     silo: &Client,
     silo_source: &Client,
@@ -540,7 +565,7 @@ async fn expose(
          begin;
          drop user mapping if exists for public server {server};
          create user mapping for public server {server}
-           options (user {reader}, password {password}, password_required 'false');
+           options (user {reader}, password {password});
          drop schema if exists {schema} cascade;
          create schema {schema};
          {imports}
@@ -600,9 +625,10 @@ pub async fn sync(
     // anything that waits or fails, like a mirror table a copy holds: a sync failing between the
     // two would leave the subscription unable to log in, replication stopped.
     let replication_password = password();
-    let conninfo = format!(
-        "host={} port={} dbname={} user={REPLICATION_ROLE} password={replication_password}",
-        source.host, source.port, source.database
+    let conninfo = conninfo(
+        source,
+        address(&source.host, source.port).await?,
+        &replication_password,
     );
     prepare_source(&source_client, &replication_password).await?;
     point(&silo_source, &name, &conninfo).await?;
@@ -618,6 +644,28 @@ pub async fn sync(
         tables.len()
     );
     Ok(())
+}
+
+/// Where the silo's own copies of its identity are, in its database's container: the hand's, which
+/// each database's docker-compose.yml mounts as ANT_DB_TLS_COPIES.
+const SILO_TLS_COPIES: &str = "/run/ant-db-tls";
+
+/// How the silo's subscription reaches `source` at `address`, as the replication role. A source with
+/// an identity is checked against its name, and is shown the silo's.
+fn conninfo(source: &MigrationTarget, address: IpAddr, password: &str) -> String {
+    let login = format!(
+        "port={} dbname={} user={REPLICATION_ROLE} password={password}",
+        source.port, source.database
+    );
+    match &source.tls {
+        None => format!("host={} {login}", source.host),
+        Some(tls) => format!(
+            "host={} hostaddr={address} {login} sslmode=verify-full \
+             sslcert={SILO_TLS_COPIES}/{CERTIFICATE_FILE} sslkey={SILO_TLS_COPIES}/{KEY_FILE} \
+             sslrootcert={SILO_TLS_COPIES}/{ROOTS_FILE}",
+            tls.name
+        ),
+    }
 }
 
 /// The analytics_sync_schema step: `project`'s database streams to the environment's silo, which
@@ -671,4 +719,53 @@ fn ident(name: &str) -> String {
 /// `value` as an SQL string literal.
 fn literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::IpAddr;
+
+    use ant_library::tls::Files;
+
+    use super::conninfo;
+    use crate::event_loop::migrate::{MigrationTarget, TargetTls};
+
+    fn source(tls: Option<TargetTls>) -> MigrationTarget {
+        MigrationTarget {
+            host: "192.168.1.5".to_string(),
+            port: 7001,
+            database: "typesofants".to_string(),
+            user: "ant".to_string(),
+            password: "unused".to_string(),
+            monitoring_password: None,
+            tls,
+        }
+    }
+
+    #[test]
+    fn conninfo_reaches_a_source_with_an_identity_presenting_the_silos() {
+        let tls = TargetTls {
+            files: Files::new("/laptop/tls"),
+            name: "service.ant-data-farm.prod".to_string(),
+        };
+        let address: IpAddr = "192.168.1.5".parse().unwrap();
+
+        assert_eq!(
+            conninfo(&source(Some(tls)), address, "pw"),
+            "host=service.ant-data-farm.prod hostaddr=192.168.1.5 port=7001 dbname=typesofants \
+             user=ant_data_silo password=pw sslmode=verify-full \
+             sslcert=/run/ant-db-tls/cert.pem sslkey=/run/ant-db-tls/key.pem \
+             sslrootcert=/run/ant-db-tls/roots.pem"
+        );
+    }
+
+    #[test]
+    fn conninfo_reaches_a_source_without_an_identity_by_its_password() {
+        let address: IpAddr = "192.168.1.5".parse().unwrap();
+
+        assert_eq!(
+            conninfo(&source(None), address, "pw"),
+            "host=192.168.1.5 port=7001 dbname=typesofants user=ant_data_silo password=pw"
+        );
+    }
 }

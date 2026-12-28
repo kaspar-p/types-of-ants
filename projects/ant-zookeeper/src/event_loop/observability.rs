@@ -98,7 +98,7 @@ pub(crate) fn scope_log_metrics(log_metrics: &str, role: &str) -> Result<String,
 
 /// The role `project`'s services register with in `environment`, like ant-host-agent registers
 /// them: global infrastructure serves every environment as "infra".
-fn role(manifest: &AnthillManifest, environment: &str) -> Result<Role, anyhow::Error> {
+pub(crate) fn role(manifest: &AnthillManifest, environment: &str) -> Result<Role, anyhow::Error> {
     match manifest.cluster {
         AnthillCluster::GlobalInfrastructure => Ok(Role::Infra),
         AnthillCluster::IsolatedEnvironment => environment.parse(),

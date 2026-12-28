@@ -157,3 +157,78 @@ async fn pool_opens_its_idle_connections_after_migrations_before_any_request() {
     }
     assert_eq!(pool.state().statistics.connections_created, opened);
 }
+
+/// A Postgres in `Role::Prod` serving TLS as the dotted `name`, its identity issued by `ca`, and a
+/// pool's manager for it as ant-on-the-web, also issued by `ca`, found in Consul.
+async fn serving_tls(
+    ca: &ant_library_test::tls_fixture::Ca,
+    name: &str,
+) -> (
+    TestDatabase,
+    PostgresManager,
+    ConsulFixture,
+    tempfile::TempDir,
+    tempfile::TempDir,
+) {
+    let server = ca.issue(name);
+    let db = TestDatabase::serving_tls("ant-data-farm", server.path()).await;
+
+    let consul = ConsulFixture::new().await;
+    ServiceDiscoveryWriter::new(consul.port())
+        .register_remote_service(
+            "ant-data-farm",
+            "db-node",
+            "127.0.0.1",
+            db.config.port,
+            Role::Prod,
+        )
+        .await
+        .unwrap();
+    let sd = Arc::new(ServiceDiscovery::new(consul.port(), Role::Prod));
+    let client = ca.issue("service.ant-on-the-web.prod");
+    let manager = PostgresManager::new_dynamic(
+        sd,
+        "ant-data-farm",
+        db.config.database_name.clone(),
+        db.config.database_user.clone(),
+        db.config.database_password.clone(),
+    )
+    .with_identity(ant_library::tls::Files::new(client.path()));
+    (db, manager, consul, server, client)
+}
+
+/// A service with an identity reaches its database over TLS, presenting its certificate.
+#[tokio::test]
+#[traced_test]
+async fn pool_with_an_identity_connects_over_tls_presenting_it() {
+    use bb8::ManageConnection;
+
+    let ca = ant_library_test::tls_fixture::Ca::new("test root");
+    let (_db, manager, _consul, _server, _client) =
+        serving_tls(&ca, "service.ant-data-farm.prod").await;
+
+    let conn = manager.connect().await.unwrap();
+
+    let row = conn
+        .query_one(
+            "select ssl, client_dn from pg_stat_ssl where pid = pg_backend_pid()",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(row.get::<_, bool>(0));
+    assert_eq!(row.get::<_, String>(1), "/CN=service.ant-on-the-web.prod");
+}
+
+/// The address comes from Consul, which can be wrong: the certificate has to name the database.
+#[tokio::test]
+#[traced_test]
+async fn pool_with_an_identity_refuses_a_database_named_otherwise() {
+    use bb8::ManageConnection;
+
+    let ca = ant_library_test::tls_fixture::Ca::new("test root");
+    let (_db, manager, _consul, _server, _client) =
+        serving_tls(&ca, "service.ant-archive-db.prod").await;
+
+    assert!(manager.connect().await.is_err());
+}

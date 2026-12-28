@@ -100,6 +100,7 @@ async fn main() -> Result<(), anyhow::Error> {
         ),
         consul: Arc::new(consul),
         identity: identity_files.clone(),
+        registrar: notary.clone(),
     };
 
     let renewal_services = state.services.clone();

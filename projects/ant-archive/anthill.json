@@ -18,5 +18,6 @@
       "name": "ant_archive_storage_client_auths",
       "format": "host_user_password"
     }
-  ]
+  ],
+  "tls": { "callers": [] }
 }

@@ -8,6 +8,12 @@
       "monitoring_database": "ant_data_silo"
     }
   },
+  "tls": {
+    "callers": [
+      "service.ant-zookeeper",
+      "service.ant-measuring-the-database"
+    ]
+  },
   "ports": {
     "primary": 3279,
     "hand": 3280,

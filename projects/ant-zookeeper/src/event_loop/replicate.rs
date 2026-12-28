@@ -5,17 +5,17 @@ use std::{
 };
 
 use ant_host_agent::routes::secret::PutSecretRequest;
-use ant_library::services::ServiceInstance;
+use ant_library::{identity, services::ServiceInstance};
 use anthill_manifest::AnthillManifest;
 use anyhow::Context;
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use tar::Archive;
 use tempfile::tempdir_in;
 use tokio::{fs::OpenOptions, io::AsyncWriteExt};
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::{
-    event_loop::deploy::ant_host_agent,
+    event_loop::{deploy::ant_host_agent, observability::role},
     fs::{
         artifact_persist_dir, envs_persist_dir, global_envs_file_name, project_envs_file_name,
         scratch_dir,
@@ -347,6 +347,23 @@ pub async fn replicate_artifact_step(
 
             let manifest = AnthillManifest::from_file(&unpack_dir_path.join("anthill.json"))
                 .context("failed to find anthill.json in unpacked contents")?;
+
+            // Its identity unit asks for the certificate as the version starts, which ant-notary
+            // issues only once the entry is there.
+            if manifest.tls.is_some() {
+                let role = role(&manifest, environment)?;
+                let name = identity::server_name(project, host, role.as_str());
+                // Not fatal: certificates outlive a dead ant-notary, and so does a redeploy. A
+                // host without its entry fails at enable_service instead (ANT-ERR-217).
+                match state.registrar.ensure_entry(host, &name, project).await {
+                    Ok(true) => info!("Wrote {name}'s entry on {host}"),
+                    Ok(false) => {}
+                    Err(e) => warn!(
+                        "ANT-ERR-224: couldn't check {name}'s entry on {host}: {}",
+                        ant_library::errors::chain(e.as_ref())
+                    ),
+                }
+            }
 
             inject_env_file(
                 state,

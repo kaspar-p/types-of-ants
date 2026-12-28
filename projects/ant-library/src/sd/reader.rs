@@ -62,6 +62,9 @@ pub struct ServiceDiscovery {
 
     /// The local agent's HTTP API, for what rs-consul doesn't read, like a service's meta.
     consul_address: Arc<String>,
+
+    /// The caller's role, which the instances it finds are of, or infrastructure.
+    role: Role,
 }
 
 /// One entry of Consul's /v1/health/service/{service} response, only what's read of it.
@@ -128,6 +131,7 @@ impl ServiceDiscovery {
             filter: Arc::new(role_filter(role, "Service.Meta")),
             catalog_filter: Arc::new(role_filter(role, "ServiceMeta")),
             consul_address: Arc::new(consul_address),
+            role,
         }
     }
 
@@ -219,6 +223,11 @@ impl ServiceDiscovery {
         let mut databases: Vec<String> = services.into_keys().collect();
         databases.sort();
         Ok(databases)
+    }
+
+    /// The caller's role: a service it finds in its own role is named for that role.
+    pub fn role(&self) -> Role {
+        self.role
     }
 
     pub async fn resolve(&self, service: &str) -> Option<ServiceEndpoint> {

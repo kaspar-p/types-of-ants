@@ -1,7 +1,7 @@
 //! Certificates from a test CA shaped like ant-notary's: a dotted name as the DNS name, its SPIFFE
 //! ID as the URI, for servers and clients, in the files spiffe-helper writes.
 
-use std::path::Path;
+use std::{io::Write, os::unix::fs::OpenOptionsExt, path::Path};
 
 use ant_library::identity;
 use openssl::{
@@ -133,11 +133,15 @@ impl Ca {
         let mut chain = builder.build().to_pem().unwrap();
         chain.extend(self.certificate.to_pem().unwrap());
         std::fs::write(dir.join(identity::CERTIFICATE_FILE), chain).unwrap();
-        std::fs::write(
-            dir.join(identity::KEY_FILE),
-            key.private_key_to_pem_pkcs8().unwrap(),
-        )
-        .unwrap();
+        // 0600, as spiffe-helper writes it: Postgres refuses a key others can read.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(dir.join(identity::KEY_FILE))
+            .and_then(|mut file| file.write_all(&key.private_key_to_pem_pkcs8().unwrap()))
+            .unwrap();
         std::fs::write(
             dir.join(identity::ROOTS_FILE),
             self.certificate.to_pem().unwrap(),

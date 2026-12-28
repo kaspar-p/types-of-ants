@@ -52,7 +52,10 @@ pub struct AnthillManifest {
     /// ```json
     /// { "tls": { "callers": ["service.ant-zookeeper", "user.*"] } }
     /// ```
-    /// ant-host-agent keeps its certificate's files current, and registers it as `https`.
+    /// ant-host-agent keeps its certificate's files current, and registers a webservice with
+    /// callers as `https`. A database's callers are its clients, each also logging in with its
+    /// password. Without callers, the identity is only for the project's own calls, like a
+    /// database client's, and it serves as it did.
     pub tls: Option<AnthillTls>,
 
     /// The secrets that will be exposed to this project at deploy-time, each with its format.
@@ -97,6 +100,12 @@ pub struct AnthillTls {
 }
 
 impl AnthillTls {
+    /// Whether its primary port serves mutual TLS: a project only calling others with its
+    /// identity has no callers.
+    pub fn serves(&self) -> bool {
+        !self.callers.is_empty()
+    }
+
     /// Whether `caller` is an entry that admits anyone. Naming an environment can't: one manifest
     /// serves prod and beta.
     fn is_caller(caller: &str) -> bool {
@@ -552,8 +561,8 @@ impl AnthillManifest {
                 );
             }
             anyhow::ensure!(
-                self.ports.as_ref().and_then(|p| p.primary).is_some(),
-                "{} has tls without ports.primary, the port it serves mutual TLS on",
+                !tls.serves() || self.ports.as_ref().and_then(|p| p.primary).is_some(),
+                "{} has tls callers without ports.primary, the port it serves mutual TLS on",
                 self.project
             );
         }
@@ -669,6 +678,29 @@ mod test {
         );
 
         assert!(manifest.validate().is_err());
+    }
+
+    /// A project calling others with its identity, like a database's client, serves nothing over
+    /// it, so it needs no primary port for it.
+    #[test]
+    fn tls_project_without_callers_serves_no_mutual_tls() {
+        let manifest = with_tls(
+            serde_json::json!({ "callers": [] }),
+            serde_json::json!({ "metrics": 3233 }),
+        );
+
+        assert!(manifest.validate().is_ok());
+        assert!(!manifest.tls.unwrap().serves());
+    }
+
+    #[test]
+    fn tls_project_with_callers_serves_mutual_tls() {
+        let manifest = with_tls(
+            serde_json::json!({ "callers": ["user.*"] }),
+            serde_json::json!({ "primary": 3232 }),
+        );
+
+        assert!(manifest.tls.unwrap().serves());
     }
 
     /// Every secret says what's in it, so `ah tool secret create` can refuse a malformed one.

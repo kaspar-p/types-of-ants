@@ -42,6 +42,7 @@ fn target(db: &TestDatabase) -> MigrationTarget {
         user: db.config.database_user.clone(),
         password: db.config.database_password.clone(),
         monitoring_password: Some("monitoring".to_string()),
+        tls: None,
     }
 }
 
@@ -53,28 +54,9 @@ async fn source() -> (TestDatabase, MigrationTarget) {
     (db, target)
 }
 
-/// ant-data-silo, with its own migrations, as its first start applies them. Its server trusts
-/// connections from its own host, as the Postgres image's pg_hba.conf does.
+/// ant-data-silo, with its own migrations, as its first start applies them, its server running
+/// ant-base-db's pg_hba.conf, as every database does: a password for every connection over TCP.
 async fn silo() -> (TestDatabase, MigrationTarget) {
-    let (db, target) = password_checking_silo().await;
-    connect(&target)
-        .await
-        .batch_execute(
-            "do $$ begin
-               execute format(
-                 'copy (select %L union all select %L union all select pg_read_file(%L)) to %L',
-                 'host all all 127.0.0.1/32 trust', 'host all all ::1/128 trust',
-                 current_setting('hba_file'), current_setting('hba_file'));
-             end $$;
-             select pg_reload_conf();",
-        )
-        .await
-        .unwrap();
-    (db, target)
-}
-
-/// ant-data-silo, with its own migrations, its server asking every connection for a password.
-async fn password_checking_silo() -> (TestDatabase, MigrationTarget) {
     let db = TestDatabase::new("ant-data-silo").await;
     let target = target(&db);
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ant-data-silo/migrations");
@@ -196,6 +178,42 @@ async fn sync_streams_each_table_under_the_sources_name() {
         &reader,
         "select user_id, user_name from ant_data_farm.registered_user order by user_id",
         &[&["1", "alice"], &["2", "bob"]],
+    )
+    .await;
+}
+
+/// A source made again, a new database under the same project, has no slot for the silo's
+/// subscription to stream from: the silo copies it again and streams it, as for a new source.
+#[tokio::test]
+#[traced_test]
+async fn sync_streams_a_source_made_again() {
+    let ((_old, old), (_silo, silo)) = (source().await, silo().await);
+    sync("ant-data-farm", &old, Some(&silo)).await.unwrap();
+    let reader = reader(&silo).await;
+    eventually(
+        &reader,
+        "select user_name from ant_data_farm.registered_user",
+        &[&["alice"]],
+    )
+    .await;
+
+    let (_new, new) = source().await;
+    connect(&new)
+        .await
+        .batch_execute("update registered_user set user_name = 'carol'")
+        .await
+        .unwrap();
+    sync("ant-data-farm", &new, Some(&silo)).await.unwrap();
+    connect(&new)
+        .await
+        .batch_execute("insert into registered_user (user_name) values ('dave')")
+        .await
+        .unwrap();
+
+    eventually(
+        &reader,
+        "select user_name from ant_data_farm.registered_user order by user_id",
+        &[&["carol"], &["dave"]],
     )
     .await;
 }
@@ -700,7 +718,7 @@ async fn sync_that_fails_keeps_streaming() {
 #[tokio::test]
 #[traced_test]
 async fn sync_that_fails_keeps_reading() {
-    let ((_s, source), (_silo, silo)) = (source().await, password_checking_silo().await);
+    let ((_s, source), (_silo, silo)) = (source().await, silo().await);
     sync("ant-data-farm", &source, Some(&silo)).await.unwrap();
     eventually(
         &reader(&silo).await,

@@ -7,6 +7,9 @@ repository_root="$(git rev-parse --show-toplevel)"
 export SECRETS_DIR="$repository_root/secrets/dev"
 export VERSION="dev"
 export PERSIST_DIR="$repository_root/projects/ant-notary-db/database-files"
+# Without an identity locally, the database serves without TLS: its directory is empty.
+export TYPESOFANTS_TLS_DIR="$repository_root/dev-fs/tls/ant-notary-db"
+mkdir -p "$TYPESOFANTS_TLS_DIR"
 
 reset=false
 for arg in "$@"; do

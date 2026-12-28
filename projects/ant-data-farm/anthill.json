@@ -8,6 +8,15 @@
       "monitoring_database": "typesofants"
     }
   },
+  "tls": {
+    "callers": [
+      "service.ant-on-the-web",
+      "service.ant-who-tweets",
+      "service.ant-zookeeper",
+      "service.ant-data-silo",
+      "service.ant-measuring-the-database"
+    ]
+  },
   "ports": {
     "primary": 3236,
     "hand": 3273,

@@ -581,6 +581,36 @@ async fn register_local_service_sets_https_scheme_meta_for_tls() {
     );
 }
 
+/// A database serving TLS is reached through Postgres's own negotiation, not by a scheme.
+#[test]
+#[traced_test]
+async fn register_local_service_sets_no_scheme_meta_for_a_database_with_tls() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+
+    sd_writer
+        .register_local_service(
+            "ant-data-farm",
+            20035,
+            Role::Prod,
+            Registration {
+                archetype: Some("postgres"),
+                tls: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        service_meta(&consul, "ant-data-farm").await,
+        HashMap::from([
+            ("role".to_string(), "prod".to_string()),
+            ("archetype".to_string(), "postgres".to_string()),
+        ])
+    );
+}
+
 /// The catalog is every instance registered, healthy or not, like a node outside the fleet whose
 /// health nothing checks.
 #[test]

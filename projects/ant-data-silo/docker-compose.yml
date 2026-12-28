@@ -15,8 +15,12 @@ services:
       POSTGRES_USER_FILE: /run/secrets/ant_data_silo_user
       POSTGRES_PASSWORD_FILE: /run/secrets/ant_data_silo_password
       PGDATA: /var/lib/postgresql/data/
+      TYPESOFANTS_TLS_DIR: /run/typesofants/tls
+      ANT_DB_TLS_COPIES: /run/ant-db-tls
     volumes:
       - "{{PERSIST_DIR}}/database-files/:/var/lib/postgresql/data"
+      - "${TYPESOFANTS_TLS_DIR:?its identity, ant-host-agent's unit names it}:/run/typesofants/tls:ro"
+      - "ant-data-silo-tls:/run/ant-db-tls"
     secrets:
       - ant_data_silo_db
       - ant_data_silo_user
@@ -47,6 +51,11 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/ant_data_silo_password
       HAND_CLIENTS_FILE: /run/secrets/ant_db_hand_clients
       QUERY_ROLE: ant_data_silo_query
+      TYPESOFANTS_TLS_DIR: /run/typesofants/tls
+      ANT_DB_TLS_COPIES: /run/ant-db-tls
+    volumes:
+      - "${TYPESOFANTS_TLS_DIR:?its identity, ant-host-agent's unit names it}:/run/typesofants/tls:ro"
+      - "ant-data-silo-tls:/run/ant-db-tls"
     secrets:
       - ant_data_silo_db
       - ant_data_silo_user
@@ -64,3 +73,12 @@ secrets:
     file: "{{SECRETS_DIR}}/ant_db_monitoring_password.secret"
   ant_db_hand_clients:
     file: "{{SECRETS_DIR}}/ant_db_hand_clients.secret"
+
+volumes:
+  # The hand's copies of the database's identity, which its Postgres serves TLS from: in memory,
+  # never on disk (projects/ant-base-db, TLS).
+  ant-data-silo-tls:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,mode=0755"

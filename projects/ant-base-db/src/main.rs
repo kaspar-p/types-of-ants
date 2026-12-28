@@ -4,14 +4,17 @@ use std::{
 };
 
 use ant_base_db::{
-    copies, make_routes,
+    copies, identity, make_routes,
     metrics::Metrics,
     query::QueryRole,
     state::{Database, Hand},
 };
-use ant_library::secret::{
-    format::{Text, UserHashes},
-    load_secret_file, Secret,
+use ant_library::{
+    secret::{
+        format::{Text, UserHashes},
+        load_secret_file, Secret,
+    },
+    tls::Files,
 };
 
 fn var(name: &str) -> String {
@@ -81,6 +84,19 @@ async fn main() {
         (*hand.database).clone(),
         hand.metrics.clone(),
     ));
+
+    // A database with an identity, its directory mounted as TYPESOFANTS_TLS_DIR, serves TLS from
+    // the copies the hand keeps in ANT_DB_TLS_COPIES, its Compose project's volume in memory.
+    match Files::from_env() {
+        Some(source) if source.written() => {
+            let passwd = std::fs::read_to_string("/etc/passwd").expect("reading /etc/passwd");
+            let owner = identity::owner_of(&passwd, "postgres").expect("no postgres user");
+            let copies =
+                identity::Copies::new(source, var("ANT_DB_TLS_COPIES").into(), Some(owner));
+            tokio::spawn(identity::keep_forever(copies, (*hand.database).clone()));
+        }
+        _ => tracing::info!("No identity: the database serves without TLS"),
+    }
 
     let app = telemetry.instrument(make_routes(hand));
     telemetry.serve().await.expect("failed to serve metrics");

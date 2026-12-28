@@ -42,7 +42,7 @@ pub struct Files {
 }
 
 /// When each file last changed, and its size: a rename over a file changes both.
-type Stamp = Vec<(SystemTime, u64)>;
+pub type Stamp = Vec<(SystemTime, u64)>;
 
 impl Files {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
@@ -71,7 +71,8 @@ impl Files {
         self.dir.join(file)
     }
 
-    fn stamp(&self) -> Result<Stamp, anyhow::Error> {
+    /// Changes whenever spiffe-helper writes new files.
+    pub fn stamp(&self) -> Result<Stamp, anyhow::Error> {
         [CERTIFICATE_FILE, KEY_FILE, ROOTS_FILE]
             .iter()
             .map(|file| {
@@ -360,6 +361,35 @@ fn server_config(files: &Files) -> Result<Arc<ServerConfig>, anyhow::Error> {
         .context("the server's certificate and key")?;
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(Arc::new(config))
+}
+
+/// A Postgres client presenting the identity's certificate and trusting only its roots, built
+/// again once the files change. tokio-postgres checks the server's certificate against the
+/// connection's `host`, so a client names the database there and dials its `hostaddr`.
+pub struct PostgresClient {
+    config: Reloading<ClientConfig>,
+}
+
+impl PostgresClient {
+    pub fn new(files: Files) -> Self {
+        PostgresClient {
+            config: Reloading::new(files, postgres_config),
+        }
+    }
+
+    pub fn connector(&self) -> Result<tokio_postgres_rustls::MakeRustlsConnect, anyhow::Error> {
+        Ok(tokio_postgres_rustls::MakeRustlsConnect::new(
+            self.config.current()?,
+        ))
+    }
+}
+
+fn postgres_config(files: &Files) -> Result<ClientConfig, anyhow::Error> {
+    ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(files.roots()?)
+        .with_client_auth_cert(files.chain()?, files.key()?)
+        .context("the client's certificate and key")
 }
 
 /// A client presenting the identity's certificate, trusting only its roots, that dials

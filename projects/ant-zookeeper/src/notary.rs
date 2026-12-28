@@ -231,6 +231,120 @@ pub fn user_name() -> Result<String, anyhow::Error> {
     Ok(identity::user_name(&std::env::var("USER").context("USER")?))
 }
 
+/// A host's agent, by the alias its join token gave it: every entry on the host hangs under it, so
+/// it's issued only there.
+pub fn node_id(host: &str) -> String {
+    format!("spiffe://{}/node/{host}", identity::TRUST_DOMAIN)
+}
+
+/// spire-server's arguments for the entry issuing the dotted `name` on `host`, only to
+/// `service_id`'s identity unit there.
+pub fn entry_args(host: &str, name: &str, service_id: &str) -> Vec<String> {
+    vec![
+        "entry".to_string(),
+        "create".to_string(),
+        "-parentID".to_string(),
+        node_id(host),
+        "-spiffeID".to_string(),
+        identity::spiffe_id(name),
+        "-dns".to_string(),
+        name.to_string(),
+        "-selector".to_string(),
+        format!("systemd:id:{}", identity::identity_unit(service_id)),
+    ]
+}
+
+/// `entry show -output json`'s answer.
+#[derive(Deserialize)]
+pub struct Entries {
+    #[serde(default)]
+    pub entries: Vec<Entry>,
+}
+
+#[derive(Deserialize)]
+pub struct Entry {
+    pub id: String,
+    pub parent_id: SpiffeId,
+    #[serde(default)]
+    selectors: Vec<Selector>,
+}
+
+impl Entry {
+    /// Whether it's issued to the systemd unit `unit`.
+    pub fn issues_to(&self, unit: &str) -> bool {
+        let value = format!("id:{unit}");
+        self.selectors
+            .iter()
+            .any(|selector| selector.kind == "systemd" && selector.value == value)
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SpiffeId {
+    trust_domain: String,
+    path: String,
+}
+
+impl SpiffeId {
+    pub fn uri(&self) -> String {
+        format!("spiffe://{}{}", self.trust_domain, self.path)
+    }
+}
+
+#[derive(Deserialize)]
+struct Selector {
+    #[serde(rename = "type")]
+    kind: String,
+    value: String,
+}
+
+impl Server {
+    /// The entries issuing `spiffe_id`.
+    pub async fn entries(&self, spiffe_id: &str) -> Result<Entries, anyhow::Error> {
+        serde_json::from_str(
+            &self
+                .run(&["entry", "show", "-spiffeID", spiffe_id, "-output", "json"])
+                .await?,
+        )
+        .context("reading spire-server's entries")
+    }
+}
+
+/// Where a deployed service's identity comes from: ant-notary's entries.
+#[async_trait::async_trait]
+pub trait Registrar: Send + Sync {
+    /// Writes the entry issuing the dotted `name` on `host` to `service_id`'s identity unit,
+    /// unless it's there already. Whether it wrote one.
+    async fn ensure_entry(
+        &self,
+        host: &str,
+        name: &str,
+        service_id: &str,
+    ) -> Result<bool, anyhow::Error>;
+}
+
+#[async_trait::async_trait]
+impl Registrar for Server {
+    async fn ensure_entry(
+        &self,
+        host: &str,
+        name: &str,
+        service_id: &str,
+    ) -> Result<bool, anyhow::Error> {
+        let (parent, unit) = (node_id(host), identity::identity_unit(service_id));
+        let entries = self.entries(&identity::spiffe_id(name)).await?;
+        if entries
+            .entries
+            .iter()
+            .any(|entry| entry.parent_id.uri() == parent && entry.issues_to(&unit))
+        {
+            return Ok(false);
+        }
+        self.run(&entry_args(host, name, service_id)).await?;
+        Ok(true)
+    }
+}
+
 #[cfg(test)]
 mod test {
     use ant_library::tls::Files;
@@ -246,7 +360,7 @@ mod test {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::{due, Minted};
+    use super::{due, entry_args, Entries, Minted};
 
     fn key() -> PKey<Private> {
         let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
@@ -335,5 +449,51 @@ mod test {
 
         assert!(!due(&fresh).unwrap());
         assert!(due(&old).unwrap());
+    }
+
+    #[test]
+    fn entries_read_spire_servers_json() {
+        let json = r#"{"entries":[{"admin":false,"created_at":"1798339794","dns_names":["machine.antworker001"],"downstream":false,"expires_at":"0","federates_with":[],"hint":"","id":"b2868660-7a4a-4464-b9a7-0005e1046291","jwt_svid_ttl":0,"parent_id":{"path":"/node/antworker001","trust_domain":"typesofants.org"},"revision_number":"0","selectors":[{"type":"systemd","value":"id:ant-host-agent-identity.service"}],"spiffe_id":{"path":"/machine/antworker001","trust_domain":"typesofants.org"},"store_svid":false,"wit_svid_ttl":0,"x509_svid_ttl":0}],"next_page_token":""}"#;
+
+        let entries: Entries = serde_json::from_str(json).unwrap();
+
+        let entry = &entries.entries[0];
+        assert_eq!(entry.id, "b2868660-7a4a-4464-b9a7-0005e1046291");
+        assert_eq!(
+            entry.parent_id.uri(),
+            "spiffe://typesofants.org/node/antworker001"
+        );
+        assert!(entry.issues_to("ant-host-agent-identity.service"));
+        assert!(!entry.issues_to("ant-data-farm-identity.service"));
+    }
+
+    #[test]
+    fn entries_read_an_empty_answer() {
+        let entries: Entries = serde_json::from_str(r#"{"next_page_token":""}"#).unwrap();
+
+        assert!(entries.entries.is_empty());
+    }
+
+    #[test]
+    fn entry_args_issue_the_name_on_the_host_to_its_identity_unit() {
+        assert_eq!(
+            entry_args(
+                "antworker006",
+                "service.ant-data-farm.prod",
+                "ant-data-farm"
+            ),
+            vec![
+                "entry",
+                "create",
+                "-parentID",
+                "spiffe://typesofants.org/node/antworker006",
+                "-spiffeID",
+                "spiffe://typesofants.org/service/ant-data-farm/prod",
+                "-dns",
+                "service.ant-data-farm.prod",
+                "-selector",
+                "systemd:id:ant-data-farm-identity.service",
+            ]
+        );
     }
 }

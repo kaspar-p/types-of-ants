@@ -12,7 +12,11 @@ COPY build/${TARGETARCH}/ant-db-hand /usr/local/bin/ant-db-hand
 # WORKDIR is left alone.
 RUN mkdir -p /var/lib/ant-db-hand && touch /var/lib/ant-db-hand/.env
 
-# Copies the secrets where the first start's migrations, run as Postgres's user, can read them.
+# Who logs in how, every database's: see the file.
+COPY pg_hba.conf /etc/postgresql/pg_hba.conf
+
+# Copies the secrets where the first start's migrations, run as Postgres's user, can read them, and
+# serves TLS once the hand has copied the database's identity.
 COPY ant-db-entrypoint.sh /usr/local/bin/ant-db-entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/ant-db-entrypoint.sh"]
 
@@ -23,4 +27,5 @@ ENTRYPOINT ["/usr/local/bin/ant-db-entrypoint.sh"]
 #   past it, the slot is given up and the silo copies the database again, instead of the WAL
 #   filling its host's disk.
 # - track_commit_timestamp, so ant-data-silo's changelog has each change's commit time.
-CMD ["postgres", "-c", "wal_level=logical", "-c", "max_slot_wal_keep_size=2GB", "-c", "track_commit_timestamp=on"]
+# - hba_file, the image's pg_hba.conf, in place of the one the first start wrote into PGDATA.
+CMD ["postgres", "-c", "wal_level=logical", "-c", "max_slot_wal_keep_size=2GB", "-c", "track_commit_timestamp=on", "-c", "hba_file=/etc/postgresql/pg_hba.conf"]

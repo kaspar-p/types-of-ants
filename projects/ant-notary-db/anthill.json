@@ -7,6 +7,13 @@
       "monitoring_database": "typesofants"
     }
   },
+  "tls": {
+    "callers": [
+      "service.ant-zookeeper",
+      "service.ant-data-silo",
+      "service.ant-measuring-the-database"
+    ]
+  },
   "ports": {
     "primary": 3288,
     "hand": 3289,

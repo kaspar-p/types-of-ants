@@ -9,11 +9,15 @@ use std::{
 
 use ant_library::sd::Role;
 use ant_library::secret::format::Text;
+use ant_library::{
+    identity,
+    tls::{Files, PostgresClient},
+};
 use anthill_manifest::{AnthillArchetype, PostgresSecrets};
 use anyhow::Context;
 use flate2::read::GzDecoder;
 use tar::Archive;
-use tokio_postgres::{error::SqlState, Client, NoTls};
+use tokio_postgres::{config::SslMode, error::SqlState, Client, NoTls};
 use tracing::{info, warn};
 
 use crate::{
@@ -36,6 +40,29 @@ pub struct MigrationTarget {
     pub password: String,
     /// The monitoring user's password, which shell migrations set, when the environment has one.
     pub monitoring_password: Option<String>,
+    /// How it's reached over TLS: a fleet's database, with ant-zookeeper's identity. None for a
+    /// local one, like a test's or dev's.
+    pub tls: Option<TargetTls>,
+}
+
+/// A database reached over TLS: the identity presented, and the name the database's certificate
+/// must carry, `service.<project>.<role>`.
+#[derive(Debug, Clone)]
+pub struct TargetTls {
+    pub files: Files,
+    pub name: String,
+}
+
+/// `host` as an IP: as it is, or the first its name resolves to.
+pub(crate) async fn address(host: &str, port: u16) -> Result<std::net::IpAddr, anyhow::Error> {
+    if let Ok(ip) = host.parse() {
+        return Ok(ip);
+    }
+    tokio::net::lookup_host((host, port))
+        .await?
+        .next()
+        .map(|address| address.ip())
+        .with_context(|| format!("{host} resolves to nothing"))
 }
 
 /// The database runs from a container its host deployment just restarted, it can take a moment.
@@ -45,18 +72,44 @@ const CONNECT_DELAY: Duration = Duration::from_secs(2);
 pub(crate) async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::Error> {
     let mut config = tokio_postgres::Config::new();
     config
-        .host(&target.host)
         .port(target.port)
         .user(&target.user)
         .password(&target.password)
         .dbname(&target.database);
+    match &target.tls {
+        None => {
+            config.host(&target.host);
+        }
+        // The certificate is checked against `host`, the database's name; `hostaddr` is where it
+        // is. Config::host adds a host, so it's set once.
+        Some(tls) => {
+            config
+                .host(&tls.name)
+                .hostaddr(address(&target.host, target.port).await?)
+                .ssl_mode(SslMode::Require);
+        }
+    }
+    let client_tls = target
+        .tls
+        .as_ref()
+        .map(|tls| PostgresClient::new(tls.files.clone()));
 
     let mut attempt = 1;
     loop {
-        match config.connect(NoTls).await {
+        let connected = match &client_tls {
+            None => config
+                .connect(NoTls)
+                .await
+                .map(|(client, connection)| (client, tokio::spawn(connection))),
+            Some(client_tls) => config
+                .connect(client_tls.connector()?)
+                .await
+                .map(|(client, connection)| (client, tokio::spawn(connection))),
+        };
+        match connected {
             Ok((client, connection)) => {
                 tokio::spawn(async move {
-                    if let Err(e) = connection.await {
+                    if let Ok(Err(e)) = connection.await {
                         warn!(
                             "ANT-ERR-167: migration connection: {}",
                             ant_library::errors::chain(&e)
@@ -330,12 +383,18 @@ pub(crate) async fn databases(
 ) -> Result<Vec<(String, MigrationTarget)>, anyhow::Error> {
     let registered = state.consul.databases(environment.parse::<Role>()?).await?;
     let (secrets, environment) = (state.secrets.clone(), environment.to_string());
+    let files = state.identity.clone();
     tokio::task::spawn_blocking(move || {
         registered
             .into_iter()
             .map(|d| {
-                let target =
+                let mut target =
                     discovered_target(&secrets, &d.project, &environment, &d.address, d.port)?;
+                // A fleet's database serves TLS, as the database it is in its environment.
+                target.tls = Some(TargetTls {
+                    files: files.clone(),
+                    name: identity::service_name(&d.project, &environment),
+                });
                 Ok((d.project, target))
             })
             .collect()
@@ -398,6 +457,7 @@ pub fn database_target(
         database: read(&names.database)?,
         password: read(&names.password)?,
         monitoring_password: optional(MONITORING_PASSWORD_SECRET)?,
+        tls: None,
     })
 }
 
