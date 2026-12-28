@@ -40,6 +40,8 @@ consul services register -name ant-archive-storage -tag typesofants:service -por
   -meta role=prod -meta metrics_port=3254 >/dev/null
 consul services register -name ant-data-farm -tag typesofants:service -port 3236 \
   -meta role=prod -meta archetype=postgres -meta monitoring_database=typesofants >/dev/null
+consul services register -name ant-just-checking-in -tag typesofants:service -port 3250 \
+  -meta role=prod >/dev/null
 for registration in "$projects_dir"/ant-archive-storage/external-services/*.json; do
   curl -sf -X PUT --data @"$registration" "http://$CONSUL_HTTP_ADDR/v1/catalog/register" >/dev/null
 done
@@ -75,6 +77,14 @@ expect_targets "postgres" '[
 expect_targets "external services" '[
   {"url": "https://ext-ant-archive-storage.alexycn.ca:3254/metrics", "job": "ant-archive-storage", "instance": "alex01", "role": "prod"},
   {"url": "https://prometheus.ant-archive-storage.hisbaan.com:443/metrics", "job": "ant-archive-storage", "instance": "hisbaan01", "role": "prod"}
+]'
+# Cloudflare's own page, which its edge answers without asking any origin: next to the sites' probes,
+# it tells a slow edge from a slow trip to the origin.
+expect_targets "blackbox www.typesofants.org/cdn-cgi/trace" '[
+  {"url": "http://127.0.0.1:3250/probe", "job": "ant-just-checking-in", "instance": "https://www.typesofants.org/cdn-cgi/trace", "role": null, "probe": "https://www.typesofants.org/cdn-cgi/trace"}
+]'
+expect_targets "blackbox ipv6 www.typesofants.org/cdn-cgi/trace" '[
+  {"url": "http://127.0.0.1:3250/probe", "job": "ant-just-checking-in", "instance": "https://www.typesofants.org/cdn-cgi/trace", "role": null, "probe": "https://www.typesofants.org/cdn-cgi/trace"}
 ]'
 
 if ((${#failed[@]})); then

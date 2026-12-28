@@ -209,6 +209,18 @@ scrape_configs:
       target: ["https://6krill.com"]
     consul_sd_configs: *blackbox_exporter
     relabel_configs: *blackbox_relabel
+  # Cloudflare's own page, which its edge answers without asking any origin. Next to
+  # www.typesofants.org's probe it tells a slow edge from a slow trip to the origin: both slower is
+  # Cloudflare's edge or the way to it, only the site slower is Cloudflare's trip to the gateway or
+  # the gateway.
+  - job_name: "blackbox www.typesofants.org/cdn-cgi/trace"
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+      target: ["https://www.typesofants.org/cdn-cgi/trace"]
+    consul_sd_configs: *blackbox_exporter
+    relabel_configs: *blackbox_relabel
   # headscale, ant-switchboard: the tailnet's coordination server, which the router forwards to its
   # host on its own port, not through ant-gateway. Its name isn't proxied, so it has no IPv6, like
   # beta.typesofants.org.
@@ -247,6 +259,14 @@ scrape_configs:
     params:
       module: [http_2xx_ipv6]
       target: ["https://www.typesofants.org"]
+    consul_sd_configs: *blackbox_exporter
+    relabel_configs: *blackbox_relabel_ipv6
+  - job_name: "blackbox ipv6 www.typesofants.org/cdn-cgi/trace"
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx_ipv6]
+      target: ["https://www.typesofants.org/cdn-cgi/trace"]
     consul_sd_configs: *blackbox_exporter
     relabel_configs: *blackbox_relabel_ipv6
   - job_name: "blackbox ipv6 typeofants.org"

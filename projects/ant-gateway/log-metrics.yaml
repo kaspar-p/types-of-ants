@@ -30,6 +30,25 @@ transforms:
       if err == null {
         .upstream_seconds = upstream_seconds
       }
+      # Through Cloudflare: the PoP that sent it, whether it's ant-just-checking-in's probe (by its
+      # User-Agent, as ant-looking-pretty tells them apart) and whether Cloudflare opened a new
+      # connection for it, and Cloudflare's TCP RTT to the gateway, which nginx has in microseconds.
+      cf_pop = string(request.cf_pop) ?? ""
+      if cf_pop != "" {
+        .cf_pop = cf_pop
+        .cf_client = "visitor"
+        if starts_with(string(request.user_agent) ?? "", "Blackbox-Exporter/") {
+          .cf_client = "probe"
+        }
+        .cf_connection = "new"
+        if (to_int(request.connection_requests) ?? 1) > 1 {
+          .cf_connection = "reused"
+        }
+        rtt, err = to_float(request.tcpinfo_rtt)
+        if err == null {
+          .cf_rtt_seconds = rtt / 1000000
+        }
+      }
 
   metrics_ant_gateway:
     type: log_to_metric
@@ -67,3 +86,29 @@ transforms:
           app: "{{ app }}"
           method: "{{ method }}"
           status: "{{ status }}"
+
+  # Only requests Cloudflare sent have its PoP.
+  ant_gateway_cloudflare:
+    type: filter
+    inputs: ["ant_gateway_requests"]
+    condition: exists(.cf_pop)
+
+  metrics_ant_gateway_cloudflare:
+    type: log_to_metric
+    inputs: ["ant_gateway_cloudflare"]
+    metrics:
+      - type: counter
+        field: cf_pop
+        namespace: ant_gateway
+        name: cloudflare_requests_total
+        tags:
+          pop: "{{ cf_pop }}"
+          client: "{{ cf_client }}"
+          connection: "{{ cf_connection }}"
+      - type: histogram
+        field: cf_rtt_seconds
+        namespace: ant_gateway
+        name: cloudflare_rtt_seconds
+        tags:
+          pop: "{{ cf_pop }}"
+          client: "{{ cf_client }}"

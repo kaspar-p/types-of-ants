@@ -64,3 +64,51 @@ tests:
           message: '{"status":200}'
     no_outputs_from:
       - ant_gateway_requests
+
+  - name:
+      a request through Cloudflare is counted per PoP, probe or visitor, and
+      new or reused connection, with Cloudflare's TCP RTT to the gateway
+    inputs:
+      - insert_at: ant_gateway_requests
+        type: log
+        log_fields:
+          app: ant-gateway
+          message: '{"host":"www.typesofants.org","method":"GET","uri":"/","status":200,"request_time":0.000,"upstream":"ant_looking_pretty_prod","upstream_response_time":"","connection_requests":1,"tcpinfo_rtt":10700,"user_agent":"Blackbox-Exporter/0.28.0","cf_ray":"a712adac4eb26d2b-EWR","cf_pop":"EWR"}'
+    outputs:
+      - extract_from: metrics_ant_gateway_cloudflare
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.namespace, "ant_gateway")
+              .name == "cloudflare_requests_total" &&
+                .tags == {"pop": "EWR", "client": "probe", "connection": "new"}
+          - type: vrl
+            source: |
+              .name == "cloudflare_rtt_seconds" &&
+                .tags == {"pop": "EWR", "client": "probe"} &&
+                .distribution.samples[0].value == 0.0107
+
+  - name: a visitor's request on a reused connection is a visitor's, reused
+    inputs:
+      - insert_at: ant_gateway_requests
+        type: log
+        log_fields:
+          app: ant-gateway
+          message: '{"host":"www.typesofants.org","method":"GET","uri":"/","status":200,"request_time":0.000,"upstream":"ant_looking_pretty_prod","upstream_response_time":"","connection_requests":4,"tcpinfo_rtt":45000,"user_agent":"Mozilla/5.0","cf_ray":"a712adb01db749b5-MCI","cf_pop":"MCI"}'
+    outputs:
+      - extract_from: metrics_ant_gateway_cloudflare
+        conditions:
+          - type: vrl
+            source: |
+              .name == "cloudflare_requests_total" &&
+                .tags == {"pop": "MCI", "client": "visitor", "connection": "reused"}
+
+  - name: a request that didn't come through Cloudflare makes no Cloudflare metrics
+    inputs:
+      - insert_at: ant_gateway_requests
+        type: log
+        log_fields:
+          app: ant-gateway
+          message: '{"host":"beta.typesofants.org","method":"GET","uri":"/","status":200,"request_time":0.000,"upstream":"ant_looking_pretty_beta","upstream_response_time":"","connection_requests":1,"tcpinfo_rtt":300,"user_agent":"Blackbox-Exporter/0.28.0","cf_ray":"","cf_pop":""}'
+    no_outputs_from:
+      - ant_gateway_cloudflare
