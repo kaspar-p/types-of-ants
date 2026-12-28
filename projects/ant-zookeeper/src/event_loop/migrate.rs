@@ -21,7 +21,7 @@ use tokio_postgres::{config::SslMode, error::SqlState, Client, NoTls};
 use tracing::{info, warn};
 
 use crate::{
-    event_loop::replicate::artifact_manifest,
+    event_loop::{replicate::artifact_manifest, roles},
     fs::artifact_persist_dir,
     secrets::{SecretId, SecretStore},
     state::AntZookeeperState,
@@ -36,12 +36,14 @@ pub struct MigrationTarget {
     pub host: String,
     pub port: u16,
     pub database: String,
+    /// Its owner, whom migrations run as.
     pub user: String,
+    /// The owner's password, which a database without an identity, a test's or dev's, asks for.
     pub password: String,
     /// The monitoring user's password, which shell migrations set, when the environment has one.
     pub monitoring_password: Option<String>,
-    /// How it's reached over TLS: a fleet's database, with ant-zookeeper's identity. None for a
-    /// local one, like a test's or dev's.
+    /// How it's reached over TLS: a fleet's database, logged in to as ant-zookeeper's identity,
+    /// acting as the owner. None for a local one, like a test's or dev's.
     pub tls: Option<TargetTls>,
 }
 
@@ -71,21 +73,24 @@ const CONNECT_DELAY: Duration = Duration::from_secs(2);
 
 pub(crate) async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::Error> {
     let mut config = tokio_postgres::Config::new();
-    config
-        .port(target.port)
-        .user(&target.user)
-        .password(&target.password)
-        .dbname(&target.database);
+    config.port(target.port).dbname(&target.database);
     match &target.tls {
         None => {
-            config.host(&target.host);
+            config
+                .host(&target.host)
+                .user(&target.user)
+                .password(&target.password);
         }
         // The certificate is checked against `host`, the database's name; `hostaddr` is where it
-        // is. Config::host adds a host, so it's set once.
+        // is. Config::host adds a host, so it's set once. ant-zookeeper logs in as its identity's
+        // role, which the hand made a member of the owner, and acts as the owner, so what a
+        // migration makes is the owner's, as it always was.
         Some(tls) => {
             config
                 .host(&tls.name)
                 .hostaddr(address(&target.host, target.port).await?)
+                .user(&tls.files.name()?)
+                .options(owner_option(&target.user))
                 .ssl_mode(SslMode::Require);
         }
     }
@@ -132,6 +137,11 @@ pub(crate) async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::
             }
         }
     }
+}
+
+/// The connection's option that has it act as `owner`, from its start.
+fn owner_option(owner: &str) -> String {
+    format!("-c role={}", owner.replace('\\', "\\\\").replace(' ', "\\ "))
 }
 
 /// How many migrations the database has applied, N, after checking that its records say so:
@@ -293,10 +303,11 @@ async fn apply_file(
     Ok(())
 }
 
-/// Shell migrations take the secret files, host and port as arguments and the password in
-/// PGPASSWORD, as scripts/migrate.sh ran them. The files are written to a directory only this
-/// user can read, deleted when the migration ends, since secrets are otherwise only on disk
-/// encrypted.
+/// Shell migrations take the secret files, host and port as arguments, as scripts/migrate.sh ran
+/// them, and log in as `connect` does: over TLS as ant-zookeeper acting as the owner, through
+/// libpq's variables, or with the owner's password in PGPASSWORD. The files are written to a
+/// directory only this user can read, deleted when the migration ends, since secrets are otherwise
+/// only on disk encrypted.
 async fn run_shell(target: &MigrationTarget, path: &Path) -> Result<(), anyhow::Error> {
     let files = tempfile::tempdir()?;
     let file = |name: &str, value: Option<&str>| -> Result<PathBuf, anyhow::Error> {
@@ -306,23 +317,45 @@ async fn run_shell(target: &MigrationTarget, path: &Path) -> Result<(), anyhow::
         }
         Ok(path)
     };
-    let user_file = file("user", Some(&target.user))?;
+    let login = match &target.tls {
+        Some(tls) => tls.files.name()?,
+        None => target.user.clone(),
+    };
+    let user_file = file("user", Some(&login))?;
     let database_file = file("database", Some(&target.database))?;
     let monitoring_password_file = file(
         MONITORING_PASSWORD_SECRET,
         target.monitoring_password.as_deref(),
     )?;
 
-    let output = tokio::process::Command::new("bash")
+    let mut command = tokio::process::Command::new("bash");
+    command
         .arg(path)
         .arg(&user_file)
         .arg(&database_file)
-        .arg(&monitoring_password_file)
-        .arg(&target.host)
-        .arg(target.port.to_string())
-        .env("PGPASSWORD", &target.password)
-        .output()
-        .await?;
+        .arg(&monitoring_password_file);
+    match &target.tls {
+        Some(tls) => {
+            let identity = tls.files.dir();
+            command
+                .arg(&tls.name)
+                .env(
+                    "PGHOSTADDR",
+                    address(&target.host, target.port).await?.to_string(),
+                )
+                .env("PGOPTIONS", owner_option(&target.user))
+                .env("PGSSLMODE", "verify-full")
+                .env("PGSSLCERT", identity.join(identity::CERTIFICATE_FILE))
+                .env("PGSSLKEY", identity.join(identity::KEY_FILE))
+                .env("PGSSLROOTCERT", identity.join(identity::ROOTS_FILE));
+        }
+        None => {
+            command
+                .arg(&target.host)
+                .env("PGPASSWORD", &target.password);
+        }
+    }
+    let output = command.arg(target.port.to_string()).output().await?;
     if !output.status.success() {
         anyhow::bail!(
             "exited with {}: {}",
@@ -477,6 +510,11 @@ pub(crate) async fn migrate_step(
     let Some(AnthillArchetype::Postgres { migration_dir, .. }) = &manifest.archetype else {
         anyhow::bail!("{project} isn't a postgres database");
     };
+    let callers = manifest
+        .tls
+        .as_ref()
+        .map(|tls| tls.callers.clone())
+        .unwrap_or_default();
 
     let migrations = tempfile::tempdir()?;
     {
@@ -497,6 +535,10 @@ pub(crate) async fn migrate_step(
         })?;
     let applied = apply_pending(&target, migrations.path()).await?;
     info!("Migrated {project} in {environment}: {applied:?}");
+
+    let roles = roles::caller_roles(&callers, environment)?;
+    roles::keep(&connect(&target).await?, &roles).await?;
+    info!("{project} in {environment} lets in {roles:?}");
     Ok(())
 }
 

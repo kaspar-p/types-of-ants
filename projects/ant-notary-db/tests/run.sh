@@ -1,7 +1,8 @@
 #!/bin/bash
 
-# Runs ant-notary-db's image as it deploys, with its secrets as files, and checks its migrations:
-# they all run on the first start, the monitoring user logs in with its password, and a table
+# Runs ant-notary-db's image as dev does, without an identity, with its secrets as files, and checks
+# its migrations: they all run on the first start, the monitoring user logs in over TCP with its
+# password, as dev's pg_hba lets it, and a table
 # named join_tokens, as SPIRE creates it at ant-notary's first start, has its token column marked
 # sensitive in the same statement, so ant-data-silo never streams it. Another table isn't.
 
@@ -43,12 +44,14 @@ docker run -d --name "$run_id" -v "$run_id:/run/secrets:ro" \
   -e POSTGRES_DB_FILE=/run/secrets/ant_notary_db_db -e POSTGRES_USER_FILE=/run/secrets/ant_notary_db_user \
   -e POSTGRES_PASSWORD_FILE=/run/secrets/ant_notary_db_password "$run_id" >/dev/null
 
-psql() { docker exec "$run_id" psql -h 127.0.0.1 -U notary-q7x2k9 -d typesofants -tAc "$1"; }
+# Through the socket, which lets anyone in, as the hand logs in.
+psql() { docker exec "$run_id" psql -U notary-q7x2k9 -d typesofants -tAc "$1"; }
 migrations="$(ls "$project_dir/migrations" | wc -l | tr -d ' ')"
 # The image's first start runs the migrations on a temporary server, on its socket only, then
 # starts the real one: listening on 127.0.0.1 means it's done.
 for _ in $(seq 1 150); do
-  [[ "$(psql "select count(*) from migration" 2>/dev/null)" == "$migrations" ]] && break
+  docker exec "$run_id" pg_isready -q -h 127.0.0.1 2>/dev/null &&
+    [[ "$(psql "select count(*) from migration" 2>/dev/null)" == "$migrations" ]] && break
   sleep 0.2
 done
 [[ "$(psql "select count(*) from migration")" == "$migrations" ]] ||

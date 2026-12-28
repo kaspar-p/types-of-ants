@@ -233,6 +233,7 @@ pub(crate) mod test {
             tls: None,
         };
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        db.put_binaries_on_path();
         apply_pending(&target, &root.join("ant-data-silo/migrations"))
             .await
             .unwrap();
@@ -257,7 +258,6 @@ pub(crate) mod test {
                 port: target.port,
                 name: target.database,
                 user: target.user,
-                password: target.password,
             }),
             clients: Arc::new(Lines(vec![UserHash::new(
                 "ah",

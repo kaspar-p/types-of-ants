@@ -1,7 +1,7 @@
 {
   "project": "ant-notary",
   "description": "the typesofants CA, spire-server: signs every host's and service's certificate",
-  "dependencies": ["ant-matchmaker", "ant-notary-db"],
+  "dependencies": ["ant-notary-db"],
   "build": "makefile",
   "cluster": "global_infrastructure",
   "ports": {
@@ -13,7 +13,6 @@
     { "name": "notary_root_certificate", "format": "pem_certificate" },
     { "name": "notary_roots", "format": "pem_certificate" },
     { "name": "ant_notary_db_db", "format": "text" },
-    { "name": "ant_notary_db_user", "format": "text" },
-    { "name": "ant_notary_db_password", "format": "text" }
+    { "name": "ant_notary_db_user", "format": "text" }
   ]
 }

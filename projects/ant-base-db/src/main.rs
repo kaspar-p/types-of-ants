@@ -4,7 +4,7 @@ use std::{
 };
 
 use ant_base_db::{
-    copies, identity, make_routes,
+    admin, copies, identity, make_routes,
     metrics::Metrics,
     query::QueryRole,
     state::{Database, Hand},
@@ -61,10 +61,6 @@ async fn main() {
                 .parse::<Text>()
                 .expect("POSTGRES_USER_FILE")
                 .0,
-            password: secret("POSTGRES_PASSWORD_FILE")
-                .parse::<Text>()
-                .expect("POSTGRES_PASSWORD_FILE")
-                .0,
         }),
         clients: Arc::new(
             secret("HAND_CLIENTS_FILE")
@@ -80,6 +76,7 @@ async fn main() {
             .map(|role| Arc::new(QueryRole::new(&role))),
     };
 
+    tokio::spawn(admin::admit_zookeeper_once_up((*hand.database).clone()));
     tokio::spawn(copies::report_forever(
         (*hand.database).clone(),
         hand.metrics.clone(),

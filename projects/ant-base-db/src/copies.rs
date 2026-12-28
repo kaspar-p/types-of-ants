@@ -101,7 +101,7 @@ pub async fn report_forever(database: Database, metrics: Metrics) {
 }
 
 async fn connect(database: &Database, name: &str) -> Result<tokio_postgres::Client, anyhow::Error> {
-    let mut config = database.config(&database.user, &database.password);
+    let mut config = database.config(&database.user);
     config.dbname(name);
     let (client, connection) = config.connect(NoTls).await?;
     tokio::spawn(connection);

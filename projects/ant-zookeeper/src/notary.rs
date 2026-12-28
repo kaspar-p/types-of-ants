@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use ant_library::{identity, sd::Role, services::Services, tls::Files};
+use ant_library::{identity, services::Services, tls::Files};
 use anyhow::Context;
 use base64ct::{Base64, Encoding};
 use openssl::{asn1::Asn1Time, pkey::PKey, x509::X509};
@@ -220,11 +220,6 @@ pub fn laptop_files(root: &Path, name: &str) -> Files {
     Files::new(root.join("secrets/dev/tls").join(name))
 }
 
-/// ant-zookeeper's own identity, service.ant-zookeeper.infra, which it reaches every
-/// ant-host-agent as.
-pub fn zookeeper_name() -> String {
-    identity::service_name("ant-zookeeper", Role::Infra.as_str())
-}
 
 /// The person at the laptop's identity, user.<$USER>, which `ah curl` reaches services as.
 pub fn user_name() -> Result<String, anyhow::Error> {

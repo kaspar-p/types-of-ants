@@ -19,6 +19,15 @@ pub fn machine_name(host: &str) -> String {
     format!("machine.{host}")
 }
 
+/// The project that deploys every service and migrates every database, from the laptop.
+pub const ZOOKEEPER_SERVICE_ID: &str = "ant-zookeeper";
+
+/// ant-zookeeper's identity, serving every environment: each ant-host-agent admits it, and each
+/// database lets it in as the database's owner.
+pub fn zookeeper_name() -> String {
+    service_name(ZOOKEEPER_SERVICE_ID, "infra")
+}
+
 /// A person's identity, their laptop's.
 pub fn user_name(user: &str) -> String {
     format!("user.{user}")

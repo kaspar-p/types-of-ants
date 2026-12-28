@@ -55,7 +55,6 @@ pub fn database(db: &TestDatabase) -> Database {
         port: db.config.port,
         name: db.config.database_name.clone(),
         user: db.config.database_user.clone(),
-        password: db.config.database_password.clone(),
     }
 }
 
@@ -135,7 +134,6 @@ pub async fn connect(db: &TestDatabase, database: &str) -> tokio_postgres::Clien
         .host(&db.config.host)
         .port(db.config.port)
         .user(&db.config.database_user)
-        .password(&db.config.database_password)
         .dbname(database)
         .connect(tokio_postgres::NoTls)
         .await

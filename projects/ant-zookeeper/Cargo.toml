@@ -67,6 +67,7 @@ serde_norway = "0.9.42"
 age = { version = "0.13.0", features = ["armor"] }
 
 [dev-dependencies]
+ant-base-db = { path = "../ant-base-db" }
 assertables = "9.9.0"
 stdext = "0.3.3"
 tracing-test = { version = "0.2.5", features = ["no-env-filter"] }

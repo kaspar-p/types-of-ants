@@ -119,7 +119,7 @@ impl AnthillTls {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub enum AnthillCluster {
     /// GlobalInfrastructure projects serve every environment, registered with the role `infra`,
     /// and have no environment of their own. Which hosts run one is services.json alone, and it
@@ -129,14 +129,9 @@ pub enum AnthillCluster {
 
     /// IsolatedEnvironment is the default.
     /// Services register with their environment as their role, and lookups only find their own role, meaning preproduction/beta services cannot find production services.
+    #[default]
     #[serde(rename = "isolated_environment")]
     IsolatedEnvironment,
-}
-
-impl Default for AnthillCluster {
-    fn default() -> Self {
-        Self::IsolatedEnvironment
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -334,11 +329,12 @@ pub struct Ports {
     pub hand: Option<u16>,
 }
 
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub enum AnthillBuildParallelism {
     #[serde(rename = "serial")]
     Serial,
 
+    #[default]
     #[serde(rename = "parallel")]
     Parallel,
 }
@@ -364,12 +360,6 @@ impl Metrics {
             Metrics::PortAndPath { path, .. } => Some(path),
             Metrics::Port(_) => None,
         }
-    }
-}
-
-impl Default for AnthillBuildParallelism {
-    fn default() -> Self {
-        Self::Parallel
     }
 }
 
@@ -538,7 +528,7 @@ impl AnthillManifest {
         // then must also contain:
         //      service: "ant-lumberjack"
         // to not cause confusion.
-        if self.services.len() > 0
+        if !self.services.is_empty()
             && self
                 .services
                 .iter()

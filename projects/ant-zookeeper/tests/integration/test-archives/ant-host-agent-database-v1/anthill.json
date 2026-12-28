@@ -6,6 +6,9 @@
       "monitoring_database": "jwt"
     }
   },
+  "tls": {
+    "callers": ["service.ant-on-the-web", "service.ant-zookeeper"]
+  },
   "ports": {
     "primary": 3232,
     "hand": 3233,

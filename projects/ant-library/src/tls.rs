@@ -206,6 +206,16 @@ fn admits(entry: &str, role: &str, name: &str) -> bool {
     }
 }
 
+/// Every name an entry admits, for a server that must name each one, like a database its roles:
+/// the project's in the server's role and as infra, as `admits` admits them. None for an entry
+/// admitting names it can't list, `service.<project>.*` or `user.*`.
+pub fn names(entry: &str, role: &str) -> Option<[String; 2]> {
+    if entry.ends_with(".*") {
+        return None;
+    }
+    Some([format!("{entry}.{role}"), format!("{entry}.infra")])
+}
+
 /// Something built from an identity's files, built again once they change.
 struct Reloading<T: Clone> {
     files: Files,
@@ -511,7 +521,29 @@ impl reqwest::dns::Resolve for At {
 
 #[cfg(test)]
 mod test {
-    use super::Callers;
+    use super::{names, Callers};
+
+    /// A database names each of its callers' roles, the names a server admits.
+    #[test]
+    fn names_are_every_name_an_entry_admits() {
+        let names = names("service.ant-on-the-web", "beta").unwrap();
+        let callers = callers(&["service.ant-on-the-web"], "beta");
+
+        assert_eq!(
+            names,
+            [
+                "service.ant-on-the-web.beta".to_string(),
+                "service.ant-on-the-web.infra".to_string()
+            ]
+        );
+        assert!(names.iter().all(|name| callers.admits(name)));
+    }
+
+    #[test]
+    fn names_of_an_entry_admitting_many_are_none() {
+        assert_eq!(names("service.ant-archive.*", "prod"), None);
+        assert_eq!(names("user.*", "prod"), None);
+    }
 
     fn callers(entries: &[&str], role: &str) -> Callers {
         Callers::new(entries.iter().map(|e| e.to_string()).collect(), role)

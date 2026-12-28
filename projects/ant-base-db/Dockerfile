@@ -12,8 +12,8 @@ COPY build/${TARGETARCH}/ant-db-hand /usr/local/bin/ant-db-hand
 # WORKDIR is left alone.
 RUN mkdir -p /var/lib/ant-db-hand && touch /var/lib/ant-db-hand/.env
 
-# Who logs in how, every database's: see the file.
-COPY pg_hba.conf /etc/postgresql/pg_hba.conf
+# Who logs in how, every database's, and dev's, without an identity: see the files.
+COPY pg_hba.conf pg_hba.dev.conf /etc/postgresql/
 
 # Copies the secrets where the first start's migrations, run as Postgres's user, can read them, and
 # serves TLS once the hand has copied the database's identity.

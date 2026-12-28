@@ -21,6 +21,11 @@ services:
       - "{{PERSIST_DIR}}/database-files/:/var/lib/postgresql/data"
       - "${TYPESOFANTS_TLS_DIR:?its identity, ant-host-agent's unit names it}:/run/typesofants/tls:ro"
       - "ant-data-silo-tls:/run/ant-db-tls"
+      # The database's unix socket, which the hand logs in through without a password: only what
+      # shares the database's host reaches it (projects/ant-base-db/pg_hba.conf). A directory on
+      # the host, not a tmpfs volume: snap's docker mounts a volume's tmpfs only where it runs,
+      # and a process on the host, like ant-notary for its database, sees an empty directory.
+      - "{{PERSIST_DIR}}/socket:/var/run/postgresql"
     secrets:
       - ant_data_silo_db
       - ant_data_silo_user
@@ -44,11 +49,10 @@ services:
       VERSION: "{{VERSION}}"
       HAND_PORT: "{{HAND_PORT}}"
       METRICS_PORT: "{{METRICS_PORT}}"
-      DATABASE_HOST: ant-data-silo
+      DATABASE_HOST: /var/run/postgresql
       DATABASE_PORT: "5432"
       POSTGRES_DB_FILE: /run/secrets/ant_data_silo_db
       POSTGRES_USER_FILE: /run/secrets/ant_data_silo_user
-      POSTGRES_PASSWORD_FILE: /run/secrets/ant_data_silo_password
       HAND_CLIENTS_FILE: /run/secrets/ant_db_hand_clients
       QUERY_ROLE: ant_data_silo_query
       TYPESOFANTS_TLS_DIR: /run/typesofants/tls
@@ -56,10 +60,10 @@ services:
     volumes:
       - "${TYPESOFANTS_TLS_DIR:?its identity, ant-host-agent's unit names it}:/run/typesofants/tls:ro"
       - "ant-data-silo-tls:/run/ant-db-tls"
+      - "{{PERSIST_DIR}}/socket:/var/run/postgresql"
     secrets:
       - ant_data_silo_db
       - ant_data_silo_user
-      - ant_data_silo_password
       - ant_db_hand_clients
 
 secrets:

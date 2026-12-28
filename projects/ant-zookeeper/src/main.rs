@@ -69,7 +69,7 @@ async fn main() -> Result<(), anyhow::Error> {
     // ant-host-agent with it, and again each hour it's due. Without ant-notary it starts anyway,
     // with the certificate it has, if any.
     let notary = Arc::new(Server::new("prod", &repository)?);
-    let identity_name = notary::zookeeper_name();
+    let identity_name = ant_library::identity::zookeeper_name();
     let identity_files = notary::laptop_files(&root_dir, &identity_name);
     keep_identity(&notary, &identity_files, &identity_name).await;
 

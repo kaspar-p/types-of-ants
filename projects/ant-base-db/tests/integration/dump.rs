@@ -82,7 +82,6 @@ async fn dump_returns_200_database_dump() {
         .args(["--dbname", "postgres"])
         .arg("--file")
         .arg(dump_file.path())
-        .env("PGPASSWORD", &other.config.database_password)
         .output()
         .unwrap();
     assert!(

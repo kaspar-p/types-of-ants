@@ -681,6 +681,7 @@ name = "ant-zookeeper"
 version = "1.0.0"
 dependencies = [
  "age",
+ "ant-base-db",
  "ant-gateway-config",
  "ant-host-agent",
  "ant-library",

@@ -23,6 +23,9 @@ pub struct TestDatabase {
     /// Its own copy of ant-base-db's pg_hba.conf, which a test may change: the image's is what
     /// every database deploys with.
     _hba: tempfile::TempPath,
+    /// Where it listens on a unix socket, `config.host`: pg_hba.conf lets the socket in as anyone,
+    /// as the hand and ant-notary come in, and asks every TCP connection for a certificate.
+    _socket: tempfile::TempDir,
 }
 
 impl TestDatabase {
@@ -54,6 +57,8 @@ impl TestDatabase {
         settings
             .configuration
             .insert("hba_file".to_string(), hba.display().to_string());
+        let socket = tempfile::TempDir::new().unwrap();
+        settings.socket_dir = Some(socket.path().to_path_buf());
         settings.temporary = true;
         settings.installation_dir = pg_tmp_dir;
         let mut pg = PostgreSQL::new(settings);
@@ -79,7 +84,7 @@ impl TestDatabase {
 
         let config = DatabaseConfig {
             port: pg.settings().port,
-            host: pg.settings().host.clone(),
+            host: socket.path().display().to_string(),
             database_name: "typesofants".to_string(),
             database_password: pg.settings().password.clone(),
             database_user: pg.settings().username.clone(),
@@ -90,20 +95,19 @@ impl TestDatabase {
             db: pg,
             config,
             _hba: hba,
+            _socket: socket,
         }
     }
 
     /// A database serving TLS with the identity in `dir`, its files as spiffe-helper writes them,
-    /// as a fleet's database does: it asks each TLS client for its certificate. TLS starts once the
-    /// database exists, by a reload as the hand's renewals do, since postgresql_embedded's own
-    /// connection (sqlx on macOS's TLS) is sometimes refused by a server asking for a certificate.
+    /// as a fleet's database does: a TCP client logs in as the role its certificate names. TLS
+    /// starts by a reload, as the hand's renewals do.
     pub async fn serving_tls(project: &str, dir: &std::path::Path) -> Self {
         let db = TestDatabase::new(project).await;
         let (client, connection) = tokio_postgres::Config::new()
             .host(&db.config.host)
             .port(db.config.port)
             .user(&db.config.database_user)
-            .password(&db.config.database_password)
             .dbname(&db.config.database_name)
             .connect(tokio_postgres::NoTls)
             .await
@@ -140,8 +144,42 @@ impl TestDatabase {
         db
     }
 
+    /// A role `name` may log in as with a certificate naming it, reading and writing every table
+    /// as a database's caller does (ant-zookeeper's event_loop/roles.rs).
+    pub async fn admit(&self, name: &str) {
+        let (client, connection) = tokio_postgres::Config::new()
+            .host(&self.config.host)
+            .port(self.config.port)
+            .user(&self.config.database_user)
+            .dbname(&self.config.database_name)
+            .connect(tokio_postgres::NoTls)
+            .await
+            .unwrap();
+        tokio::spawn(connection);
+        let role = format!("\"{}\"", name.replace('"', "\"\""));
+        client
+            .batch_execute(&format!(
+                "create role {role} login; grant pg_read_all_data, pg_write_all_data to {role};"
+            ))
+            .await
+            .unwrap();
+    }
+
     /// The directory with this Postgres's own binaries, like pg_dump and psql.
     pub fn binary_dir(&self) -> PathBuf {
         self.db.settings().binary_dir()
+    }
+
+    /// Puts this Postgres's binaries first on the process's PATH: shell migrations run psql, as
+    /// ant-zookeeper's host and each database's dev.sh have it on theirs.
+    pub fn put_binaries_on_path(&self) {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![self.binary_dir()];
+        paths.extend(std::env::split_paths(&path));
+        let path = std::env::join_paths(paths).expect("a PATH");
+        // SAFETY: not sound if another thread reads the environment meanwhile, which a test's
+        // threads can; the callers' tests did this as edition 2021, where set_var isn't unsafe,
+        // and every database's binaries are the same Postgres, so either PATH finds a psql.
+        unsafe { std::env::set_var("PATH", path) };
     }
 }

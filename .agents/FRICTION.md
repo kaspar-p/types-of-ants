@@ -115,6 +115,36 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       400; the fixture's fake area code is the trap.
 ## Commands
 
+- [ ] `knowledge` **A tmpfs Docker volume is empty to a process on a host.**
+      Docker is the snap, whose daemon runs in snap's own mount namespace: a
+      volume's tmpfs is mounted at its `_data` only there, and the host sees
+      the directory underneath, empty. ant-notary, a host process, crash-looped
+      for 20 minutes in prod ("dial unix .../ant-notary-db-socket/_data/
+      .s.PGSQL.5432: no such file or directory") while every container test
+      passed. A host directory, bind-mounted, is seen by both. Seen 2026-12-28
+      1x.
+- [ ] `name` **ant-zookeeper's `ANT_ZOOKEEPER_ROOT_PATH` is relative to
+      PERSIST_DIR, not the working directory**, and an absolute one replaces
+      PERSIST_DIR outright (`PathBuf::join`). Running ant-zookeeper from
+      another checkout with it absolute found an empty secrets-db and refused
+      every artifact, and minted the laptop's certificate into the wrong
+      directory. Seen 2026-12-28 1x.
+- [ ] `knowledge` **postgres_exporter refuses a `userpass` auth module
+      without a password**, "has no username or password", even when the
+      database logs in by certificate. It needs a placeholder password; found
+      only by running it against a cert-only Postgres. Seen 2026-12-28 1x.
+- [ ] `knowledge` **bb8 opens a replacement as soon as `min_idle` drops.** A
+      test that counted `connections_created` around two checkouts passed over
+      TCP and failed over a unix socket, where the replacement opens before the
+      count. `get_waited == 0` is what says a request never waited.
+      Seen 2026-12-28 1x.
+- [ ] `env` **`git stash` takes other sessions' uncommitted work along.** I
+      stashed to compare a test against HEAD; another session's .gitignore and
+      design-doc edits went with it until the pop. Compare with a worktree
+      instead. Seen 2026-12-28 1x.
+- [ ] `bug` **`sd::service_discovery_resolves_every_instance` fails under
+      load** (the full ant-library suite, with Postgres tests beside it) and
+      passes alone. Seen 2026-12-28 1x.
 - [ ] `bug` **Nothing checks a project's `.anthill/run.sh` before it runs on a
       host.** An apostrophe in a `${VAR:?message}` inside double quotes made
       ant-measuring-the-database's run.sh a syntax error (exit 2), found only
@@ -820,6 +850,12 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       `public` passed every test on hand-written sources and would have
       streamed nothing of ant-data-farm; only applying the real migrations
       showed it.
+- [ ] **knowledge: an applied migration was edited later, so prod and beta
+      differ.** 001 gained `alter database typesofants set search_path` on
+      2025-07-20 (dd094508), after prod's database had run 001; beta, made
+      that day, has it and prod didn't until 050. I took the difference for a
+      restore that lost settings and said so, wrong: the March 2026 move's
+      dump used `--create`. `git log -S` on the migration settles it.
 - [ ] **ant-data-farm's `verification` table is gone**: migration 028 drops
       it for `verification_attempt`, though 021 and 031 still read as if it
       were there. Grepping for a column's `create table` found a dead table.

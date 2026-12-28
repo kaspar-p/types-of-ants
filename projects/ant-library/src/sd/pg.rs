@@ -57,15 +57,34 @@ impl ServiceRef {
     }
 }
 
+/// How a service logs in to its database.
+#[derive(Clone)]
+pub enum Login {
+    /// With a role's password, over TCP without TLS: dev's databases, which have no identity.
+    Password { user: String, password: String },
+    /// With the service's identity, over TLS, as the role its certificate names, requiring the
+    /// database's certificate to carry the database's name: every fleet database's.
+    Identity(Box<Files>),
+}
+
+enum Connect {
+    Password {
+        user: String,
+        password: String,
+    },
+    /// The database's name, `service.<database>.<role>` in the caller's role.
+    Identity {
+        files: Box<Files>,
+        tls: Box<PostgresClient>,
+        database: String,
+    },
+}
+
 pub struct PostgresManager {
     source: ServiceRef,
     dbname: String,
-    user: String,
-    password: String,
+    login: Connect,
     held_seconds: Histogram,
-    /// The service's identity, which it reaches the database with over TLS, requiring the
-    /// database's certificate to carry the database's name. None without one, like in dev.
-    tls: Option<(PostgresClient, String)>,
 }
 
 /// Half a millisecond to 8 seconds: a query on the LAN is a few milliseconds.
@@ -88,10 +107,11 @@ impl PostgresManager {
                 port,
             },
             dbname: dbname.into(),
-            user: user.into(),
-            password: password.into(),
+            login: Connect::Password {
+                user: user.into(),
+                password: password.into(),
+            },
             held_seconds: held_buckets(),
-            tls: None,
         }
     }
 
@@ -101,31 +121,23 @@ impl PostgresManager {
         sd: Arc<ServiceDiscovery>,
         service: impl Into<String>,
         dbname: impl Into<String>,
-        user: impl Into<String>,
-        password: impl Into<String>,
+        login: Login,
     ) -> Self {
-        Self {
-            source: ServiceRef::Dynamic {
-                sd,
-                service: service.into(),
+        let service = service.into();
+        let login = match login {
+            Login::Password { user, password } => Connect::Password { user, password },
+            Login::Identity(files) => Connect::Identity {
+                tls: Box::new(PostgresClient::new((*files).clone())),
+                database: identity::service_name(&service, sd.role().as_str()),
+                files,
             },
+        };
+        Self {
+            source: ServiceRef::Dynamic { sd, service },
             dbname: dbname.into(),
-            user: user.into(),
-            password: password.into(),
+            login,
             held_seconds: held_buckets(),
-            tls: None,
         }
-    }
-
-    /// Reaches the database over TLS with `files`, the service's identity, requiring the
-    /// database's certificate to name it: `service.<database>.<role>`, in the caller's role. A
-    /// database found at a fixed address has no name to require, and stays as it was.
-    pub fn with_identity(mut self, files: Files) -> Self {
-        if let ServiceRef::Dynamic { sd, service } = &self.source {
-            let name = identity::service_name(service, sd.role().as_str());
-            self.tls = Some((PostgresClient::new(files), name));
-        }
-        self
     }
 
     /// Seconds each checkout held its connection, recorded as it's given back. A DAO checks out
@@ -197,26 +209,33 @@ impl ManageConnection for PostgresManager {
         let mut config = tokio_postgres::Config::new();
         config.port(ep.port);
         config.dbname(&self.dbname);
-        config.user(&self.user);
-        config.password(&self.password);
 
-        debug!(
-            "Connecting to database: {}",
-            make_connection_string(&self.user, "[redacted]", &ep.address, ep.port, &self.dbname)
-        );
-
-        let (client, handle) = match &self.tls {
-            None => {
-                config.host(&ep.address);
+        let (client, handle) = match &self.login {
+            Connect::Password { user, password } => {
+                debug!(
+                    "Connecting to database: {}",
+                    make_connection_string(user, "[redacted]", &ep.address, ep.port, &self.dbname)
+                );
+                config.host(&ep.address).user(user).password(password);
                 let (client, connection) = config.connect(NoTls).await?;
                 (client, tokio::spawn(connection))
             }
             // The certificate is checked against `host`, the database's name; `hostaddr` is
-            // where it is.
-            Some((tls, name)) => {
+            // where it is. The role is the one the service's certificate names.
+            Connect::Identity {
+                files,
+                tls,
+                database,
+            } => {
+                let user = files.name().map_err(PoolError::Tls)?;
+                debug!(
+                    "Connecting to database {database} at {}:{} as {user}",
+                    ep.address, ep.port
+                );
                 config
-                    .host(name)
+                    .host(database)
                     .hostaddr(address(&ep).await?)
+                    .user(&user)
                     .ssl_mode(SslMode::Require);
                 let connector = tls.connector().map_err(PoolError::Tls)?;
                 let (client, connection) = config.connect(connector).await?;

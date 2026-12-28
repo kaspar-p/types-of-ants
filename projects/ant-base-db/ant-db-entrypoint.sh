@@ -29,6 +29,9 @@ if [[ -n "${TYPESOFANTS_TLS_DIR:-}" && -s "$TYPESOFANTS_TLS_DIR/cert.pem" ]]; th
     -c "ssl_cert_file=$copies/cert.pem" \
     -c "ssl_key_file=$copies/key.pem" \
     -c "ssl_ca_file=$copies/roots.pem"
+else
+  # Without one, dev's, a client logs in with its password: see the file.
+  set -- "$@" -c hba_file=/etc/postgresql/pg_hba.dev.conf
 fi
 
 exec /usr/local/bin/docker-entrypoint.sh "$@"

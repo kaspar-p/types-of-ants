@@ -14,11 +14,6 @@ set +o allexport
 source "$(deploy_env_filepath "$deploy_env")"
 set -o allexport
 
-address="$(consul_service_address "$deploy_env" ant-data-farm)"
-read -r ip port <<< "$address"
+export_database_login "$deploy_env" ant-data-farm
 
-PGPASSWORD="$(read_secret "$deploy_env" ant_data_farm_password)" psql \
-  --host "$ip" \
-  --port "$port" \
-  --username "$(read_secret "$deploy_env" ant_data_farm_user)" \
-  --dbname "$(read_secret "$deploy_env" ant_data_farm_db)"
+psql --dbname "$(read_secret "$deploy_env" ant_data_farm_db)"

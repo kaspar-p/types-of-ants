@@ -78,7 +78,7 @@ fn write_private(
 /// Has the database read its configuration again, its certificate files with it.
 pub async fn reload(database: &Database) -> Result<(), anyhow::Error> {
     let (client, connection) = database
-        .config(&database.user, &database.password)
+        .config(&database.user)
         .connect(tokio_postgres::NoTls)
         .await
         .context("connecting to reload")?;

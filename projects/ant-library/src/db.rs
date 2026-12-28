@@ -8,20 +8,11 @@ use tracing::debug;
 
 use anthill_manifest::PostgresSecrets;
 
-use crate::sd::pg::PostgresManager;
+use crate::sd::pg::{Login, PostgresManager};
 use crate::sd::reader::ServiceDiscovery;
 use crate::secret::{format::Text, load_secret};
 
 pub use ant_library_db::DatabaseConfig;
-
-/// Credentials and migration config without a static host/port — used with service discovery.
-#[derive(Debug, Clone)]
-pub struct DatabaseCredentialsConfig {
-    pub database_name: String,
-    pub database_user: String,
-    pub database_password: String,
-    pub migration_dirs: Vec<PathBuf>,
-}
 
 /// A bb8 connection pool backed by `PostgresManager`. For static connections the
 /// manager holds a fixed endpoint; for SD-based connections it re-resolves on every checkout
@@ -72,51 +63,30 @@ pub async fn database_connection(config: &DatabaseConfig) -> Result<ConnectionPo
     migrated_pool(manager, &config.migration_dirs).await
 }
 
-/// Build a dynamic connection pool whose host/port are resolved via Consul on every
-/// new connection. Connections are automatically recycled when the endpoint changes.
-pub async fn database_connection_dynamic(
-    sd: Arc<ServiceDiscovery>,
-    service: impl Into<String>,
-    config: &DatabaseCredentialsConfig,
-) -> Result<ConnectionPool, anyhow::Error> {
-    let service = service.into();
-    debug!("Connecting to database '{}' via service discovery", service);
-
-    // A service with an identity reaches its database over TLS with it.
-    let identity = crate::tls::Files::from_env();
-    let manager = || {
-        let manager = PostgresManager::new_dynamic(
-            sd.clone(),
-            service.clone(),
-            &config.database_name,
-            &config.database_user,
-            &config.database_password,
-        );
-        match &identity {
-            Some(files) => manager.with_identity(files.clone()),
-            None => manager,
-        }
-    };
-    migrated_pool(manager, &config.migration_dirs).await
-}
-
-/// `project`'s database, found in Consul like [`database_connection_dynamic`], reached with the
-/// secrets [`PostgresSecrets::of`] names after it.
+/// `project`'s database, found in Consul on every new connection, which is recycled when the
+/// endpoint changes. A service with an identity logs in with it, as the role its certificate
+/// names; one without, in dev, with the user and password [`PostgresSecrets::of`] names after the
+/// project.
 pub async fn database_connection_discovered(
     sd: Arc<ServiceDiscovery>,
     project: &str,
     migration_dirs: Vec<PathBuf>,
 ) -> Result<ConnectionPool, anyhow::Error> {
+    debug!("Connecting to database '{project}' via service discovery");
     let secrets = PostgresSecrets::of(project);
     let read =
         |name: &str| -> Result<String, anyhow::Error> { Ok(load_secret(name)?.parse::<Text>()?.0) };
-    let config = DatabaseCredentialsConfig {
-        database_name: read(&secrets.database)?,
-        database_user: read(&secrets.user)?,
-        database_password: read(&secrets.password)?,
-        migration_dirs,
+    let database_name = read(&secrets.database)?;
+    let login = match crate::tls::Files::from_env() {
+        Some(files) => Login::Identity(Box::new(files)),
+        None => Login::Password {
+            user: read(&secrets.user)?,
+            password: read(&secrets.password)?,
+        },
     };
-    database_connection_dynamic(sd, project, &config).await
+    let manager =
+        || PostgresManager::new_dynamic(sd.clone(), project, &database_name, login.clone());
+    migrated_pool(manager, &migration_dirs).await
 }
 
 /// Migrates on a connection of its own before the pool opens its idle ones: a migration that

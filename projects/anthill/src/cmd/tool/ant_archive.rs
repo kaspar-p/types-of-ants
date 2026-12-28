@@ -346,11 +346,7 @@ mod test {
             .join("..")
             .join("ant-archive-db");
         let db = TestDatabase::new("ant-archive-db").await;
-        // Shell migrations, like 003, run psql, as ant-archive's dev.sh puts it on PATH.
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let mut paths = vec![db.binary_dir()];
-        paths.extend(std::env::split_paths(&path));
-        std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+        db.put_binaries_on_path();
         let target = MigrationTarget {
             host: db.config.host.clone(),
             port: db.config.port,

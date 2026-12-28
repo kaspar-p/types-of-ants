@@ -20,14 +20,19 @@ services:
       - "{{PERSIST_DIR}}/database-files/:/var/lib/postgresql/data"
       - "${TYPESOFANTS_TLS_DIR:?its identity, ant-host-agent's unit names it}:/run/typesofants/tls:ro"
       - "ant-data-farm-tls:/run/ant-db-tls"
+      # The database's unix socket, which the hand logs in through without a password: only what
+      # shares the database's host reaches it (projects/ant-base-db/pg_hba.conf). A directory on
+      # the host, not a tmpfs volume: snap's docker mounts a volume's tmpfs only where it runs,
+      # and a process on the host, like ant-notary for its database, sees an empty directory.
+      - "{{PERSIST_DIR}}/socket:/var/run/postgresql"
     secrets:
       - ant_data_farm_db
       - ant_data_farm_user
       - ant_data_farm_password
       - ant_db_monitoring_password
 
-  # ant-data-farm's hand: its own image, so its pg_dump is the server's. It reaches the database on
-  # the Compose project's network, and serves ant-data-farm's metrics port.
+  # ant-data-farm's hand: its own image, so its pg_dump is the server's. It reaches the database
+  # through its unix socket, and serves ant-data-farm's metrics port.
   ant-data-farm-hand:
     image: ant-data-farm:{{VERSION}}
     container_name: ant-data-farm-hand
@@ -45,21 +50,20 @@ services:
       VERSION: "{{VERSION}}"
       HAND_PORT: "{{HAND_PORT}}"
       METRICS_PORT: "{{METRICS_PORT}}"
-      DATABASE_HOST: ant-data-farm
+      DATABASE_HOST: /var/run/postgresql
       DATABASE_PORT: "5432"
       POSTGRES_DB_FILE: /run/secrets/ant_data_farm_db
       POSTGRES_USER_FILE: /run/secrets/ant_data_farm_user
-      POSTGRES_PASSWORD_FILE: /run/secrets/ant_data_farm_password
       HAND_CLIENTS_FILE: /run/secrets/ant_db_hand_clients
       TYPESOFANTS_TLS_DIR: /run/typesofants/tls
       ANT_DB_TLS_COPIES: /run/ant-db-tls
     volumes:
       - "${TYPESOFANTS_TLS_DIR:?its identity, ant-host-agent's unit names it}:/run/typesofants/tls:ro"
       - "ant-data-farm-tls:/run/ant-db-tls"
+      - "{{PERSIST_DIR}}/socket:/var/run/postgresql"
     secrets:
       - ant_data_farm_db
       - ant_data_farm_user
-      - ant_data_farm_password
       - ant_db_hand_clients
 
 secrets:

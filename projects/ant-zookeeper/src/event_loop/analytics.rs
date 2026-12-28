@@ -33,7 +33,9 @@ pub const QUERY_ROLE: &str = "ant_data_silo_query";
 /// What follows a source's name in the silo's schema of its changelog, `<source>_changes`.
 pub const CHANGELOG_SCHEMA_SUFFIX: &str = "_changes";
 
-/// On each source: the publication, and the role the silo's subscription logs in as.
+/// On each source: the publication, and the role the silo's subscription logs in as with a
+/// password, to a database without an identity, a test's or dev's. A fleet's silo logs in as its
+/// identity's role.
 const PUBLICATION: &str = "ant_data_silo";
 const REPLICATION_ROLE: &str = "ant_data_silo";
 
@@ -109,22 +111,62 @@ $f$;
     )
 }
 
+/// How the silo's subscription logs in to a source.
+enum Replication {
+    /// As the silo's identity's role, `service.ant-data-silo.<role>`, with its certificate.
+    Identity(String),
+    /// As REPLICATION_ROLE, with this password, made again each sync.
+    Password(String),
+}
+
+impl Replication {
+    fn role(&self) -> &str {
+        match self {
+            Replication::Identity(name) => name,
+            Replication::Password(_) => REPLICATION_ROLE,
+        }
+    }
+}
+
 /// Make the source streamable: its publication, the event trigger keeping it, and the role the
-/// silo logs in as, with `password`. The role reads every table, as a new table's copy needs, in a
-/// schema made later too; the publication is what decides which columns leave.
-async fn prepare_source(source: &Client, password: &str) -> Result<(), anyhow::Error> {
+/// silo logs in as, if there's a silo. The role reads every table, as a new table's copy needs, in
+/// a schema made later too; the publication is what decides which columns leave.
+async fn prepare_source(
+    source: &Client,
+    replication: Option<&Replication>,
+) -> Result<(), anyhow::Error> {
+    let role = match replication {
+        None => String::new(),
+        Some(replication) => {
+            let name = replication.role();
+            let password = match replication {
+                Replication::Identity(_) => String::new(),
+                Replication::Password(password) => {
+                    format!("alter role {} password {};", ident(name), literal(password))
+                }
+            };
+            format!(
+                "do $$ begin
+                   if not exists (select 1 from pg_roles where rolname = {literal}) then
+                     create role {role} login;
+                   end if;
+                 end $$;
+                 alter role {role} replication;
+                 {password}
+                 grant pg_read_all_data to {role};",
+                role = ident(name),
+                literal = literal(name),
+            )
+        }
+    };
     source
         .batch_execute(&format!(
             "do $$ begin
                if not exists (select 1 from pg_publication where pubname = '{PUBLICATION}') then
                  create publication {PUBLICATION};
                end if;
-               if not exists (select 1 from pg_roles where rolname = '{REPLICATION_ROLE}') then
-                 create role {REPLICATION_ROLE} login replication;
-               end if;
              end $$;
-             alter role {REPLICATION_ROLE} password {password};
-             grant pg_read_all_data to {REPLICATION_ROLE};
+             {role}
              {functions}
              do $$ begin
                if not exists (select 1 from pg_event_trigger where evtname = 'ant_data_silo_publish') then
@@ -134,7 +176,6 @@ async fn prepare_source(source: &Client, password: &str) -> Result<(), anyhow::E
                end if;
              end $$;
              select ant_data_silo_republish();",
-            password = literal(password),
             functions = source_functions(),
         ))
         .await
@@ -396,8 +437,8 @@ async fn subscribed(silo: &Client, name: &str) -> Result<bool, anyhow::Error> {
         .is_some())
 }
 
-/// Give the silo's subscription, if there's one, where it reaches the source and the password
-/// `prepare_source` just gave its role, which the source now asks for.
+/// Give the silo's subscription, if there's one, where it reaches the source and how it logs in,
+/// the password `prepare_source` just gave its role, if it has one, which the source now asks for.
 async fn point(silo: &Client, name: &str, conninfo: &str) -> Result<(), anyhow::Error> {
     if subscribed(silo, name).await? {
         silo.batch_execute(&format!(
@@ -492,18 +533,15 @@ async fn subscribe(
 /// The silo's own database reading the source's: a foreign server for it, logged into as a role
 /// that reads only it, and the schemas `<name>`, every mirror schema's tables imported into one,
 /// and `<name>_changes`, its changelog, which only the query role may read. The schemas are made
-/// again in one transaction, so a query sees either the old ones or the new. The reader's password
-/// changes along with the mapping's, in one transaction too: the import logs in with it, from a
-/// session of its own, so it's committed first.
+/// again in one transaction, so a query sees either the old ones or the new.
 ///
-/// The silo asks for the reader's password over loopback, as ant-base-db's pg_hba.conf asks every
-/// TCP connection, which postgres_fdw requires of a role that isn't a superuser, like the query
-/// role.
+/// The silo reaches itself through its unix socket, which lets anyone in without a password, as
+/// ant-base-db's pg_hba.conf does: a mapping that doesn't require one, which only a superuser can
+/// make, lets the query role, which isn't one, use it.
 async fn expose(
     silo: &Client,
     silo_source: &Client,
     name: &str,
-    password: &str,
     tables: &[Table],
 ) -> Result<(), anyhow::Error> {
     let mut mirror_schemas: Vec<String> = tables.iter().map(|t| ident(&t.schema)).collect();
@@ -522,17 +560,9 @@ async fn expose(
              create role {reader} login;
            end if;
          end $$;
-         alter role {reader} password {password};
-         do $$ begin
-           if exists (select 1 from pg_user_mappings where srvname = {server} and usename = 'public') then
-             alter user mapping for public server {server_ident} options (set password {password});
-           end if;
-         end $$;",
+         alter role {reader} password null;",
         reader = ident(&reader),
         reader_literal = literal(&reader),
-        server = literal(name),
-        server_ident = ident(name),
-        password = literal(password),
     ))
     .await
     .context("create the source's reader")?;
@@ -547,6 +577,13 @@ async fn expose(
         .context("let the reader read the mirror")?;
 
     let port: String = silo.query_one("show port", &[]).await?.get(0);
+    let socket: String = silo
+        .query_one(
+            "select split_part(current_setting('unix_socket_directories'), ',', 1)",
+            &[],
+        )
+        .await?
+        .get(0);
     let changes = format!("{name}{CHANGELOG_SCHEMA_SUFFIX}");
     let imports = mirror_schemas
         .iter()
@@ -561,11 +598,12 @@ async fn expose(
     silo.batch_execute(&format!(
         "create extension if not exists postgres_fdw;
          create server if not exists {server} foreign data wrapper postgres_fdw
-           options (host 'localhost', port {port}, dbname {dbname});
+           options (host {socket}, port {port}, dbname {dbname});
+         alter server {server} options (set host {socket});
          begin;
          drop user mapping if exists for public server {server};
          create user mapping for public server {server}
-           options (user {reader}, password {password});
+           options (user {reader}, password_required 'false');
          drop schema if exists {schema} cascade;
          create schema {schema};
          {imports}
@@ -579,9 +617,9 @@ async fn expose(
         schema = ident(name),
         changes = ident(&changes),
         port = literal(&port),
+        socket = literal(socket.trim()),
         dbname = literal(name),
         reader = literal(&reader),
-        password = literal(password),
     ))
     .await
     .context("import the source's schemas")
@@ -597,7 +635,7 @@ pub async fn sync(
 ) -> Result<(), anyhow::Error> {
     let source_client = connect(source).await?;
     let Some(silo) = silo else {
-        prepare_source(&source_client, &password()).await?;
+        prepare_source(&source_client, None).await?;
         info!("No {SILO_PROJECT} here, {project} is ready to stream to one");
         return Ok(());
     };
@@ -620,24 +658,43 @@ pub async fn sync(
     })
     .await?;
 
-    // Made again each sync, along with where the silo reaches the source: only the two ends ever
-    // hold them. The subscription gets the password straight after the source does, before
-    // anything that waits or fails, like a mirror table a copy holds: a sync failing between the
-    // two would leave the subscription unable to log in, replication stopped.
-    let replication_password = password();
-    let conninfo = conninfo(
-        source,
-        address(&source.host, source.port).await?,
-        &replication_password,
-    );
-    prepare_source(&source_client, &replication_password).await?;
+    // Where the silo reaches the source and how it logs in, made again each sync: a password only
+    // the two ends ever hold, for a source without an identity. The subscription gets it straight
+    // after the source does, before anything that waits or fails, like a mirror table a copy
+    // holds: a sync failing between the two would leave the subscription unable to log in,
+    // replication stopped.
+    let (replication, conninfo) = match (&source.tls, &silo.tls) {
+        (Some(source_tls), Some(silo_tls)) => (
+            Replication::Identity(silo_tls.name.clone()),
+            tls_conninfo(
+                source,
+                &source_tls.name,
+                address(&source.host, source.port).await?,
+                &silo_tls.name,
+            ),
+        ),
+        (None, None) => {
+            let password = password();
+            let conninfo = password_conninfo(source, &password);
+            (Replication::Password(password), conninfo)
+        }
+        _ => anyhow::bail!("{project} and {SILO_PROJECT} are either both reached over TLS or neither"),
+    };
+    prepare_source(&source_client, Some(&replication)).await?;
     point(&silo_source, &name, &conninfo).await?;
 
     let tables = published(&source_client).await?;
     check_names(project, &tables)?;
     prepare_mirror(&silo_source, &tables).await?;
     subscribe(&silo_source, &source_client, &name, &conninfo, &tables).await?;
-    expose(&silo_client, &silo_source, &name, &password(), &tables).await?;
+    expose(&silo_client, &silo_source, &name, &tables).await?;
+    if let Replication::Identity(_) = replication {
+        // The role it logged in as with a password, before it had an identity.
+        source_client
+            .batch_execute(&format!("drop role if exists {}", ident(REPLICATION_ROLE)))
+            .await
+            .context("drop the source's password role")?;
+    }
 
     info!(
         "{project} streams {} tables to {SILO_PROJECT}'s {name}",
@@ -650,22 +707,24 @@ pub async fn sync(
 /// each database's docker-compose.yml mounts as ANT_DB_TLS_COPIES.
 const SILO_TLS_COPIES: &str = "/run/ant-db-tls";
 
-/// How the silo's subscription reaches `source` at `address`, as the replication role. A source with
-/// an identity is checked against its name, and is shown the silo's.
-fn conninfo(source: &MigrationTarget, address: IpAddr, password: &str) -> String {
-    let login = format!(
-        "port={} dbname={} user={REPLICATION_ROLE} password={password}",
+/// How the silo's subscription reaches `source`, named `name`, at `address`: checking it's the
+/// source, and logging in as `silo`, the silo's identity, with its certificate.
+fn tls_conninfo(source: &MigrationTarget, name: &str, address: IpAddr, silo: &str) -> String {
+    format!(
+        "host={name} hostaddr={address} port={} dbname={} user={silo} sslmode=verify-full \
+         sslcert={SILO_TLS_COPIES}/{CERTIFICATE_FILE} sslkey={SILO_TLS_COPIES}/{KEY_FILE} \
+         sslrootcert={SILO_TLS_COPIES}/{ROOTS_FILE}",
         source.port, source.database
-    );
-    match &source.tls {
-        None => format!("host={} {login}", source.host),
-        Some(tls) => format!(
-            "host={} hostaddr={address} {login} sslmode=verify-full \
-             sslcert={SILO_TLS_COPIES}/{CERTIFICATE_FILE} sslkey={SILO_TLS_COPIES}/{KEY_FILE} \
-             sslrootcert={SILO_TLS_COPIES}/{ROOTS_FILE}",
-            tls.name
-        ),
-    }
+    )
+}
+
+/// How the silo's subscription reaches `source` without an identity: as REPLICATION_ROLE, with
+/// `password`.
+fn password_conninfo(source: &MigrationTarget, password: &str) -> String {
+    format!(
+        "host={} port={} dbname={} user={REPLICATION_ROLE} password={password}",
+        source.host, source.port, source.database
+    )
 }
 
 /// The analytics_sync_schema step: `project`'s database streams to the environment's silo, which
@@ -727,7 +786,7 @@ mod tests {
 
     use ant_library::tls::Files;
 
-    use super::conninfo;
+    use super::{password_conninfo, tls_conninfo};
     use crate::event_loop::migrate::{MigrationTarget, TargetTls};
 
     fn source(tls: Option<TargetTls>) -> MigrationTarget {
@@ -742,8 +801,9 @@ mod tests {
         }
     }
 
+    /// The silo logs in as its identity's role, with its certificate and no password.
     #[test]
-    fn conninfo_reaches_a_source_with_an_identity_presenting_the_silos() {
+    fn tls_conninfo_reaches_a_source_logging_in_as_the_silos_identity() {
         let tls = TargetTls {
             files: Files::new("/laptop/tls"),
             name: "service.ant-data-farm.prod".to_string(),
@@ -751,20 +811,23 @@ mod tests {
         let address: IpAddr = "192.168.1.5".parse().unwrap();
 
         assert_eq!(
-            conninfo(&source(Some(tls)), address, "pw"),
+            tls_conninfo(
+                &source(Some(tls)),
+                "service.ant-data-farm.prod",
+                address,
+                "service.ant-data-silo.prod"
+            ),
             "host=service.ant-data-farm.prod hostaddr=192.168.1.5 port=7001 dbname=typesofants \
-             user=ant_data_silo password=pw sslmode=verify-full \
+             user=service.ant-data-silo.prod sslmode=verify-full \
              sslcert=/run/ant-db-tls/cert.pem sslkey=/run/ant-db-tls/key.pem \
              sslrootcert=/run/ant-db-tls/roots.pem"
         );
     }
 
     #[test]
-    fn conninfo_reaches_a_source_without_an_identity_by_its_password() {
-        let address: IpAddr = "192.168.1.5".parse().unwrap();
-
+    fn password_conninfo_reaches_a_source_without_an_identity_by_its_password() {
         assert_eq!(
-            conninfo(&source(None), address, "pw"),
+            password_conninfo(&source(None), "pw"),
             "host=192.168.1.5 port=7001 dbname=typesofants user=ant_data_silo password=pw"
         );
     }

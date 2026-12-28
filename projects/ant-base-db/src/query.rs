@@ -9,7 +9,6 @@ use futures::StreamExt;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::sync::Mutex;
 use tokio_postgres::{NoTls, SimpleQueryMessage};
 use tracing::warn;
 
@@ -26,37 +25,19 @@ const STATEMENT_TIMEOUT: Duration = Duration::from_secs(60);
 #[derive(Debug)]
 pub struct QueryRole {
     role: String,
-    /// Held while the role's password is set and used to log in, so two queries don't each set
-    /// one and log in with the other's.
-    login: Mutex<()>,
 }
 
 impl QueryRole {
     pub fn new(role: &str) -> Self {
         Self {
             role: role.to_string(),
-            login: Mutex::new(()),
         }
     }
 
-    /// A connection as the role. Its password is made for each login, set by the database's
-    /// owner, so it's never stored anywhere and only the hand ever knows it.
+    /// A connection as the role, through the socket: it has no password, and only the hand, next
+    /// to the database, logs in as it.
     async fn connect(&self, database: &Database) -> Result<tokio_postgres::Client, anyhow::Error> {
-        let _login = self.login.lock().await;
-        let password = password();
-        let (owner, connection) = database
-            .config(&database.user, &database.password)
-            .connect(NoTls)
-            .await?;
-        tokio::spawn(connection);
-        owner
-            .batch_execute(&format!(
-                "alter role \"{}\" password '{password}'",
-                self.role.replace('"', "\"\"")
-            ))
-            .await?;
-
-        let mut config = database.config(&self.role, &password);
+        let mut config = database.config(&self.role);
         config.options(format!(
             "-c default_transaction_read_only=on -c statement_timeout={}",
             STATEMENT_TIMEOUT.as_millis()
@@ -65,13 +46,6 @@ impl QueryRole {
         tokio::spawn(connection);
         Ok(client)
     }
-}
-
-/// 32 random bytes, as hex.
-fn password() -> String {
-    let mut bytes = [0u8; 32];
-    ant_library::rng::Rng::fill(&ant_library::rng::SystemRng, &mut bytes);
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[derive(Deserialize)]

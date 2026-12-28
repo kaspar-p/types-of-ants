@@ -54,10 +54,10 @@ async fn source() -> (TestDatabase, MigrationTarget) {
     (db, target)
 }
 
-/// ant-data-silo, with its own migrations, as its first start applies them, its server running
-/// ant-base-db's pg_hba.conf, as every database does: a password for every connection over TCP.
+/// ant-data-silo, with its own migrations, as its first start applies them.
 async fn silo() -> (TestDatabase, MigrationTarget) {
     let db = TestDatabase::new("ant-data-silo").await;
+    db.put_binaries_on_path();
     let target = target(&db);
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ant-data-silo/migrations");
     apply_pending(&target, &migrations).await.unwrap();

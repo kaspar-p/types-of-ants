@@ -7,6 +7,5 @@
     "primary": 3244,
     "metrics": 3244
   },
-  "secrets": [{ "name": "ant_db_monitoring_password", "format": "text" }],
   "tls": { "callers": [] }
 }

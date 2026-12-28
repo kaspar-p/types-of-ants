@@ -36,7 +36,6 @@ pub async fn dump(hand: &Hand) -> Result<Response, StatusCode> {
         .args(["--port", &database.port.to_string()])
         .args(["--username", &database.user])
         .args(["--dbname", &database.name])
-        .env("PGPASSWORD", &database.password)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -154,6 +154,38 @@ function consul_service_address() {
   jq -r '.[0] | "\(if .ServiceAddress == "" then .Address else .ServiceAddress end) \(.ServicePort)"' <<< "$instances"
 }
 
+# Export libpq's variables for psql to log in to <project>'s database in <deploy_env> as its owner,
+# its one instance as Consul has it: with the owner's password in dev, whose databases have no
+# identity; elsewhere over TLS as ant-zookeeper's identity on this laptop, acting as the owner, as
+# its migrations do, since a database logs a TCP client in by its certificate alone
+# (projects/ant-base-db/pg_hba.conf). `ah tool notary mint-laptop` writes the identity where
+# ant-zookeeper keeps it, under its root (anthill's zookeeper_root, ant-zookeeper's laptop_files).
+function export_database_login() {
+  local deploy_env="$1"
+  local project="$2"
+  local prefix="${project//-/_}"
+
+  local address ip port
+  address="$(consul_service_address "$deploy_env" "$project")"
+  read -r ip port <<< "$address"
+  local owner
+  owner="$(read_secret "$deploy_env" "${prefix}_user")"
+  export PGPORT="$port"
+
+  if [[ $deploy_env == "dev" ]]; then
+    export PGHOST="$ip" PGUSER="$owner"
+    PGPASSWORD="$(read_secret "$deploy_env" "${prefix}_password")"
+    export PGPASSWORD
+    return
+  fi
+
+  local zookeeper=service.ant-zookeeper.infra
+  local identity="$repository_root/projects/ant-zookeeper/dev-fs/dev-fs/secrets/dev/tls/$zookeeper"
+  export PGHOST="service.$project.$deploy_env" PGHOSTADDR="$ip" PGUSER="$zookeeper" \
+    PGOPTIONS="-c role=$owner" PGSSLMODE=verify-full PGSSLCERT="$identity/cert.pem" \
+    PGSSLKEY="$identity/key.pem" PGSSLROOTCERT="$identity/roots.pem"
+}
+
 # Refuse a psql older than the pg_dump that wrote the dump: a newer pg_dump writes meta-commands an
 # older psql doesn't know, like 18.7's \restrict, which psql 17.5 skips with an error.
 function check_psql_reads_dump() {

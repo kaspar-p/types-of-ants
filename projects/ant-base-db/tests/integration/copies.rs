@@ -26,7 +26,7 @@ async fn copies_report_each_copy_in_flight_by_database_and_table() {
     let db = TestDatabase::new("ant-data-silo").await;
     let hand_database = database(&db);
     let (owner, connection) = hand_database
-        .config(&hand_database.user, &hand_database.password)
+        .config(&hand_database.user)
         .connect(NoTls)
         .await
         .unwrap();
@@ -39,7 +39,7 @@ async fn copies_report_each_copy_in_flight_by_database_and_table() {
     let mut source = hand_database.clone();
     source.name = "ant_data_farm".to_string();
     let (copier, connection) = source
-        .config(&source.user, &source.password)
+        .config(&source.user)
         .connect(NoTls)
         .await
         .unwrap();
@@ -95,7 +95,7 @@ async fn copies_report_each_tables_estimated_rows() {
     let db = TestDatabase::new("ant-data-farm").await;
     let hand_database = database(&db);
     let (client, connection) = hand_database
-        .config(&hand_database.user, &hand_database.password)
+        .config(&hand_database.user)
         .connect(NoTls)
         .await
         .unwrap();

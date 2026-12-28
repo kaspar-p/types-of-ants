@@ -31,9 +31,7 @@
     { "name": "twilio_sms_messages_api_key", "format": "text" },
     { "name": "twilio_sms_messages_api_key_sid", "format": "text" },
     { "name": "jwt", "format": "text" },
-    { "name": "ant_data_farm_db", "format": "text" },
-    { "name": "ant_data_farm_user", "format": "text" },
-    { "name": "ant_data_farm_password", "format": "text" }
+    { "name": "ant_data_farm_db", "format": "text" }
   ],
   "observability": {
     "alerts": "alerts.yaml"

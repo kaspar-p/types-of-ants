@@ -1,9 +1,13 @@
 auth_modules:
   typesofants-monitoring:
     type: userpass
+    # Its identity's role, which each database makes for its tls.callers, logged in to with its
+    # certificate: run.sh puts the name its certificate carries in place of to-be-replaced.
     userpass:
-      username: monitoring
-      password: to-be-replaced
+      username: to-be-replaced
+      # postgres_exporter refuses a userpass module without a password, which no database asks for:
+      # pg_hba.conf logs a TCP client in by its certificate alone.
+      password: unused
     # The database is the probe's target's, postgres://<host>:<port>/<database>, from each
     # database's anthill.json monitoring_database: see ant-monitor's prometheus.yml.ctmpl.
     # Its identity, from TYPESOFANTS_TLS_DIR, which run.sh puts in place of each to-be-replaced.

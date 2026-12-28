@@ -889,12 +889,46 @@ async fn service_artifact_returns_200_database_project_gets_migration_steps() {
 
 /// The database_migration step migrates the database Consul has for the project in the
 /// environment, reached with the secrets named after the project.
+/// The database over TLS as the role `identity`'s certificate names, as a fleet's client logs in.
+async fn connect_as(db: &TestDatabase, identity: &std::path::Path) -> tokio_postgres::Client {
+    let files = ant_library::tls::Files::new(identity);
+    let (client, connection) = tokio_postgres::Config::new()
+        .host("service.ant-host-agent.prod")
+        .hostaddr(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+        .port(db.config.port)
+        .user(&files.name().unwrap())
+        .dbname(&db.config.database_name)
+        .ssl_mode(tokio_postgres::config::SslMode::Require)
+        .connect(
+            ant_library::tls::PostgresClient::new(files)
+                .connector()
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    tokio::spawn(connection);
+    client
+}
+
+/// The step migrates over TLS as ant-zookeeper, acting as the database's owner, and keeps a role
+/// for each of the database's tls.callers in the environment: one that reads and writes every
+/// table, and none for a caller taken out of them.
 #[test]
 #[traced_test]
 async fn dispatch_database_migration_migrates_the_database_registered_in_consul() {
     let fixture = Fixture::new(function_name!()).await;
     let identity = fixture.ca.issue("service.ant-host-agent.prod");
     let db = TestDatabase::serving_tls("ant-host-agent", identity.path()).await;
+    ant_base_db::admin::admit_zookeeper(&ant_base_db::state::Database {
+        host: db.config.host.clone(),
+        port: db.config.port,
+        name: db.config.database_name.clone(),
+        user: db.config.database_user.clone(),
+    })
+    .await
+    .unwrap();
+    // ant-who-tweets was a caller once: it's out of the revision's tls.callers.
+    db.admit("service.ant-who-tweets.prod").await;
     let names = PostgresSecrets::of("ant-host-agent");
     // The artifact's upload checks every environment that runs it has its secrets.
     for env in ["beta", "prod"] {
@@ -920,6 +954,7 @@ async fn dispatch_database_migration_migrates_the_database_registered_in_consul(
         .await
         .unwrap();
     let revision_id = revision_of_archive(&fixture, "ant-host-agent-database-v1", b"hunter2").await;
+    db.put_binaries_on_path();
 
     dispatch(
         fixture.state.clone(),
@@ -943,25 +978,34 @@ async fn dispatch_database_migration_migrates_the_database_registered_in_consul(
     .await
     .unwrap();
 
-    let (client, connection) = tokio_postgres::connect(
-        &format!(
-            "host={} port={} dbname={} user={} password={}",
-            db.config.host,
-            db.config.port,
-            db.config.database_name,
-            db.config.database_user,
-            db.config.database_password
-        ),
-        tokio_postgres::NoTls,
-    )
-    .await
-    .unwrap();
-    tokio::spawn(connection);
-    let row = client
-        .query_one("select migration_label from migration", &[])
+    let on_the_web = connect_as(&db, fixture.ca.issue("service.ant-on-the-web.prod").path()).await;
+    on_the_web
+        .execute(
+            "insert into migration (migration_label) values ('written by a caller')",
+            &[],
+        )
         .await
         .unwrap();
-    assert_eq!(row.get::<_, String>(0), "bootstrap");
+    let row = on_the_web
+        .query_one(
+            "select array_agg(migration_label order by migration_seq)::text[],
+                    (select tableowner::text from pg_tables where tablename = 'migration'),
+                    exists (select 1 from pg_roles where rolname = 'service.ant-who-tweets.prod')
+             from migration",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        row.get::<_, Vec<String>>(0),
+        vec![
+            "bootstrap".to_string(),
+            format!("shell, as {}", db.config.database_user),
+            "written by a caller".to_string()
+        ]
+    );
+    assert_eq!(row.get::<_, String>(1), db.config.database_user);
+    assert!(!row.get::<_, bool>(2));
 }
 
 /// A revision whose anthill.json has observability.log_metrics and alerts.

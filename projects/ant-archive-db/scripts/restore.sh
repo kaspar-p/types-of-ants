@@ -33,10 +33,9 @@ if [[ ! -f "$backup_filepath" ]]; then
 fi
 check_psql_reads_dump "$backup_filepath"
 
-address="$(consul_service_address "$deploy_env" ant-archive-db)"
-read -r ip port <<< "$address"
+export_database_login "$deploy_env" ant-archive-db
 
-echo "STARTING RESTORE TO [$deploy_env] ant-archive-db AT [$ip:$port] OF [$backup_filepath]" >> /dev/stderr
+echo "STARTING RESTORE TO [$deploy_env] ant-archive-db AT [${PGHOSTADDR:-$PGHOST}:$PGPORT] OF [$backup_filepath]" >> /dev/stderr
 echo "ant-archive must be stopped: the dump drops the database, which refuses while it's connected." >> /dev/stderr
 
 read -r -p "... THIS IS REALLY DANGEROUS, PROCEED? (Y/N): " answer
@@ -49,10 +48,7 @@ fi
 echo "... RESTORING" >> /dev/stderr
 
 # The dump is pg_dump --create --clean: it drops and creates the database, from template1.
-PGPASSWORD="$(read_secret "$deploy_env" ant_archive_db_password)" psql \
-  --host "$ip" \
-  --port "$port" \
-  --username "$(read_secret "$deploy_env" ant_archive_db_user)" \
+psql \
   --dbname template1 \
   --set ON_ERROR_STOP=1 \
   --file "$backup_filepath" \
