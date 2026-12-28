@@ -55,6 +55,54 @@ expect_redirect() {
 expect_redirect beta.typesofants.org "http://$tls_port/ants?x=1" "https://beta.typesofants.org/ants?x=1"
 expect_redirect www.typesofants.org "http://$tls_port/" "https://www.typesofants.org/"
 
+# A request as Cloudflare sends one: its access log line has what tells Cloudflare's time from
+# ours, which PoP sent it, whether the connection and TLS session were reused, and the TCP RTT.
+curl -sk -o /dev/null --http2 --resolve "www.typesofants.org:${tls_port##*:}:127.0.0.1" \
+  -H 'CF-Ray: 8f1234567890abcd-MCI' -H 'CF-IPCountry: US' -H 'CF-Connecting-IP: 203.0.113.7' \
+  -H 'CF-Visitor: {"scheme":"https"}' -H 'Accept-Encoding: gzip' -H 'Accept-Language: en' \
+  -H 'Cookie: typesofants_auth=secret' -H 'Authorization: Bearer secret' \
+  "https://www.typesofants.org:${tls_port##*:}/log-fields?x=1"
+sleep 0.5
+line="$(docker logs "$run_id" 2>/dev/null | grep '"uri":"/log-fields?x=1"' | tail -n 1)"
+
+# expect_field <jq filter> <description>
+expect_field() {
+  if ! jq -e "$1" >/dev/null 2>&1 <<<"$line"; then
+    echo "FAIL: the access log line doesn't have $2 ($1): $line" >&2
+    failed=1
+  else
+    echo "ok: the access log line has $2" >&2
+  fi
+}
+
+expect_field '.cf_ray == "8f1234567890abcd-MCI"' "Cloudflare's ray, which ends in its PoP"
+expect_field '.cf_pop == "MCI"' "Cloudflare's PoP"
+expect_field '.cf_ipcountry == "US"' "the visitor's country, as Cloudflare saw it"
+expect_field '.cf_connecting_ip == "203.0.113.7"' "the visitor's address, as Cloudflare saw it"
+expect_field '.cf_visitor == "{\"scheme\":\"https\"}"' "the scheme the visitor used with Cloudflare"
+expect_field '.request_id | test("^[0-9a-f]{32}$")' "a request id"
+expect_field '.msec | type == "number"' "the time in milliseconds"
+expect_field '.scheme == "https"' "the scheme"
+expect_field '.server_port == 443' "the port"
+expect_field '.remote_port | type == "number"' "the client's port"
+expect_field '.connection | type == "number"' "the connection's serial number"
+expect_field '.connection_requests == 1' "the request's number on its connection"
+expect_field '.tcpinfo_rtt | type == "number"' "the TCP round trip to the client"
+expect_field '.tcpinfo_rttvar | type == "number"' "the TCP round trip's variance"
+expect_field '.ssl_protocol == "TLSv1.3"' "the TLS version"
+expect_field '.ssl_cipher | length > 0' "the TLS cipher"
+expect_field '.ssl_curve | length > 0' "the TLS key exchange"
+expect_field '.ssl_session_reused == "."' "whether the TLS session was resumed"
+expect_field '.ssl_server_name == "www.typesofants.org"' "the TLS server name"
+expect_field '.bytes_sent | type == "number"' "the bytes sent, headers included"
+expect_field '.request_completion == "OK"' "whether the response was sent whole"
+expect_field 'has("upstream_addr") and has("upstream_status")' "the upstream that answered"
+expect_field 'has("upstream_connect_time") and has("upstream_header_time")' "the upstream's connect and header times"
+expect_field 'has("upstream_response_length")' "the upstream's response size"
+expect_field 'has("content_type") and has("location")' "the response's type and redirect"
+expect_field '.accept_encoding == "gzip" and .accept_language == "en"' "what the client accepts"
+expect_field '(tostring | test("secret")) | not' "no cookie or Authorization header"
+
 if [ "$failed" != 0 ]; then
   docker logs "$run_id" >&2
   exit 1
