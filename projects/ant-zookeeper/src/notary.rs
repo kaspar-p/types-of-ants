@@ -220,7 +220,6 @@ pub fn laptop_files(root: &Path, name: &str) -> Files {
     Files::new(root.join("secrets/dev/tls").join(name))
 }
 
-
 /// The person at the laptop's identity, user.<$USER>, which `ah curl` reaches services as.
 pub fn user_name() -> Result<String, anyhow::Error> {
     Ok(identity::user_name(&std::env::var("USER").context("USER")?))
@@ -278,22 +277,26 @@ pub struct Entries {
     pub entries: Vec<Entry>,
 }
 
+impl Entries {
+    /// Whether one of them issues the SPIFFE ID `spiffe_id`.
+    pub fn issue(&self, spiffe_id: &str) -> bool {
+        self.entries.iter().any(|e| e.spiffe_id.uri() == spiffe_id)
+    }
+
+    /// The IDs of those issuing anything but `spiffe_id`.
+    pub fn stale(&self, spiffe_id: &str) -> Vec<&str> {
+        self.entries
+            .iter()
+            .filter(|e| e.spiffe_id.uri() != spiffe_id)
+            .map(|e| e.id.as_str())
+            .collect()
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Entry {
     pub id: String,
-    pub parent_id: SpiffeId,
-    #[serde(default)]
-    selectors: Vec<Selector>,
-}
-
-impl Entry {
-    /// Whether it's issued to the systemd unit `unit`.
-    pub fn issues_to(&self, unit: &str) -> bool {
-        let value = format!("id:{unit}");
-        self.selectors
-            .iter()
-            .any(|selector| selector.kind == "systemd" && selector.value == value)
-    }
+    pub spiffe_id: SpiffeId,
 }
 
 #[derive(Deserialize)]
@@ -308,19 +311,22 @@ impl SpiffeId {
     }
 }
 
-#[derive(Deserialize)]
-struct Selector {
-    #[serde(rename = "type")]
-    kind: String,
-    value: String,
-}
-
 impl Server {
-    /// The entries issuing `spiffe_id`.
-    pub async fn entries(&self, spiffe_id: &str) -> Result<Entries, anyhow::Error> {
+    /// The entries on `host` issuing to `service_id`'s identity unit.
+    pub async fn entries(&self, host: &str, service_id: &str) -> Result<Entries, anyhow::Error> {
+        let selector = format!("systemd:id:{}", identity::identity_unit(service_id));
         serde_json::from_str(
             &self
-                .run(&["entry", "show", "-spiffeID", spiffe_id, "-output", "json"])
+                .run(&[
+                    "entry",
+                    "show",
+                    "-parentID",
+                    &node_id(host),
+                    "-selector",
+                    &selector,
+                    "-output",
+                    "json",
+                ])
                 .await?,
         )
         .context("reading spire-server's entries")
@@ -331,7 +337,8 @@ impl Server {
 #[async_trait::async_trait]
 pub trait Registrar: Send + Sync {
     /// Writes the entry issuing the dotted `name` on `host` to `service_id`'s identity unit,
-    /// unless it's there already. Whether it wrote one.
+    /// unless it's there already, and deletes the unit's entries there issuing any other name.
+    /// Whether it wrote one.
     async fn ensure_entry(
         &self,
         host: &str,
@@ -348,13 +355,16 @@ impl Registrar for Server {
         name: &str,
         service_id: &str,
     ) -> Result<bool, anyhow::Error> {
-        let (parent, unit) = (node_id(host), identity::identity_unit(service_id));
-        let entries = self.entries(&identity::spiffe_id(name)).await?;
-        if entries
-            .entries
-            .iter()
-            .any(|entry| entry.parent_id.uri() == parent && entry.issues_to(&unit))
-        {
+        let entries = self.entries(host, service_id).await?;
+        // A unit has one identity: one for another name is from before the project changed role.
+        let wanted = identity::spiffe_id(name);
+        for id in entries.stale(&wanted) {
+            self.run(&["entry", "delete", "-entryID", id]).await?;
+            tracing::info!(
+                "Deleted {service_id}'s entry {id} on {host}, issuing another name than {name}"
+            );
+        }
+        if entries.issue(&wanted) {
             return Ok(false);
         }
         self.run(&entry_args(host, name, service_id)).await?;
@@ -477,11 +487,31 @@ mod test {
         let entry = &entries.entries[0];
         assert_eq!(entry.id, "b2868660-7a4a-4464-b9a7-0005e1046291");
         assert_eq!(
-            entry.parent_id.uri(),
-            "spiffe://typesofants.org/node/antworker001"
+            entry.spiffe_id.uri(),
+            "spiffe://typesofants.org/machine/antworker001"
         );
-        assert!(entry.issues_to("ant-host-agent-identity.service"));
-        assert!(!entry.issues_to("ant-data-farm-identity.service"));
+    }
+
+    /// A project moved to another role, like to `infra`, has its unit's entry for the old name
+    /// still there: the unit would get both certificates, and spiffe-helper writes either.
+    #[test]
+    fn entries_naming_another_are_stale() {
+        let entry = |id: &str, role: &str| {
+            format!(
+                r#"{{"id":"{id}","parent_id":{{"path":"/node/antworker001","trust_domain":"typesofants.org"}},"selectors":[{{"type":"systemd","value":"id:ant-gateway-identity.service"}}],"spiffe_id":{{"path":"/service/ant-gateway/{role}","trust_domain":"typesofants.org"}}}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"entries":[{},{}],"next_page_token":""}}"#,
+            entry("old", "prod"),
+            entry("new", "infra")
+        );
+        let entries: Entries = serde_json::from_str(&json).unwrap();
+        let infra = "spiffe://typesofants.org/service/ant-gateway/infra";
+
+        assert!(entries.issue(infra));
+        assert_eq!(entries.stale(infra), vec!["old"]);
+        assert!(!entries.issue("spiffe://typesofants.org/service/ant-gateway/beta"));
     }
 
     #[test]

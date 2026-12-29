@@ -2,6 +2,7 @@
   "project": "ant-gateway",
   "description": "the typesofants reverse proxy",
   "build": "docker",
+  "cluster": "global_infrastructure",
   "secrets": [
     { "name": "tls_cert", "format": "pem_certificate" },
     { "name": "tls_key", "format": "pem_private_key" }
