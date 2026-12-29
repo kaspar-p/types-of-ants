@@ -2,4 +2,5 @@
 //! systemd of the integration tests can't show, like the agent replacing itself.
 
 mod fixture;
+mod reload;
 mod self_deploy;

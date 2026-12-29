@@ -187,10 +187,11 @@ pub async fn restart_unit(
     unit_name: &str,
 ) -> Result<Result<(), SystemdUnitError>, anyhow::Error> {
     info!("Starting unit...");
+    // Never a reload: a unit with tls.reload's ExecReload would keep the version before running.
     manager
-        .reload_or_restart_unit(unit_name.to_string(), "replace".to_string())
+        .restart_unit(unit_name.to_string(), "replace".to_string())
         .await
-        .context("systemd reload")?;
+        .context("systemd restart")?;
 
     let mut queued = true;
     while queued {

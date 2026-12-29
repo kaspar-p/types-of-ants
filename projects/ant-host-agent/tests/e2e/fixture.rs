@@ -25,7 +25,6 @@ use testcontainers::{
 
 const IMAGE: &str = "ant-host-agent-e2e";
 const SERVICE: &str = "ant-host-agent";
-const UNIT: &str = "ant-host-agent.service";
 const INSTALL_ROOT: &str = "/home/ant/service";
 /// The agent's port, from its anthill.json.
 const PORT: u16 = 3232;
@@ -120,26 +119,60 @@ fn run(cmd: &mut Command) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-/// A version of the agent, as `ah build` packages it.
+/// A project with an identity whose program reads its certificate only when told to: its
+/// anthill.json's tls.reload, like ant-gateway's nginx.
+pub const RELOADING: &str = "e2e-reloading";
+
+/// A version of a project, the agent or another, as `ah build` packages it.
 pub struct Artifact {
+    pub service: String,
     pub version: String,
-    binaries: BTreeMap<String, Vec<u8>>,
+    /// Each file beside the anthill.json, its mode and bytes.
+    files: BTreeMap<String, (u32, Vec<u8>)>,
+    manifest: Vec<u8>,
 }
 
 impl Artifact {
     /// The agent as it's built from this commit.
     pub fn good(version: &str) -> Self {
         // What the Makefile puts in the build's output directory.
-        let binaries = [SERVICE, "ant-host-agent-rollback"]
+        let mut files: BTreeMap<String, (u32, Vec<u8>)> = [SERVICE, "ant-host-agent-rollback"]
             .into_iter()
             .map(|name| {
                 let bytes = std::fs::read(build().out_dir.join(name)).unwrap();
-                (name.to_string(), bytes)
+                (name.to_string(), (0o755, bytes))
             })
             .collect();
+        files.insert(
+            "run.sh".to_string(),
+            (
+                0o755,
+                std::fs::read(manifest_dir().join(".anthill/run.sh")).unwrap(),
+            ),
+        );
         Artifact {
+            service: SERVICE.to_string(),
             version: version.to_string(),
-            binaries,
+            files,
+            manifest: std::fs::read(manifest_dir().join("anthill.json")).unwrap(),
+        }
+    }
+
+    /// RELOADING, a program that runs until it's stopped, and whose reload does nothing.
+    pub fn reloading(version: &str) -> Self {
+        let script = |body: &str| (0o755, format!("#!/bin/sh\n{body}\n").into_bytes());
+        Artifact {
+            service: RELOADING.to_string(),
+            version: version.to_string(),
+            files: BTreeMap::from([
+                ("run.sh".to_string(), script("exec sleep infinity")),
+                ("reload.sh".to_string(), script("true")),
+            ]),
+            manifest: format!(
+                r#"{{ "project": "{RELOADING}", "build": "makefile",
+                     "tls": {{ "callers": [], "reload": "reload.sh" }} }}"#
+            )
+            .into_bytes(),
         }
     }
 
@@ -148,7 +181,8 @@ impl Artifact {
     /// Desktop, which registers an x86_64 emulator, it crashes.
     pub fn foreign(version: &str) -> Self {
         let mut artifact = Artifact::good(version);
-        for binary in artifact.binaries.values_mut() {
+        for name in [SERVICE, "ant-host-agent-rollback"] {
+            let (_, binary) = artifact.files.get_mut(name).unwrap();
             // e_machine, little-endian, at offset 18 of the ELF header.
             binary[18..20].copy_from_slice(&build().foreign_machine.to_le_bytes());
         }
@@ -157,13 +191,15 @@ impl Artifact {
 
     /// The .tar.gz ant-zookeeper sends a host, with the .env it renders for it.
     fn tarball(&self) -> Vec<u8> {
-        let manifest_path = manifest_dir().join("anthill.json");
-        let manifest = AnthillManifest::from_file(&manifest_path).unwrap();
+        let manifest: AnthillManifest = serde_json::from_slice(&self.manifest).unwrap();
 
         let mut env: BTreeMap<String, String> = manifest.to_port_env_vars().into_iter().collect();
         env.insert("TYPESOFANTS_ENV".into(), "prod".into());
         env.insert("VERSION".into(), self.version.clone());
-        env.insert("PERSIST_DIR".into(), format!("/home/ant/persist/{SERVICE}"));
+        env.insert(
+            "PERSIST_DIR".into(),
+            format!("/home/ant/persist/{}", self.service),
+        );
         env.insert(
             "ANT_HOST_AGENT_INSTALL_ROOT_DIR".into(),
             INSTALL_ROOT.into(),
@@ -180,19 +216,10 @@ impl Artifact {
             header.set_cksum();
             tar.append_data(&mut header, path, bytes).unwrap();
         };
-        for (name, bytes) in &self.binaries {
-            add(name, 0o755, bytes);
+        for (name, (mode, bytes)) in &self.files {
+            add(name, *mode, bytes);
         }
-        add(
-            "run.sh",
-            0o755,
-            &std::fs::read(manifest_dir().join(".anthill/run.sh")).unwrap(),
-        );
-        add(
-            "anthill.json",
-            0o644,
-            &std::fs::read(manifest_path).unwrap(),
-        );
+        add("anthill.json", 0o644, &self.manifest);
         add("VERSION", 0o644, self.version.as_bytes());
         add(".env", 0o644, env.as_bytes());
         tar.into_inner().unwrap().finish().unwrap()
@@ -263,7 +290,7 @@ impl Host {
         host.sh("systemctl stop bootstrap").await;
 
         host.wait_until("the first agent runs", |h| async move {
-            h.running().await == Some(h.installation(&first.version))
+            h.running(SERVICE).await == Some(h.installation(SERVICE, &first.version))
         })
         .await;
         host
@@ -353,7 +380,7 @@ impl Host {
             .part("file", reqwest::multipart::Part::bytes(artifact.tarball()));
         self.mtls
             .post(self.url(port, "/service/service-registration").await)
-            .header("X-Ant-Service-Id", SERVICE)
+            .header("X-Ant-Service-Id", &artifact.service)
             .header("X-Ant-Version", &artifact.version)
             .multipart(form)
             .send()
@@ -362,7 +389,7 @@ impl Host {
         self.mtls
             .post(self.url(port, "/service/service-installation").await)
             .json(&InstallServiceRequest {
-                service_id: SERVICE.to_string(),
+                service_id: artifact.service.clone(),
                 version: artifact.version.clone(),
             })
             .send()
@@ -372,7 +399,7 @@ impl Host {
             .mtls
             .post(self.url(port, "/service/service").await)
             .json(&EnableServiceRequest {
-                service_id: SERVICE.to_string(),
+                service_id: artifact.service.clone(),
                 version: artifact.version.clone(),
             })
             .send()
@@ -405,31 +432,31 @@ impl Host {
         Pings { stop, task }
     }
 
-    /// The directory a version is installed in, its first install.
-    pub fn installation(&self, version: &str) -> String {
-        format!("{INSTALL_ROOT}/{SERVICE}/{version}.1")
+    /// The directory a service's version is installed in, its first install.
+    pub fn installation(&self, service: &str, version: &str) -> String {
+        format!("{INSTALL_ROOT}/{service}/{version}.1")
     }
 
-    /// "active", "failed", ... as systemd reports the agent's unit.
-    pub async fn unit_state(&self) -> String {
-        self.sh(&format!("systemctl is-active {UNIT} || true"))
+    /// "active", "failed", ... as systemd reports a service's unit.
+    pub async fn unit_state(&self, service: &str) -> String {
+        self.sh(&format!("systemctl is-active {service}.service || true"))
             .await
     }
 
-    /// The installation `current` points to.
-    pub async fn current(&self) -> String {
-        self.sh(&format!("readlink -f {INSTALL_ROOT}/{SERVICE}/current"))
+    /// The installation a service's `current` points to.
+    pub async fn current(&self, service: &str) -> String {
+        self.sh(&format!("readlink -f {INSTALL_ROOT}/{service}/current"))
             .await
     }
 
-    /// The installation the unit's process runs, from its working directory: none while the unit
-    /// isn't active.
-    pub async fn running(&self) -> Option<String> {
-        if self.unit_state().await != "active" {
+    /// The installation a service's unit's process runs, from its working directory: none while
+    /// the unit isn't active.
+    pub async fn running(&self, service: &str) -> Option<String> {
+        if self.unit_state(service).await != "active" {
             return None;
         }
         let pid = self
-            .sh(&format!("systemctl show -p MainPID --value {UNIT}"))
+            .sh(&format!("systemctl show -p MainPID --value {service}.service"))
             .await;
         match pid.as_str() {
             "" | "0" => None,
@@ -439,16 +466,21 @@ impl Host {
 
     /// The agent runs `version`, from `current`, and answers.
     pub async fn wait_for_agent(&self, version: &str) {
-        let installation = self.installation(version);
-        self.wait_until(&format!("the agent runs {version}"), |h| {
+        self.wait_for(SERVICE, version).await;
+        self.wait_for_port(PORT).await;
+    }
+
+    /// `service` runs `version`, from `current`.
+    pub async fn wait_for(&self, service: &str, version: &str) {
+        let installation = self.installation(service, version);
+        self.wait_until(&format!("{service} runs {version}"), |h| {
             let installation = installation.clone();
             async move {
-                h.running().await.as_deref() == Some(installation.as_str())
-                    && h.current().await == installation
+                h.running(service).await.as_deref() == Some(installation.as_str())
+                    && h.current(service).await == installation
             }
         })
         .await;
-        self.wait_for_port(PORT).await;
     }
 }
 
