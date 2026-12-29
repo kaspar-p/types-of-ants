@@ -1,4 +1,5 @@
 use std::{
+    net::SocketAddr,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
@@ -10,20 +11,31 @@ use ant_base_db::{
     query::QueryRole,
     state::{Database, Hand},
 };
-use ant_library::metrics::Registry;
-use ant_library::secret::format::{Format, UserHashes};
-use ant_library_test::{axum_test_client::TestClient, db::TestDatabase};
+use ant_library::{
+    http::reqwest,
+    metrics::Registry,
+    tls::{self, Files},
+};
+use ant_library_test::{db::TestDatabase, tls_fixture::Ca};
 use tempfile::TempDir;
 
-pub const BACKUP_TOKEN: &str = "backing-it-up-token";
-pub const OTHER_TOKEN: &str = "on-the-web-token";
-pub const AH_TOKEN: &str = "ah-token";
+/// The database the hand serves as.
+pub const DATABASE: &str = "service.ant-data-farm.prod";
+/// What takes dumps.
+pub const BACKUP: &str = "service.ant-backing-it-up.prod";
+/// A person, who queries.
+pub const PERSON: &str = "user.kaspar";
+/// A service the hand admits no request of.
+pub const OTHER: &str = "service.ant-on-the-web.prod";
 
 /// The role /query reads as, like ant-data-silo's.
 pub const QUERY_ROLE: &str = "silo_query";
 
+/// A hand serving on `address`, as DATABASE's identity from `ca`, or without one, as in `ah dev`.
 pub struct TestFixture {
-    pub client: TestClient,
+    ca: Ca,
+    identity: Option<TempDir>,
+    address: SocketAddr,
     pub db: TestDatabase,
     pub metrics: Metrics,
     _scripts: TempDir,
@@ -34,19 +46,6 @@ pub enum PgDump {
     Real,
     /// A script standing in for pg_dump, for failures a real one won't have on cue.
     Script(&'static str),
-}
-
-pub fn clients() -> UserHashes {
-    UserHashes::parse(
-        format!(
-            "ant-backing-it-up:{}\nant-on-the-web:{}\nah:{}\n",
-            ant_library::crypto::make_token_hash(BACKUP_TOKEN),
-            ant_library::crypto::make_token_hash(OTHER_TOKEN),
-            ant_library::crypto::make_token_hash(AH_TOKEN),
-        )
-        .as_bytes(),
-    )
-    .unwrap()
 }
 
 pub fn database(db: &TestDatabase) -> Database {
@@ -67,12 +66,17 @@ fn script(dir: &Path, body: &str) -> PathBuf {
 
 impl TestFixture {
     pub async fn new(pg_dump: PgDump) -> Self {
-        Self::build(pg_dump, None).await
+        Self::build(pg_dump, None, true).await
+    }
+
+    /// A hand without an identity, as in `ah dev`.
+    pub async fn without_identity() -> Self {
+        Self::build(PgDump::Real, None, false).await
     }
 
     /// A hand that answers /query as QUERY_ROLE, which may read the table `ant`.
     pub async fn with_query() -> Self {
-        let fixture = Self::build(PgDump::Real, Some(QUERY_ROLE)).await;
+        let fixture = Self::build(PgDump::Real, Some(QUERY_ROLE), true).await;
         fixture
             .connect("typesofants")
             .await
@@ -89,7 +93,7 @@ impl TestFixture {
         fixture
     }
 
-    async fn build(pg_dump: PgDump, query_role: Option<&str>) -> Self {
+    async fn build(pg_dump: PgDump, query_role: Option<&str>, identity: bool) -> Self {
         let db = TestDatabase::new("ant-base-db").await;
         let scripts = TempDir::new().unwrap();
         let pg_dump = match pg_dump {
@@ -100,18 +104,61 @@ impl TestFixture {
         let metrics = Metrics::register(&mut Registry::default());
         let hand = Hand {
             database: Arc::new(database(&db)),
-            clients: Arc::new(clients()),
             pg_dump,
             metrics: metrics.clone(),
             query: query_role.map(|role| Arc::new(QueryRole::new(role))),
         };
 
+        let ca = Ca::new("test root");
+        let identity = identity.then(|| ca.issue(DATABASE));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(ant_base_db::serve(
+            listener,
+            make_routes(hand),
+            identity.as_ref().map(|dir| Files::new(dir.path())),
+        ));
+
         Self {
-            client: TestClient::new(make_routes(hand)).await,
+            ca,
+            identity,
+            address,
             db,
             metrics,
             _scripts: scripts,
         }
+    }
+
+    /// The hand's port.
+    pub fn port(&self) -> u16 {
+        self.address.port()
+    }
+
+    /// The hand's identity's files, None without one.
+    pub fn identity(&self) -> Option<Files> {
+        self.identity.as_ref().map(|dir| Files::new(dir.path()))
+    }
+
+    /// A request to `path` as `caller`, an identity from the hand's roots, over mutual TLS; over
+    /// plain HTTP, as anyone, to a hand without an identity.
+    pub fn request(&self, method: reqwest::Method, caller: &str, path: &str) -> reqwest::RequestBuilder {
+        if self.identity.is_none() {
+            return reqwest::Client::new()
+                .request(method, format!("http://{}{path}", self.address));
+        }
+        let files = self.ca.issue(caller);
+        // The client reads the files as it's built.
+        tls::client(&Files::new(files.path()), "127.0.0.1")
+            .unwrap()
+            .request(method, format!("https://{DATABASE}:{}{path}", self.address.port()))
+    }
+
+    pub fn get(&self, caller: &str, path: &str) -> reqwest::RequestBuilder {
+        self.request(reqwest::Method::GET, caller, path)
+    }
+
+    pub fn post(&self, caller: &str, path: &str) -> reqwest::RequestBuilder {
+        self.request(reqwest::Method::POST, caller, path)
     }
 
     /// Dumps that ended with `result`, "complete" or "failed".

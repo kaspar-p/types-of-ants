@@ -17,9 +17,6 @@
     "hand": 3280,
     "metrics": 3281
   },
-  "secrets": [
-    { "name": "ant_db_hand_clients", "format": "user_hash" }
-  ],
   "observability": {
     "alerts": "alerts.yaml"
   }

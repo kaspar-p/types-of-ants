@@ -8,7 +8,6 @@ use ant_zookeeper::{
     pipeline_engine::engine::{Dispatch, DispatchDirection, Node},
     routes::service::{UpsertRevisionRequest, UpsertRevisionResponse},
 };
-use anthill_manifest::HAND_CLIENTS_SECRET;
 use assertables::assert_contains;
 use http::StatusCode;
 use stdext::function_name;
@@ -851,7 +850,7 @@ async fn service_artifact_returns_200_routed_project_gets_route_steps() {
 async fn service_artifact_returns_200_database_project_gets_migration_steps() {
     let fixture = Fixture::new(function_name!()).await;
     for env in ["beta", "prod"] {
-        fixture.secret(env, HAND_CLIENTS_SECRET, b"x");
+        fixture.secret(env, "jwt", b"x");
     }
 
     revision_of_archive(&fixture, "ant-host-agent-database-v1", b"hunter2").await;
@@ -942,7 +941,7 @@ async fn dispatch_database_migration_migrates_the_database_registered_in_consul(
     db.admit("service.ant-who-tweets.prod").await;
     // The artifact's upload checks every environment that runs it has its secrets.
     for env in ["beta", "prod"] {
-        fixture.secret(env, HAND_CLIENTS_SECRET, b"x");
+        fixture.secret(env, "jwt", b"x");
     }
     fixture
         .ant_host_agent_state

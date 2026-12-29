@@ -24,27 +24,18 @@ async fn print_message(
 ) -> Result<AntOnTheWebResponse, AntOnTheWebError> {
     let _ = authenticate(&auth, &dao).await?;
 
-    let client = reqwest::Client::new();
-
-    let endpoint =
-        sd.resolve("ant-printing-press")
-            .await
-            .ok_or(AntOnTheWebError::InternalServerError {
-                id: "ANT-ERR-122",
-                err: Some(anyhow::Error::msg(
-                    "no endpoint found for ant-printing-press",
-                )),
-            })?;
-
-    client
-        .post(format!(
-            "http://{}:{}/print/msg",
-            endpoint.address, endpoint.port
-        ))
-        .body(body)
-        .send()
-        .await?
-        .error_for_status()?;
+    // Over mutual TLS as this service when the printer serves it, see its anthill.json.
+    ant_library::http::Client::new(
+        sd.clone(),
+        "ant-printing-press",
+        ant_library::tls::Files::from_env(),
+    )
+    .post("/print/msg")
+    .await?
+    .body(body)
+    .send()
+    .await?
+    .error_for_status()?;
 
     Ok(AntOnTheWebResponse::PrintMessageResponse)
 }

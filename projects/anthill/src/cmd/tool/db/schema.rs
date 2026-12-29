@@ -64,7 +64,7 @@ mod test {
 
     async fn columns(table: Option<&str>, all: bool) -> Vec<Vec<Option<String>>> {
         let (_db, hand) = silo_hand().await;
-        ask(&hand.base_url(), "ah-token", &sql(table, all))
+        ask(&reqwest::Client::new(), &hand.base_url(), &sql(table, all))
             .await
             .unwrap()
             .rows

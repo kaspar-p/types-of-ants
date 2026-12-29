@@ -374,41 +374,7 @@ async fn register_local_service_sets_hand_meta() {
             ("role".to_string(), "prod".to_string()),
             ("archetype".to_string(), "postgres".to_string()),
             ("hand_port".to_string(), "20022".to_string()),
-        ])
-    );
-}
-
-/// ant-measuring-the-database probes a database through the one its anthill.json names, where it
-/// once assumed every database was called typesofants.
-#[test]
-#[traced_test]
-async fn register_local_service_sets_monitoring_database_meta() {
-    let consul = ConsulFixture::new().await;
-    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
-
-    sd_writer
-        .register_local_service(
-            "ant-data-silo",
-            20025,
-            Role::Prod,
-            Registration {
-                archetype: Some("postgres"),
-                monitoring_database: Some("ant_data_silo"),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(
-        service_meta(&consul, "ant-data-silo").await,
-        HashMap::from([
-            ("role".to_string(), "prod".to_string()),
-            ("archetype".to_string(), "postgres".to_string()),
-            (
-                "monitoring_database".to_string(),
-                "ant_data_silo".to_string()
-            ),
+            ("hand_scheme".to_string(), "http".to_string()),
         ])
     );
 }

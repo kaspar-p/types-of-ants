@@ -17,6 +17,10 @@ pub(crate) const HAND_PORT_META: &str = "hand_port";
 /// The service meta key holding the scheme a service's port is reached with, like "http".
 pub const SCHEME_META: &str = "scheme";
 
+/// The service meta key holding the scheme a database's hand is reached with, like its
+/// `SCHEME_META`.
+pub const HAND_SCHEME_META: &str = "hand_scheme";
+
 #[derive(Debug)]
 pub struct ServiceDiscoveryWriter {
     consul_endpoint: String,
@@ -71,7 +75,8 @@ pub struct Registration<'a> {
 /// service's port is the one its consumers use, which isn't always where its metrics are.
 /// `hand_port` is where a database's hand listens, on the database's host. A webservice is reached with plain
 /// HTTP, its `scheme`, and one serving mutual TLS, `tls`, with `https`: its callers choose by it.
-/// A database serving TLS has no scheme, its clients negotiate TLS with Postgres itself.
+/// A database has no scheme, its clients negotiate TLS with Postgres itself; its hand's is its
+/// `hand_scheme`, `https` for a database with an identity, which its hand serves mutual TLS as.
 fn service_meta(role: Role, registration: &Registration) -> HashMap<String, String> {
     let Registration {
         archetype,
@@ -95,6 +100,8 @@ fn service_meta(role: Role, registration: &Registration) -> HashMap<String, Stri
     }
     if let Some(port) = hand_port {
         meta.insert(HAND_PORT_META.to_string(), port.to_string());
+        let scheme = if tls { "https" } else { "http" };
+        meta.insert(HAND_SCHEME_META.to_string(), scheme.to_string());
     }
     meta
 }

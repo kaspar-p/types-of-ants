@@ -1,6 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
-use ant_library::sd::reader::ServiceDiscovery;
+use ant_library::{sd::reader::ServiceDiscovery, tls::Files};
 
 use crate::{metrics::Metrics, rotation::ArchiveBucket, storage_nodes::StorageNodes};
 
@@ -12,7 +12,6 @@ pub struct AntBackingItUpState {
     /// ant-archive-db's backups, which ant-archive can't hold.
     pub storage_nodes: StorageNodes,
     pub metrics: Metrics,
-    pub http: reqwest::Client,
-    /// Names ant-backing-it-up to the databases' hands.
-    pub hand_token: String,
+    /// This service's, which the databases' hands admit.
+    pub identity: Option<Files>,
 }

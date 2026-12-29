@@ -88,20 +88,13 @@ async fn main() {
         );
     }
 
-    let hand_token = ant_library::secret::load_secret("ant_db_hand_token")
-        .and_then(|secret| secret.parse::<Text>())
-        .context("no ant_db_hand_token found")
-        .unwrap()
-        .0;
-
     let state = AntBackingItUpState {
         sd: sd.clone(),
         root_dir,
         ant_archive,
         storage_nodes,
         metrics,
-        http: reqwest::Client::new(),
-        hand_token,
+        identity: ant_library::tls::Files::from_env(),
     };
 
     let app = ant_backing_it_up::make_routes(state).expect("failed to init api");

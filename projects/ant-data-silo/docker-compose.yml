@@ -48,7 +48,6 @@ services:
       METRICS_PORT: "{{METRICS_PORT}}"
       DATABASE_HOST: /var/run/postgresql
       DATABASE_PORT: "5432"
-      HAND_CLIENTS_FILE: /run/secrets/ant_db_hand_clients
       QUERY_ROLE: ant_data_silo_query
       TYPESOFANTS_TLS_DIR: /run/typesofants/tls
       ANT_DB_TLS_COPIES: /run/ant-db-tls
@@ -56,12 +55,6 @@ services:
       - "${TYPESOFANTS_TLS_DIR:?its identity, ant-host-agent's unit names it}:/run/typesofants/tls:ro"
       - "ant-data-silo-tls:/run/ant-db-tls"
       - "{{PERSIST_DIR}}/socket:/var/run/postgresql"
-    secrets:
-      - ant_db_hand_clients
-
-secrets:
-  ant_db_hand_clients:
-    file: "{{SECRETS_DIR}}/ant_db_hand_clients.secret"
 
 volumes:
   # The hand's copies of the database's identity, which its Postgres serves TLS from: in memory,

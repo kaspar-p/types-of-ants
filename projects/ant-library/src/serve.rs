@@ -88,8 +88,27 @@ const GRACE: Duration = Duration::from_millis(500);
 /// connections queued on systemd's socket for the next process. It answers its own connections'
 /// requests for [`GRACE`] more, each with `Connection: close` so no client sends another on it,
 /// then finishes the requests in flight and returns.
+///
+/// A service whose anthill.json names callers serves them mutual TLS as its identity, see
+/// [`serve_in`].
 pub async fn serve(listener: tokio::net::TcpListener, router: Router) -> Result<(), anyhow::Error> {
-    run(listener, router, None).await
+    serve_in(listener, router, &std::env::current_dir()?, crate::tls::Files::from_env()).await
+}
+
+/// [`serve`] from the installation `dir`, ant-host-agent's, the service's working directory, as
+/// `identity`: mutual TLS to the callers its anthill.json names, and plain HTTP for a service
+/// without an identity or callers (`tls::serving_in`).
+pub async fn serve_in(
+    listener: tokio::net::TcpListener,
+    router: Router,
+    dir: &std::path::Path,
+    identity: Option<crate::tls::Files>,
+) -> Result<(), anyhow::Error> {
+    let mtls = crate::tls::serving_in(dir, identity)?;
+    if let Some(mtls) = &mtls {
+        info!("Serving mutual TLS as {}", mtls.service());
+    }
+    run(listener, router, mtls.map(Arc::new)).await
 }
 
 /// How long a caller has to finish its handshake.

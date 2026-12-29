@@ -13,7 +13,6 @@
     "metrics": 3234
   },
   "secrets": [
-    { "name": "jwt", "format": "text" },
-    { "name": "ant_db_hand_clients", "format": "text" }
+    { "name": "jwt", "format": "text" }
   ]
 }

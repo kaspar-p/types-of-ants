@@ -1,5 +1,3 @@
-use rs_consul::{Consul, ConsulError, GetServiceNodesRequest, QueryOptions};
-
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::{collections::HashMap, time::Duration};
@@ -14,6 +12,9 @@ pub struct ServiceEndpoint {
     pub node: String,
     pub address: String,
     pub port: u16,
+    /// Its registration's meta, like its `role` and `scheme`.
+    #[serde(default)]
+    pub meta: HashMap<String, String>,
 }
 
 /// An instance of a service in Consul's catalog, whether or not it's healthy, with its meta.
@@ -46,7 +47,8 @@ impl std::fmt::Display for ServiceEndpoint {
 #[derive(Clone)]
 /// Use typesofants' Consul deployments to discover the (IP, Port) pairs of services on other hosts.
 pub struct ServiceDiscovery {
-    consul: Arc<Consul>,
+    /// Asks the local agent's HTTP API.
+    client: reqwest::Client,
 
     /// Map of service-id to the task that keeps cache refreshed
     refreshers: Arc<RwLock<HashMap<String, JoinHandle<()>>>>,
@@ -60,7 +62,7 @@ pub struct ServiceDiscovery {
     /// `filter`, for the catalog, which names a service's meta `ServiceMeta`.
     catalog_filter: Arc<String>,
 
-    /// The local agent's HTTP API, for what rs-consul doesn't read, like a service's meta.
+    /// The local agent's HTTP API.
     consul_address: Arc<String>,
 
     /// The caller's role, which the instances it finds are of, or infrastructure.
@@ -86,12 +88,12 @@ struct HealthNode {
 #[serde(rename_all = "PascalCase")]
 struct HealthService {
     address: String,
+    port: u16,
     #[serde(default)]
     meta: HashMap<String, String>,
 }
 
-/// Consul's filter expression for the instances `role` may use. rs-consul appends the filter to the
-/// URL as is, so it's encoded here.
+/// Consul's filter expression for the instances `role` may use, encoded for a URL.
 /// `meta` is where the endpoint asked keeps a service's meta: `Service.Meta` for health,
 /// `ServiceMeta` for the catalog.
 fn role_filter(role: Role, meta: &str) -> String {
@@ -113,19 +115,14 @@ impl ServiceDiscovery {
     /// the infra role, which serves every environment.
     pub fn new(ant_matchmaker_http_port: u16, role: Role) -> Self {
         info!("init service discovery on port {ant_matchmaker_http_port} for role {role}");
-        // rs-consul builds a hyper-rustls HTTPS connector even for HTTP addresses.
         // rustls 0.23 requires an explicit CryptoProvider when more than one is built in;
         // install aws-lc-rs's, which prefers the hybrid post-quantum key exchange
         // (X25519MLKEM768), here so any caller doesn't need to know about this detail.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let consul_address = format!("http://localhost:{ant_matchmaker_http_port}");
-        let consul = Consul::new(rs_consul::Config {
-            address: consul_address.clone(),
-            ..Default::default()
-        });
 
         Self {
-            consul: Arc::new(consul),
+            client: reqwest::Client::new(),
             refreshers: Arc::new(RwLock::new(HashMap::new())),
             cache: Arc::new(RwLock::new(HashMap::new())),
             filter: Arc::new(role_filter(role, "Service.Meta")),
@@ -169,6 +166,7 @@ impl ServiceDiscovery {
                 node: entry.node.node,
                 address,
                 port,
+                meta: entry.service.meta,
             }));
         }
 
@@ -234,50 +232,54 @@ impl ServiceDiscovery {
         self.resolve_all(service).await.into_iter().next()
     }
 
+    /// Reads `service`'s healthy instances into `cache`, waiting up to 30 seconds for a change
+    /// past `index` when given (Consul's blocking query). Returns the index to wait past next.
     async fn fetch_endpoints(
-        consul: Arc<Consul>,
+        client: &reqwest::Client,
+        consul_address: &str,
         cache: Arc<RwLock<HashMap<String, Vec<ServiceEndpoint>>>>,
         filter: &str,
         service: &str,
         index: Option<u64>,
-    ) -> Result<u64, ConsulError> {
-        let nodes = consul
-            .get_service_nodes(
-                GetServiceNodesRequest {
-                    service,
-                    passing: true,
-                    filter: Some(filter),
-                    ..Default::default()
-                },
-                Some(QueryOptions {
-                    // If index is requested, then wait for a polling query
-                    index,
-                    wait: index.map(|_| Duration::from_secs(30)),
-                    ..Default::default()
-                }),
-            )
-            .await?;
-        if nodes.index == 0 {
+    ) -> Result<u64, anyhow::Error> {
+        let mut url = format!("{consul_address}/v1/health/service/{service}?passing=true&filter={filter}");
+        if let Some(index) = index {
+            url.push_str(&format!("&index={index}&wait=30s"));
+        }
+        let res = client
+            // Past Consul's own wait, with its jitter of up to wait/16.
+            .get(url)
+            .timeout(Duration::from_secs(40))
+            .send()
+            .await?
+            .error_for_status()?;
+        let new_index: u64 = res
+            .headers()
+            .get("X-Consul-Index")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        if new_index == 0 {
             error!(
                 "ANT-ERR-042: Hashicorp documentation insists that a returned index will always be greater \
-                 than zero, got: {}",
-                nodes.index
+                 than zero, got: {new_index}"
             );
         }
+        let entries: Vec<HealthEntry> = res.json().await?;
 
-        let endpoints: Vec<ServiceEndpoint> = nodes
-            .response
+        let endpoints: Vec<ServiceEndpoint> = entries
             .into_iter()
-            .map(|node| {
+            .map(|entry| {
                 // The "service address" is really an override, only if the client sets it
-                let address = Some(node.service.address)
+                let address = Some(entry.service.address)
                     .filter(|s| !s.is_empty())
-                    .unwrap_or(node.node.address);
+                    .unwrap_or(entry.node.address);
 
                 ServiceEndpoint {
-                    node: node.node.node,
+                    node: entry.node.node,
                     address,
-                    port: node.service.port,
+                    port: entry.service.port,
+                    meta: entry.service.meta,
                 }
             })
             .collect();
@@ -293,12 +295,12 @@ impl ServiceDiscovery {
         // The documentation: https://developer.hashicorp.com/consul/api-docs/features/blocking#implementation-details
         // lists this as a failure mode: if the index returned is every less than the previous, reset the entire counter.
         if let Some(index) = index {
-            if nodes.index < index {
+            if new_index < index {
                 return Ok(0);
             }
         }
 
-        Ok(nodes.index)
+        Ok(new_index)
     }
 
     /// Spawns a background task to watch updates for `service_id`, or does nothing if already exists.
@@ -313,7 +315,8 @@ impl ServiceDiscovery {
         // Initial fetch, ignore errors if they happen
         info!("Fetching initial endpoints...");
         if let Err(e) = ServiceDiscovery::fetch_endpoints(
-            self.consul.clone(),
+            &self.client,
+            &self.consul_address,
             self.cache.clone(),
             &self.filter,
             service,
@@ -323,13 +326,14 @@ impl ServiceDiscovery {
         {
             error!(
                 "ANT-ERR-043: Failed to fetch [{service}] endpoints, but ignoring error: {}",
-                crate::errors::chain(&e)
+                format!("{e:#}")
             )
         }
 
         info!("Spawning background worker...");
         // Spawn background watcher (blocking query loop)
-        let consul = self.consul.clone();
+        let client = self.client.clone();
+        let consul_address = self.consul_address.clone();
         let cache = self.cache.clone();
         let filter = self.filter.clone();
         let service2 = service.to_string().clone();
@@ -338,7 +342,8 @@ impl ServiceDiscovery {
             let mut index = 0u64;
             loop {
                 match ServiceDiscovery::fetch_endpoints(
-                    consul.clone(),
+                    &client,
+                    &consul_address,
                     cache.clone(),
                     &filter,
                     &service3,
@@ -347,14 +352,11 @@ impl ServiceDiscovery {
                 .await
                 {
                     Ok(new_index) => index = new_index,
-                    Err(ConsulError::TimeoutExceeded(_)) => {
-                        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                    }
                     Err(e) => {
                         error!(
                             "ANT-ERR-044: Failed to fetch [{}] endpoints: {}",
                             service2,
-                            crate::errors::chain(&e)
+                            format!("{e:#}")
                         );
                         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                     }

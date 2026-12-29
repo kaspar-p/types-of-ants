@@ -5,7 +5,7 @@ use ant_library::{
         writer::SCHEME_META,
     },
 };
-use ant_zookeeper::notary::{self, Server};
+use ant_zookeeper::notary;
 use anyhow::Context;
 use clap_complete::engine::{ArgValueCandidates, ArgValueCompleter};
 use tracing::{debug, info};
@@ -50,12 +50,7 @@ pub async fn curl(cmd: CurlCmd) -> Result<(), anyhow::Error> {
         // Mutual TLS, as the person at the laptop: the URL names the server's identity, and curl
         // connects to its address and requires a certificate naming it.
         Some("https") => {
-            let root = GitState::new()?.root;
-            let user = notary::user_name()?;
-            let files = notary::laptop_files(&root, &user);
-            if notary::keep(&Server::new("prod", &root)?, &files, &user).await? {
-                info!("Minted {user} into {}", files.dir().display());
-            }
+            let files = notary::person_files(&GitState::new()?.root).await?;
             let role = instance.meta.get("role").context("no role in its meta")?;
             let name = identity::server_name(&service, &endpoint.node, role);
             let port = endpoint.port;
@@ -184,6 +179,7 @@ mod test {
             node: node.to_string(),
             address: format!("{node}.hosts.typesofants.org"),
             port: 3232,
+            meta: Default::default(),
         }
     }
 

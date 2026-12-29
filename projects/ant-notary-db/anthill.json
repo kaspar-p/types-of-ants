@@ -16,11 +16,5 @@
     "primary": 3288,
     "hand": 3289,
     "metrics": 3291
-  },
-  "secrets": [
-    {
-      "name": "ant_db_hand_clients",
-      "format": "text"
-    }
-  ]
+  }
 }

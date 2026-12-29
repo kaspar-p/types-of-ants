@@ -2,36 +2,19 @@ use http::StatusCode;
 use serde_json::{json, Value};
 use tracing_test::traced_test;
 
-use crate::fixture::{TestFixture, AH_TOKEN, BACKUP_TOKEN};
+use crate::fixture::{TestFixture, BACKUP, PERSON};
 
+/// ant-backing-it-up takes dumps; reading through /query is a person's, with `ah tool db query`.
 #[tokio::test]
 #[traced_test]
-async fn query_returns_401_missing_token() {
+async fn query_returns_403_caller_not_a_person() {
     let fixture = TestFixture::with_query().await;
 
-    let res = fixture
-        .client
-        .post("/query")
+    let res = fixture.post(BACKUP, "/query")
         .json(&json!({ "sql": "select 1" }))
         .send()
-        .await;
-
-    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-}
-
-/// ant-backing-it-up takes dumps; reading through /query is ah's.
-#[tokio::test]
-#[traced_test]
-async fn query_returns_403_client_not_allowed() {
-    let fixture = TestFixture::with_query().await;
-
-    let res = fixture
-        .client
-        .post("/query")
-        .header("Authorization", &format!("Bearer {BACKUP_TOKEN}"))
-        .json(&json!({ "sql": "select 1" }))
-        .send()
-        .await;
+        .await
+        .unwrap();
 
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
 }
@@ -42,13 +25,11 @@ async fn query_returns_403_client_not_allowed() {
 async fn query_returns_404_hand_without_query_role() {
     let fixture = TestFixture::new(crate::fixture::PgDump::Real).await;
 
-    let res = fixture
-        .client
-        .post("/query")
-        .header("Authorization", &format!("Bearer {AH_TOKEN}"))
+    let res = fixture.post(PERSON, "/query")
         .json(&json!({ "sql": "select 1" }))
         .send()
-        .await;
+        .await
+        .unwrap();
 
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
@@ -59,17 +40,15 @@ async fn query_returns_404_hand_without_query_role() {
 async fn query_returns_200_columns_and_rows() {
     let fixture = TestFixture::with_query().await;
 
-    let res = fixture
-        .client
-        .post("/query")
-        .header("Authorization", &format!("Bearer {AH_TOKEN}"))
+    let res = fixture.post(PERSON, "/query")
         .json(&json!({ "sql": "select ant_id, suggestion from ant order by ant_id" }))
         .send()
-        .await;
+        .await
+        .unwrap();
 
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(
-        res.json::<Value>().await,
+        res.json::<Value>().await.unwrap(),
         json!({
             "columns": ["ant_id", "suggestion"],
             "rows": [["1", "ants that query"], ["2", null]],
@@ -83,16 +62,14 @@ async fn query_returns_200_columns_and_rows() {
 async fn query_returns_400_invalid_sql() {
     let fixture = TestFixture::with_query().await;
 
-    let res = fixture
-        .client
-        .post("/query")
-        .header("Authorization", &format!("Bearer {AH_TOKEN}"))
+    let res = fixture.post(PERSON, "/query")
         .json(&json!({ "sql": "select nothing from nowhere" }))
         .send()
-        .await;
+        .await
+        .unwrap();
 
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
-    assert!(res.json::<Value>().await["error"]
+    assert!(res.json::<Value>().await.unwrap()["error"]
         .as_str()
         .unwrap()
         .contains("nowhere"));
@@ -109,13 +86,11 @@ async fn query_returns_400_write() {
         "set default_transaction_read_only = off; delete from ant",
         "create table mine (x int)",
     ] {
-        let res = fixture
-            .client
-            .post("/query")
-            .header("Authorization", &format!("Bearer {AH_TOKEN}"))
+        let res = fixture.post(PERSON, "/query")
             .json(&json!({ "sql": sql }))
             .send()
-            .await;
+        .await
+        .unwrap();
         assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{sql}");
     }
     let count: i64 = fixture
@@ -134,16 +109,14 @@ async fn query_returns_400_write() {
 async fn query_returns_400_too_many_rows() {
     let fixture = TestFixture::with_query().await;
 
-    let res = fixture
-        .client
-        .post("/query")
-        .header("Authorization", &format!("Bearer {AH_TOKEN}"))
+    let res = fixture.post(PERSON, "/query")
         .json(&json!({ "sql": "select generate_series(1, 1000000)" }))
         .send()
-        .await;
+        .await
+        .unwrap();
 
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
-    assert!(res.json::<Value>().await["error"]
+    assert!(res.json::<Value>().await.unwrap()["error"]
         .as_str()
         .unwrap()
         .contains("rows"));

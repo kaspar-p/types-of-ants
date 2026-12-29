@@ -1,6 +1,5 @@
 use std::{path::PathBuf, sync::Arc};
 
-use ant_library::secret::format::UserHashes;
 
 use crate::{metrics::Metrics, query::QueryRole};
 
@@ -31,7 +30,6 @@ impl Database {
 #[derive(Clone, Debug)]
 pub struct Hand {
     pub database: Arc<Database>,
-    pub clients: Arc<UserHashes>,
     /// The image's own pg_dump, the same build as the server.
     pub pg_dump: PathBuf,
     pub metrics: Metrics,

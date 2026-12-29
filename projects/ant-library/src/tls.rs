@@ -49,10 +49,13 @@ impl Files {
         Files { dir: dir.into() }
     }
 
-    /// The service's own, where ant-host-agent's unit points TYPESOFANTS_TLS_DIR. None for a
-    /// service without an identity.
+    /// The service's own, where ant-host-agent's unit points TYPESOFANTS_TLS_DIR, once its files
+    /// are written. None for a service without an identity, like a database in `ah dev`, whose
+    /// directory is empty.
     pub fn from_env() -> Option<Self> {
-        std::env::var_os(TLS_DIR_VAR).map(Files::new)
+        std::env::var_os(TLS_DIR_VAR)
+            .map(Files::new)
+            .filter(Files::written)
     }
 
     pub fn dir(&self) -> &Path {
@@ -246,11 +249,20 @@ impl<T: Clone> Reloading<T> {
     }
 }
 
-/// The running service's own server side, from its installation, its working directory: its
-/// `tls/` files, and its anthill.json's callers in its role. None for a service without an
-/// identity, which serves plain HTTP.
-pub fn serving() -> Result<Option<Mtls>, anyhow::Error> {
-    Files::from_env().map(serving_as).transpose()
+/// A service's server side as `identity`, from its installation `dir`: its anthill.json's callers
+/// in its role. None, serving plain HTTP, for a service without an identity, as in `ah dev`, or
+/// whose identity is only for its own calls, without callers.
+pub fn serving_in(dir: &Path, identity: Option<Files>) -> Result<Option<Mtls>, anyhow::Error> {
+    let Some(files) = identity else {
+        return Ok(None);
+    };
+    let path = dir.join("anthill.json");
+    let manifest = anthill_manifest::AnthillManifest::from_file(&path)
+        .with_context(|| format!("reading {}", path.display()))?;
+    if !manifest.tls.as_ref().is_some_and(|tls| tls.serves()) {
+        return Ok(None);
+    }
+    mtls_of(&manifest, files).map(Some)
 }
 
 /// The running service's server side with `files`, its callers from its installation's
@@ -259,10 +271,17 @@ pub fn serving_as(files: Files) -> Result<Mtls, anyhow::Error> {
     let path = std::env::current_dir()?.join("anthill.json");
     let manifest = anthill_manifest::AnthillManifest::from_file(&path)
         .with_context(|| format!("reading {}", path.display()))?;
+    mtls_of(&manifest, files)
+}
+
+fn mtls_of(
+    manifest: &anthill_manifest::AnthillManifest,
+    files: Files,
+) -> Result<Mtls, anyhow::Error> {
     let tls = manifest
         .tls
         .as_ref()
-        .with_context(|| format!("{} has no tls", path.display()))?;
+        .with_context(|| format!("{} has no tls", manifest.project))?;
     let role = match manifest.cluster {
         anthill_manifest::AnthillCluster::GlobalInfrastructure => crate::sd::Role::Infra,
         anthill_manifest::AnthillCluster::IsolatedEnvironment => crate::sd::Role::from_env()?,

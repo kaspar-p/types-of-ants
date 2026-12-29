@@ -316,6 +316,11 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       its registrations took every database's Prometheus probe target away at
       its deploy, before ant-monitor's, and fired `scrape.target_down`. A meta
       change ships with its readers first. Seen 2026-12-29 1x.
+- [ ] `knowledge` **The laptop's ant-zookeeper checks manifests by the rules it
+      was built with.** After the manifest rules changed, ant-data-silo's
+      artifact_replication failed "malformed anthill manifest" until `ah dev
+      ant-zookeeper` was started again on the new code, then `ah tool
+      deployments retry` went on. Seen 2026-12-29 1x.
 - [ ] `knowledge` **Old ant-host-agents check new manifests by their old
       rules.** A database deploy whose anthill.json dropped the
       `<prefix>_db/_user/_password` secrets failed beta's host_deployment

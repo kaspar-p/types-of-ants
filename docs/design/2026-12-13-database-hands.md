@@ -56,13 +56,12 @@ reads it: the database's address, at its `hand_port`, in the caller's role.
 
 ### Auth
 
-Like ant-archive's: `Authorization: Bearer <token>`, hashed with
-`ant_library::crypto::make_token_hash` and looked up to name the client. The
-hand has no database, so the hashes are a secret, `ant_db_hand_clients`, one
-`client_id:token_hash` line per client, shared by every hand. ant-backing-it-up
-holds its token as `ant_db_hand_token`. A missing or unknown token is a 401; a
-client a route doesn't serve is a 403. `/dump` serves only
-`ant-backing-it-up`.
+By certificate: the hand serves mutual TLS as its database's identity, and a
+caller's certificate names it (docs/design/2026-12-13-mtls.md). It admits
+`service.ant-backing-it-up`, `user.*` and the database's own identity, its
+health check, in its role; a caller a route doesn't serve is a 403. `/dump`
+serves only `service.ant-backing-it-up`, `/query` only people. A hand without
+an identity, as in `ah dev`, serves plain HTTP to anyone.
 
 ### ant-backing-it-up
 

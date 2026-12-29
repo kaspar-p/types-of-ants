@@ -6,7 +6,7 @@ use std::{net::SocketAddr, sync::Arc};
 use ant_library::{
     identity,
     metrics::Telemetry,
-    serve::serve_mtls,
+    serve::{serve_in, serve_mtls},
     tls::{self, Caller, Callers, Files, Mtls},
 };
 use ant_library_test::tls_fixture::Ca;
@@ -366,4 +366,86 @@ async fn served_counts_no_denial() {
         !metrics.contains(r#"service="reads-count-no-denial""#),
         "{metrics}"
     );
+}
+
+/// An installation's directory, as ant-host-agent makes one, with an anthill.json whose tls is
+/// `tls`.
+fn installation(tls: serde_json::Value) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let mut manifest = serde_json::json!({
+        "project": "ant-printing-press",
+        "build": "makefile",
+        "archetype": "webservice",
+        "cluster": "global_infrastructure",
+        "ports": { "primary": 3251 },
+    });
+    if !tls.is_null() {
+        manifest["tls"] = tls;
+    }
+    std::fs::write(dir.path().join("anthill.json"), manifest.to_string()).unwrap();
+    dir
+}
+
+/// `serve_in` on a port of its own, from `installation`, as `identity`.
+async fn serve_installation(installation: &TempDir, identity: Option<&TempDir>) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let router = Router::new().route(
+        "/caller",
+        get(|caller: Option<Extension<Caller>>| async move {
+            caller.map_or("anyone".to_string(), |Extension(Caller(name))| name)
+        }),
+    );
+    let (dir, files) = (
+        installation.path().to_path_buf(),
+        identity.map(|dir| Files::new(dir.path())),
+    );
+    tokio::spawn(async move { serve_in(listener, router, &dir, files).await });
+    address
+}
+
+/// A webservice whose anthill.json names callers serves them mutual TLS, as its identity.
+#[tokio::test]
+async fn serve_in_returns_200_over_mtls_to_a_caller_its_manifest_admits() {
+    let ca = Ca::new("test root");
+    let identity = ca.issue("service.ant-printing-press.infra");
+    let installation = installation(serde_json::json!({ "callers": ["service.ant-on-the-web"] }));
+    let address = serve_installation(&installation, Some(&identity)).await;
+
+    let res = call(
+        &ca.issue("service.ant-on-the-web.infra"),
+        "service.ant-printing-press.infra",
+        address,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.text().await.unwrap(), "service.ant-on-the-web.infra");
+}
+
+/// One whose identity is only for its own calls, `"callers": []`, serves plain HTTP.
+#[tokio::test]
+async fn serve_in_returns_200_over_plain_http_without_callers() {
+    let ca = Ca::new("test root");
+    let identity = ca.issue("service.ant-printing-press.infra");
+    let installation = installation(serde_json::json!({ "callers": [] }));
+    let address = serve_installation(&installation, Some(&identity)).await;
+
+    let res = reqwest::get(format!("http://{address}/caller")).await.unwrap();
+
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.text().await.unwrap(), "anyone");
+}
+
+/// And so does one without an identity, as in `ah dev`.
+#[tokio::test]
+async fn serve_in_returns_200_over_plain_http_without_an_identity() {
+    let installation = installation(serde_json::json!({ "callers": ["service.ant-on-the-web"] }));
+    let address = serve_installation(&installation, None).await;
+
+    let res = reqwest::get(format!("http://{address}/caller")).await.unwrap();
+
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.text().await.unwrap(), "anyone");
 }

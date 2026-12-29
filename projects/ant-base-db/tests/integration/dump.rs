@@ -2,47 +2,40 @@ use ant_library_test::db::TestDatabase;
 use http::StatusCode;
 use tracing_test::traced_test;
 
-use crate::fixture::{connect, PgDump, TestFixture, BACKUP_TOKEN, OTHER_TOKEN};
+use crate::fixture::{connect, PgDump, TestFixture, BACKUP, OTHER, PERSON};
 
+/// A person, whom the hand admits for /query, gets no copy of the database.
 #[tokio::test]
 #[traced_test]
-async fn dump_returns_401_missing_token() {
+async fn dump_returns_403_caller_not_ant_backing_it_up() {
     let fixture = TestFixture::new(PgDump::Real).await;
 
-    let res = fixture.client.get("/dump").send().await;
-
-    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
-#[traced_test]
-async fn dump_returns_401_unknown_token() {
-    let fixture = TestFixture::new(PgDump::Real).await;
-
-    let res = fixture
-        .client
-        .get("/dump")
-        .header("Authorization", "Bearer not-a-client")
-        .send()
-        .await;
-
-    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-}
-
-/// A known client that isn't ant-backing-it-up gets no copy of the database.
-#[tokio::test]
-#[traced_test]
-async fn dump_returns_403_client_not_allowed() {
-    let fixture = TestFixture::new(PgDump::Real).await;
-
-    let res = fixture
-        .client
-        .get("/dump")
-        .header("Authorization", &format!("Bearer {OTHER_TOKEN}"))
-        .send()
-        .await;
+    let res = fixture.get(PERSON, "/dump").send().await.unwrap();
 
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
+}
+
+/// Nor does a service the hand doesn't admit at all.
+#[tokio::test]
+#[traced_test]
+async fn dump_returns_403_caller_not_admitted() {
+    let fixture = TestFixture::new(PgDump::Real).await;
+
+    let res = fixture.get(OTHER, "/dump").send().await.unwrap();
+
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+}
+
+/// A hand without an identity, as in `ah dev`, serves plain HTTP to anyone, as dev's database
+/// trusts every login.
+#[tokio::test]
+#[traced_test]
+async fn dump_returns_200_without_an_identity() {
+    let fixture = TestFixture::without_identity().await;
+
+    let res = fixture.get(OTHER, "/dump").send().await.unwrap();
+
+    assert_eq!(res.status(), StatusCode::OK);
 }
 
 /// The dump restores, into another server, the database it was taken from.
@@ -60,14 +53,12 @@ async fn dump_returns_200_database_dump() {
         .await
         .unwrap();
 
-    let res = fixture
-        .client
-        .get("/dump")
-        .header("Authorization", &format!("Bearer {BACKUP_TOKEN}"))
+    let res = fixture.get(BACKUP, "/dump")
         .send()
-        .await;
+        .await
+        .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    let dump = res.bytes().await;
+    let dump = res.bytes().await.unwrap();
     assert_eq!(fixture.dumps("complete"), 1);
     assert_eq!(fixture.metrics.dump_bytes.get(), dump.len() as u64);
 
@@ -109,15 +100,13 @@ async fn dump_returns_200_broken_body_pg_dump_fails_partway() {
     ))
     .await;
 
-    let res = fixture
-        .client
-        .get("/dump")
-        .header("Authorization", &format!("Bearer {BACKUP_TOKEN}"))
+    let res = fixture.get(BACKUP, "/dump")
         .send()
-        .await;
+        .await
+        .unwrap();
 
     assert_eq!(res.status(), StatusCode::OK);
-    assert!(res.into_inner().bytes().await.is_err());
+    assert!(res.bytes().await.is_err());
     // A 200 in the HTTP metrics, so the dump's own count says it failed.
     assert_eq!(fixture.dumps("failed"), 1);
     assert_eq!(fixture.dumps("complete"), 0);
@@ -131,12 +120,10 @@ async fn dump_returns_500_pg_dump_fails_before_output() {
     ))
     .await;
 
-    let res = fixture
-        .client
-        .get("/dump")
-        .header("Authorization", &format!("Bearer {BACKUP_TOKEN}"))
+    let res = fixture.get(BACKUP, "/dump")
         .send()
-        .await;
+        .await
+        .unwrap();
 
     assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert!(logs_contain("server version mismatch"));

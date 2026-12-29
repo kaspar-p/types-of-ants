@@ -1,27 +1,25 @@
 use ant_backing_it_up::hand::{dump_from, HandError};
 use ant_library_test::axum_test_client::TestClient;
-use axum::{body::Body, http::HeaderMap, response::Response, routing::get, Router};
+use ant_library::http::reqwest;
+use axum::{body::Body, response::Response, routing::get, Router};
 use futures::{stream, StreamExt};
 use http::StatusCode;
 use tracing_test::traced_test;
 
-const TOKEN: &str = "backing-it-up-token";
 const DUMP: &str = "CREATE TABLE ant (ant_id int);\nCOPY ant FROM stdin;\n1\n\\.\n";
 
-/// A hand that serves DUMP to TOKEN, as ant-db-hand does.
+/// A hand that serves DUMP, as ant-db-hand does.
 fn whole_hand() -> Router {
-    Router::new().route(
-        "/dump",
-        get(|headers: HeaderMap| async move {
-            match headers.get("authorization").and_then(|v| v.to_str().ok()) {
-                Some(v) if v == format!("Bearer {TOKEN}") => Response::new(Body::from(DUMP)),
-                _ => Response::builder()
-                    .status(StatusCode::UNAUTHORIZED)
-                    .body(Body::empty())
-                    .unwrap(),
-            }
-        }),
-    )
+    Router::new().route("/dump", get(|| async { Response::new(Body::from(DUMP)) }))
+}
+
+/// A hand that refuses its caller, as ant-db-hand does one it doesn't admit.
+fn refusing_hand() -> Router {
+    Router::new().route("/dump", get(|| async { StatusCode::FORBIDDEN }))
+}
+
+fn get_dump(hand: &TestClient) -> reqwest::RequestBuilder {
+    reqwest::Client::new().get(format!("{}/dump", hand.base_url()))
 }
 
 /// A hand whose pg_dump fails after the first bytes have gone out: the body breaks.
@@ -50,12 +48,7 @@ async fn dump_from_writes_the_whole_dump() {
     let dir = tempfile::TempDir::new().unwrap();
     let file = dir.path().join("dump.sql");
 
-    let size = dump_from(
-        &reqwest::Client::new(),
-        &format!("{}/dump", hand.base_url()),
-        TOKEN,
-        &file,
-    )
+    let size = dump_from(get_dump(&hand), &file)
     .await
     .unwrap();
 
@@ -66,20 +59,15 @@ async fn dump_from_writes_the_whole_dump() {
 #[tokio::test]
 #[traced_test]
 async fn dump_from_fails_on_an_error_status() {
-    let hand = TestClient::new(whole_hand()).await;
+    let hand = TestClient::new(refusing_hand()).await;
     let dir = tempfile::TempDir::new().unwrap();
     let file = dir.path().join("dump.sql");
 
-    let res = dump_from(
-        &reqwest::Client::new(),
-        &format!("{}/dump", hand.base_url()),
-        "not-the-token",
-        &file,
-    )
+    let res = dump_from(get_dump(&hand), &file)
     .await;
 
     assert!(
-        matches!(res, Err(HandError::Status(StatusCode::UNAUTHORIZED))),
+        matches!(res, Err(HandError::Status(reqwest::StatusCode::FORBIDDEN))),
         "{res:?}"
     );
     assert!(!file.exists());
@@ -93,12 +81,7 @@ async fn dump_from_fails_on_a_broken_transfer_and_keeps_no_file() {
     let dir = tempfile::TempDir::new().unwrap();
     let file = dir.path().join("dump.sql");
 
-    let res = dump_from(
-        &reqwest::Client::new(),
-        &format!("{}/dump", hand.base_url()),
-        TOKEN,
-        &file,
-    )
+    let res = dump_from(get_dump(&hand), &file)
     .await;
 
     assert!(matches!(res, Err(HandError::Transfer(_))), "{res:?}");

@@ -402,9 +402,6 @@ impl AnthillArchetype {
     }
 }
 
-/// The secret every database has: its hand's clients, ant-backing-it-up among them.
-pub const HAND_CLIENTS_SECRET: &str = "ant_db_hand_clients";
-
 fn default_migration_dir() -> String {
     "migrations".to_string()
 }
@@ -516,22 +513,13 @@ impl AnthillManifest {
             );
         }
 
-        // A database's container loads its hand's clients from the environment's secrets:
-        // Consul, where ant-zookeeper finds another environment's database, says nothing of a
-        // host's own.
         if matches!(self.archetype, Some(AnthillArchetype::Postgres { .. })) {
-            match self.secrets.iter().find(|s| s.name == HAND_CLIENTS_SECRET) {
-                None => anyhow::bail!(
-                    "{} is a postgres database without its secret {HAND_CLIENTS_SECRET}",
-                    self.project
-                ),
-                Some(s) if s.host_specific => anyhow::bail!(
-                    "{}'s secret {HAND_CLIENTS_SECRET} is host_specific, a postgres database's are \
-                     the environment's",
-                    self.project
-                ),
-                Some(_) => {}
-            }
+            // Its clients log in by their certificates, and its hand serves mutual TLS as it.
+            anyhow::ensure!(
+                self.tls.as_ref().is_some_and(AnthillTls::serves),
+                "{} is a postgres database without tls callers",
+                self.project
+            );
 
             // Every database has a hand, which ant-backing-it-up dumps it through: it listens on
             // the hand port, its metrics on the metrics port.
@@ -773,53 +761,53 @@ mod test {
         assert_eq!(vars["PORT"], "3236");
     }
 
-    fn database(secrets: serde_json::Value) -> AnthillManifest {
+    fn database(tls: serde_json::Value) -> AnthillManifest {
         database_with_ports(
-            secrets,
+            tls,
             serde_json::json!({ "primary": 3236, "hand": 3273, "metrics": 3274 }),
         )
     }
 
-    fn database_with_ports(
-        secrets: serde_json::Value,
-        ports: serde_json::Value,
-    ) -> AnthillManifest {
-        serde_json::from_value(serde_json::json!({
+    fn database_with_ports(tls: serde_json::Value, ports: serde_json::Value) -> AnthillManifest {
+        let mut manifest = serde_json::json!({
             "project": "ant-data-farm",
             "build": "docker",
             "archetype": { "postgres": {} },
             "ports": ports,
-            "secrets": secrets
-        }))
-        .unwrap()
+        });
+        if !tls.is_null() {
+            manifest["tls"] = tls;
+        }
+        serde_json::from_value(manifest).unwrap()
     }
 
-    /// Every secret a database needs: its hand's clients. Its name and owner are every
-    /// database's, and nothing logs in to it with a password.
-    fn all_secrets() -> serde_json::Value {
-        serde_json::json!([{ "name": "ant_db_hand_clients", "format": "user_hash" }])
+    /// A database's callers, which log in by their certificates.
+    fn callers() -> serde_json::Value {
+        serde_json::json!({ "callers": ["service.ant-zookeeper"] })
     }
 
+    /// A database needs no secret: its name and owner are every database's, nothing logs in to it
+    /// with a password, and its hand admits callers by their certificates.
     #[test]
-    fn postgres_project_with_its_secrets_is_valid() {
-        database(all_secrets()).validate().unwrap();
+    fn postgres_project_with_tls_is_valid() {
+        database(callers()).validate().unwrap();
     }
 
-    /// Every database has a hand, which ant-backing-it-up dumps it through.
+    /// Its hand serves mutual TLS as the database's identity, and its clients log in by theirs.
     #[test]
-    fn postgres_project_without_the_hand_clients_secret_is_invalid() {
-        let manifest = database(serde_json::json!([]));
+    fn postgres_project_without_tls_is_invalid() {
+        let manifest = database(serde_json::Value::Null);
 
         let err = manifest.validate().unwrap_err();
 
-        assert!(err.to_string().contains("ant_db_hand_clients"), "{err}");
+        assert!(err.to_string().contains("tls"), "{err}");
     }
 
     /// Every database has a hand, at its hand port, its metrics at the metrics port.
     #[test]
     fn postgres_project_without_a_hand_port_is_invalid() {
         let manifest = database_with_ports(
-            all_secrets(),
+            callers(),
             serde_json::json!({ "primary": 3236, "metrics": 3274 }),
         );
 
@@ -831,26 +819,13 @@ mod test {
     #[test]
     fn postgres_project_without_a_metrics_port_is_invalid() {
         let manifest = database_with_ports(
-            all_secrets(),
+            callers(),
             serde_json::json!({ "primary": 3236, "hand": 3273 }),
         );
 
         let err = manifest.validate().unwrap_err();
 
         assert!(err.to_string().contains("metrics"), "{err}");
-    }
-
-    /// ant-zookeeper finds another environment's database in Consul, which says nothing of a
-    /// host's own secrets.
-    #[test]
-    fn postgres_project_with_a_host_specific_hand_clients_secret_is_invalid() {
-        let manifest = database(serde_json::json!([
-            { "name": "ant_db_hand_clients", "format": "user_hash", "host_specific": true }
-        ]));
-
-        let err = manifest.validate().unwrap_err();
-
-        assert!(err.to_string().contains("ant_db_hand_clients"), "{err}");
     }
 
     /// Every database's Compose project runs its hand beside it, on its image.

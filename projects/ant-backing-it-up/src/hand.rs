@@ -1,18 +1,20 @@
 //! A database's dump, from its hand: the container next to it, on its image, whose pg_dump is the
 //! server's own.
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
-use ant_library::sd::reader::ServiceDiscovery;
+use ant_library::{
+    http::{self, reqwest},
+    sd::reader::ServiceDiscovery,
+    tls::Files,
+};
 use futures::StreamExt;
 use tokio::io::AsyncWriteExt;
 
 #[derive(Debug, thiserror::Error)]
 pub enum HandError {
-    #[error("no {0} hand in Consul")]
-    NoHand(String),
     #[error("finding {0}'s hand")]
-    Discovery(String, #[source] anyhow::Error),
+    Find(String, #[source] http::Error),
     #[error("asking the hand for a dump")]
     Request(#[source] reqwest::Error),
     #[error("the hand answered {0}")]
@@ -23,42 +25,25 @@ pub enum HandError {
     Write(#[source] std::io::Error),
 }
 
-/// Dumps `database` to `file`, through its hand in Consul. Returns the dump's size.
+/// Dumps `database` to `file`, through its hand in Consul, as `identity`, this service's. Returns
+/// the dump's size.
 pub async fn dump(
-    sd: &ServiceDiscovery,
-    client: &reqwest::Client,
-    token: &str,
+    sd: &Arc<ServiceDiscovery>,
+    identity: Option<Files>,
     database: &str,
     file: &Path,
 ) -> Result<u64, HandError> {
-    let hand = sd
-        .resolve_hand(database)
+    let request = http::Client::hand(sd.clone(), database, identity)
+        .get("/dump")
         .await
-        .map_err(|e| HandError::Discovery(database.to_string(), e))?
-        .ok_or_else(|| HandError::NoHand(database.to_string()))?;
-
-    dump_from(
-        client,
-        &format!("http://{}:{}/dump", hand.address, hand.port),
-        token,
-        file,
-    )
-    .await
+        .map_err(|e| HandError::Find(database.to_string(), e))?;
+    dump_from(request, file).await
 }
 
-/// Streams the dump at `url` into `file`. A dump that doesn't arrive whole leaves no file.
-pub async fn dump_from(
-    client: &reqwest::Client,
-    url: &str,
-    token: &str,
-    file: &Path,
-) -> Result<u64, HandError> {
-    let res = client
-        .get(url)
-        .bearer_auth(token)
-        .send()
-        .await
-        .map_err(HandError::Request)?;
+/// Streams the dump `request` answers with into `file`. A dump that doesn't arrive whole leaves no
+/// file.
+pub async fn dump_from(request: reqwest::RequestBuilder, file: &Path) -> Result<u64, HandError> {
+    let res = request.send().await.map_err(HandError::Request)?;
     if !res.status().is_success() {
         return Err(HandError::Status(res.status()));
     }

@@ -110,8 +110,7 @@ async fn run_backup(
         ant_archive,
         storage_nodes,
         metrics,
-        http,
-        hand_token,
+        identity,
     }: &AntBackingItUpState,
     req: &BackupRequest,
     databases: &[String],
@@ -131,7 +130,7 @@ async fn run_backup(
 
     // The database's hand dumps it, with the server's own pg_dump.
     info!("Dumping {} through its hand", req.source_project);
-    let size = hand::dump(sd, http, hand_token, &req.source_project, &local_sql_path)
+    let size = hand::dump(sd, identity.clone(), &req.source_project, &local_sql_path)
         .await
         .map_err(|e| {
             error!(

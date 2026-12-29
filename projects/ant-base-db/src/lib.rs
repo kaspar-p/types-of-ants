@@ -1,7 +1,11 @@
 //! A database's hand: a server in a container next to the database, on the database's own image,
 //! that does what needs the database's own Postgres binaries, like dumping it.
 
-use ant_library::routes::Routes;
+use ant_library::{
+    routes::Routes,
+    tls::{Callers, Files, Mtls},
+};
+use anyhow::Context;
 use axum::{
     extract::State,
     response::{IntoResponse, Response},
@@ -24,14 +28,40 @@ pub mod metrics;
 pub mod query;
 pub mod state;
 
-/// The clients allowed to take a dump.
-const DUMP_CLIENTS: [&str; 1] = ["ant-backing-it-up"];
+/// Who may take a dump.
+const DUMP_CALLERS: [&str; 1] = ["service.ant-backing-it-up"];
 
-/// The clients allowed to query: `ah tool db query`.
-const QUERY_CLIENTS: [&str; 1] = ["ah"];
+/// Who may query: people, with `ah tool db query`.
+const QUERY_CALLERS: [&str; 1] = ["user.*"];
+
+/// Serves `router` from `listener`: over mutual TLS as `identity`, the database's, for a database
+/// with one, admitting what takes dumps, people, and the hand itself, its health check; over
+/// plain HTTP without one, as in `ah dev`.
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    router: Router,
+    identity: Option<Files>,
+) -> Result<(), anyhow::Error> {
+    let Some(files) = identity else {
+        return ant_library::serve::serve(listener, router).await;
+    };
+    // Its name, like service.ant-data-farm.prod, says its database and role.
+    let name = files.name()?;
+    let (own, role) = name
+        .rsplit_once('.')
+        .with_context(|| format!("{name} has no role"))?;
+    let callers = DUMP_CALLERS
+        .iter()
+        .chain(QUERY_CALLERS.iter())
+        .map(|entry| entry.to_string())
+        .chain([own.to_string()])
+        .collect();
+    let mtls = Mtls::new("ant-db-hand", files, Callers::new(callers, role));
+    ant_library::serve::serve_mtls(listener, router, mtls).await
+}
 
 async fn get_dump(State(hand): State<Hand>, caller: Caller) -> Result<Response, StatusCode> {
-    caller.require(&DUMP_CLIENTS)?;
+    caller.require(&DUMP_CALLERS)?;
     dump::dump(&hand).await
 }
 
@@ -40,7 +70,7 @@ async fn post_query(
     caller: Caller,
     Json(req): Json<query::QueryRequest>,
 ) -> Response {
-    if let Err(status) = caller.require(&QUERY_CLIENTS) {
+    if let Err(status) = caller.require(&QUERY_CALLERS) {
         return status.into_response();
     }
     let Some(role) = &hand.query else {

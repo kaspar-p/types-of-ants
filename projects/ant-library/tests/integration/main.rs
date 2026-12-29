@@ -1,3 +1,4 @@
+mod http;
 mod metrics;
 mod pg;
 mod sd;

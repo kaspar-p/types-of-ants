@@ -1,17 +1,20 @@
 //! One SQL query against ant-data-silo, every database's mirror and changelog, read-only: each
 //! source's tables are `<source>.<table>`, like ant_data_farm.registered_user, and every change to
 //! them `<source>_changes.<table>`, see docs/design/2026-12-24-data-silo.md. Asks the silo's hand,
-//! with ah's token from the environment's secrets.
+//! over mutual TLS as the person at the laptop.
 
 use ant_base_db::query::Answer;
-use ant_library::secret::format::Text;
-use ant_library::services::{host_address, Services};
-use ant_zookeeper::{event_loop::analytics::SILO_PROJECT, secrets::SecretId};
+use ant_library::{
+    http::reqwest,
+    identity,
+    services::{host_address, Services},
+    tls,
+};
+use ant_zookeeper::{event_loop::analytics::SILO_PROJECT, notary};
 use anthill_manifest::AnthillManifest;
 use anyhow::Context;
 use serde_json::{Map, Value};
 
-use super::super::zookeeper_secrets;
 use crate::git::GitState;
 
 /// Ask ant-data-silo one read-only SQL query, like
@@ -44,28 +47,14 @@ enum Format {
     Json,
 }
 
-/// ah's token for database hands, whose hash is ah's line in ant_db_hand_clients.
-const TOKEN_SECRET: &str = "ant_db_hand_ah_token";
-
 pub async fn query(cmd: QueryCmd) -> Result<(), anyhow::Error> {
     print(&cmd.silo, &cmd.sql).await
 }
 
 /// Ask `silo` `sql` and print its answer.
 pub(crate) async fn print(silo: &SiloArgs, sql: &str) -> Result<(), anyhow::Error> {
-    let hand = silo_hand(&silo.env)?;
-    let token = {
-        zookeeper_secrets()?
-            .load(SecretId {
-                environment: &silo.env,
-                name: TOKEN_SECRET,
-                host: None,
-            })?
-            .parse::<Text>()?
-            .0
-    };
-
-    let answer = ask(&hand, &token, sql).await?;
+    let (client, hand) = silo_hand(&silo.env).await?;
+    let answer = ask(&client, &hand, sql).await?;
     for line in render(&answer, silo.format)? {
         println!("{line}");
     }
@@ -73,8 +62,9 @@ pub(crate) async fn print(silo: &SiloArgs, sql: &str) -> Result<(), anyhow::Erro
 }
 
 /// The environment's silo's hand, at the host services.json runs it on and its anthill.json's
-/// hand port.
-fn silo_hand(env: &str) -> Result<String, anyhow::Error> {
+/// hand port, as `https://service.ant-data-silo.<env>:<port>`, and the client reaching it as the
+/// person at the laptop: the hand serves people `/query` over mutual TLS.
+async fn silo_hand(env: &str) -> Result<(reqwest::Client, String), anyhow::Error> {
     let root = GitState::new().context("failed to find git root")?.root;
     let services = Services::from_path(&root.join("services.json"))?;
     let host = services
@@ -94,14 +84,16 @@ fn silo_hand(env: &str) -> Result<String, anyhow::Error> {
         .as_ref()
         .and_then(|p| p.hand)
         .with_context(|| format!("{SILO_PROJECT} has no hand port"))?;
-    Ok(format!("http://{}:{port}", host_address(&host)))
+    let files = notary::person_files(&root).await?;
+    let client = tls::client(&files, &host_address(&host))?;
+    let name = identity::service_name(SILO_PROJECT, env);
+    Ok((client, format!("https://{name}:{port}")))
 }
 
-/// The hand at `hand`'s answer to `sql`, or what it says is wrong with it.
-pub async fn ask(hand: &str, token: &str, sql: &str) -> Result<Answer, anyhow::Error> {
-    let res = reqwest::Client::new()
+/// The hand at `hand`'s answer to `sql`, through `client`, or what it says is wrong with it.
+pub async fn ask(client: &reqwest::Client, hand: &str, sql: &str) -> Result<Answer, anyhow::Error> {
+    let res = client
         .post(format!("{hand}/query"))
-        .bearer_auth(token)
         .json(&serde_json::json!({ "sql": sql }))
         .send()
         .await
@@ -213,7 +205,6 @@ pub(crate) mod test {
         query::{Answer, QueryRole},
         state::{Database, Hand},
     };
-    use ant_library::secret::format::{Lines, UserHash, MAIN};
     use ant_library_test::{axum_test_client::TestClient, db::TestDatabase};
     use ant_zookeeper::event_loop::migrate::{apply_one, apply_pending, MigrationTarget};
 
@@ -250,11 +241,6 @@ pub(crate) mod test {
                 name: target.database,
                 user: ant_library::db::OWNER.to_string(),
             }),
-            clients: Arc::new(Lines(vec![UserHash::new(
-                "ah",
-                "ah-token",
-                vec![MAIN.to_string()],
-            )])),
             pg_dump: db.binary_dir().join("pg_dump"),
             metrics: Metrics::register(&mut ant_library::metrics::Registry::default()),
             query: Some(Arc::new(QueryRole::new("ant_data_silo_query"))),
@@ -268,8 +254,8 @@ pub(crate) mod test {
         let (_db, hand) = silo_hand().await;
 
         let answer = ask(
+            &reqwest::Client::new(),
             &hand.base_url(),
-            "ah-token",
             "select * from ant_data_farm.ant",
         )
         .await
@@ -293,8 +279,8 @@ pub(crate) mod test {
         let (_db, hand) = silo_hand().await;
 
         let error = ask(
+            &reqwest::Client::new(),
             &hand.base_url(),
-            "ah-token",
             "delete from ant_data_farm.ant",
         )
         .await

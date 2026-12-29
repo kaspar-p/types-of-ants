@@ -1,51 +1,50 @@
-//! Who is calling: a bearer token, hashed, looked up in the clients secret. A token names one
-//! client, like ant-backing-it-up, and each route says which clients it serves.
+//! Who is calling: the identity `serve_mtls` admitted, its certificate's name, and each route says
+//! which of the hand's callers it serves. A hand without an identity, as in `ah dev`, serves
+//! anyone, as dev's database trusts every login.
 
-use axum::{
-    extract::{FromRef, FromRequestParts},
-    response::{IntoResponse, Response},
-};
-use http::{header, request::Parts, StatusCode};
+use std::convert::Infallible;
+
+use ant_library::tls;
+use axum::{extract::FromRequestParts, Extension};
+use http::{request::Parts, StatusCode};
 use tracing::warn;
 
-use crate::state::Hand;
-
-/// The client a request's bearer token names.
-pub struct Caller(pub String);
+pub enum Caller {
+    Identity(String),
+    /// Served without an identity.
+    Anyone,
+}
 
 impl Caller {
-    /// Forbidden unless the caller is one of `clients`.
-    pub fn require(&self, clients: &[&str]) -> Result<(), StatusCode> {
-        if clients.contains(&self.0.as_str()) {
+    /// Forbidden unless the caller is named by one of `entries`, like "service.ant-backing-it-up"
+    /// or "user.*". The hand's port admits only callers in its own role, so an entry needs no role.
+    pub fn require(&self, entries: &[&str]) -> Result<(), StatusCode> {
+        let Caller::Identity(name) = self else {
+            return Ok(());
+        };
+        let named = |entry: &&str| {
+            let prefix = entry.strip_suffix(".*").unwrap_or(entry);
+            name.strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('.'))
+        };
+        if entries.iter().any(named) {
             Ok(())
         } else {
-            warn!("ANT-ERR-187: {} isn't allowed here", self.0);
+            warn!("ANT-ERR-187: {name} isn't allowed here");
             Err(StatusCode::FORBIDDEN)
         }
     }
 }
 
-impl<S> FromRequestParts<S> for Caller
-where
-    Hand: FromRef<S>,
-    S: Send + Sync,
-{
-    type Rejection = Response;
+impl<S: Send + Sync> FromRequestParts<S> for Caller {
+    type Rejection = Infallible;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let token = parts
-            .headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .ok_or_else(|| StatusCode::UNAUTHORIZED.into_response())?;
-
-        let hand = Hand::from_ref(state);
-        let client = hand.clients.by_password(token).ok_or_else(|| {
-            warn!("ANT-ERR-188: unknown bearer token");
-            StatusCode::UNAUTHORIZED.into_response()
-        })?;
-
-        Ok(Caller(client.user.clone()))
+        Ok(
+            match Option::<Extension<tls::Caller>>::from_request_parts(parts, state).await {
+                Ok(Some(Extension(tls::Caller(name)))) => Caller::Identity(name),
+                _ => Caller::Anyone,
+            },
+        )
     }
 }

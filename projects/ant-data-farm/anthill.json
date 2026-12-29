@@ -19,8 +19,5 @@
     "primary": 3236,
     "hand": 3273,
     "metrics": 3274
-  },
-  "secrets": [
-    { "name": "ant_db_hand_clients", "format": "user_hash" }
-  ]
+  }
 }

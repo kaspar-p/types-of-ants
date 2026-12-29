@@ -226,6 +226,17 @@ pub fn user_name() -> Result<String, anyhow::Error> {
     Ok(identity::user_name(&std::env::var("USER").context("USER")?))
 }
 
+/// The person at the laptop's identity's files in the repository at `root`, minted first when
+/// there are none or they're due: what `ah curl` and `ah tool db query` reach services as.
+pub async fn person_files(root: &Path) -> Result<Files, anyhow::Error> {
+    let user = user_name()?;
+    let files = laptop_files(root, &user);
+    if keep(&Server::new("prod", root)?, &files, &user).await? {
+        tracing::info!("Minted {user} into {}", files.dir().display());
+    }
+    Ok(files)
+}
+
 /// A host's agent, by the alias its join token gave it: every entry on the host hangs under it, so
 /// it's issued only there.
 pub fn node_id(host: &str) -> String {

@@ -4,7 +4,7 @@ use axum::{
     middleware::Next,
     response::IntoResponse,
 };
-use http::{header, HeaderValue};
+use ::http::{header, HeaderValue};
 use std::{env::set_var, fmt::Display};
 use tracing::{debug, error, Level};
 use tracing_subscriber::{fmt::writer::Tee, EnvFilter, FmtSubscriber};
@@ -16,6 +16,7 @@ pub mod env;
 pub mod errors;
 pub mod find_up;
 pub mod headers;
+pub mod http;
 pub mod host_architecture;
 pub mod identity;
 pub mod manifest_file;
