@@ -289,6 +289,14 @@
         },
         {
           "env": "prod",
+          "project": "ant-on-the-web"
+        },
+        {
+          "env": "prod",
+          "project": "ant-looking-pretty"
+        },
+        {
+          "env": "prod",
           "project": "ant-archive"
         },
         {
