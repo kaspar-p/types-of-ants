@@ -20,3 +20,4 @@ services:
     user: "0:0"
     volumes:
       - "{{PERSIST_DIR}}/grafana_storage:/var/lib/grafana"
+      - "${TYPESOFANTS_TLS_DIR:?its identity, ant-host-agent's unit names it}:/run/typesofants/tls:ro"

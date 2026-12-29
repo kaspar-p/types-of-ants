@@ -1,9 +1,13 @@
 {{- /* One ant-sawmill serves every environment, the role run.sh picks. Until one is found the
-       logs wait in the buffer, and are sent once it is. */ -}}
+       logs wait in the buffer, and are sent once it is. It's reached by its scheme: https once
+       it serves mutual TLS. */ -}}
 {{- $endpoint := "http://127.0.0.1:1" -}}
+{{- $role := "" -}}
 {{- range service "ant-sawmill|passing" -}}
 {{- if eq .ServiceMeta.role (env "SAWMILL_ROLE") -}}
-{{- $endpoint = printf "http://%s:%d" .Address .Port -}}
+{{- $scheme := "http" -}}
+{{- if eq .ServiceMeta.scheme "https" -}}{{- $scheme = "https" -}}{{- $role = .ServiceMeta.role -}}{{- end -}}
+{{- $endpoint = printf "%s://%s:%d" $scheme .Address .Port -}}
 {{- end -}}
 {{- end -}}
 sinks:
@@ -12,6 +16,20 @@ sinks:
     # After roles.yaml, so the role is a label: `ah tool logs ant-archive:prod` reads {role="prod"}.
     inputs: ["labeled_roles"]
     endpoint: "{{ $endpoint }}"
+{{- with $role }}
+{{- $dir := env "TYPESOFANTS_TLS_DIR" }}
+    # As this host's ant-lumberjack, requiring ant-sawmill's certificate. The sink reads its files
+    # only when it's built, so they're inline: a renewed certificate changes this file, and
+    # consul-template has Vector rebuild the sink.
+    tls:
+      server_name: "service.ant-sawmill.{{ . }}"
+      crt_file: |
+{{ file (printf "%s/cert.pem" $dir) | indent 8 }}
+      key_file: |
+{{ file (printf "%s/key.pem" $dir) | indent 8 }}
+      ca_file: |
+{{ file (printf "%s/roots.pem" $dir) | indent 8 }}
+{{- end }}
     encoding:
       codec: text
     labels:

@@ -7,13 +7,33 @@ global:
 rule_files:
   - '{{ env "PERSIST_DIR" }}/alerts.yaml'
 
-# Alerts go to ant-siren (Alertmanager) wherever Consul says it runs.
+# Alerts go to ant-siren (Alertmanager) wherever Consul says it runs, with its scheme, over mutual
+# TLS as ant-monitor's identity requiring its name in its role, so each role is a set of its own.
 alerting:
   alertmanagers:
+{{- range service "ant-siren|any" }}{{ if .Tags | contains "typesofants:service" }}
+{{- scratch.MapSet "sirens" (index .ServiceMeta "role") (index .ServiceMeta "role") }}
+{{- end }}{{ end }}
+{{- range scratch.MapValues "sirens" }}{{ $role := . }}
     - consul_sd_configs:
         - server: "localhost:{{ env "ANT_MATCHMAKER_HTTP_PORT" }}"
           services: ["ant-siren"]
           tags: ["typesofants:service"]
+      relabel_configs:
+        - source_labels: [__meta_consul_service_metadata_role]
+          regex: "{{ $role }}"
+          action: keep
+        - source_labels: [__meta_consul_service_metadata_scheme]
+          regex: "(.+)"
+          target_label: __scheme__
+{{- with env "TYPESOFANTS_TLS_DIR" }}
+      tls_config:
+        ca_file: {{ . }}/roots.pem
+        cert_file: {{ . }}/cert.pem
+        key_file: {{ . }}/key.pem
+        server_name: service.ant-siren.{{ $role }}
+{{- end }}
+{{- end }}
 
 # Targets come from the host's Consul agent (ant-matchmaker's http port). ant-host-agent registers
 # every deployed service with its anthill.json's ports, tagged typesofants:service. Registrations
@@ -34,11 +54,17 @@ scrape_configs:
       - source_labels: [__meta_consul_service]
         regex: "ant-matchmaker"
         action: drop
-      - source_labels:
+      # Metrics on a mutual TLS port are their project's own job's, see the next jobs.
+      - source_labels: [__meta_consul_service_metadata_metrics_scheme]
+        regex: "https"
+        action: drop
+      - &metrics_address
+        source_labels:
           [__meta_consul_address, __meta_consul_service_metadata_metrics_port]
         separator: ":"
         target_label: __address__
-      - source_labels: [__meta_consul_service_metadata_metrics_path]
+      - &metrics_path
+        source_labels: [__meta_consul_service_metadata_metrics_path]
         regex: "(.+)"
         target_label: __metrics_path__
       - &job
@@ -53,12 +79,50 @@ scrape_configs:
     # A metric that says its role keeps it: ant-lumberjack (infra) serves projects' log metrics,
     # each tagged with the role of the service whose logs they're from. Prometheus renames a label
     # the target also sets to exported_role.
-    metric_relabel_configs:
+    metric_relabel_configs: &exported_role
       - source_labels: [exported_role]
         regex: "(.+)"
         target_label: role
       - regex: exported_role
         action: labeldrop
+
+  # Every service whose metrics are on its mutual TLS port, its metrics_scheme https, as
+  # ant-monitor's identity, requiring the service's name in its role. Prometheus checks one name a
+  # job, so each project in each role is a job of its own. A service's tags are all its instances',
+  # so each instance's are checked again: ant-archive-storage's outside the network have none.
+{{- range services }}{{ if and (.Tags | contains "typesofants:service") (ne .Name "ant-matchmaker") }}
+{{- range service (printf "%s|any" .Name) }}
+{{- if and (.Tags | contains "typesofants:service") (eq (index .ServiceMeta "metrics_scheme") "https") }}
+{{- scratch.MapSet "tls_services" (printf "%s.%s" .Name (index .ServiceMeta "role")) . }}
+{{- end }}{{ end }}{{ end }}{{ end }}
+{{- range scratch.MapValues "tls_services" }}{{ $name := .Name }}{{ $role := index .ServiceMeta "role" }}
+  - job_name: "services {{ $name }} {{ $role }}"
+    scheme: https
+{{- with env "TYPESOFANTS_TLS_DIR" }}
+    tls_config:
+      ca_file: {{ . }}/roots.pem
+      cert_file: {{ . }}/cert.pem
+      key_file: {{ . }}/key.pem
+      server_name: service.{{ $name }}.{{ $role }}
+{{- end }}
+    consul_sd_configs:
+      - server: "localhost:{{ env "ANT_MATCHMAKER_HTTP_PORT" }}"
+        services: ["{{ $name }}"]
+        tags: ["typesofants:service"]
+    relabel_configs:
+      - source_labels: [__meta_consul_service_metadata_role]
+        regex: "{{ $role }}"
+        action: keep
+      - source_labels: [__meta_consul_service_metadata_metrics_scheme]
+        regex: "https"
+        action: keep
+      - *metrics_address
+      - *metrics_path
+      - *job
+      - *instance
+      - *role
+    metric_relabel_configs: *exported_role
+{{- end }}
 
   # Services outside the network, registered by hand without the tag (see
   # docs/adding-remote-ant-archive-storage.md). Their metrics are wherever their owner serves them,

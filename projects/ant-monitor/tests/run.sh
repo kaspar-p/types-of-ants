@@ -49,6 +49,11 @@ consul services register -name ant-matchmaker -id ant-matchmaker-mtls -tag types
 consul services register -name ant-matchmaker -id ant-matchmaker-http -tag typesofants:service \
   -port 13245 -meta role=infra -meta metrics_port=13245 -meta metrics_path=/v1/agent/metrics \
   >/dev/null
+# Services whose metrics are on their mutual TLS port, as ant-host-agent registers them.
+consul services register -name ant-sawmill -tag typesofants:service -port 3270 \
+  -meta role=prod -meta scheme=https -meta metrics_port=3270 -meta metrics_scheme=https >/dev/null
+consul services register -name ant-siren -tag typesofants:service -port 3272 \
+  -meta role=prod -meta scheme=https -meta metrics_port=3272 -meta metrics_scheme=https >/dev/null
 for registration in "$projects_dir"/ant-archive-storage/external-services/*.json; do
   curl -sf -X PUT --data @"$registration" "http://$CONSUL_HTTP_ADDR/v1/catalog/register" >/dev/null
 done
@@ -74,6 +79,13 @@ if ! grep -q "cert_file: $work/tls/cert.pem" "$work/with-tls/prometheus.yml"; th
   echo "prometheus.yml with a certificate presents none" >>/dev/stderr
   failed+=("ant-monitor (config with a certificate)")
 fi
+# Every program serving mutual TLS is asked for its own name: each Consul agent, each project's
+# metrics, and ant-siren for alerts.
+if ! diff <(grep -o 'server_name: .*' "$work/with-tls/prometheus.yml" | sort) <(printf 'server_name: %s\n' \
+  service.ant-matchmaker.infra service.ant-sawmill.prod service.ant-siren.prod service.ant-siren.prod) \
+  >>/dev/stderr; then
+  failed+=("ant-monitor (names with a certificate)")
+fi
 
 # The alerts every registered service has for being what it is, rendered from the same agent.
 echo "ant-monitor: alerts.yaml.ctmpl built-in alerts" >>/dev/stderr
@@ -86,7 +98,8 @@ promtool test rules "$work/alerts/built-in-alerts.test.yaml" || failed+=("ant-mo
 if ! diff <(grep -o 'alert: .*' "$work/alerts/alerts.yaml" | sort) <(printf 'alert: %s\n' \
   ant-archive-storage.http.errors ant-archive-storage.log.errors ant-data-farm.log.errors \
   ant-just-checking-in.http.errors ant-just-checking-in.log.errors ant-matchmaker.http.errors \
-  ant-matchmaker.log.errors) >>/dev/stderr; then
+  ant-matchmaker.log.errors ant-sawmill.http.errors ant-sawmill.log.errors ant-siren.http.errors \
+  ant-siren.log.errors) >>/dev/stderr; then
   failed+=("ant-monitor (built-in alerts' names)")
 fi
 
@@ -115,6 +128,13 @@ expect_targets "services" '[
 expect_targets "ant-matchmaker" '[
   {"url": "http://127.0.0.1:13245/v1/agent/metrics", "job": "ant-matchmaker", "instance": "monitor-test", "role": "infra"},
   {"url": "https://127.0.0.1:3245/v1/agent/metrics", "job": "ant-matchmaker", "instance": "monitor-test", "role": "infra"}
+]'
+# Each project serving its metrics over mutual TLS, a job for each role, requiring its name.
+expect_targets "services ant-sawmill prod" '[
+  {"url": "https://127.0.0.1:3270/metrics", "job": "ant-sawmill", "instance": "monitor-test", "role": "prod"}
+]'
+expect_targets "services ant-siren prod" '[
+  {"url": "https://127.0.0.1:3272/metrics", "job": "ant-siren", "instance": "monitor-test", "role": "prod"}
 ]'
 expect_targets "postgres" '[
   {"url": "http://127.0.0.1:3244/probe", "job": "ant-data-farm", "instance": "monitor-test", "role": "prod", "probe": "postgres://127.0.0.1:3236/typesofants"}

@@ -10,5 +10,6 @@
   "ports": {
     "primary": 3243,
     "metrics": 3243
-  }
+  },
+  "tls": { "callers": [], "reload": "reload.sh" }
 }

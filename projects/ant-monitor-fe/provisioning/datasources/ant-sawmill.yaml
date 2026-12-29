@@ -7,3 +7,10 @@ datasources:
     type: loki
     access: proxy
     url: $ANT_SAWMILL_URL
+    # As ant-monitor-fe's identity, which ant-gateway lets through on the route by its callers.
+    # Grafana reads the files only when it starts, see .anthill/reload.sh.
+    jsonData:
+      tlsAuth: true
+    secureJsonData:
+      tlsClientCert: $__file{/run/typesofants/tls/cert.pem}
+      tlsClientKey: $__file{/run/typesofants/tls/key.pem}

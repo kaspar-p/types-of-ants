@@ -125,6 +125,13 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       and `-f pkcs8` both answer "Unknown format in import" for a `BEGIN
       PRIVATE KEY` file; a PKCS#12 of the key and its certificates imports.
       Seen 2026-12-29 1x.
+- [ ] `knowledge` **consul-template's `services` gives a service every
+      instance's tags.** ant-archive-storage has `typesofants:service` from
+      its fleet instance, so filtering by it there still let the storage
+      nodes outside the network through: check each instance's own `.Tags`
+      inside `service`. Seen 2026-12-29 1x.
+- [ ] `env` **No `yq` on the laptop, and no PyYAML.** Tests that need a
+      rendered YAML's structure grep its lines instead. Seen 2026-12-29 1x.
 
 - [ ] `knowledge` **A tmpfs Docker volume is empty to a process on a host.**
       Docker is the snap, whose daemon runs in snap's own mount namespace: a

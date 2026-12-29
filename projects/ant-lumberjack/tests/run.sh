@@ -31,6 +31,24 @@ consul-template -once -template "$tests_dir/../roles.yaml.ctmpl:$rendered/roles.
 echo "ant-lumberjack: tests/labeled.test.yaml" >>/dev/stderr
 vector test "$rendered/vector.yaml" "$rendered/roles.yaml" "$tests_dir/labeled.test.yaml"
 
+# The sink reaches an ant-sawmill serving mutual TLS by https, as this host's ant-lumberjack,
+# requiring ant-sawmill's name, and Vector loads it.
+echo "ant-lumberjack: sink.yaml.ctmpl over mutual TLS" >>/dev/stderr
+consul services register -name ant-sawmill -port 3270 -meta role=prod -meta scheme=https >/dev/null
+mkdir "$rendered/tls"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
+  -subj /CN=service.ant-lumberjack.infra -keyout "$rendered/tls/key.pem" \
+  -out "$rendered/tls/cert.pem" 2>/dev/null
+cp "$rendered/tls/cert.pem" "$rendered/tls/roots.pem"
+SAWMILL_ROLE=prod TYPESOFANTS_TLS_DIR="$rendered/tls" consul-template -once \
+  -template "$tests_dir/../sink.yaml.ctmpl:$rendered/sink.yaml" >>/dev/stderr
+grep -q 'endpoint: "https://127.0.0.1:3270"' "$rendered/sink.yaml" ||
+  { echo "sink.yaml doesn't reach ant-sawmill by https" >>/dev/stderr; exit 1; }
+grep -q 'server_name: "service.ant-sawmill.prod"' "$rendered/sink.yaml" ||
+  { echo "sink.yaml doesn't require ant-sawmill's name" >>/dev/stderr; exit 1; }
+vector validate --no-environment "$rendered/vector.yaml" "$tests_dir/../docker.yaml" \
+  "$rendered/roles.yaml" "$rendered/sink.yaml" >>/dev/stderr
+
 "$tests_dir/metrics.sh" "$rendered"
 
 # The entries the journal source keeps, read by the Vector that deploys, in a container.
