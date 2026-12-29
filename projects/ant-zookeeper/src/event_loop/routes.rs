@@ -75,6 +75,8 @@ pub(crate) async fn declared_routes(
         .as_ref()
         .and_then(|p| p.primary)
         .with_context(|| format!("{project} has routes but no primary port"))?;
+    let tls = manifest.tls.as_ref().is_some_and(|tls| tls.serves());
+    let callers = route_callers(&manifest, environment)?;
     let upstreams: Vec<Upstream> = hosts_running(state, project, environment)?
         .into_iter()
         .map(|host| Upstream {
@@ -103,10 +105,37 @@ pub(crate) async fn declared_routes(
                     cookie: cache.cookie.clone(),
                     seconds: cache.seconds,
                 }),
+                tls,
+                callers: match route.visibility {
+                    RouteVisibility::Internal => callers.clone(),
+                    RouteVisibility::Public => vec![],
+                },
             };
             Ok((gateway_route, route.dns))
         })
         .collect()
+}
+
+/// The names of the certificates the project's internal routes let through: its tls.callers in
+/// `environment`, each of which ant-gateway must name. Refused for an entry naming many, like
+/// `user.*`.
+fn route_callers(
+    manifest: &anthill_manifest::AnthillManifest,
+    environment: &str,
+) -> Result<Vec<String>, anyhow::Error> {
+    let Some(tls) = &manifest.tls else {
+        return Ok(vec![]);
+    };
+    let mut names = vec![];
+    for entry in &tls.callers {
+        names.extend(ant_library::tls::names(entry, environment).with_context(|| {
+            format!(
+                "{}'s internal routes let each caller through by name, not {entry:?}",
+                manifest.project
+            )
+        })?);
+    }
+    Ok(names)
 }
 
 /// Make the gateway's ant-gateway-config serve exactly the routes `revision` declares for `project`

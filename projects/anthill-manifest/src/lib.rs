@@ -95,8 +95,15 @@ pub struct AnthillObservability {
 #[serde(deny_unknown_fields)]
 pub struct AnthillTls {
     /// Each a project, `service.<project>`, admitted in the project's own environment or as
-    /// `infra`; each of a project's services, `service.<project>.*`; or every person, `user.*`.
+    /// `infra`; each of a project's services, `service.<project>.*`; a person, `user.<name>`; or
+    /// every person, `user.*`.
     pub callers: Vec<String>,
+
+    /// A script in the artifact, beside run.sh, that has a program read its certificate's files
+    /// again, for one that doesn't by itself, like nginx. ant-host-agent runs it as the unit's
+    /// reload whenever the certificate or the roots change.
+    #[serde(default)]
+    pub reload: Option<String>,
 }
 
 impl AnthillTls {
@@ -109,8 +116,8 @@ impl AnthillTls {
     /// Whether `caller` is an entry that admits anyone. Naming an environment can't: one manifest
     /// serves prod and beta.
     fn is_caller(caller: &str) -> bool {
-        if caller == "user.*" {
-            return true;
+        if let Some(person) = caller.strip_prefix("user.") {
+            return person == "*" || (!person.is_empty() && !person.contains('.'));
         }
         let project = caller.strip_suffix(".*").unwrap_or(caller);
         project
@@ -502,7 +509,18 @@ impl AnthillManifest {
                 anyhow::ensure!(
                     AnthillTls::is_caller(caller),
                     "{}'s tls.callers names {caller:?}, which is no service.<project>, \
-                     service.<project>.* or user.*",
+                     service.<project>.*, user.<name> or user.*",
+                    self.project
+                );
+            }
+            if let Some(reload) = &tls.reload {
+                anyhow::ensure!(
+                    !reload.is_empty()
+                        && !reload.starts_with('.')
+                        && reload
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)),
+                    "{}'s tls.reload is {reload:?}, not a script's name in its artifact",
                     self.project
                 );
             }
@@ -592,7 +610,8 @@ mod test {
             "service.ant-zookeeper.infra",
             "service.",
             "machine.antworker004",
-            "user.kaspar",
+            "user.",
+            "user.kaspar.prod",
             "*",
         ] {
             let manifest = with_tls(
@@ -602,6 +621,17 @@ mod test {
 
             assert!(manifest.validate().is_err(), "{caller} was accepted");
         }
+    }
+
+    /// A person is the same person in every environment, so their name is a whole entry.
+    #[test]
+    fn tls_caller_naming_a_person_is_valid() {
+        let manifest = with_tls(
+            serde_json::json!({ "callers": ["user.kasparpoland"] }),
+            serde_json::json!({ "primary": 3232 }),
+        );
+
+        assert!(manifest.validate().is_ok());
     }
 
     /// The callers are who may call the primary port, which serves mutual TLS.

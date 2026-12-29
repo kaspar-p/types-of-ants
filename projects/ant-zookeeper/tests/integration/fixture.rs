@@ -541,6 +541,7 @@ impl Fixture {
                 certificate_key: "/run/secrets/tls_key".to_string(),
                 lan_cidrs: vec!["192.168.1.0/24".to_string()],
                 cache_dir: "/var/cache/nginx/ant-routes".to_string(),
+                identity_dir: "/run/typesofants/tls".to_string(),
             },
             Arc::new(AcceptingNginx),
         )

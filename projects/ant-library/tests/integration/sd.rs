@@ -162,7 +162,10 @@ async fn register_local_service_sets_role_meta() {
 
     assert_eq!(
         service_meta(&consul, "ant-on-the-web").await,
-        HashMap::from([("role".to_string(), "beta".to_string())])
+        HashMap::from([
+            ("role".to_string(), "beta".to_string()),
+            ("scheme".to_string(), "http".to_string()),
+        ])
     );
 }
 
@@ -355,6 +358,7 @@ async fn register_local_service_sets_metrics_meta() {
         HashMap::from([
             ("role".to_string(), "prod".to_string()),
             ("metrics_port".to_string(), "20019".to_string()),
+            ("scheme".to_string(), "http".to_string()),
         ])
     );
     assert_eq!(
@@ -363,6 +367,7 @@ async fn register_local_service_sets_metrics_meta() {
             ("role".to_string(), "prod".to_string()),
             ("metrics_port".to_string(), "20020".to_string()),
             ("metrics_path".to_string(), "/v1/agent/metrics".to_string()),
+            ("scheme".to_string(), "http".to_string()),
         ])
     );
 }
@@ -613,6 +618,36 @@ async fn register_local_service_sets_https_scheme_meta_for_tls() {
         HashMap::from([
             ("role".to_string(), "infra".to_string()),
             ("archetype".to_string(), "webservice".to_string()),
+            ("scheme".to_string(), "https".to_string()),
+        ])
+    );
+}
+
+/// A program like Loki, with no archetype, is dialed by its scheme too: Vector reaches it with TLS
+/// once it serves mutual TLS.
+#[test]
+#[traced_test]
+async fn register_local_service_sets_https_scheme_meta_for_tls_without_an_archetype() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+
+    sd_writer
+        .register_local_service(
+            "ant-sawmill",
+            20036,
+            Role::Prod,
+            Registration {
+                tls: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        service_meta(&consul, "ant-sawmill").await,
+        HashMap::from([
+            ("role".to_string(), "prod".to_string()),
             ("scheme".to_string(), "https".to_string()),
         ])
     );

@@ -33,6 +33,14 @@ pub struct Route {
     /// Pages nginx keeps and answers itself, none when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<RouteCache>,
+    /// The upstreams serve mutual TLS: nginx proxies to them as ant-gateway, requiring their
+    /// certificates to name `service.<project>.<env>`.
+    #[serde(default)]
+    pub tls: bool,
+    /// The certificates an internal route lets through, by name: the project's tls.callers in its
+    /// environment. None lets any source on the LAN through, as before routes had callers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub callers: Vec<String>,
 }
 
 /// Pages the same for every visitor without `cookie`, which nginx keeps for `seconds` and answers
@@ -94,6 +102,14 @@ impl Route {
         {
             anyhow::bail!("invalid upstream [{}:{}]", u.host, u.port);
         }
+        if let Some(name) = self.callers.iter().find(|name| !valid_host(name)) {
+            anyhow::bail!("invalid caller [{name}], must be [A-Za-z0-9.-]");
+        }
+        anyhow::ensure!(
+            self.callers.is_empty() || self.visibility == Visibility::Internal,
+            "only an internal route lets callers through, browsers on the internet have no \
+             certificate"
+        );
         if let Some(cache) = &self.cache {
             if !valid_cookie(&cache.cookie) {
                 anyhow::bail!(
@@ -182,6 +198,8 @@ mod test {
                 port: 3231,
             }],
             cache: None,
+            tls: false,
+            callers: vec![],
         }
     }
 
@@ -290,6 +308,43 @@ mod test {
         ] {
             assert!(bad.validate().is_err(), "accepted {bad:?}");
         }
+    }
+
+    /// A caller's name goes into nginx's config, in a regex.
+    #[test]
+    fn route_with_a_caller_breaking_out_is_invalid() {
+        let route = Route {
+            visibility: Visibility::Internal,
+            callers: vec!["user.kasparpoland(,|$)\" 1; default 1; #".to_string()],
+            ..route("ant-monitor", "ant-monitor.typesofants.org", &[])
+        };
+
+        assert!(route.validate().is_err());
+    }
+
+    #[test]
+    fn route_letting_callers_through_publicly_is_invalid() {
+        let route = Route {
+            callers: vec!["user.kasparpoland".to_string()],
+            ..route("ant-on-the-web", "typesofants.org", &[])
+        };
+
+        assert!(route.validate().is_err());
+    }
+
+    #[test]
+    fn internal_route_with_callers_is_valid() {
+        Route {
+            visibility: Visibility::Internal,
+            callers: vec![
+                "user.kasparpoland".to_string(),
+                "service.ant-monitor-fe.prod".to_string(),
+            ],
+            tls: true,
+            ..route("ant-monitor", "ant-monitor.typesofants.org", &[])
+        }
+        .validate()
+        .unwrap();
     }
 
     #[test]

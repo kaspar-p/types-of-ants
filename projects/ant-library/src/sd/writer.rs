@@ -77,7 +77,7 @@ pub struct Registration<'a> {
 /// `role` scopes lookups to a part of the fleet, `archetype` (e.g. "postgres") lets tooling like
 /// Prometheus find every service of a kind, and `metrics` tells Prometheus where to scrape: a
 /// service's port is the one its consumers use, which isn't always where its metrics are.
-/// `hand_port` is where a database's hand listens, on the database's host. A webservice is reached with plain
+/// `hand_port` is where a database's hand listens, on the database's host. A service is reached with plain
 /// HTTP, its `scheme`, and one serving mutual TLS, `tls`, with `https`: its callers choose by it.
 /// A database has no scheme, its clients negotiate TLS with Postgres itself; its hand's is its
 /// `hand_scheme`, `https` for a database with an identity, which its hand serves mutual TLS as.
@@ -93,10 +93,10 @@ fn service_meta(role: Role, port: u16, registration: &Registration) -> HashMap<S
     let mut meta = HashMap::from([("role".to_string(), role.to_string())]);
     if let Some(archetype) = archetype {
         meta.insert("archetype".to_string(), archetype.to_string());
-        if archetype == "webservice" {
-            let scheme = if tls { "https" } else { "http" };
-            meta.insert(SCHEME_META.to_string(), scheme.to_string());
-        }
+    }
+    if archetype != Some("postgres") {
+        let scheme = if tls { "https" } else { "http" };
+        meta.insert(SCHEME_META.to_string(), scheme.to_string());
     }
     if let Some(metrics) = metrics {
         meta.insert("metrics_port".to_string(), metrics.port.to_string());
@@ -178,7 +178,8 @@ impl ServiceDiscoveryWriter {
                 ID: None,
                 TaggedAddresses: HashMap::new(),
                 Tags: vec![],
-                Meta: service_meta(role, port, &Registration::default()),
+                // Only its role: how it's reached is its owner's to say.
+                Meta: HashMap::from([("role".to_string(), role.to_string())]),
                 Port: Some(port),
             }),
             TaggedAddresses: HashMap::new(),

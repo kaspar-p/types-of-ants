@@ -984,3 +984,102 @@ async fn disable_service_returns_200_removes_the_identity() {
     assert!(!fixture.unit_dir.join("proj1-identity.service").exists());
     assert!(!tls_dir(&fixture).exists());
 }
+
+/// proj1 serving mutual TLS from a program that reads its certificate again only when told to,
+/// anthill.json `tls.reload`, and that lists each caller it admits, like Prometheus.
+async fn install_with_reload(fixture: &TestFixture, version: &str) {
+    install_archive(fixture, "deployment.proj1.v1.reload", version).await
+}
+
+/// A replaced certificate or root reaches the program through its reload script.
+#[test]
+#[traced_test]
+async fn enable_service_returns_200_reloads_a_tls_project_when_its_certificate_changes() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_with_reload(&fixture, "v1").await;
+    issue(&fixture);
+
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    let unit = std::fs::read_to_string(fixture.unit_dir.join("proj1.service")).unwrap();
+    assert_contains!(
+        unit,
+        "ExecReload=/home/ant/service/proj1/current/reload.sh\n"
+    );
+    let path = std::fs::read_to_string(fixture.unit_dir.join("proj1-reload.path")).unwrap();
+    for file in ["cert.pem", "roots.pem"] {
+        assert_contains!(
+            path,
+            &format!("PathChanged={}\n", tls_dir(&fixture).join(file).display())
+        );
+    }
+    assert_contains!(path, "Unit=proj1-reload.service\n");
+    let reload = std::fs::read_to_string(fixture.unit_dir.join("proj1-reload.service")).unwrap();
+    assert_contains!(
+        reload,
+        "ExecStart=systemctl try-reload-or-restart proj1.service\n"
+    );
+    assert_eq!(
+        fixture.systemd.unit("proj1-reload.path").map(|u| u.active),
+        Some("active".to_string())
+    );
+}
+
+/// A program that must list each caller, like Prometheus, finds their names in its environment.
+/// `user.*` names no one it could list.
+#[test]
+#[traced_test]
+async fn enable_service_returns_200_names_a_tls_projects_callers() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_with_reload(&fixture, "v1").await;
+    issue(&fixture);
+
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    let unit = std::fs::read_to_string(fixture.unit_dir.join("proj1.service")).unwrap();
+    assert_contains!(
+        unit,
+        "Environment=TYPESOFANTS_TLS_CALLERS=service.ant-monitor.beta,service.ant-monitor.infra,user.kasparpoland\n"
+    );
+}
+
+/// A version whose program reads its certificate by itself leaves no reload behind.
+#[test]
+#[traced_test]
+async fn enable_service_returns_200_removes_the_reload_of_a_version_without_one() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_with_reload(&fixture, "v1").await;
+    install_with_identity(&fixture, "v2").await;
+    issue(&fixture);
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    assert_eq!(enable(&fixture, "v2").await, StatusCode::OK);
+
+    assert_eq!(fixture.systemd.unit("proj1-reload.path"), None);
+    assert!(!fixture.unit_dir.join("proj1-reload.path").exists());
+    assert!(!fixture.unit_dir.join("proj1-reload.service").exists());
+    let unit = std::fs::read_to_string(fixture.unit_dir.join("proj1.service")).unwrap();
+    assert!(!unit.contains("ExecReload"), "{unit}");
+}
+
+/// A service gone from the host takes its reload with it.
+#[test]
+#[traced_test]
+async fn disable_service_returns_200_removes_the_reload() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_with_reload(&fixture, "v1").await;
+    issue(&fixture);
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    let response = fixture
+        .client
+        .delete("/service/service")
+        .json(&json!({ "service_id": "proj1" }))
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(fixture.systemd.unit("proj1-reload.path"), None);
+    assert!(!fixture.unit_dir.join("proj1-reload.path").exists());
+    assert!(!fixture.unit_dir.join("proj1-reload.service").exists());
+}

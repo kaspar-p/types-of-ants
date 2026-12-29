@@ -53,6 +53,18 @@ fn tls_dir(credstore_dir: &Path, service_id: &str) -> PathBuf {
     credstore_dir.join(service_id).join("tls")
 }
 
+/// The path unit watching a service's certificate, and the unit it starts to reload the service.
+fn reload_path_name(service_id: &str) -> String {
+    format!("{service_id}-reload.path")
+}
+
+fn reload_unit_name(service_id: &str) -> String {
+    format!("{service_id}-reload.service")
+}
+
+/// Where a program that lists each caller it admits, like Prometheus, finds their names.
+const TLS_CALLERS_VAR: &str = "TYPESOFANTS_TLS_CALLERS";
+
 /// spiffe-helper's config for a service's identity.
 fn identity_config_path(credstore_dir: &Path, service_id: &str) -> PathBuf {
     credstore_dir.join(service_id).join("identity.conf")
@@ -86,7 +98,7 @@ fn systemd_unit_file_content(
     service_id: &str,
     webservice: bool,
     secrets: &[&str],
-    identity: bool,
+    identity: Option<&UnitIdentity>,
     credstore_dir: &Path,
 ) -> String {
     let credentials: String = secrets
@@ -113,13 +125,20 @@ fn systemd_unit_file_content(
         ("simple", String::new())
     };
 
-    let tls = match identity {
-        true => format!(
+    let mut tls = String::new();
+    let mut reload = String::new();
+    if let Some(identity) = identity {
+        tls = format!(
             "Environment={TLS_DIR_VAR}={}\n",
             tls_dir(credstore_dir, service_id).display()
-        ),
-        false => String::new(),
-    };
+        );
+        if !identity.callers.is_empty() {
+            tls += &format!("Environment={TLS_CALLERS_VAR}={}\n", identity.callers.join(","));
+        }
+        if let Some(script) = &identity.reload {
+            reload = format!("ExecReload=/home/ant/service/{service_id}/current/{script}\n");
+        }
+    }
 
     format!(
         "[Unit]
@@ -130,7 +149,7 @@ Type={service_type}
 {sockets}EnvironmentFile=/home/ant/service/{service_id}/current/.env
 {credentials}Environment=TYPESOFANTS_SECRET_DIR=/run/credentials/%n
 {tls}ExecStart=/home/ant/service/{service_id}/current/run.sh
-WorkingDirectory=/home/ant/service/{service_id}/current
+{reload}WorkingDirectory=/home/ant/service/{service_id}/current
 Slice={SLICE_NAME}
 Restart=always
 
@@ -138,6 +157,78 @@ Restart=always
 WantedBy=multi-user.target
 "
     )
+}
+
+/// What a service's unit says about its identity, from its anthill.json's `tls`.
+struct UnitIdentity {
+    /// Each name its callers admit in its role that can be listed: `user.*` lists none.
+    callers: Vec<String>,
+    /// Its `tls.reload` script.
+    reload: Option<String>,
+}
+
+impl UnitIdentity {
+    fn new(tls: &anthill_manifest::AnthillTls, role: &str) -> Self {
+        UnitIdentity {
+            callers: tls
+                .callers
+                .iter()
+                .filter_map(|entry| ant_library::tls::names(entry, role))
+                .flatten()
+                .collect(),
+            reload: tls.reload.clone(),
+        }
+    }
+}
+
+/// Watches the service's certificate and roots, which spiffe-helper renames new files over, and
+/// reloads the service when either changes.
+fn reload_path_file_content(service_id: &str, tls_dir: &Path) -> String {
+    format!(
+        "[Unit]
+Description={service_id}'s certificate, read again when it changes
+
+[Path]
+PathChanged={}
+PathChanged={}
+Unit={}
+
+[Install]
+WantedBy=paths.target
+",
+        tls_dir.join(CERTIFICATE_FILE).display(),
+        tls_dir.join(ROOTS_FILE).display(),
+        reload_unit_name(service_id)
+    )
+}
+
+/// Reloads the service, only while it runs: its `ExecReload` is its `tls.reload` script.
+fn reload_unit_file_content(service_id: &str) -> String {
+    format!(
+        "[Unit]
+Description=Has {service_id} read its certificate again
+
+[Service]
+Type=oneshot
+ExecStart=systemctl try-reload-or-restart {}
+",
+        unit_name(service_id)
+    )
+}
+
+/// Stops and removes a service's reload units. Already gone is fine.
+async fn remove_reload_units(
+    systemd: &dyn Systemd,
+    unit_dir: &Path,
+    service_id: &str,
+) -> Result<(), anyhow::Error> {
+    for unit in [reload_path_name(service_id), reload_unit_name(service_id)] {
+        systemd.disable_unit_file(&unit).await?;
+        systemd.stop_unit(&unit).await?;
+        systemd.reset_failed_unit(&unit).await?;
+        remove_unit_file(&unit_dir.join(&unit))?;
+    }
+    Ok(())
 }
 
 /// spiffe-helper's config: it asks the host's agent for the identity unit's certificate, and
@@ -357,6 +448,7 @@ async fn ensure_systemd(
     systemd: &dyn Systemd,
     service_id: &str,
     manifest: &AnthillManifest,
+    install_dir: &Path,
     credstore_dir: &Path,
     install_root_dir: &Path,
     unit_dir: &Path,
@@ -400,13 +492,41 @@ async fn ensure_systemd(
         changed = true;
     }
 
+    let unit_identity = match &manifest.tls {
+        Some(tls) => {
+            let role = crate::consul::role_for(manifest, install_dir)?;
+            Some(UnitIdentity::new(tls, &role.to_string()))
+        }
+        None => None,
+    };
+    let reload_path = unit_dir.join(reload_path_name(service_id));
+    let mut start_reload = false;
+    if unit_identity.as_ref().is_some_and(|i| i.reload.is_some()) {
+        let tls_dir = tls_dir(credstore_dir, service_id);
+        let unit = unit_dir.join(reload_unit_name(service_id));
+        if write_unit_file(&unit, &reload_unit_file_content(service_id))? {
+            changed = true;
+        }
+        if write_unit_file(&reload_path, &reload_path_file_content(service_id, &tls_dir))? {
+            info!("The reload {} didn't exist or was outdated", reload_path.display());
+            systemd.enable_unit_file(&reload_path).await?;
+            changed = true;
+            start_reload = true;
+        }
+        start_reload = start_reload || !systemd.is_active(&reload_path_name(service_id)).await?;
+    } else if reload_path.exists() {
+        info!("{service_id} reads its certificate by itself, removing its reload");
+        remove_reload_units(systemd, unit_dir, service_id).await?;
+        changed = true;
+    }
+
     let unit_path = unit_path(unit_dir, service_id);
     let secrets: Vec<&str> = manifest.secrets.iter().map(|s| s.name.as_str()).collect();
     let content = systemd_unit_file_content(
         service_id,
         manifest.is_webservice(),
         &secrets,
-        identity,
+        unit_identity.as_ref(),
         credstore_dir,
     );
     if write_unit_file(&unit_path, &content)? {
@@ -426,6 +546,12 @@ async fn ensure_systemd(
 
     if start_identity {
         let unit = identity_unit(service_id);
+        if let Err(e) = systemd.restart_unit(&unit).await? {
+            anyhow::bail!("{unit} didn't start: {e:?}");
+        }
+    }
+    if start_reload {
+        let unit = reload_path_name(service_id);
         if let Err(e) = systemd.restart_unit(&unit).await? {
             anyhow::bail!("{unit} didn't start: {e:?}");
         }
@@ -484,6 +610,7 @@ async fn enable_service(
         state.systemd.as_ref(),
         &req.service_id,
         &manifest,
+        &incoming_version_dir,
         &state.credstore_dir,
         &state.install_root_dir,
         &state.unit_dir,
@@ -539,6 +666,7 @@ async fn enable_service(
                 state.systemd.as_ref(),
                 &req.service_id,
                 &manifest,
+                active,
                 &state.credstore_dir,
                 &state.install_root_dir,
                 &state.unit_dir,
@@ -922,6 +1050,7 @@ async fn disable_service(
     remove_socket(systemd, &state.unit_dir, &req.service_id).await?;
     // A copy of its certificate would work until it expired.
     remove_identity_unit(systemd, &state.unit_dir, &req.service_id).await?;
+    remove_reload_units(systemd, &state.unit_dir, &req.service_id).await?;
     for path in [
         tls_dir(&state.credstore_dir, &req.service_id),
         identity_config_path(&state.credstore_dir, &req.service_id),
@@ -1130,7 +1259,7 @@ mod test {
             "ant-on-the-web",
             false,
             &["jwt", "db_password"],
-            false,
+            None,
             std::path::Path::new("/etc/credstore/typesofants"),
         );
 
@@ -1150,7 +1279,7 @@ mod test {
             "ant-host-agent",
             false,
             &[],
-            false,
+            None,
             std::path::Path::new("/etc/credstore/typesofants"),
         );
 

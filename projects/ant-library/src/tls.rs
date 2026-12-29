@@ -185,9 +185,12 @@ impl Callers {
 }
 
 /// An entry names a project, admitted in the server's own role or as infra, so one manifest
-/// serves prod and beta. `service.<project>.*` admits each of a project's services so too, and
-/// `user.*` every person.
+/// serves prod and beta. `service.<project>.*` admits each of a project's services so too,
+/// `user.<name>` that person, the same in every environment, and `user.*` every person.
 fn admits(entry: &str, role: &str, name: &str) -> bool {
+    if is_person(entry) {
+        return entry == name;
+    }
     let in_role = |last: &str| last == role || last == "infra";
     match entry.strip_suffix(".*") {
         Some(prefix) => {
@@ -209,14 +212,25 @@ fn admits(entry: &str, role: &str, name: &str) -> bool {
     }
 }
 
-/// Every name an entry admits, for a server that must name each one, like a database its roles:
-/// the project's in the server's role and as infra, as `admits` admits them. None for an entry
-/// admitting names it can't list, `service.<project>.*` or `user.*`.
-pub fn names(entry: &str, role: &str) -> Option<[String; 2]> {
+/// Whether an entry is one person, `user.<name>`.
+fn is_person(entry: &str) -> bool {
+    entry
+        .strip_prefix("user.")
+        .is_some_and(|name| !name.is_empty() && name != "*" && !name.contains('.'))
+}
+
+/// Every name an entry admits, for a server that must name each one, like a database its roles
+/// or Prometheus its allowlist: the project's in the server's role and as infra, or the person's,
+/// as `admits` admits them. None for an entry admitting names it can't list,
+/// `service.<project>.*` or `user.*`.
+pub fn names(entry: &str, role: &str) -> Option<Vec<String>> {
     if entry.ends_with(".*") {
         return None;
     }
-    Some([format!("{entry}.{role}"), format!("{entry}.infra")])
+    if is_person(entry) {
+        return Some(vec![entry.to_string()]);
+    }
+    Some(vec![format!("{entry}.{role}"), format!("{entry}.infra")])
 }
 
 /// Something built from an identity's files, built again once they change.
@@ -440,6 +454,18 @@ pub fn client(files: &Files, address: &str) -> Result<reqwest::Client, anyhow::E
         .context("building the client")
 }
 
+/// A client presenting the identity's certificate to servers with public certificates, like
+/// ant-gateway's internal routes, which ask for one and check its name.
+pub fn public_client(files: &Files) -> Result<reqwest::Client, anyhow::Error> {
+    let mut pem = std::fs::read(files.dir().join(CERTIFICATE_FILE))?;
+    pem.extend(std::fs::read(files.dir().join(KEY_FILE))?);
+    reqwest::Client::builder()
+        .use_rustls_tls()
+        .identity(reqwest::Identity::from_pem(&pem).context("the certificate and key")?)
+        .build()
+        .context("building the client")
+}
+
 /// The certificate the server at `address` presents, read in a handshake as the identity's
 /// `files`, whatever it is: it's read to compare with the server's files, not to trust.
 pub async fn served(
@@ -558,6 +584,17 @@ mod test {
         assert!(names.iter().all(|name| callers.admits(name)));
     }
 
+    /// A person has one name in every environment, like Prometheus's allowlist must list.
+    #[test]
+    fn names_of_a_person_are_their_name() {
+        let names = names("user.kasparpoland", "prod").unwrap();
+
+        assert_eq!(names, ["user.kasparpoland".to_string()]);
+        assert!(names
+            .iter()
+            .all(|name| callers(&["user.kasparpoland"], "prod").admits(name)));
+    }
+
     #[test]
     fn names_of_an_entry_admitting_many_are_none() {
         assert_eq!(names("service.ant-archive.*", "prod"), None);
@@ -588,6 +625,16 @@ mod test {
         assert!(callers.admits("service.ant-archive.infra"));
         assert!(!callers.admits("service.ant-archive.storage.prod"));
         assert!(!callers.admits("service.ant-archive-db.beta"));
+    }
+
+    #[test]
+    fn a_person_is_admitted_by_their_name_alone() {
+        let callers = callers(&["user.kasparpoland"], "prod");
+
+        assert!(callers.admits("user.kasparpoland"));
+        assert!(!callers.admits("user.kaspar"));
+        assert!(!callers.admits("user.kasparpoland.prod"));
+        assert!(!callers.admits("service.kasparpoland.prod"));
     }
 
     #[test]

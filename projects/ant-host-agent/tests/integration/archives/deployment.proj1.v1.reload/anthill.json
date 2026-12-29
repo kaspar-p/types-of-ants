@@ -1,0 +1,11 @@
+{
+  "project": "ant-host-agent",
+  "build": "makefile",
+  "ports": {
+    "primary": 4000
+  },
+  "tls": {
+    "callers": ["service.ant-monitor", "user.kasparpoland", "user.*"],
+    "reload": "reload.sh"
+  }
+}

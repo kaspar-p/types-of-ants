@@ -20,6 +20,8 @@ const NGINX_RELOAD: [&str; 6] = [
 /// The certificate as the container sees it, ant-gateway's compose secrets.
 const CERTIFICATE: &str = "/run/secrets/tls_cert";
 const CERTIFICATE_KEY: &str = "/run/secrets/tls_key";
+/// ant-gateway's identity, where its compose file mounts TYPESOFANTS_TLS_DIR.
+const IDENTITY_DIR: &str = "/run/typesofants/tls";
 /// The only sources an internal route accepts.
 const LAN_CIDRS: [&str; 1] = ["192.168.1.0/24"];
 /// The nginx image's cache directory, its workers' own.
@@ -45,6 +47,7 @@ async fn main() {
             certificate_key: CERTIFICATE_KEY.to_string(),
             lan_cidrs: strings(&LAN_CIDRS),
             cache_dir: CACHE_DIR.to_string(),
+            identity_dir: IDENTITY_DIR.to_string(),
         },
         Arc::new(CommandNginx {
             test: strings(&NGINX_TEST),

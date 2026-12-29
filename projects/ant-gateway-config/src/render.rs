@@ -15,6 +15,23 @@ pub struct RenderConfig {
     pub lan_cidrs: Vec<String>,
     /// Where nginx keeps cached routes' pages, writable by its workers.
     pub cache_dir: String,
+    /// ant-gateway's identity's files as its container sees them: what it presents to upstreams
+    /// serving mutual TLS, and the roots it checks their certificates and callers' with.
+    pub identity_dir: String,
+}
+
+impl RenderConfig {
+    fn identity_file(&self, file: &str) -> String {
+        format!("{}/{file}", self.identity_dir)
+    }
+}
+
+/// How deep a chain from our roots goes: the certificate, ant-notary's intermediate and the root.
+const VERIFY_DEPTH: u32 = 3;
+
+/// 1 when the request's certificate is one `route` lets through, else 0.
+fn caller_variable(route: &Route) -> String {
+    format!("$ant_caller_{}", route.upstream_name())
 }
 
 /// The cache every cached route's pages are kept in.
@@ -33,7 +50,33 @@ fn proxy(conf: &mut String, route: &Route, config: &RenderConfig) {
         }
         writeln!(conf, "        deny all;").unwrap();
     }
-    writeln!(conf, "        proxy_pass http://{};", route.upstream_name()).unwrap();
+    if !route.callers.is_empty() {
+        writeln!(conf, "        if ({} = 0) {{", caller_variable(route)).unwrap();
+        writeln!(conf, "            return 403;").unwrap();
+        writeln!(conf, "        }}").unwrap();
+    }
+    match route.tls {
+        true => {
+            writeln!(conf, "        proxy_pass https://{};", route.upstream_name()).unwrap();
+            for (directive, file) in [
+                ("proxy_ssl_certificate", "cert.pem"),
+                ("proxy_ssl_certificate_key", "key.pem"),
+                ("proxy_ssl_trusted_certificate", "roots.pem"),
+            ] {
+                writeln!(conf, "        {directive} {};", config.identity_file(file)).unwrap();
+            }
+            writeln!(conf, "        proxy_ssl_verify on;").unwrap();
+            writeln!(conf, "        proxy_ssl_verify_depth {VERIFY_DEPTH};").unwrap();
+            writeln!(
+                conf,
+                "        proxy_ssl_name service.{}.{};",
+                route.project, route.env
+            )
+            .unwrap();
+            writeln!(conf, "        proxy_ssl_server_name on;").unwrap();
+        }
+        false => writeln!(conf, "        proxy_pass http://{};", route.upstream_name()).unwrap(),
+    }
     // Upstream keepalive and WebSocket upgrades both need HTTP/1.1.
     writeln!(conf, "        proxy_http_version 1.1;").unwrap();
     writeln!(conf, "        proxy_set_header Upgrade $http_upgrade;").unwrap();
@@ -113,6 +156,22 @@ pub fn render(routes: &[Route], config: &RenderConfig) -> String {
     writeln!(conf, "    '' '';").unwrap();
     writeln!(conf, "}}").unwrap();
 
+    // Each route's callers by their certificates' names: verified, and a CN among them.
+    for (_, route) in upstreams.iter().filter(|(_, r)| !r.callers.is_empty()) {
+        writeln!(
+            conf,
+            "\nmap \"$ssl_client_verify:$ssl_client_s_dn\" {} {{",
+            caller_variable(route)
+        )
+        .unwrap();
+        writeln!(conf, "    default 0;").unwrap();
+        for name in &route.callers {
+            let name = name.replace('.', "\\.");
+            writeln!(conf, "    \"~^SUCCESS:(.*,)?CN={name}(,|$)\" 1;").unwrap();
+        }
+        writeln!(conf, "}}").unwrap();
+    }
+
     for (name, route) in &upstreams {
         let mut servers: Vec<String> = route
             .upstreams
@@ -139,6 +198,17 @@ pub fn render(routes: &[Route], config: &RenderConfig) -> String {
         writeln!(conf, "    ssl_certificate_key {};", config.certificate_key).unwrap();
         // Plain HTTP sent to this port goes on to HTTPS, not to nginx's 400.
         writeln!(conf, "    error_page 497 =308 https://$host$request_uri;").unwrap();
+        // A browser is asked for its certificate only on a domain with callers to check.
+        if locations.values().any(|route| !route.callers.is_empty()) {
+            writeln!(
+                conf,
+                "    ssl_client_certificate {};",
+                config.identity_file("roots.pem")
+            )
+            .unwrap();
+            writeln!(conf, "    ssl_verify_client optional;").unwrap();
+            writeln!(conf, "    ssl_verify_depth {VERIFY_DEPTH};").unwrap();
+        }
         for (path, route) in locations {
             writeln!(conf, "\n    location {path} {{").unwrap();
             proxy(&mut conf, route, config);
@@ -180,6 +250,7 @@ mod test {
             certificate_key: "/run/secrets/tls_key".to_string(),
             lan_cidrs: vec!["192.168.1.0/24".to_string()],
             cache_dir: "/var/cache/nginx/ant-routes".to_string(),
+            identity_dir: "/run/typesofants/tls".to_string(),
         }
     }
 
@@ -201,6 +272,27 @@ mod test {
                 },
             ],
             cache: None,
+            tls: false,
+            callers: vec![],
+        }
+    }
+
+    /// ant-archive-fe, letting only the person and Grafana through ant-gateway, and serving mutual
+    /// TLS to it.
+    fn internal() -> Route {
+        Route {
+            visibility: Visibility::Internal,
+            tls: true,
+            callers: vec![
+                "user.kasparpoland".to_string(),
+                "service.ant-monitor-fe.prod".to_string(),
+            ],
+            ..route(
+                "ant-archive-fe",
+                "prod",
+                "ant-archive-fe.typesofants.org",
+                &[],
+            )
         }
     }
 
@@ -498,5 +590,69 @@ mod test {
         );
 
         assert!(!conf.contains("proxy_cache"));
+    }
+
+    /// ant-gateway is the upstream's caller, by its certificate, and requires the upstream's to
+    /// name the project in its environment: a LAN device answering on its port can't stand in.
+    #[test]
+    fn render_proxies_over_mutual_tls_to_an_upstream_serving_it() {
+        let conf = render(&[internal()], &config());
+
+        let location = block(&conf, "location / {");
+        assert!(location.contains("proxy_pass https://ant_archive_fe_prod;"));
+        assert!(location.contains("proxy_ssl_certificate /run/typesofants/tls/cert.pem;"));
+        assert!(location.contains("proxy_ssl_certificate_key /run/typesofants/tls/key.pem;"));
+        assert!(location.contains("proxy_ssl_trusted_certificate /run/typesofants/tls/roots.pem;"));
+        assert!(location.contains("proxy_ssl_verify on;"));
+        assert!(location.contains("proxy_ssl_name service.ant-archive-fe.prod;"));
+        assert!(location.contains("proxy_ssl_server_name on;"));
+    }
+
+    #[test]
+    fn render_proxies_plain_http_to_an_upstream_without_tls() {
+        let conf = render(
+            &[route("ant-on-the-web", "prod", "typesofants.org", &["/api"])],
+            &config(),
+        );
+
+        assert!(!conf.contains("proxy_ssl"));
+    }
+
+    /// The route asks for a certificate from our roots, and lets through only its callers'.
+    #[test]
+    fn render_lets_only_an_internal_routes_callers_through() {
+        let conf = render(&[internal()], &config());
+
+        let server = block(&conf, "server {");
+        assert!(server.contains("ssl_client_certificate /run/typesofants/tls/roots.pem;"));
+        assert!(server.contains("ssl_verify_client optional;"));
+        let map = block(
+            &conf,
+            "map \"$ssl_client_verify:$ssl_client_s_dn\" $ant_caller_ant_archive_fe_prod {",
+        );
+        assert!(map.contains("default 0;"));
+        assert!(map.contains("\"~^SUCCESS:(.*,)?CN=user\\.kasparpoland(,|$)\" 1;"));
+        assert!(
+            map.contains("\"~^SUCCESS:(.*,)?CN=service\\.ant-monitor-fe\\.prod(,|$)\" 1;")
+        );
+        let location = block(server, "location / {");
+        assert!(location.contains("if ($ant_caller_ant_archive_fe_prod = 0) {"));
+        assert!(location.contains("return 403;"));
+        // Still only from the LAN.
+        assert!(location.contains("deny all;"));
+    }
+
+    /// An internal route without callers lets the LAN through, as before.
+    #[test]
+    fn render_asks_no_certificate_of_an_internal_route_without_callers() {
+        let monitor = Route {
+            visibility: Visibility::Internal,
+            ..route("ant-monitor", "prod", "ant-monitor.typesofants.org", &[])
+        };
+
+        let conf = render(&[monitor], &config());
+
+        assert!(!conf.contains("ssl_verify_client"));
+        assert!(!conf.contains("$ant_caller_"));
     }
 }

@@ -8,5 +8,9 @@
   ],
   "observability": {
     "log_metrics": "log-metrics.yaml"
+  },
+  "tls": {
+    "callers": [],
+    "reload": "reload.sh"
   }
 }

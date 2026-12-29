@@ -227,12 +227,23 @@ pub fn user_name() -> Result<String, anyhow::Error> {
 }
 
 /// The person at the laptop's identity's files in the repository at `root`, minted first when
-/// there are none or they're due: what `ah curl` and `ah tool db query` reach services as.
+/// there are none or they're due: what `ah curl` and `ah tool db query` reach services as. The
+/// login keychain holds the same certificate, for browsers on ant-gateway's internal routes.
 pub async fn person_files(root: &Path) -> Result<Files, anyhow::Error> {
     let user = user_name()?;
     let files = laptop_files(root, &user);
     if keep(&Server::new("prod", root)?, &files, &user).await? {
         tracing::info!("Minted {user} into {}", files.dir().display());
+    }
+    if cfg!(target_os = "macos") {
+        // A browser without it is refused by internal routes, the caller here isn't.
+        match crate::keychain::login_keychain()
+            .and_then(|keychain| crate::keychain::keep(&files, &user, &keychain))
+        {
+            Ok(true) => tracing::info!("Put {user} in the login keychain, for browsers"),
+            Ok(false) => {}
+            Err(e) => tracing::warn!("ANT-ERR-227: Can't put {user} in the login keychain: {e:#}"),
+        }
     }
     Ok(files)
 }

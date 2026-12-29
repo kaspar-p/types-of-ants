@@ -1,0 +1,13 @@
+{
+  "project": "ant-host-agent",
+  "build": "makefile",
+  "routing": {
+    "domain": "ant-host-agent.typesofants.org",
+    "visibility": "internal"
+  },
+  "ports": {
+    "primary": 3232
+  },
+  "tls": { "callers": ["service.ant-monitor-fe", "user.kasparpoland"] },
+  "secrets": [{ "name": "jwt", "format": "text" }]
+}

@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use ant_zookeeper::secrets::SecretId;
 
-use super::{prod_url, zookeeper_secrets};
+use super::{prod_client, prod_url, zookeeper_secrets};
 
 /// Prod's Grafana, ant-monitor-fe: its dashboards, read and written through its API.
 #[derive(clap::Args)]
@@ -45,7 +45,7 @@ enum Action {
 }
 
 pub async fn ant_monitor(cmd: AntMonitorCmd) -> Result<(), anyhow::Error> {
-    let grafana = Grafana::new()?;
+    let grafana = Grafana::new().await?;
 
     match cmd.action {
         Action::List => {
@@ -130,7 +130,7 @@ struct Grafana {
 impl Grafana {
     /// Prod's ant-monitor-fe, at its anthill.json domain, as the agents' service account, whose
     /// token ant-zookeeper keeps with prod's secrets.
-    fn new() -> Result<Self, anyhow::Error> {
+    async fn new() -> Result<Self, anyhow::Error> {
         let token = zookeeper_secrets()?
             .load(SecretId::new(
                 "prod",
@@ -143,7 +143,7 @@ impl Grafana {
         Ok(Self {
             base: prod_url("ant-monitor-fe")?,
             token,
-            client: reqwest::Client::new(),
+            client: prod_client().await?,
         })
     }
 

@@ -427,6 +427,18 @@ async fn build_artifact<'a>(
         }
     }
 
+    // tls.reload: beside run.sh, which ant-host-agent runs when the certificate changes.
+    if let Some(reload) = anthill.tls.as_ref().and_then(|tls| tls.reload.as_ref()) {
+        let source = project_src.join(".anthill").join(reload);
+        let packed = tmp_packaging_dir.path().join(reload);
+        tokio::fs::copy(&source, &packed)
+            .await
+            .with_context(|| format!("copying tls.reload {}", source.display()))?;
+        let mut perms = std::fs::metadata(&packed)?.permissions();
+        perms.set_mode(perms.mode() | 0o111);
+        std::fs::set_permissions(&packed, perms).context("setting tls.reload executable")?;
+    }
+
     // Migrations: a database's, at the path its anthill.json names, which ant-zookeeper applies
     // after each environment's deployment.
     {

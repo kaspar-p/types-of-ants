@@ -79,6 +79,14 @@ pub(crate) fn zookeeper_secrets() -> Result<SecretStore, anyhow::Error> {
     ))
 }
 
+/// A client for prod's internal routes, through ant-gateway, which asks for the certificate of the
+/// person at the laptop.
+async fn prod_client() -> Result<reqwest::Client, anyhow::Error> {
+    let root = GitState::new().context("failed to find git root")?.root;
+    let files = ant_zookeeper::notary::person_files(&root).await?;
+    ant_library::tls::public_client(&files)
+}
+
 /// `project`'s prod address, at its anthill.json domain.
 fn prod_url(project: &str) -> Result<String, anyhow::Error> {
     let root = GitState::new().context("failed to find git root")?.root;

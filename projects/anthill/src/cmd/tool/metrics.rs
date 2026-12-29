@@ -5,7 +5,7 @@ use chrono::{TimeDelta, Utc};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
-use super::prod_url;
+use super::{prod_client, prod_url};
 use super::series::{self, Steps};
 use super::window::Window;
 
@@ -43,7 +43,7 @@ enum Action {
 }
 
 pub async fn metrics(cmd: MetricsCmd) -> Result<(), anyhow::Error> {
-    let prometheus = Prometheus::new()?;
+    let prometheus = Prometheus::new().await?;
     let now = Utc::now();
 
     let lines = match cmd.action {
@@ -127,10 +127,10 @@ struct Response<T> {
 
 impl Prometheus {
     /// Prod's ant-monitor, at its anthill.json domain.
-    fn new() -> Result<Self, anyhow::Error> {
+    async fn new() -> Result<Self, anyhow::Error> {
         Ok(Self {
             base: prod_url("ant-monitor")?,
-            client: reqwest::Client::new(),
+            client: prod_client().await?,
         })
     }
 

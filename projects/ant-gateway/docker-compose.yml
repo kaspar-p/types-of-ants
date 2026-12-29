@@ -18,6 +18,9 @@ services:
     volumes:
       # ant-gateway-config writes the routes here, a directory so its renames show up.
       - "{{PERSIST_DIR}}/routes.d:/etc/nginx/routes.d:ro"
+      # Its identity: presented to upstreams serving mutual TLS, and the roots internal routes
+      # check callers' certificates against.
+      - "${TYPESOFANTS_TLS_DIR:?its identity, ant-host-agent's unit names it}:/run/typesofants/tls:ro"
     secrets:
       - tls_cert
       - tls_key

@@ -39,7 +39,7 @@ pub struct Keychain {
 /// The Keychain item holding secrets-db's identity.
 const KEYCHAIN_SERVICE: &str = "typesofants-secrets-db";
 const KEYCHAIN_ACCOUNT: &str = "age-identity";
-const SECURITY: &str = "/usr/bin/security";
+pub(crate) const SECURITY: &str = "/usr/bin/security";
 
 impl Keychain {
     /// secrets-db's identity, in the user's default keychain.

@@ -6,7 +6,7 @@ use chrono::{TimeDelta, Utc};
 use clap_complete::engine::ArgValueCompleter;
 use serde::Deserialize;
 
-use super::prod_url;
+use super::{prod_client, prod_url};
 use super::series::{self, Steps};
 use super::window::{format, Window};
 use crate::complete::complete_projects;
@@ -71,7 +71,12 @@ pub async fn logs(cmd: LogsCmd) -> Result<(), anyhow::Error> {
         .window
         .range(Utc::now(), Some(TimeDelta::hours(1)))?
         .context("logs read a range")?;
-    let client = reqwest::Client::new().get(format!("{sawmill}/loki/api/v1/query_range"));
+    // Dev's own ant-sawmill is plain HTTP on the laptop, prod's is behind ant-gateway.
+    let client = match env.as_str() {
+        "dev" => reqwest::Client::new(),
+        _ => prod_client().await?,
+    }
+    .get(format!("{sawmill}/loki/api/v1/query_range"));
 
     if cmd.stats {
         let how = cmd.steps.render(&range)?;
@@ -133,7 +138,8 @@ pub(super) async fn lines(
     limit: usize,
 ) -> Result<(Vec<(chrono::DateTime<Utc>, String, String)>, bool), anyhow::Error> {
     let answer: QueryResponse<Streams> = send(
-        reqwest::Client::new()
+        prod_client()
+            .await?
             .get(format!(
                 "{}/loki/api/v1/query_range",
                 prod_url("ant-sawmill")?

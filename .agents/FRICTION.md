@@ -115,6 +115,17 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       400; the fixture's fake area code is the trap.
 ## Commands
 
+- [ ] `env` **Another session's half-finished edit breaks every `ah` build.**
+      `ah` rebuilds anthill from the main working tree, and an uncommitted
+      `StorageNodes::new` signature change left
+      `anthill/src/cmd/tool/ant_archive.rs` calling it with 4 of 5 arguments,
+      so `cargo build -p anthill` failed for every session. Building from a
+      clean worktree at HEAD works around it. Seen 2026-12-29 1x.
+- [ ] `knowledge` **`security import` takes no PKCS#8 PEM key.** `-f openssl`
+      and `-f pkcs8` both answer "Unknown format in import" for a `BEGIN
+      PRIVATE KEY` file; a PKCS#12 of the key and its certificates imports.
+      Seen 2026-12-29 1x.
+
 - [ ] `knowledge` **A tmpfs Docker volume is empty to a process on a host.**
       Docker is the snap, whose daemon runs in snap's own mount namespace: a
       volume's tmpfs is mounted at its `_data` only there, and the host sees
