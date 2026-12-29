@@ -56,7 +56,6 @@ Its environment:
 | `HAND_PORT`                      | its port, the database's `ports.hand`                                                     |
 | `METRICS_PORT`                   | the database's `ports.metrics`, which the hand serves                                     |
 | `DATABASE_HOST`, `DATABASE_PORT` | the database's unix socket, its directory, `socket/` in its PERSIST_DIR, and port         |
-| `HAND_CLIENTS_FILE`              | its clients                                                                               |
 | `TYPESOFANTS_TLS_DIR`            | the database's identity, mounted read-only from the directory ant-host-agent's unit names |
 | `ANT_DB_TLS_COPIES`              | the hand's copies of it, a tmpfs volume shared with the database                          |
 
