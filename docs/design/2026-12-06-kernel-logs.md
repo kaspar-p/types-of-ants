@@ -34,6 +34,33 @@ cross, logfmt's `level=`, JSON's `"level"` and Consul's `[ERROR]`, each spelling
 mapped to `error`, `warn`, `info`, `debug` or `trace`; a line in none of them is
 `unknown`.
 
+A line at error that is normal, and says nothing is wrong, is `warn`, so no
+error counter or alert sees it:
+
+- A database's own lines as it shuts down or starts, every deploy's: Postgres's
+  "terminating connection due to administrator command", "the database system
+  is shutting down" or "starting up", and "terminating logical replication
+  worker".
+- ant-data-silo losing a source that restarts: "could not connect to the
+  publisher" and "could not send end-of-streaming message to primary".
+  `ant-data-silo.replication.subscriber_disconnected` alerts on one that lasts.
+- A caller hanging up on a query, like a closed Grafana panel or a log query
+  that already has its lines: Go programs' "context canceled", and Loki's
+  querier's "error notifying scheduler about finished query" with `err=EOF`. A
+  query that times out ("context deadline exceeded") stays an error.
+- `apt-daily` and `apt-daily-upgrade`'s "Timeout occurred while waiting for
+  network connectivity.", on most runs: their units ignore that wait failing
+  (`ExecStartPre=-`) and run apt anyway.
+- sshd's errors before anyone logs in, from the internet's scanners on the
+  router's 13xxx forwards: `kex_exchange_identification`, "beginning
+  MaxStartups throttling", "Protocol major versions differ", and any line
+  ending `[preauth]`. A login it lets in counts in
+  `ant_lumberjack_ssh_logins_total`, which `host.ssh.unknown_key` alerts on.
+  sshd's errors in a logged-in session stay errors.
+
+ant-measuring-the-database failing to reach a restarting database stays an
+error, like `database.down`: a database restarting too often should page.
+
 A scope's lines are named after their program, journald's `SYSLOG_IDENTIFIER`:
 systemd's own, in `init.scope`, are `systemd`, and a login's, in
 `session-1234.scope`, are `sshd` or `sudo`, where each login's scope would be a

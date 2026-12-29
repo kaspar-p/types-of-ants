@@ -88,6 +88,29 @@ transforms:
         # Not a role in Consul: roles.yaml keeps it, and no project's log metrics read it.
         .role = "host"
       }
+      # Lines at error that are normal, and say nothing is wrong: each is a warning, so the error
+      # counters and alerts leave it out. A database's own lines as it shuts down or starts, every
+      # deploy's. The silo losing a source that restarts, which subscriber_disconnected alerts on
+      # if it lasts. A caller hanging up on a query, like a closed Grafana panel or a log query
+      # that has its lines, which Go programs log as "context canceled" and Loki's querier as
+      # EOF. apt's daily runs timing out on the network, which their units ignore
+      # (ExecStartPre=-) before running apt anyway. sshd's errors before anyone logs in, from the
+      # internet's scanners on the router's 13xxx forwards (docs/libre-notes.md): a login it lets
+      # in counts in ant_lumberjack_ssh_logins_total, which host.ssh.unknown_key alerts on.
+      if .level == "error" {
+        message = to_string(.message) ?? ""
+        if match(message, r'\] FATAL:  (terminating connection due to administrator command|the database system is (shutting down|starting up)|terminating logical replication worker due to administrator command)$') ||
+          match(message, r'\] ERROR:  (apply worker for subscription "[^"]+" could not connect to the publisher: |could not send end-of-streaming message to primary: )') ||
+          contains(message, "context canceled") ||
+          contains(message, "msg=\"error notifying scheduler about finished query\" err=EOF") ||
+          (includes(["apt-daily", "apt-daily-upgrade"], .app) &&
+            message == "Timeout occurred while waiting for network connectivity.") ||
+          (.app == "ssh" &&
+            (match(message, r'^error: (kex_exchange_identification: |beginning MaxStartups throttling$|Protocol major versions differ: )') ||
+              ends_with(message, "[preauth]"))) {
+          .level = "warn"
+        }
+      }
 
   # Never emits, so the metrics sink's metrics_* matches a transform before any project has log
   # metrics in Consul: Vector refuses to start with an input that matches nothing.

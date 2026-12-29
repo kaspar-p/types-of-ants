@@ -434,6 +434,220 @@ tests:
     no_outputs_from:
       - metrics_log_errors
 
+  - name: apt's daily runs timing out on the network doesn't count as an error, apt runs anyway
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "Timeout occurred while waiting for network connectivity."
+          _SYSTEMD_UNIT: apt-daily.service
+          _SYSTEMD_SLICE: system.slice
+          _TRANSPORT: stdout
+          PRIORITY: "3"
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "Timeout occurred while waiting for network connectivity."
+          _SYSTEMD_UNIT: apt-daily-upgrade.service
+          _SYSTEMD_SLICE: system.slice
+          _TRANSPORT: stdout
+          PRIORITY: "3"
+    no_outputs_from:
+      - metrics_log_errors
+
+  - name: a database shutting down or starting up doesn't count as an error
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026-12-29 18:05:37.115 UTC [28760] FATAL:  terminating connection due to administrator command"
+          container_name: ant-archive
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026-12-29 18:05:37.301 UTC [28950] FATAL:  the database system is shutting down"
+          container_name: ant-archive
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026-12-29 18:05:37.301 UTC [28950] FATAL:  the database system is starting up"
+          container_name: ant-archive
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026-12-29 19:18:08.399 UTC [28679] FATAL:  terminating logical replication worker due to administrator command"
+          container_name: ant-archive
+    no_outputs_from:
+      - metrics_log_errors
+
+  - name: the silo losing a restarting source doesn't count as an error, subscriber_disconnected alerts on a lasting one
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026-12-29 18:05:42.329 UTC [31208] ERROR:  apply worker for subscription \"ant_archive_db\" could not connect to the publisher: connection to server at \"192.168.1.164\", port 3257 failed: Connection refused"
+          container_name: ant-archive
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026-12-29 18:05:37.402 UTC [31166] ERROR:  could not send end-of-streaming message to primary: SSL connection has been closed unexpectedly"
+          container_name: ant-archive
+    no_outputs_from:
+      - metrics_log_errors
+
+  - name: a caller hanging up doesn't count as an error, like a cancelled Loki or Grafana query
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "level=error ts=2026-12-29T18:57:18.162633769Z caller=scheduler_processor.go:313 component=querier org_id=fake frontend=127.0.0.1:3271 msg=\"error health checking\" err=\"rpc error: code = Canceled desc = context canceled\""
+          container_name: ant-archive
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "level=error ts=2026-12-29T18:57:18.147546675Z caller=scheduler_processor.go:185 component=querier org_id=fake msg=\"error notifying scheduler about finished query\" err=EOF addr=127.0.0.1:3271"
+          container_name: ant-archive
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "logger=datasources t=2026-12-29T18:07:42.831168854Z level=error msg=\"Failed getting data source\" err=\"context canceled\" uid=ant-monitor id=0 name= orgId=1"
+          container_name: ant-archive
+    no_outputs_from:
+      - metrics_log_errors
+
+  - name: a query timing out still counts as an error, it isn't the caller hanging up
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "level=error ts=2026-12-29T18:20:21.51670976Z caller=ratestore.go:301 msg=\"unable to get stream rates from ingester\" ingester=127.0.0.1:3271 err=\"rpc error: code = DeadlineExceeded desc = context deadline exceeded\""
+          container_name: ant-archive
+    outputs:
+      - extract_from: metrics_log_errors
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.tags.service, "ant-archive")
+
+  - name: the database exporter failing to connect still counts as an error, a database restarting too often should page
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "time=2026-12-29T18:05:45.794Z level=ERROR source=probe.go:81 msg=\"Error opening connection to database\" target=postgres://127.0.0.1:3257/typesofants err=\"error querying postgresql version: dial tcp 127.0.0.1:3257: connect: connection refused\""
+          container_name: ant-archive
+    outputs:
+      - extract_from: metrics_log_errors
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.tags.service, "ant-archive")
+
+  - name: apt's daily run failing otherwise counts toward the host's errors
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "E: Failed to fetch http://ports.ubuntu.com/ubuntu-ports/dists/jammy/InRelease"
+          _SYSTEMD_UNIT: apt-daily.service
+          _SYSTEMD_SLICE: system.slice
+          _TRANSPORT: stdout
+          PRIORITY: "3"
+    outputs:
+      - extract_from: metrics_log_errors
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.tags.service, "apt-daily")
+              assert_eq!(.tags.role, "host")
+
+  - name: sshd's errors before a login don't count as errors, they're the internet's scanners on the router's forwards
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "error: kex_exchange_identification: Connection closed by remote host"
+          _SYSTEMD_UNIT: ssh.service
+          _SYSTEMD_SLICE: system.slice
+          SYSLOG_IDENTIFIER: sshd
+          _TRANSPORT: syslog
+          PRIORITY: "3"
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "error: kex_exchange_identification: client sent invalid protocol identifier \"GET / HTTP/1.1\""
+          _SYSTEMD_UNIT: ssh.service
+          _SYSTEMD_SLICE: system.slice
+          SYSLOG_IDENTIFIER: sshd
+          _TRANSPORT: syslog
+          PRIORITY: "3"
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "error: kex_exchange_identification: read: Connection reset by peer"
+          _SYSTEMD_UNIT: ssh.service
+          _SYSTEMD_SLICE: system.slice
+          SYSLOG_IDENTIFIER: sshd
+          _TRANSPORT: syslog
+          PRIORITY: "3"
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "error: kex_exchange_identification: banner line contains invalid characters"
+          _SYSTEMD_UNIT: ssh.service
+          _SYSTEMD_SLICE: system.slice
+          SYSLOG_IDENTIFIER: sshd
+          _TRANSPORT: syslog
+          PRIORITY: "3"
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "error: beginning MaxStartups throttling"
+          _SYSTEMD_UNIT: ssh.service
+          _SYSTEMD_SLICE: system.slice
+          SYSLOG_IDENTIFIER: sshd
+          _TRANSPORT: syslog
+          PRIORITY: "3"
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "error: Protocol major versions differ: 2 vs. 1"
+          _SYSTEMD_UNIT: ssh.service
+          _SYSTEMD_SLICE: system.slice
+          SYSLOG_IDENTIFIER: sshd
+          _TRANSPORT: syslog
+          PRIORITY: "3"
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "fatal: Access denied for user admin by PAM account configuration [preauth]"
+          _SYSTEMD_UNIT: ssh.service
+          _SYSTEMD_SLICE: system.slice
+          SYSLOG_IDENTIFIER: sshd
+          _TRANSPORT: syslog
+          PRIORITY: "3"
+    no_outputs_from:
+      - metrics_log_errors
+
+  - name: sshd's error in a logged-in session still counts toward the host's errors
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "pam_systemd(sshd:session): Failed to create session: Transaction for systemd-logind.service/start is destructive (systemd-binfmt.service has 'stop' job queued, but 'start' is included in transaction)."
+          _SYSTEMD_UNIT: ssh.service
+          _SYSTEMD_SLICE: system.slice
+          SYSLOG_IDENTIFIER: sshd
+          _TRANSPORT: syslog
+          PRIORITY: "3"
+    outputs:
+      - extract_from: metrics_log_errors
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.tags.service, "ssh")
+              assert_eq!(.tags.role, "host")
+
   - name: an SSH login by key counts toward the host's logins, by its user, method and key
     inputs:
       - insert_at: labeled

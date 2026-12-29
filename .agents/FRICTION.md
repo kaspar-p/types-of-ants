@@ -1206,7 +1206,13 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       forwards.** sshd logs `Invalid user ... from <public ip>` and
       `MaxStartups throttling` (about 1000 an hour on 004 and 006 on
       2026-12-29). That's the docs/libre-notes.md debugging forward, not a
-      breach: all seven offer only `publickey`. Seen 2026-12-29 1x.
+      breach: all seven offer only `publickey`. Seen 2026-12-29 2x: at 21:00
+      their `kex_exchange_identification` and `MaxStartups throttling` errors
+      fired host.log.errors service=ssh on 003 and 004. Kaspar keeps the
+      forwards, so ant-lumberjack calls sshd's errors before a login warnings.
+      A wordlist of invalid users hits only 004 and 006 (about 1850 a day each
+      since 2026-12-29 14:30 UTC), enough for MaxStartups to refuse the
+      laptop's own SSH there now and then.
 - [ ] `knowledge` **ant can't read the system journal, and Loki keeps only the
       text.** ant is in ant, lp, ants and docker, not systemd-journal or adm,
       so `journalctl -u ssh` over SSH shows nothing without sudo, and the sink
@@ -1219,3 +1225,20 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       Connection refused)` from nginx, at error. The replay also took 2.9 of
       005's cores, enough to make 005 and 006 suspect in Consul. Seen
       2026-12-29 1x.
+- [ ] `bug` **A Consul server takes 90s to stop.** On SIGTERM it leaves the
+      cluster, then keeps answering "No cluster leader" until systemd's
+      TimeoutStopSec kills it, so every ant-matchmaker deploy holds each
+      server's host_deployment for 90s (95s on 001 on 2026-12-24, 91s on 001
+      and 004 on 2026-12-29). Clients stop in seconds. Seen 2026-12-29 1x.
+- [ ] `bug` **ant-matchmaker deploys 003 and 004 in one wave, and ant-notary
+      is on 004.** Two of three servers restart at once, and while 004's
+      agent is down (90s, see above) ant-notary isn't in the catalog, so any
+      identity unit first asking for a certificate then gets none: 003 hit
+      ANT-ERR-217 after 60s on 2026-12-29 and never restarted. Seen
+      2026-12-29 1x.
+- [ ] `bug` **ant-host-agent can't unwind to a version whose anthill.json lists
+      secrets as strings.** Putting the version before back reads its
+      manifest, and `"secrets": ["consul_gossip_encryption_key"]` (ant-
+      matchmaker 803, 2026-12-24) fails ANT-ERR-026 "expected struct
+      AnthillSecret", so the unwind 500s and leaves `current` on the new
+      version with the old process still running. Seen 2026-12-29 1x.
