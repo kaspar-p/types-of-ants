@@ -1180,3 +1180,14 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       numbers are unique, so they only belong to a single user"**, but pending
       codes aren't unique per user, so it cancels other users' codes (#3107).
       Seen 2026-12-27 1x.
+- [ ] `knowledge` **Internet SSH scanners reach every host through the 13xxx
+      forwards.** sshd logs `Invalid user ... from <public ip>` and
+      `MaxStartups throttling` (about 1000 an hour on 004 and 006 on
+      2026-12-29). That's the docs/libre-notes.md debugging forward, not a
+      breach: all seven offer only `publickey`. Seen 2026-12-29 1x.
+- [ ] `knowledge` **ant can't read the system journal, and Loki keeps only the
+      text.** ant is in ant, lp, ants and docker, not systemd-journal or adm,
+      so `journalctl -u ssh` over SSH shows nothing without sudo, and the sink
+      sends `codec: text`, so a line's journal fields (SYSLOG_IDENTIFIER,
+      _SYSTEMD_UNIT) aren't in Loki either. Its `app` label says the unit.
+      Seen 2026-12-29 1x.

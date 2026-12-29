@@ -433,3 +433,59 @@ tests:
           PRIORITY: "6"
     no_outputs_from:
       - metrics_log_errors
+
+  - name: an SSH login by key counts toward the host's logins, by its user, method and key
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "Accepted publickey for ant from 192.168.1.165 port 64160 ssh2: ED25519 SHA256:UpIFBDUhqphxqR5w45UB0HmKCjED5/gCi8eswBBWM0w"
+          _SYSTEMD_UNIT: ssh.service
+          _SYSTEMD_SLICE: system.slice
+          SYSLOG_IDENTIFIER: sshd
+          _TRANSPORT: syslog
+          PRIORITY: "6"
+    outputs:
+      - extract_from: metrics_ssh_logins
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.name, "ssh_logins_total")
+              assert_eq!(.namespace, "ant_lumberjack")
+              assert_eq!(.tags.user, "ant")
+              assert_eq!(.tags.method, "publickey")
+              assert_eq!(.tags.key, "SHA256:UpIFBDUhqphxqR5w45UB0HmKCjED5/gCi8eswBBWM0w")
+
+  - name: an SSH login by password counts toward the host's logins, with no key
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "Accepted password for root from 77.91.122.11 port 13201 ssh2"
+          _SYSTEMD_UNIT: ssh.service
+          _SYSTEMD_SLICE: system.slice
+          SYSLOG_IDENTIFIER: sshd
+          _TRANSPORT: syslog
+          PRIORITY: "6"
+    outputs:
+      - extract_from: metrics_ssh_logins
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.tags.user, "root")
+              assert_eq!(.tags.method, "password")
+              assert_eq!(.tags.key, "none")
+
+  - name: a refused SSH attempt isn't a login
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "Invalid user topsftp from 77.91.65.100 port 30791"
+          _SYSTEMD_UNIT: ssh.service
+          _SYSTEMD_SLICE: system.slice
+          SYSLOG_IDENTIFIER: sshd
+          _TRANSPORT: syslog
+          PRIORITY: "6"
+    no_outputs_from:
+      - metrics_ssh_logins

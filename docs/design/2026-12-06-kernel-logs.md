@@ -51,6 +51,10 @@ service's, as `ant_lumberjack_log_errors_total{service, role}`: a host line's
 Each host's ant-lumberjack is its own Prometheus target, so `instance` names the
 host.
 
+It counts every SSH login sshd lets in, its `Accepted` lines from `ssh.service`,
+as `ant_lumberjack_ssh_logins_total{user, method, key}`: `key` is the key's
+SHA256 fingerprint, or `none` for a login by password or keyboard.
+
 ### Reading
 
 ```
@@ -77,6 +81,12 @@ In the `hosts` group of `projects/ant-monitor/alerts.yaml`:
   the last 10 minutes, per host and `service`, a counter's first one included.
   It covers what has no counter of its own: SD card timeouts, I/O errors on
   other filesystems, the OOM killer, and the host's units' errors.
+- **`host.ssh.unknown_key`** (critical): an SSH login in the last 10 minutes by
+  any key but the laptop's, or by none, per host, user, method and key, the
+  first one included. Every host authorizes only that key and no passwords
+  (`images/hosts.describe.json`'s `sshd`), so one means a host's
+  `authorized_keys` or sshd changed. The rule is the only place the key is
+  named.
 
 ### Tests
 
@@ -89,7 +99,8 @@ In the `hosts` group of `projects/ant-monitor/alerts.yaml`:
   only `since_now` off and the journal's directory set. Unit lines at info and
   warning are kept, debug lines only from the kernel and typesofants.slice.
 - `projects/ant-monitor/alerts.test.yaml`: growing btrfs errors alert, a count
-  that doesn't grow doesn't, and the host's error lines alert.
+  that doesn't grow doesn't, the host's error lines alert, and an SSH login by
+  another key or a password alerts while the laptop's doesn't.
 
 ## Later
 

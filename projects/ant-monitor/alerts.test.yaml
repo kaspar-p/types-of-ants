@@ -164,6 +164,35 @@ tests:
         alertname: host.log.errors
         exp_alerts: []
 
+  # Every host authorizes only the laptop's key, see images/hosts.describe.json's sshd.
+  - name: an SSH login by any other key alerts, the first one too, and by password
+    interval: 1m
+    input_series:
+      - series: 'ant_lumberjack_ssh_logins_total{job="ant-lumberjack", instance="antworker004", user="ant", method="publickey", key="SHA256:AAAAotherkeyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}'
+        values: "_ _ _ 1 1 1"
+      - series: 'ant_lumberjack_ssh_logins_total{job="ant-lumberjack", instance="antworker006", user="root", method="password", key="none"}'
+        values: "0 0 0 1 1 1"
+      - series: 'ant_lumberjack_ssh_logins_total{job="ant-lumberjack", instance="antworker004", user="ant", method="publickey", key="SHA256:UpIFBDUhqphxqR5w45UB0HmKCjED5/gCi8eswBBWM0w"}'
+        values: "0 2 4 6 8 10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: host.ssh.unknown_key
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: antworker004, user: ant, method: publickey, key: "SHA256:AAAAotherkeyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
+            exp_annotations: {summary: "antworker004 let ant in over SSH by publickey with key SHA256:AAAAotherkeyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA, not the laptop's, see ah tool logs ssh:host --host antworker004 --grep Accepted"}
+          - exp_labels: {severity: critical, instance: antworker006, user: root, method: password, key: none}
+            exp_annotations: {summary: "antworker006 let root in over SSH by password with key none, not the laptop's, see ah tool logs ssh:host --host antworker006 --grep Accepted"}
+
+  - name: SSH logins by the laptop's key don't alert
+    interval: 1m
+    input_series:
+      - series: 'ant_lumberjack_ssh_logins_total{job="ant-lumberjack", instance="antworker004", user="ant", method="publickey", key="SHA256:UpIFBDUhqphxqR5w45UB0HmKCjED5/gCi8eswBBWM0w"}'
+        values: "_ _ _ 1 2 3"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: host.ssh.unknown_key
+        exp_alerts: []
+
   # antworker003's grew 2-4 MB an hour for a week, z3fold's handles left behind by zswap.
   - name: unreclaimable slab growing 48 MB a day is growing
     interval: 1h

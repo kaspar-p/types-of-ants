@@ -285,6 +285,22 @@ it, or starts it again when it was already there. Without hosts it applies to
 every host `ant-host-agent` deploys to, and it asks once for the `ant` user's
 sudo password.
 
+## PipeWire
+
+Ubuntu's image turns on PipeWire, a desktop's audio, for every user, so each SSH
+login starts it in the `ant` user's session, where it logs an error for the
+missing `pactl`. ant-lumberjack counts that toward `host.log.errors`, which then
+fires on a day of logins. Mask it for every user, once: the mask is kept in
+`/etc/systemd/user/`, across reboots and upgrades.
+
+```bash
+ssh -t antworker<num>.hosts.typesofants.org \
+  'sudo systemctl --global mask pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service wireplumber.service'
+```
+
+The next login starts none of them, and `ah tool logs user@1001:host --host
+antworker<num> --level error` stays empty.
+
 ## Record in `services.jsonc`
 
 Record the host in `services.jsonc` to receive deployments. Mark at least

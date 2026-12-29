@@ -59,3 +59,31 @@ transforms:
         tags:
           service: '{{ "{{ service }}" }}'
           role: '{{ "{{ role }}" }}'
+
+  # Every SSH login sshd lets in, per user, method and key, so ant-monitor's host.ssh.unknown_key
+  # alerts on one by any key but the laptop's. A login by password or keyboard has no key. sshd runs
+  # as ssh.service, and says which key it took on the line it lets a login in with.
+  ssh_logins:
+    type: remap
+    inputs: ["labeled_roles"]
+    source: |
+      if .role != "host" || .app != "ssh" {
+        abort
+      }
+      login, err = parse_regex(string(.message) ?? "", r'^Accepted (?P<method>\S+) for (?P<user>\S+) from \S+ port \d+ ssh2(?:: \S+ (?P<key>SHA256:\S+))?')
+      if err != null {
+        abort
+      }
+      . = {"user": login.user, "method": login.method, "key": string(login.key) ?? "none"}
+  metrics_ssh_logins:
+    type: log_to_metric
+    inputs: ["ssh_logins"]
+    metrics:
+      - type: counter
+        field: user
+        namespace: ant_lumberjack
+        name: ssh_logins_total
+        tags:
+          user: '{{ "{{ user }}" }}'
+          method: '{{ "{{ method }}" }}'
+          key: '{{ "{{ key }}" }}'

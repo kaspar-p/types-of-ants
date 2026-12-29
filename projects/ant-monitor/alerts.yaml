@@ -89,6 +89,23 @@ groups:
         annotations:
           summary: "{{ $labels.instance }} logged {{ $value | printf \"%.0f\" }} errors from {{ $labels.service }} in 10 minutes, see ah tool logs {{ $labels.service }}:host --host {{ $labels.instance }} --level error"
 
+      # Every host authorizes only the laptop's key and no passwords (images/hosts.describe.json's
+      # sshd), so a login by any other key, or none, means a host's authorized_keys or sshd changed.
+      # This is the only place the key is named. Counted like host.log.errors, the first one too.
+      - alert: host.ssh.unknown_key
+        expr: >
+          sum by (instance, user, method, key) (
+            (
+              ant_lumberjack_ssh_logins_total{key!="SHA256:UpIFBDUhqphxqR5w45UB0HmKCjED5/gCi8eswBBWM0w"}
+                unless ant_lumberjack_ssh_logins_total offset 10m
+            ) * 1
+            or increase(ant_lumberjack_ssh_logins_total{key!="SHA256:UpIFBDUhqphxqR5w45UB0HmKCjED5/gCi8eswBBWM0w"}[10m])
+          ) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} let {{ $labels.user }} in over SSH by {{ $labels.method }} with key {{ $labels.key }}, not the laptop's, see ah tool logs ssh:host --host {{ $labels.instance }} --grep Accepted"
+
   - name: sites
     rules:
       # ant-just-checking-in's probes, from outside like a visitor, once over each IP protocol.
