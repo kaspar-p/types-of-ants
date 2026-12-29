@@ -2,4 +2,6 @@
 
 set -euo pipefail
 
-exec "${NODE_BIN:-/home/ant/.nvm/versions/node/current}" ./server.js
+# ant-library-nodejs serves the standalone build in place of its server.js, over mutual TLS to
+# tls.callers.
+exec "${NODE_BIN:-/home/ant/.nvm/versions/node/current}" ./node_modules/ant-library-nodejs/src/next.js

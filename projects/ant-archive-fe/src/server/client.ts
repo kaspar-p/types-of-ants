@@ -1,42 +1,8 @@
-import { readFile, stat } from "node:fs/promises";
-import { Agent, request } from "node:https";
+import { request } from "node:https";
 import { Readable } from "node:stream";
+import { identityAgent } from "ant-library-nodejs/tls";
 
 import { resolve } from "./discovery.ts";
-
-/**
- * A certificate, its key and the roots it trusts, as spiffe-helper writes them, outside the
- * project: the build has none of them to trace (turbopackIgnore).
- */
-const FILES = ["cert.pem", "key.pem", "roots.pem"];
-
-/** The agent presenting this process's certificate, built again whenever spiffe-helper rewrites it. */
-let identity: { stamp: string; agent: Agent } | undefined;
-
-async function identityAgent(): Promise<Agent> {
-  // Where ant-host-agent tells a service with an identity its files are, as identity.rs says.
-  const dir = process.env.TYPESOFANTS_TLS_DIR;
-  if (!dir) {
-    throw new Error(
-      `calling a service serving mutual TLS needs TYPESOFANTS_TLS_DIR`,
-    );
-  }
-  const stamp = (
-    await Promise.all(
-      FILES.map((file) => stat(/*turbopackIgnore: true*/ `${dir}/${file}`)),
-    )
-  )
-    .map((s) => `${s.mtimeMs}:${s.size}`)
-    .join(",");
-  if (identity?.stamp !== stamp) {
-    const [cert, key, ca] = await Promise.all(
-      FILES.map((file) => readFile(/*turbopackIgnore: true*/ `${dir}/${file}`)),
-    );
-    // No keep-alive: an agent replaced at a renewal holds no connections open.
-    identity = { stamp, agent: new Agent({ cert, key, ca }) };
-  }
-  return identity.agent;
-}
 
 /**
  * GETs `route` from an instance of `service`, like ant_library::http::Client: over mutual TLS as
@@ -60,7 +26,7 @@ export async function call(
   }
   if (!endpoint.role) throw new Error(`${service} registered no role`);
 
-  const agent = await identityAgent();
+  const agent = identityAgent();
   return new Promise((ok, fail) => {
     const req = request(
       {

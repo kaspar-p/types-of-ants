@@ -11,5 +11,5 @@
     "primary": 3284
   },
   "secrets": [{ "name": "ant_archive_fe_token", "format": "text" }],
-  "tls": { "callers": [] }
+  "tls": { "callers": ["service.ant-gateway", "user.kasparpoland"] }
 }

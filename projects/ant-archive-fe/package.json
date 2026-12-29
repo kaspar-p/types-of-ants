@@ -10,6 +10,7 @@
     "test": "node --test 'src/**/*.test.ts'"
   },
   "dependencies": {
+    "ant-library-nodejs": "file:../ant-library-nodejs",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
