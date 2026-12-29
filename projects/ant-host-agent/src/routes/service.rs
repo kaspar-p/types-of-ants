@@ -29,8 +29,8 @@ use tracing::{debug, error, info, instrument, warn};
 use std::default::Default;
 
 use ant_library::identity::{
-    identity_unit, AGENT_SOCKET, CERTIFICATE_FILE, KEY_FILE, NOTARY_AGENT_SERVICE_ID, ROOTS_FILE,
-    TLS_DIR_VAR,
+    identity_unit, AGENT_SOCKET, CERTIFICATE_FILE, KEY_FILE, MACHINE_SERVICE_ID,
+    NOTARY_AGENT_SERVICE_ID, ROOTS_FILE, TLS_DIR_VAR,
 };
 
 use crate::{
@@ -161,21 +161,27 @@ WantedBy=multi-user.target
 
 /// What a service's unit says about its identity, from its anthill.json's `tls`.
 struct UnitIdentity {
-    /// Each name its callers admit in its role that can be listed: `user.*` lists none.
+    /// Each name its callers admit in its role that can be listed: `user.*` lists none. Then
+    /// `agent`, the host's agent, which reads what the service serves each minute
+    /// (`certificates.rs`).
     callers: Vec<String>,
     /// Its `tls.reload` script.
     reload: Option<String>,
 }
 
 impl UnitIdentity {
-    fn new(tls: &anthill_manifest::AnthillTls, role: &str) -> Self {
+    fn new(tls: &anthill_manifest::AnthillTls, role: &str, agent: Option<String>) -> Self {
+        let mut callers: Vec<String> = tls
+            .callers
+            .iter()
+            .filter_map(|entry| ant_library::tls::names(entry, role))
+            .flatten()
+            .collect();
+        if tls.serves() {
+            callers.extend(agent);
+        }
         UnitIdentity {
-            callers: tls
-                .callers
-                .iter()
-                .filter_map(|entry| ant_library::tls::names(entry, role))
-                .flatten()
-                .collect(),
+            callers,
             reload: tls.reload.clone(),
         }
     }
@@ -495,7 +501,11 @@ async fn ensure_systemd(
     let unit_identity = match &manifest.tls {
         Some(tls) => {
             let role = crate::consul::role_for(manifest, install_dir)?;
-            Some(UnitIdentity::new(tls, &role.to_string()))
+            // None before the agent has its own certificate, as on a new host.
+            let agent = ant_library::tls::Files::new(tls_dir(credstore_dir, MACHINE_SERVICE_ID))
+                .name()
+                .ok();
+            Some(UnitIdentity::new(tls, &role.to_string(), agent))
         }
         None => None,
     };

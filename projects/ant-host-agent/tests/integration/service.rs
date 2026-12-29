@@ -1043,6 +1043,30 @@ async fn enable_service_returns_200_names_a_tls_projects_callers() {
     );
 }
 
+/// The host's agent reads what each service serves, as its own identity, so a program listing its
+/// callers by name admits it too.
+#[test]
+#[traced_test]
+async fn enable_service_returns_200_admits_the_hosts_agent_to_a_tls_project() {
+    let fixture = TestFixture::new(function_name!()).await;
+    let agent_tls = fixture
+        .credstore_dir
+        .join(ant_library::identity::MACHINE_SERVICE_ID)
+        .join("tls");
+    std::fs::create_dir_all(&agent_tls).unwrap();
+    ant_library_test::tls_fixture::Ca::new("test root").issue_into("machine.antworker004", &agent_tls);
+    install_with_reload(&fixture, "v1").await;
+    issue(&fixture);
+
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    let unit = std::fs::read_to_string(fixture.unit_dir.join("proj1.service")).unwrap();
+    assert_contains!(
+        unit,
+        "Environment=TYPESOFANTS_TLS_CALLERS=service.ant-monitor.beta,service.ant-monitor.infra,user.kasparpoland,machine.antworker004\n"
+    );
+}
+
 /// A version whose program reads its certificate by itself leaves no reload behind.
 #[test]
 #[traced_test]
