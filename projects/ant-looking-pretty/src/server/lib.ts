@@ -43,7 +43,9 @@ async function discoveredBaseUrl(): Promise<string> {
   if (backend === undefined) {
     throw new Error("no ant-on-the-web in service discovery");
   }
-  return `http://${backend.address}:${backend.port}`;
+  // Over mutual TLS to an instance that registered it, as connections.ts calls it.
+  const scheme = backend.scheme === "https" ? "https" : "http";
+  return `${scheme}://${backend.address}:${backend.port}`;
 }
 
 export async function getEndpoint(path: string): Promise<URL> {

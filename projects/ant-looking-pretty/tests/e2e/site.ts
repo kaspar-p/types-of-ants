@@ -21,6 +21,8 @@ export const PORT = 3299;
 const ENVIRONMENT = process.argv[2] ?? "e2e";
 const SITE_PORT = Number(process.argv[3] ?? PORT);
 const STANDALONE = join(import.meta.dirname, "../../.next/standalone");
+/** What serves the standalone build, as .anthill/run.sh runs it on a host. */
+const SERVER = "node_modules/ant-library-nodejs/src/next.js";
 
 /** Who a visitor with the auth cookie is. */
 const USER = {
@@ -363,7 +365,7 @@ async function freePort(): Promise<number> {
 }
 
 async function main() {
-  if (!existsSync(join(STANDALONE, "server.js"))) {
+  if (!existsSync(join(STANDALONE, SERVER))) {
     throw new Error("no standalone build, run `npm run test:e2e`");
   }
   const children: ChildProcess[] = [];
@@ -426,7 +428,7 @@ async function main() {
   });
 
   const frontendPort = await freePort();
-  const frontend = spawn(process.execPath, ["server.js"], {
+  const frontend = spawn(process.execPath, [SERVER], {
     cwd: STANDALONE,
     stdio: "inherit",
     env: {

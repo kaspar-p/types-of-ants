@@ -32,5 +32,8 @@
   },
   "observability": {
     "alerts": "alerts.yaml"
+  },
+  "tls": {
+    "callers": ["service.ant-gateway", "user.kasparpoland"]
   }
 }

@@ -1,0 +1,21 @@
+{
+  "name": "ant-library-nodejs",
+  "version": "0.0.0",
+  "private": true,
+  "description": "What every typesofants Node.js service shares, like ant-library is for the Rust ones",
+  "type": "module",
+  "files": [
+    "src/*.js",
+    "src/*.d.ts",
+    "!src/*.test.*"
+  ],
+  "exports": {
+    "./tls": {
+      "types": "./src/tls.d.ts",
+      "default": "./src/tls.js"
+    }
+  },
+  "scripts": {
+    "test": "node --test 'src/**/*.test.ts'"
+  }
+}

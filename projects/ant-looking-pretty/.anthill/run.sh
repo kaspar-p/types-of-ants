@@ -6,4 +6,6 @@ set -euo pipefail
 # connection first instead of sending a request down one Node closed after its default 5s.
 export KEEP_ALIVE_TIMEOUT=65000
 
-exec "${NODE_BIN:-/home/ant/.nvm/versions/node/current}" ./server.js
+# ant-library-nodejs serves the standalone build in place of its server.js, over mutual TLS to
+# tls.callers.
+exec "${NODE_BIN:-/home/ant/.nvm/versions/node/current}" ./node_modules/ant-library-nodejs/src/next.js

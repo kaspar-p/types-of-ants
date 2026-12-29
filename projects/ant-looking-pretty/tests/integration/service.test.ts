@@ -1,18 +1,22 @@
 import assert from "node:assert/strict";
 import { ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdtempSync } from "node:fs";
 import { createServer, Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
+import {
+  assertBuilt,
+  SERVER,
+  STANDALONE,
+  startConsul,
+  until,
+} from "./fixture.ts";
+
 /**
  * The standalone build, run like a host runs it: it finds ant-on-the-web through a real Consul
- * agent, and serves its metrics on METRICS_PORT. `npm run test:integration` builds it first.
+ * agent, and serves its metrics on METRICS_PORT.
  */
-const STANDALONE = join(import.meta.dirname, "../../.next/standalone");
-
 const base = 19000 + Math.floor(Math.random() * 400);
 const CONSUL_PORT = base;
 const PORT = base + 400;
@@ -136,60 +140,9 @@ function fakeBackend(): Promise<Server> {
   );
 }
 
-async function until(ready: () => Promise<boolean>, what: string) {
-  for (let attempt = 0; attempt < 300; attempt++) {
-    try {
-      if (await ready()) return;
-    } catch {
-      // Not listening yet.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(`${what} never became ready`);
-}
-
 before(async () => {
-  assert.ok(
-    existsSync(join(STANDALONE, "server.js")),
-    "no standalone build, run `npm run test:integration`",
-  );
-
-  consul = spawn(
-    "consul",
-    [
-      "agent",
-      "-dev",
-      "-node",
-      "test-node1",
-      "-bind",
-      "127.0.0.1",
-      "-client",
-      "127.0.0.1",
-      "-http-port",
-      String(CONSUL_PORT),
-      "-serf-lan-port",
-      String(CONSUL_PORT + 1200),
-      "-server-port",
-      String(CONSUL_PORT + 1600),
-      "-dns-port",
-      "-1",
-      "-grpc-port",
-      "-1",
-      // Dev mode opens gRPC over TLS on 8503 otherwise, which a second agent can't.
-      "-grpc-tls-port",
-      "-1",
-      // Another agent on this machine has the default WAN port.
-      "-serf-wan-port",
-      "-1",
-      "-data-dir",
-      mkdtempSync(join(tmpdir(), "consul-")),
-    ],
-    { stdio: "ignore" },
-  );
-  await until(async () => {
-    const res = await fetch(`http://127.0.0.1:${CONSUL_PORT}/v1/status/leader`);
-    return res.ok && (await res.text()).length > 2;
-  }, "consul");
+  assertBuilt();
+  consul = await startConsul(CONSUL_PORT);
 
   backend = await fakeBackend();
   const res = await fetch(
@@ -207,7 +160,7 @@ before(async () => {
   );
   assert.equal(res.status, 200);
 
-  frontend = spawn(process.execPath, ["server.js"], {
+  frontend = spawn(process.execPath, [SERVER], {
     cwd: STANDALONE,
     env: {
       NODE_ENV: "production",

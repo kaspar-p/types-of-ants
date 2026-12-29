@@ -8,8 +8,13 @@ const nextConfig = {
 
   trailingSlash: true,
 
-  // Loaded from node_modules instead of bundled: every route shares one prom-client.
-  serverExternalPackages: ["prom-client"],
+  // Loaded from node_modules instead of bundled: every route shares one prom-client, and one
+  // ant-library-nodejs, whose next.js serves the build (.anthill/run.sh).
+  serverExternalPackages: ["prom-client", "ant-library-nodejs"],
+  // No page imports next.js, which runs the server: the standalone build needs it all the same.
+  outputFileTracingIncludes: {
+    "/*": ["./node_modules/ant-library-nodejs/src/*.js"],
+  },
 
   // See docs/debug/2025may03.md for a learning!
   // https://nextjs.org/docs/app/api-reference/config/next-config-js/generateBuildId

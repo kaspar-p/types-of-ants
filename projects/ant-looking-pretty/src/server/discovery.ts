@@ -6,12 +6,14 @@ import { log } from "./log.ts";
 export type Endpoint = {
   address: string;
   port: number;
+  /** `https` for an instance serving mutual TLS, as ant-host-agent registers it. */
+  scheme?: string;
 };
 
 /** The parts of a Consul health entry a lookup reads. */
 type HealthEntry = {
   Node: { Address: string };
-  Service: { Address: string; Port: number };
+  Service: { Address: string; Port: number; Meta?: Record<string, string> };
 };
 
 function endpoints(entries: HealthEntry[]): Endpoint[] {
@@ -19,6 +21,7 @@ function endpoints(entries: HealthEntry[]): Endpoint[] {
     // The service's address is only set to override its node's.
     address: entry.Service.Address || entry.Node.Address,
     port: entry.Service.Port,
+    ...(entry.Service.Meta?.scheme && { scheme: entry.Service.Meta.scheme }),
   }));
 }
 

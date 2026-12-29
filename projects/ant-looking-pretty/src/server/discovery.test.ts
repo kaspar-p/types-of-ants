@@ -79,6 +79,7 @@ async function register(
   role: string,
   address: string,
   port: number,
+  meta: Record<string, string> = {},
 ): Promise<string> {
   const id = `${service}-${nextId++}`;
   const res = await fetch(`${consulUrl}/v1/agent/service/register`, {
@@ -88,7 +89,7 @@ async function register(
       Name: service,
       Address: address,
       Port: port,
-      Meta: { role },
+      Meta: { role, ...meta },
     }),
   });
   assert.equal(res.status, 200);
@@ -110,6 +111,18 @@ test("resolve finds the instance of its own environment", async () => {
   assert.deepEqual(await sd.resolve("web-a"), {
     address: "10.0.0.1",
     port: 3231,
+  });
+});
+
+/** connections.ts calls an instance serving mutual TLS over it. */
+test("resolve finds the scheme the instance registered", async () => {
+  await register("web-tls", "prod", "10.0.0.9", 3231, { scheme: "https" });
+  const sd = discovery("prod");
+
+  assert.deepEqual(await sd.resolve("web-tls"), {
+    address: "10.0.0.9",
+    port: 3231,
+    scheme: "https",
   });
 });
 
