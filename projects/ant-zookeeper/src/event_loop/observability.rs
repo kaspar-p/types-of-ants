@@ -166,6 +166,15 @@ pub(crate) fn scope_alerts(alerts: &str, project: &str) -> Result<String, anyhow
     Ok(scoped)
 }
 
+/// The roles a project registering as `role` is never deployed as: global infrastructure has no
+/// environment of its own, and an environment's project never serves as infra.
+fn roles_it_cannot_have(role: &Role) -> Vec<Role> {
+    match role {
+        Role::Infra => vec![Role::Prod, Role::Beta, Role::Dev],
+        Role::Prod | Role::Beta | Role::Dev => vec![Role::Infra],
+    }
+}
+
 /// One kind of a project's observability: which file anthill.json names, and how it's prepared
 /// for the config every project shares.
 struct Contribution {
@@ -205,6 +214,13 @@ async fn push_step(
     let role = role(&manifest(deployed.to_string()).await?, environment)?;
     let key = format!("{prefix}/{role}/{project}");
     let what = contribution.what;
+
+    // A project moved into or out of global infrastructure leaves its key under the role it had.
+    for other in roles_it_cannot_have(&role) {
+        let stale = format!("{prefix}/{other}/{project}");
+        info!("Removing {project}'s {what} for {other} at {stale}, being {role}");
+        state.consul.delete(&stale).await?;
+    }
 
     let declared = match revision {
         Some(revision) => manifest(revision.to_string())

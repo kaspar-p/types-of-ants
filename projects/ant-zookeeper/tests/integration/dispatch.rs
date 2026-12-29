@@ -1127,6 +1127,76 @@ async fn dispatch_observability_log_metrics_removes_what_the_manifest_dropped() 
     );
 }
 
+/// A project moved out of global infrastructure leaves no log metrics as infra: an environment's
+/// project never serves as infra.
+#[test]
+#[traced_test]
+async fn dispatch_observability_log_metrics_removes_the_projects_infra_ones() {
+    let fixture = Fixture::new(function_name!()).await;
+    let infra = "typesofants/observability/log_metrics/infra/ant-host-agent";
+    fixture
+        .state
+        .consul
+        .put(infra, "\"infra_old\": {}\n")
+        .await
+        .unwrap();
+    let revision_id = observability_revision(&fixture).await;
+
+    dispatch(
+        fixture.state.clone(),
+        log_metrics_dispatch(&revision_id, DispatchDirection::Deploy),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(fixture.state.consul.get(infra).await.unwrap(), None);
+    assert!(fixture
+        .state
+        .consul
+        .get(LOG_METRICS_KEY)
+        .await
+        .unwrap()
+        .is_some());
+}
+
+/// A project moved to global infrastructure leaves no log metrics in an environment: it has none
+/// of its own.
+#[test]
+#[traced_test]
+async fn dispatch_observability_log_metrics_removes_global_infrastructures_environment_ones() {
+    let fixture = Fixture::new(function_name!()).await;
+    let beta = "typesofants/observability/log_metrics/beta/ant-host-agent";
+    for key in [LOG_METRICS_KEY, beta] {
+        fixture
+            .state
+            .consul
+            .put(key, "\"old\": {}\n")
+            .await
+            .unwrap();
+    }
+    let revision_id = revision_of_archive(
+        &fixture,
+        "ant-host-agent-infra-observability-v1",
+        b"hunter2",
+    )
+    .await;
+
+    dispatch(
+        fixture.state.clone(),
+        log_metrics_dispatch(&revision_id, DispatchDirection::Deploy),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        fixture.state.consul.get(LOG_METRICS_KEY).await.unwrap(),
+        None
+    );
+    assert_eq!(fixture.state.consul.get(beta).await.unwrap(), None);
+    let infra = "typesofants/observability/log_metrics/infra/ant-host-agent";
+    assert!(fixture.state.consul.get(infra).await.unwrap().is_some());
+}
+
 /// Rolling back the project's first revision leaves no log metrics behind.
 #[test]
 #[traced_test]
