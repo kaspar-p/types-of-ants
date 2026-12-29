@@ -132,6 +132,10 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       inside `service`. Seen 2026-12-29 1x.
 - [ ] `env` **No `yq` on the laptop, and no PyYAML.** Tests that need a
       rendered YAML's structure grep its lines instead. Seen 2026-12-29 1x.
+- [ ] `knowledge` **`sudo -n` over ssh pages.** ant has no passwordless sudo,
+      and the refusal is an error in sudo's log, so a read-only look fired
+      host.log.errors{service="sudo"} on antworker001. Read what ant can
+      read, or `ah tool logs`. Seen 2026-12-29 1x.
 
 - [ ] `knowledge` **A tmpfs Docker volume is empty to a process on a host.**
       Docker is the snap, whose daemon runs in snap's own mount namespace: a
