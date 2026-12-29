@@ -395,6 +395,13 @@ impl Collector for PoolCollector {
                 .encode(connections.encode_family(&[("state", connection_state)])?)?;
         }
 
+        ConstGauge::new(i64::from(self.0.config().max_size)).encode(encoder.encode_descriptor(
+            "db_pool_max_connections",
+            "Connections the database pool may hold at once: in use at this many, a checkout waits.",
+            None,
+            MetricType::Gauge,
+        )?)?;
+
         ConstCounter::new(stats.connections_created).encode(encoder.encode_descriptor(
             "db_pool_connections_opened",
             "Connections the database pool opened to the database.",

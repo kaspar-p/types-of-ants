@@ -54,7 +54,20 @@ before(async () => {
   throw new Error("consul never became ready");
 });
 
+/**
+ * Every discovery a test opened, closed here even when its test fails, or its watch keeps the
+ * process running.
+ */
+const opened: ServiceDiscovery[] = [];
+
+function discovery(role: string): ServiceDiscovery {
+  const sd = new ServiceDiscovery(HTTP_PORT, role);
+  opened.push(sd);
+  return sd;
+}
+
 after(() => {
+  opened.forEach((sd) => sd.close());
   consul.kill();
 });
 
@@ -92,50 +105,46 @@ async function deregister(id: string) {
 test("resolve finds the instance of its own environment", async () => {
   await register("web-a", "beta", "10.0.0.2", 3231);
   await register("web-a", "prod", "10.0.0.1", 3231);
-  const sd = new ServiceDiscovery(HTTP_PORT, "prod");
+  const sd = discovery("prod");
 
   assert.deepEqual(await sd.resolve("web-a"), {
     address: "10.0.0.1",
     port: 3231,
   });
-  sd.close();
 });
 
 test("resolve finds infrastructure from every environment", async () => {
   await register("web-b", "infra", "10.0.0.3", 3245);
-  const sd = new ServiceDiscovery(HTTP_PORT, "beta");
+  const sd = discovery("beta");
 
   assert.deepEqual(await sd.resolve("web-b"), {
     address: "10.0.0.3",
     port: 3245,
   });
-  sd.close();
 });
 
 /** Without its own address an instance is reached on its node's, as ant-host-agent registers. */
 test("resolve uses the node address when the instance has none", async () => {
   await register("web-c", "prod", "", 3231);
-  const sd = new ServiceDiscovery(HTTP_PORT, "prod");
+  const sd = discovery("prod");
 
   assert.deepEqual(await sd.resolve("web-c"), {
     address: "127.0.0.1",
     port: 3231,
   });
-  sd.close();
 });
 
 test("resolve finds nothing when only other environments run it", async () => {
   await register("web-d", "beta", "10.0.0.2", 3231);
-  const sd = new ServiceDiscovery(HTTP_PORT, "prod");
+  const sd = discovery("prod");
 
   assert.equal(await sd.resolve("web-d"), undefined);
-  sd.close();
 });
 
 /** A redeploy to another host shows up without a restart. */
 test("resolve follows an instance that moved", async () => {
   const old = await register("web-e", "prod", "10.0.0.1", 3231);
-  const sd = new ServiceDiscovery(HTTP_PORT, "prod");
+  const sd = discovery("prod");
   assert.equal((await sd.resolve("web-e"))?.address, "10.0.0.1");
 
   await register("web-e", "prod", "10.0.0.9", 3231);
@@ -149,5 +158,62 @@ test("resolve follows an instance that moved", async () => {
     address: "10.0.0.9",
     port: 3231,
   });
-  sd.close();
+});
+
+/** Where 100 lookups of `service` went, as address:port, sorted. */
+async function resolved(
+  sd: ServiceDiscovery,
+  service: string,
+): Promise<string[]> {
+  const found = new Set<string>();
+  for (let i = 0; i < 100; i++) {
+    const endpoint = await sd.resolve(service);
+    found.add(`${endpoint?.address}:${endpoint?.port}`);
+  }
+  return [...found].sort();
+}
+
+/**
+ * An instance at one of this host's own addresses is called without crossing the network, and
+ * isn't lost with another host. 127.0.0.1 is this host's, 10.0.0.x are other hosts'.
+ */
+test("resolve finds only the instance on its own host when one runs there", async () => {
+  await register("web-f", "prod", "127.0.0.1", 3255);
+  await register("web-f", "prod", "10.0.0.5", 3255);
+  await register("web-f", "prod", "10.0.0.6", 3255);
+  const sd = discovery("prod");
+
+  assert.deepEqual(await resolved(sd, "web-f"), ["127.0.0.1:3255"]);
+});
+
+/** Several instances on this host share its calls. */
+test("resolve finds every instance on its own host", async () => {
+  await register("web-g", "prod", "127.0.0.1", 3256);
+  await register("web-g", "prod", "127.0.0.1", 3257);
+  await register("web-g", "prod", "10.0.0.7", 3256);
+  const sd = discovery("prod");
+
+  // Each instance is missed by all 100 with a chance of (1/2)^100, about 8e-31.
+  assert.deepEqual(await resolved(sd, "web-g"), [
+    "127.0.0.1:3256",
+    "127.0.0.1:3257",
+  ]);
+});
+
+/**
+ * Without one on this host, callers spread over the other hosts' instances, with no load balancer
+ * between: each lookup picks any one, rather than every caller the first Consul lists.
+ */
+test("resolve finds every instance on other hosts when none runs on its own", async () => {
+  for (const address of ["10.0.0.8", "10.0.0.9", "10.0.0.10"]) {
+    await register("web-h", "prod", address, 3255);
+  }
+  const sd = discovery("prod");
+
+  // Each instance is missed by all 100 with a chance of (2/3)^100, about 2e-18.
+  assert.deepEqual(await resolved(sd, "web-h"), [
+    "10.0.0.10:3255",
+    "10.0.0.8:3255",
+    "10.0.0.9:3255",
+  ]);
 });

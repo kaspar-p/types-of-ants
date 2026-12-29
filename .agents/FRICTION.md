@@ -266,7 +266,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **zsh doesn't split `$F`.** `F="a b"; git checkout -- $F` passes one
       path "a b". Write the paths out or use an array.
 - [ ] **`ah tool` needs to run inside the repository.** From the scratchpad it
-      fails with "failed to find git root".
+      fails with "failed to find git root". Seen 2026-12-28 2x.
 - [ ] **`ah tool ant-monitor read` matches the exact title.** The dashboard is
       `ops`, not `Ops`.
 - [ ] **Turbopack refuses a symlinked `node_modules`.** A copy of a Next
@@ -557,6 +557,12 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Finding things
 
+- [ ] `knowledge` **"Is this instance on my host" is an address check.** An
+      instance's address against this host's interfaces (`os.networkInterfaces()`,
+      `if_addrs`); in tests 127.0.0.1 is the host's and 10.0.0.x others'. I
+      first compared Consul node names and registered "other host" instances
+      through the catalog, which the user rejected as needless. Seen 2026-12-28
+      1x.
 - [ ] `bug` **Two ant-sawmills are in Consul, and `ah tool logs` asks either.**
       services.json runs ant-sawmill on antworker004, but antworker005's is
       still registered and holds the last 30 days. The same `--stats` query

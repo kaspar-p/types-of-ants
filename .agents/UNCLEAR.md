@@ -22,6 +22,11 @@ system. Facts go in `DESIGN.md` instead.
 - [ ] antworker008 and 009 (x86 image): systemd version and credential support,
       docker setup, and effective sshd settings: `ah system probe 008 009`. The
       amd64 autoinstall sets `ssh: allow-pw: true`.
+- [ ] Are antworker008 and 009 up at all? services.json places infrastructure
+      on them, but on 2026-12-28 neither was a Consul member
+      (`ah tool cluster members`), neither had an ant-host-agent instance
+      (`ah curl ... --host antworker008`), and images/hosts.describe.json has
+      no entry for them.
 - [ ] On hosts other than antworker001, does anything run docker as `ant` (cron
       jobs, hand-made units)? This decides whether `ant` can leave the `docker`
       group.

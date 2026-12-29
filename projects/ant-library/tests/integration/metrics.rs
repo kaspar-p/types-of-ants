@@ -186,6 +186,11 @@ async fn metrics_returns_200_db_pool_checkouts_and_connections() {
         sample(&text, "ant_on_the_web_db_pool_connections_opened_total").unwrap() >= 1.0,
         "{text}"
     );
+    assert_eq!(
+        sample(&text, "ant_on_the_web_db_pool_max_connections"),
+        Some(f64::from(pool.config().max_size)),
+        "{text}"
+    );
     drop(held);
 }
 
