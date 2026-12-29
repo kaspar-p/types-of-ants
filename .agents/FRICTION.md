@@ -321,6 +321,11 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       artifact_replication failed "malformed anthill manifest" until `ah dev
       ant-zookeeper` was started again on the new code, then `ah tool
       deployments retry` went on. Seen 2026-12-29 1x.
+- [ ] `knowledge` **Turbopack warns "Dynamic filesystem access causes tracing
+      of the whole project" for a file read from an env var's directory.**
+      `/*turbopackIgnore: true*/` inside `readFile(...)` still flagged a
+      `path.join` in the argument; a template string `${dir}/${file}` after
+      the comment built clean. Seen 2026-12-29 1x.
 - [ ] `knowledge` **Old ant-host-agents check new manifests by their old
       rules.** A database deploy whose anthill.json dropped the
       `<prefix>_db/_user/_password` secrets failed beta's host_deployment

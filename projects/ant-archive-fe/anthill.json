@@ -10,5 +10,6 @@
   "ports": {
     "primary": 3284
   },
-  "secrets": [{ "name": "ant_archive_fe_token", "format": "text" }]
+  "secrets": [{ "name": "ant_archive_fe_token", "format": "text" }],
+  "tls": { "callers": [] }
 }

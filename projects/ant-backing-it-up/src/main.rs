@@ -42,7 +42,7 @@ async fn main() {
         .unwrap()
         .0;
     let ant_archive = ArchiveBucket {
-        client: AntArchiveClient::new(sd.clone(), token),
+        client: AntArchiveClient::new(sd.clone(), token, ant_library::tls::Files::from_env()),
         bucket: BACKUP_BUCKET,
     };
 

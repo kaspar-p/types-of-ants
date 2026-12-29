@@ -275,7 +275,7 @@ impl Fixture {
             .register_remote_service("ant-archive", "archive", "127.0.0.1", port, Role::Prod)
             .await
             .expect("failed to register ant-archive with Consul");
-        AntArchiveClient::new(self.sd.clone(), token)
+        AntArchiveClient::new(self.sd.clone(), token, None)
     }
 
     /// Another ant-archive instance, sharing this one's database and storage nodes.

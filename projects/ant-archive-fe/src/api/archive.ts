@@ -1,4 +1,4 @@
-import { resolve } from "@/server/discovery";
+import { call } from "@/server/client";
 import { loadTextSecret } from "@/server/secret";
 
 // Types mirror ant-archive-client's buckets.rs and metadata.rs, what ant-archive sends.
@@ -76,12 +76,6 @@ export type Page<T> = {
 /** ant-archive-client's pages.rs. */
 const NEXT_TOKEN_HEADER = "x-ant-next-token";
 
-async function baseUrl(): Promise<string> {
-  const endpoint = await resolve("ant-archive");
-  if (!endpoint) throw new Error("no ant-archive in service discovery");
-  return `http://${endpoint.address}:${endpoint.port}`;
-}
-
 /** `segments`, percent-encoded one by one, as ant-archive's routes take them. */
 function path(...segments: string[]): string {
   return "/" + segments.map(encodeURIComponent).join("/");
@@ -89,10 +83,9 @@ function path(...segments: string[]): string {
 
 async function request(route: string): Promise<Response | undefined> {
   const token = await loadTextSecret("ant_archive_fe_token");
-  // no-store: the page must always show the current state, never a cached one.
-  const res = await fetch(`${await baseUrl()}${route}`, {
-    cache: "no-store",
-    headers: { Authorization: `Bearer ${token}` },
+  // Never cached: the page must always show the current state.
+  const res = await call("ant-archive", route, {
+    Authorization: `Bearer ${token}`,
   });
   if (res.status === 404) return undefined;
   if (!res.ok) {

@@ -62,6 +62,7 @@ async fn put_object_returns_201_streaming_a_file_in_chunks() {
     let client = AntArchiveClient::new(
         Arc::new(ServiceDiscovery::new(consul.port(), Role::Prod)),
         "a-token",
+        None,
     );
 
     // Sparse: as big as a backup, without the disk.

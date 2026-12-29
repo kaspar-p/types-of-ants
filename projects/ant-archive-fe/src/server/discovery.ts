@@ -2,12 +2,16 @@
 export type Endpoint = {
   address: string;
   port: number;
+  /** `https` for an instance serving mutual TLS, as ant-host-agent registers it. */
+  scheme?: string;
+  /** Its environment, which its certificate names. */
+  role?: string;
 };
 
 /** The parts of a Consul health entry a lookup reads. */
 type HealthEntry = {
   Node: { Address: string };
-  Service: { Address: string; Port: number };
+  Service: { Address: string; Port: number; Meta?: Record<string, string> };
 };
 
 /**
@@ -40,9 +44,15 @@ export async function resolve(service: string): Promise<Endpoint | undefined> {
   }
 
   const entries: HealthEntry[] = await res.json();
-  return entries.map((entry) => ({
+  // Any one, picked at random each call: Consul lists instances in the same order to every
+  // caller, so taking the first would send them all to one.
+  const entry = entries[Math.floor(Math.random() * entries.length)];
+  if (!entry) return undefined;
+  return {
     // The service's address is only set to override its node's.
     address: entry.Service.Address || entry.Node.Address,
     port: entry.Service.Port,
-  }))[0];
+    scheme: entry.Service.Meta?.scheme,
+    role: entry.Service.Meta?.role,
+  };
 }

@@ -225,7 +225,6 @@ dependencies = [
  "chrono",
  "futures",
  "futures-core",
- "reqwest 0.13.5",
  "serde",
  "tempfile",
  "thiserror 2.0.21",

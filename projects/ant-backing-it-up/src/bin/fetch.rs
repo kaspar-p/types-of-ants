@@ -81,6 +81,7 @@ async fn fetch_from_ant_archive(project: &str) {
             .parse::<Text>()
             .expect("no ant_archive_token")
             .0,
+        ant_library::tls::Files::from_env(),
     );
 
     let newest = ant_archive
