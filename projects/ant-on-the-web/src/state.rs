@@ -8,6 +8,7 @@ use axum::{
 };
 use std::{path::PathBuf, sync::Arc};
 
+use crate::clients::github::GitHubStats;
 use crate::{
     clients::{email::EmailSender, sms::SmsSender},
     metrics::Metrics,
@@ -31,6 +32,7 @@ pub struct InnerApiState {
     pub released: Arc<ReleasedAnts>,
     pub sms: Arc<dyn SmsSender>,
     pub email: Arc<dyn EmailSender>,
+    pub github: Arc<dyn GitHubStats>,
 
     pub rng: Arc<dyn Rng>,
     pub clock: Arc<dyn Clock>,

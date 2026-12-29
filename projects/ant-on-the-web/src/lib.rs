@@ -27,6 +27,7 @@ mod throttle;
 pub mod x_ant;
 
 pub use crate::clients::email;
+pub use crate::clients::github;
 pub use crate::clients::sms;
 
 pub use crate::routes::ants;
@@ -107,6 +108,7 @@ pub fn make_routes(
 
     let api_routes = Routes::new()
         .merge_routes(version::routes())
+        .nest_routes("/github", routes::github::routes())
         .nest_routes("/ants", ants::routes())
         // .nest("/msg", routes::msg::router())
         .nest_routes("/api-tokens", api_tokens::routes())

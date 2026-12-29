@@ -3,6 +3,7 @@ mod dao;
 pub use crate::dao::dao_trait::DaoTrait;
 pub use crate::dao::daos::ants;
 use crate::dao::daos::api_tokens::ApiTokensDao;
+use crate::dao::daos::github_stats::GitHubStatsDao;
 pub use crate::dao::daos::hosts;
 pub use crate::dao::daos::newsletter;
 pub use crate::dao::daos::releases;
@@ -39,6 +40,7 @@ pub struct AntDataFarmClient {
     pub web_actions: WebActionsDao,
     pub twilio_webhooks: TwilioWebhooksDao,
     pub newsletter: NewsletterDao,
+    pub github_stats: GitHubStatsDao,
     // pub deployments: DeploymentsDao,
     // pub metrics: MetricsDao,
     // pub tests: TestsDao,
@@ -79,6 +81,7 @@ impl AntDataFarmClient {
             web_actions: WebActionsDao::new(pool.clone()).await?,
             twilio_webhooks: TwilioWebhooksDao::new(pool.clone()).await?,
             newsletter: NewsletterDao::new(pool.clone()).await?,
+            github_stats: GitHubStatsDao::new(pool.clone()).await?,
         })
     }
 }

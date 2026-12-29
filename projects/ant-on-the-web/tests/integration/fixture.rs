@@ -30,6 +30,7 @@ use http::{header::SET_COOKIE, HeaderMap, StatusCode};
 use serde_json::json;
 use serde_json_assert::assert_json_eq;
 
+use crate::fixture_github::TestGithubStats;
 use crate::fixture_sms::first_otp;
 use crate::{fixture_email::TestEmailSender, fixture_sms::second_otp};
 
@@ -175,6 +176,7 @@ impl TestFixture {
             dao,
             sms: Arc::new(sms),
             email: Arc::new(TestEmailSender::new()),
+            github: Arc::new(TestGithubStats::new()),
 
             rng: Arc::new(TestSeededRng::from_seed(opts.seed)),
             clock: Arc::new(TestClock::new(1_000_000_000)),

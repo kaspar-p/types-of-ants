@@ -3,6 +3,7 @@ use ant_library::{clock::WallClock, rng::SystemRng};
 use ant_library::{get_mode, sd::reader::ServiceDiscovery};
 use ant_on_the_web::{
     email::MailjetEmailSender,
+    github::GitHub,
     metrics::Metrics,
     released_ants::ReleasedAnts,
     sms::Sms,
@@ -58,6 +59,9 @@ async fn main() {
         email: Arc::new(MailjetEmailSender::new(
             &dotenv::var("ANT_ON_THE_WEB_MAILJET_URL").expect("No ANT_ON_THE_WEB_MAILJET_URL."),
         )),
+
+        // GitHub's GraphQL API, for README cards
+        github: Arc::new(GitHub::new()),
 
         rng: Arc::new(SystemRng),
         clock: Arc::new(WallClock),

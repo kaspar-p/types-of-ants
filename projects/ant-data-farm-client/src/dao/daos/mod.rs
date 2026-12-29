@@ -1,5 +1,6 @@
 pub mod ants;
 pub mod api_tokens;
+pub mod github_stats;
 pub mod hosts;
 pub mod lib;
 pub mod newsletter;

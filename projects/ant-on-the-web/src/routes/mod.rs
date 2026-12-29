@@ -1,6 +1,7 @@
 pub mod ants;
 pub mod api_tokens;
 pub mod deployments;
+pub mod github;
 pub mod hosts;
 pub mod lib;
 pub mod msg;
