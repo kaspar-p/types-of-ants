@@ -6,5 +6,8 @@
   "ports": {
     "primary": 3251,
     "metrics": 3252
+  },
+  "tls": {
+    "callers": ["service.ant-on-the-web"]
   }
 }

@@ -223,10 +223,3 @@ system. Facts go in `DESIGN.md` instead.
       proxy settings synchronously, on the async thread that builds it, and
       `AntHostAgentClient::new` builds one for each step. Why does that lookup
       take a minute, and only in Rust's?
-- [ ] May the next ant-on-the-web deploy start the antworker004 copy that
-      services.json now lists? Every ant-on-the-web deploy, from any tree,
-      places it by the main tree's services.json. ant-printing-press's
-      `tls.callers` (`["service.ant-on-the-web"]`) waits on that deploy:
-      ant-on-the-web's prints.rs calls through `ant_library::http::Client` since
-      90e3af5e, but the deployed one sends no certificate, so a printer deploy
-      with callers first would stop printing.
