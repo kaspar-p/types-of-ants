@@ -14,5 +14,12 @@
   "observability": {
     "alerts": "alerts.yaml"
   },
-  "tls": { "callers": [] }
+  "tls": {
+    "callers": [
+      "service.ant-monitor",
+      "service.ant-monitor-fe",
+      "service.ant-gateway",
+      "user.kasparpoland"
+    ]
+  }
 }
