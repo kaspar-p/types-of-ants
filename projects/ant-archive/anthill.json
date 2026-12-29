@@ -16,5 +16,7 @@
       "format": "host_user_password"
     }
   ],
-  "tls": { "callers": [] }
+  "tls": {
+    "callers": ["service.ant-backing-it-up", "service.ant-archive-fe", "user.*"]
+  }
 }
