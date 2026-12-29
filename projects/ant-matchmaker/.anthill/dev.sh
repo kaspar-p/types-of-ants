@@ -10,7 +10,18 @@ repository_root="$(git rev-parse --show-toplevel)"
 # Consul takes the network's address and breaks once the laptop moves to another network.
 NODE_VARIANT="${1:-single}"
 
-export BIN="consul"
+# The Consul version the fleet runs, from the Makefile, not whatever is installed: a newer client
+# calls RPCs the servers don't have, and each one logs an error there.
+case "$(uname -m)" in
+  aarch64 | arm64) arch=arm64 ;;
+  x86_64 | amd64) arch=amd64 ;;
+  *) echo "no Consul build for $(uname -m)" >&2 && exit 1 ;;
+esac
+build="$PERSIST_DIR/build"
+make -s -C "$repository_root/projects/ant-matchmaker" release \
+  PROMETHEUS_OS="$(uname -s | tr '[:upper:]' '[:lower:]')" HASHICORP_ARCH="$arch" \
+  BUILD_OUTPUT_DIR="$build"
+export BIN="$build/consul"
 export PERSIST_DIR="$repository_root/projects/ant-matchmaker/dev-fs/consul-data"
 
 if [[ "$NODE_VARIANT" == "single" || "$NODE_VARIANT" == "node:1/1" ]]; then

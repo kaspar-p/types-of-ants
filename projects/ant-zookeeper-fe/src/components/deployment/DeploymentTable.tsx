@@ -1,10 +1,10 @@
 import { Node, Pipeline } from "@/api/zookeeper";
-import { CSSProperties, ReactNode } from "react";
+import { CSSProperties } from "react";
 import { DateTime } from "../DateTime";
 import { RetryNodeButton } from "./RetryNodeButton";
 import { humanize, stateColor } from "./state";
 import {
-  byVia,
+  byEnvironment,
   endedAt,
   errorOf,
   formatDuration,
@@ -18,7 +18,7 @@ import {
 } from "./model";
 
 const FULL: CSSProperties = { gridColumn: "1 / -1" };
-const COLUMNS = "grid-cols-[7rem_16rem_3rem_26rem]";
+const COLUMNS = "grid-cols-[3rem_7rem_16rem_26rem]";
 
 /** A compact state label, StateBox's shape at a smaller size. */
 function Chip({ state }: { state: string }) {
@@ -104,7 +104,7 @@ function StatusCell({ item, pipelineState }: { item: Item; pipelineState: string
     <div className="grid grid-cols-[4rem_1fr] gap-x-2 gap-y-0.5 items-center">
       {item.steps.map((n) => (
         <div key={n.nodeId} className="contents">
-          <span className="text-xs">{kindOf(n).step}</span>
+          <span className="text-xs">{kindOf(n)?.step}</span>
           <StepStatus node={n} pipelineState={pipelineState} />
         </div>
       ))}
@@ -132,95 +132,104 @@ function StepError({ node, labeled }: { node: Node; labeled: boolean }) {
       className="m-0 mt-1 text-red-700 text-xs whitespace-pre-wrap wrap-anywhere border border-red-700 rounded p-1"
       style={FULL}
     >
-      {labeled && <b>{kindOf(node).step}: </b>}
+      {labeled && <b>{kindOf(node)?.step}: </b>}
       {error}
     </pre>
   );
 }
 
-function SectionLine({ state, children }: { state: string; children: ReactNode }) {
+/** "1:02": how far into the deployment a change started. */
+function At({ at }: { at: number | undefined }) {
+  if (at === undefined) return <span />;
+  const s = Math.round(at / 1000);
   return (
-    <div
-      className="flex flex-row gap-2 items-center min-h-7 px-2 -mx-2 border-t border-gray-400 bg-gray-100"
-      style={FULL}
-    >
-      <Chip state={state} />
-      {children}
-    </div>
+    <code className="text-xs text-gray-600">
+      {Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}
+    </code>
+  );
+}
+
+const firstStart = (nodes: Node[]) => {
+  const starts = nodes.map(startedAt).filter((t): t is number => t !== undefined);
+  return starts.length ? Math.min(...starts) : undefined;
+};
+
+/**
+ * An environment's changes in order, under a band that never folds: folded, most finished
+ * deployments would be two lines and a click.
+ */
+function Environment({
+  environment,
+  list,
+  origin,
+  pipelineState,
+}: {
+  environment: string | null;
+  list: Item[];
+  origin: number | undefined;
+  pipelineState: string;
+}) {
+  const nodes = list.flatMap((i) => i.steps);
+  const changes = `${list.length} ${list.length === 1 ? "change" : "changes"}`;
+  return (
+    <>
+      <div
+        className="flex flex-row gap-2 items-center min-h-7 px-2 -mx-2 border-t border-gray-400 bg-gray-100"
+        style={FULL}
+      >
+        <Chip state={overallState(nodes)} />
+        <b>{environment ?? "—"}</b>
+        <span className="text-xs text-gray-600">
+          {changes}, {steps(nodes.length)}
+        </span>
+      </div>
+      {list.map((item) => {
+        const start = firstStart(item.steps);
+        return (
+          <div
+            key={item.key}
+            className="grid grid-cols-subgrid items-start py-1 border-t border-gray-200 min-h-7"
+            style={FULL}
+          >
+            <At at={start !== undefined && origin !== undefined ? start - origin : undefined} />
+            <b className="text-sm">{item.type}</b>
+            <code className="text-xs wrap-anywhere">{item.subject}</code>
+            <StatusCell item={item} pipelineState={pipelineState} />
+            {item.steps.map((n) => (
+              <StepError key={n.nodeId} node={n} labeled={item.steps.length > 1} />
+            ))}
+          </div>
+        );
+      })}
+    </>
   );
 }
 
 /**
- * A system's changes, folded to one line once all of them finished. <details> can't be
- * display: contents, so it spans the table with its own grid on the same fixed columns.
+ * Every change a deployment makes, top to bottom in the order it runs, under its environment.
+ * "at" counts from the first step's start: a retried deployment's pipeline started again, after
+ * steps that had already finished.
  */
-function Section({
-  via,
-  list,
-  pipelineState,
-}: {
-  via: string;
-  list: Item[];
-  pipelineState: string;
-}) {
-  const nodes = list.flatMap((i) => i.steps);
-  const state = overallState(nodes);
-  const rows = list.map((item) => (
-    <div
-      key={item.key}
-      className="grid grid-cols-subgrid items-start py-1 border-t border-gray-200 min-h-7"
-      style={FULL}
-    >
-      <b className="text-sm">{item.type}</b>
-      <code className="text-xs wrap-anywhere">{item.subject}</code>
-      <i className="text-xs">{item.environment ?? "—"}</i>
-      <StatusCell item={item} pipelineState={pipelineState} />
-      {item.steps.map((n) => (
-        <StepError key={n.nodeId} node={n} labeled={item.steps.length > 1} />
-      ))}
-    </div>
-  ));
-
-  if (state !== "finished") {
-    return (
-      <>
-        <SectionLine state={state}>
-          <b>{via}</b>
-        </SectionLine>
-        {rows}
-      </>
-    );
-  }
-
-  const changes = `${list.length} ${list.length === 1 ? "change" : "changes"}`;
-  return (
-    <details style={FULL}>
-      <summary className={`list-none cursor-pointer grid ${COLUMNS} gap-x-3`}>
-        <SectionLine state={state}>
-          <b>{via}</b>
-          <span className="text-xs text-gray-600">
-            {changes}, {steps(nodes.length)}, click to expand
-          </span>
-        </SectionLine>
-      </summary>
-      <div className={`grid ${COLUMNS} gap-x-3`}>{rows}</div>
-    </details>
-  );
-}
-
-/** Every change a deployment makes, one section per system it goes through. */
 export function DeploymentTable({ pipeline }: { pipeline: Pipeline }) {
+  const list = items(pipeline);
+  const origin = firstStart(list.flatMap((i) => i.steps));
   return (
     <div className="border rounded-lg w-fit text-sm">
       <div className={`grid ${COLUMNS} gap-x-3 px-2`}>
         <div className="grid grid-cols-subgrid items-center min-h-7 font-bold" style={FULL}>
+          <div>at</div>
           <div>type</div>
           <div>target</div>
-          <div>env</div>
           <div>status</div>
         </div>
-        {byVia(items(pipeline)).map(([via, list]) => (
-          <Section key={via} via={via} list={list} pipelineState={pipeline.state} />
+        {byEnvironment(list).map(([environment, envList]) => (
+          <Environment
+            key={environment}
+            environment={environment}
+            list={envList}
+            origin={origin}
+            pipelineState={pipeline.state}
+          />
         ))}
       </div>
     </div>

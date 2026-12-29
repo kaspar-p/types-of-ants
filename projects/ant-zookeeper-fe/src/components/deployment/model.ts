@@ -1,9 +1,9 @@
-import { Node, Pipeline } from "@/api/zookeeper";
-import { humanize } from "./state";
+import type { Node, Pipeline } from "@/api/zookeeper";
+import { humanize } from "./state.ts";
 
 type Fields = Record<string, string>;
 
-/** What kind of change a node makes, to what, through which system. */
+/** What kind of change a node makes, and to what. */
 type Kind = {
   /** "host deploy", "route", "log rules", ... */
   type: string;
@@ -11,27 +11,27 @@ type Kind = {
   subject: string;
   /** The step within a multi-step change, e.g. "replicate". */
   step: string;
-  /** The system the change goes through. */
-  via: string;
   /** Nodes with the same key (within an environment) are steps of one change. */
   key: string;
 };
 
-// One entry per DeploymentEvent variant in ant-zookeeper's pipeline/deployment_event.rs.
-const KINDS: Record<string, (e: Fields) => Kind> = {
-  artifact_replication: (e) => ({ type: "host deploy", subject: e.host_id, step: "replicate", via: "ant-host-agent", key: `host:${e.host_id}` }),
-  secret_push: (e) => ({ type: "host deploy", subject: e.host_id, step: "push secrets", via: "ant-host-agent", key: `host:${e.host_id}` }),
-  host_deployment: (e) => ({ type: "host deploy", subject: e.host_id, step: "deploy", via: "ant-host-agent", key: `host:${e.host_id}` }),
-  deployment_verification: (e) => ({ type: "host deploy", subject: e.host_id, step: "verify", via: "ant-host-agent", key: `host:${e.host_id}` }),
-  route_proxy_update: (e) => ({ type: "route", subject: e.environment, step: "gateway", via: "ant-gateway-config", key: "route" }),
-  route_dns_update: (e) => ({ type: "route", subject: e.environment, step: "dns", via: "cloudflare", key: "route" }),
-  observability_log_metrics: (e) => ({ type: "log metrics", subject: e.environment, step: "register", via: "ant-lumberjack", key: "log_metrics" }),
-  observability_alerts: (e) => ({ type: "alerts", subject: e.environment, step: "register", via: "ant-monitor", key: "alerts" }),
-  database_migration: (e) => ({ type: "migration", subject: e.service_id, step: "migrate", via: "postgres", key: `migration:${e.service_id}` }),
-  environment_gate: (e) => ({ type: "promote", subject: `${e.from} → ${e.to}`, step: "promote", via: "ant-zookeeper", key: "gate" }),
+// One entry per DeploymentEvent variant in ant-zookeeper's pipeline/deployment_event.rs. null for
+// one that changes nothing: the environment gate only bounds an unwind, and passes as it runs.
+const KINDS: Record<string, (e: Fields) => Kind | null> = {
+  artifact_replication: (e) => ({ type: "host deploy", subject: e.host_id, step: "replicate", key: `host:${e.host_id}` }),
+  secret_push: (e) => ({ type: "host deploy", subject: e.host_id, step: "push secrets", key: `host:${e.host_id}` }),
+  host_deployment: (e) => ({ type: "host deploy", subject: e.host_id, step: "deploy", key: `host:${e.host_id}` }),
+  deployment_verification: (e) => ({ type: "host deploy", subject: e.host_id, step: "verify", key: `host:${e.host_id}` }),
+  route_proxy_update: (e) => ({ type: "route", subject: e.environment, step: "gateway", key: "route" }),
+  route_dns_update: (e) => ({ type: "route", subject: e.environment, step: "dns", key: "route" }),
+  observability_log_metrics: (e) => ({ type: "log metrics", subject: e.service_id, step: "register", key: "log_metrics" }),
+  observability_alerts: (e) => ({ type: "alerts", subject: e.service_id, step: "register", key: "alerts" }),
+  database_migration: (e) => ({ type: "migration", subject: e.service_id, step: "migrate", key: `migration:${e.service_id}` }),
+  analytics_sync_schema: (e) => ({ type: "analytics schema", subject: e.service_id, step: "sync", key: `analytics:${e.service_id}` }),
+  environment_gate: () => null,
 };
 
-export function kindOf(node: Node): Kind {
+export function kindOf(node: Node): Kind | null {
   const { type, ...fields } = node.event;
   const known = KINDS[type];
   if (known) return known(fields as Fields);
@@ -41,7 +41,7 @@ export function kindOf(node: Node): Kind {
     .filter(([k]) => k !== "environment")
     .map(([, v]) => v)
     .join(" ");
-  return { type: humanize(type), subject, step: humanize(type), via: "other", key: `${type}:${subject}` };
+  return { type: humanize(type), subject, step: humanize(type), key: `${type}:${subject}` };
 }
 
 /** One thing a deployment changes (a host, a route, a rules file) and its steps in order. */
@@ -49,37 +49,40 @@ export type Item = {
   key: string;
   type: string;
   subject: string;
-  via: string;
   environment: string | null;
   steps: Node[];
 };
 
-/** Every change in execution order: the engine's layers already are. */
+/**
+ * Every change, in the order its first step runs: the engine's layers are execution order. Changes
+ * that start in one layer run side by side, and list by target so a reload doesn't reorder them.
+ */
 export function items(pipeline: Pipeline): Item[] {
-  const byKey = new Map<string, Item>();
-  for (const node of pipeline.layers.flat()) {
-    const kind = kindOf(node);
-    const environment = node.event.environment ?? null;
-    const key = `${environment}:${kind.key}`;
-    const item = byKey.get(key) ?? {
-      key,
-      type: kind.type,
-      subject: kind.subject,
-      via: kind.via,
-      environment,
-      steps: [],
-    };
-    item.steps.push(node);
-    byKey.set(key, item);
-  }
-  return [...byKey.values()];
+  const byKey = new Map<string, { item: Item; layer: number }>();
+  pipeline.layers.forEach((nodes, layer) => {
+    for (const node of nodes) {
+      const kind = kindOf(node);
+      if (!kind) continue;
+      const environment = node.event.environment ?? null;
+      const key = `${environment}:${kind.key}`;
+      const entry = byKey.get(key) ?? {
+        item: { key, type: kind.type, subject: kind.subject, environment, steps: [] },
+        layer,
+      };
+      entry.item.steps.push(node);
+      byKey.set(key, entry);
+    }
+  });
+  return [...byKey.values()]
+    .sort((a, b) => a.layer - b.layer || a.item.subject.localeCompare(b.item.subject))
+    .map((e) => e.item);
 }
 
-/** Changes grouped by the system they go through, in the order the pipeline reaches them. */
-export function byVia(list: Item[]): [string, Item[]][] {
-  const sections = new Map<string, Item[]>();
-  for (const item of list) sections.set(item.via, [...(sections.get(item.via) ?? []), item]);
-  return [...sections.entries()];
+/** Changes grouped by environment, in the order the pipeline reaches them. */
+export function byEnvironment(list: Item[]): [string | null, Item[]][] {
+  const groups = new Map<string | null, Item[]>();
+  for (const item of list) groups.set(item.environment, [...(groups.get(item.environment) ?? []), item]);
+  return [...groups.entries()];
 }
 
 const PRIORITY = [

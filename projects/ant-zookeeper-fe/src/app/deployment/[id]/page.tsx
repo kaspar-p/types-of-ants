@@ -7,6 +7,7 @@ import {
   ProgressBar,
 } from "@/components/deployment/DeploymentTable";
 import { CancelDeploymentButton } from "@/components/deployment/CancelDeploymentButton";
+import { items } from "@/components/deployment/model";
 import { StateBox } from "@/components/deployment/StateBox";
 import { humanize } from "@/components/deployment/state";
 import { Version } from "@/components/deployment/Version";
@@ -76,7 +77,7 @@ export default async function DeploymentPage({
           ))}
         </div>
 
-        <ProgressBar nodes={pipeline.layers.flat()} />
+        <ProgressBar nodes={items(pipeline).flatMap((i) => i.steps)} />
         <DeploymentTable pipeline={pipeline} />
       </div>
     </div>

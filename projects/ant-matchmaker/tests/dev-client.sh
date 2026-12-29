@@ -4,8 +4,8 @@
 # servers gossip back to it from off the LAN too, and its RPCs to them leave from an address the
 # tailnet carries. It leaves Consul to pick the private address when Tailscale isn't up. It joins
 # with prod's gossip key, decrypted by `ah tool secret read` into a file that's gone once Consul
-# answers. Fakes of `tailscale`, `consul`, `ah` and `curl` on PATH stand in for the real ones:
-# consul prints the arguments it was started with.
+# answers. Fakes of `tailscale`, `make`, `ah` and `curl` on PATH stand in for the real ones: make
+# builds a fake `consul`, which prints the arguments it was started with.
 
 set -euo pipefail
 
@@ -27,13 +27,21 @@ fail() {
 
 # dev.sh's environment, as `ah dev` gives it from secrets/dev/build.cfg.
 client() {
-  PATH="$1:$PATH" ANT_MATCHMAKER_CLIENT_HTTP_PORT=9990 ANT_MATCHMAKER_CLIENT_GOSSIP_PORT=13991 \
-    ANT_MATCHMAKER_CLIENT_SERVER_PORT=13992 "$dev_sh" client 2>/dev/null
+  PATH="$1:$PATH" PERSIST_DIR="$1/persist" ANT_MATCHMAKER_CLIENT_HTTP_PORT=9990 \
+    ANT_MATCHMAKER_CLIENT_GOSSIP_PORT=13991 ANT_MATCHMAKER_CLIENT_SERVER_PORT=13992 \
+    "$dev_sh" client 2>/dev/null
 }
 
 cat >"$fakes/ah" <<'FAKE'
 #!/bin/bash
 [[ "$*" == "tool secret read prod consul_gossip_encryption_key" ]] && echo 'encrypt = "gossip"'
+FAKE
+cat >"$fakes/make" <<'FAKE'
+#!/bin/bash
+for arg in "$@"; do
+  [[ "$arg" == BUILD_OUTPUT_DIR=* ]] && mkdir -p "${arg#*=}" && cp "$(dirname "$0")/consul" "${arg#*=}/"
+done
+exit 0
 FAKE
 # Consul answers at once.
 cat >"$fakes/curl" <<'FAKE'
@@ -43,7 +51,7 @@ FAKE
 
 mkdir "$fakes/up" "$fakes/down"
 for dir in up down; do
-  cp "$fakes/consul" "$fakes/ah" "$fakes/curl" "$fakes/$dir/"
+  cp "$fakes/consul" "$fakes/make" "$fakes/ah" "$fakes/curl" "$fakes/$dir/"
 done
 cat >"$fakes/up/tailscale" <<'FAKE'
 #!/bin/bash
