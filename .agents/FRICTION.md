@@ -1242,3 +1242,23 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       matchmaker 803, 2026-12-24) fails ANT-ERR-026 "expected struct
       AnthillSecret", so the unwind 500s and leaves `current` on the new
       version with the old process still running. Seen 2026-12-29 1x.
+- [ ] `bug` **A project's first deploy serving mutual TLS breaks its gateway
+      route until route_proxy_update.** The hosts go first, the route last
+      (`pipeline/dag.rs`), so nginx sends plain HTTP to the new TLS port until
+      it flips: www's /api answered 520 from 23:14:09 to 23:14:38 for
+      ant-on-the-web on 2026-12-29, from its first prod host on, not retrying the
+      host still on HTTP. ant-looking-pretty's 12 s were hidden by the page cache.
+      Seen 2026-12-29 2x.
+- [ ] `bug` **A deploy of ant-gateway took www down for 40 s.** On 2026-12-29
+      the restart job stopped the old container from 22:55:16 to 22:55:38, and
+      the new one's nginx started at 22:56:15: 521 and 525 at Cloudflare
+      meanwhile. Seen 2026-12-29 1x.
+- [ ] `data` **A project moved to global_infrastructure keeps its old role's log
+      metrics.** ant-gateway's prod-scoped transforms stay under
+      `typesofants/observability/log_metrics` after it became infra, matching no
+      lines; nothing deletes a role's key. Seen 2026-12-29 1x.
+- [ ] `env` **The laptop's npm 11.3 drops lockfile `libc` fields.** `npm install`
+      in ant-looking-pretty deleted 54 lines of `"libc": ["glibc"]`/`["musl"]`
+      a newer npm wrote; the lock was edited by hand instead. Seen 2026-12-29 1x.
+- [ ] `env` **macOS's bash 3.2 has no `mapfile`.** Read lines into an array with
+      `while IFS= read -r`. Seen 2026-12-29 1x.
