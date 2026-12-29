@@ -119,3 +119,7 @@ sinks:
     # A metric not updated for this long is dropped. The default minute would drop a quiet app's
     # counters between its requests, and break rate().
     flush_period_secs: 86400
+    # A log metric's timestamp is its last line's: Prometheus leaves a sample out of queries 5
+    # minutes after its timestamp, so a quiet counter vanished between lines and came back as new,
+    # and an alert counted all it ever had as just now. Prometheus stamps the scrape's time instead.
+    suppress_timestamp: true

@@ -31,6 +31,8 @@ consul-template -once -template "$tests_dir/../roles.yaml.ctmpl:$rendered/roles.
 echo "ant-lumberjack: tests/labeled.test.yaml" >>/dev/stderr
 vector test "$rendered/vector.yaml" "$rendered/roles.yaml" "$tests_dir/labeled.test.yaml"
 
+"$tests_dir/metrics.sh" "$rendered"
+
 # The entries the journal source keeps, read by the Vector that deploys, in a container.
 "$tests_dir/journald.sh"
 
