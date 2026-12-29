@@ -9,5 +9,15 @@
   "ports": {
     "primary": 3270,
     "metrics": 3270
+  },
+  "tls": {
+    "callers": [
+      "service.ant-lumberjack",
+      "service.ant-monitor",
+      "service.ant-monitor-fe",
+      "service.ant-gateway",
+      "user.kasparpoland"
+    ],
+    "reload": "reload.sh"
   }
 }
