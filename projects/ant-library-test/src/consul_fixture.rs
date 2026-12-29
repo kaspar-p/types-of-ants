@@ -1,4 +1,9 @@
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use ant_library::identity;
 
 use tempfile::TempDir;
 use tokio::task::JoinHandle;
@@ -6,11 +11,15 @@ use tracing::{error, info, warn};
 
 use ant_library_process::prefix_log;
 
+use crate::tls_fixture::Ca;
+
 pub struct ConsulFixture {
     _consul: tokio::process::Child,
     _data_dir: TempDir,
     handles: Vec<JoinHandle<()>>,
     consul_port: u16,
+    https_port: Option<u16>,
+    _identity: Option<TempDir>,
 }
 
 impl Drop for ConsulFixture {
@@ -25,10 +34,18 @@ impl Drop for ConsulFixture {
 
 impl ConsulFixture {
     pub async fn new() -> Self {
-        Self::start(portpicker::pick_unused_port().expect("No ports free: http")).await
+        Self::start(None).await
     }
 
-    async fn start(http_port: u16) -> Self {
+    /// An agent that also serves its API over mutual TLS, as ant-matchmaker does with its
+    /// certificate: as `service.ant-matchmaker.infra` from `ca`, to callers with a certificate from
+    /// `ca`, on `https_port`.
+    pub async fn with_tls(ca: &Ca) -> Self {
+        let name = identity::service_name("ant-matchmaker", "infra");
+        Self::start(Some(ca.issue(&name))).await
+    }
+
+    async fn start(identity: Option<TempDir>) -> Self {
         // Verify the consul binary is present before trying to start the agent,
         // so the error is actionable rather than a bare NotFound from spawn().
         match std::process::Command::new("consul")
@@ -49,9 +66,11 @@ impl ConsulFixture {
         // A port picked as unused can be taken by another test's agent before this one binds it:
         // then this agent exits, and is started again on other ports.
         const MAX_STARTS: usize = 5;
-        let mut http_port = http_port;
+        let mut http_port = portpicker::pick_unused_port().expect("No ports free: http");
         for _ in 0..MAX_STARTS {
-            if let Some(fixture) = Self::launch(http_port).await {
+            let tls = identity.as_ref().map(|dir| dir.path());
+            if let Some(mut fixture) = Self::launch(http_port, tls).await {
+                fixture._identity = identity;
                 return fixture;
             }
             http_port = portpicker::pick_unused_port().expect("No ports free: http");
@@ -59,10 +78,13 @@ impl ConsulFixture {
         panic!("Consul didn't start in {MAX_STARTS} tries, each lost its ports to other agents.")
     }
 
-    /// An agent on `http_port`, none if it couldn't have its ports.
-    async fn launch(http_port: u16) -> Option<Self> {
+    /// An agent on `http_port`, and with the identity in `tls` on an https port, none if it
+    /// couldn't have its ports.
+    async fn launch(http_port: u16, tls: Option<&Path>) -> Option<Self> {
         let gossip_port = portpicker::pick_unused_port().expect("No ports free: gossip");
         let server_port = portpicker::pick_unused_port().expect("No ports free: server");
+        let https_port =
+            tls.map(|_| portpicker::pick_unused_port().expect("No ports free: https"));
 
         let data_dir = tempfile::tempdir().unwrap();
         // Tests share the node name, the ID tells this agent from another test's on the same port.
@@ -94,6 +116,26 @@ impl ConsulFixture {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
+        if let (Some(dir), Some(port)) = (tls, https_port) {
+            let file = |name: &str| dir.join(name).display().to_string();
+            cmd.args([
+                "-hcl",
+                &format!(
+                    r#"ports {{ https = {port} }}
+                    tls {{
+                      https {{
+                        ca_file = "{}"
+                        cert_file = "{}"
+                        key_file = "{}"
+                        verify_incoming = true
+                      }}
+                    }}"#,
+                    file(identity::ROOTS_FILE),
+                    file(identity::CERTIFICATE_FILE),
+                    file(identity::KEY_FILE),
+                ),
+            ]);
+        }
 
         let mut consul = cmd.spawn().unwrap();
 
@@ -119,6 +161,8 @@ impl ConsulFixture {
                         _data_dir: data_dir,
                         handles,
                         consul_port: http_port,
+                        https_port,
+                        _identity: None,
                     });
                 }
                 Some(id) => {
@@ -156,6 +200,11 @@ impl ConsulFixture {
 
     pub fn port(&self) -> u16 {
         self.consul_port
+    }
+
+    /// Where the API is served over mutual TLS, for an agent started `with_tls`.
+    pub fn https_port(&self) -> u16 {
+        self.https_port.expect("an agent started with_tls")
     }
 }
 

@@ -1,10 +1,11 @@
 //! Consul: its key-value store, where ant-zookeeper leaves config for services that follow it with
 //! consul-template, and its catalog, where it finds what's registered. ant-zookeeper isn't in the
-//! cluster, it asks a host's agent over the LAN.
+//! cluster, it asks a host's agent over the LAN, over mutual TLS as its identity: an agent serves
+//! plain HTTP to its own host alone.
 
 use std::collections::HashMap;
 
-use ant_library::sd::Role;
+use ant_library::{identity, sd::Role, tls};
 use anyhow::Context;
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
@@ -28,32 +29,40 @@ struct CatalogService {
 }
 
 pub struct Consul {
-    /// Agents' HTTP APIs, e.g. http://antworker001.hosts.typesofants.org:3245, tried in order: any
-    /// one forwards to the servers.
-    endpoints: Vec<String>,
-    client: Client,
+    /// Agents' addresses, e.g. antworker001.hosts.typesofants.org, tried in order: any one forwards
+    /// to the servers.
+    hosts: Vec<String>,
+    /// The API's https URL, which every agent serves as ant-matchmaker in the infra role.
+    base: String,
+    /// ant-zookeeper's identity, read again for each request, so a renewed one is used.
+    files: tls::Files,
 }
 
 impl Consul {
-    pub fn new(endpoints: Vec<String>) -> Self {
+    /// The agents on `hosts`, their API on `port`, asked as the identity in `files`.
+    pub fn new(hosts: Vec<String>, port: u16, files: tls::Files) -> Self {
+        let name = identity::service_name("ant-matchmaker", Role::Infra.as_str());
         Self {
-            endpoints,
-            client: Client::new(),
+            hosts,
+            base: format!("https://{name}:{port}"),
+            files,
         }
     }
 
-    /// The first agent that answers, its answer.
+    /// The first agent that answers, its answer. `request` is given a client dialing the agent,
+    /// and the API's URL.
     async fn send(
         &self,
-        request: impl Fn(&str) -> reqwest::RequestBuilder,
+        request: impl Fn(&Client, &str) -> reqwest::RequestBuilder,
     ) -> Result<reqwest::Response, anyhow::Error> {
         let mut last = None;
-        for endpoint in &self.endpoints {
-            match request(endpoint).send().await {
+        for host in &self.hosts {
+            let client = tls::client(&self.files, host)?;
+            match request(&client, &self.base).send().await {
                 Ok(res) => return Ok(res),
                 Err(e) => {
                     warn!(
-                        "ANT-ERR-168: Consul at {endpoint} unreachable: {}",
+                        "ANT-ERR-168: Consul at {host} unreachable: {}",
                         ant_library::errors::chain(&e)
                     );
                     last = Some(e);
@@ -68,8 +77,8 @@ impl Consul {
 
     pub async fn put(&self, key: &str, value: &str) -> Result<(), anyhow::Error> {
         let res = self
-            .send(|endpoint| {
-                self.client
+            .send(|client, endpoint| {
+                client
                     .put(format!("{endpoint}/v1/kv/{key}"))
                     .body(value.to_string())
             })
@@ -82,7 +91,7 @@ impl Consul {
 
     pub async fn delete(&self, key: &str) -> Result<(), anyhow::Error> {
         let res = self
-            .send(|endpoint| self.client.delete(format!("{endpoint}/v1/kv/{key}")))
+            .send(|client, endpoint| client.delete(format!("{endpoint}/v1/kv/{key}")))
             .await?;
         if !res.status().is_success() {
             anyhow::bail!("delete {key}: {} {}", res.status(), res.text().await?);
@@ -93,7 +102,7 @@ impl Consul {
     /// The value at `key`, none if there's no such key.
     pub async fn get(&self, key: &str) -> Result<Option<String>, anyhow::Error> {
         let res = self
-            .send(|endpoint| self.client.get(format!("{endpoint}/v1/kv/{key}?raw")))
+            .send(|client, endpoint| client.get(format!("{endpoint}/v1/kv/{key}?raw")))
             .await?;
         match res.status() {
             StatusCode::NOT_FOUND => Ok(None),
@@ -107,8 +116,8 @@ impl Consul {
         let filter =
             format!(r#"ServiceMeta.archetype == "postgres" and ServiceMeta.role == "{role}""#);
         let services: HashMap<String, Vec<String>> = self
-            .catalog(|endpoint| {
-                self.client
+            .catalog(|client, endpoint| {
+                client
                     .get(format!("{endpoint}/v1/catalog/services"))
                     .query(&[("filter", &filter)])
             })
@@ -117,8 +126,8 @@ impl Consul {
         let mut databases = Vec::new();
         for project in services.into_keys() {
             let instances: Vec<CatalogService> = self
-                .catalog(|endpoint| {
-                    self.client
+                .catalog(|client, endpoint| {
+                    client
                         .get(format!("{endpoint}/v1/catalog/service/{project}"))
                         .query(&[("filter", &filter)])
                 })
@@ -144,7 +153,7 @@ impl Consul {
     /// A catalog query's answer, from the first agent that answers.
     async fn catalog<T: serde::de::DeserializeOwned>(
         &self,
-        request: impl Fn(&str) -> reqwest::RequestBuilder,
+        request: impl Fn(&Client, &str) -> reqwest::RequestBuilder,
     ) -> Result<T, anyhow::Error> {
         let res = self.send(request).await?;
         if !res.status().is_success() {

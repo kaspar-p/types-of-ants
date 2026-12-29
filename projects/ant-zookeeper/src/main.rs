@@ -55,16 +55,6 @@ async fn main() -> Result<(), anyhow::Error> {
 
     let engine = ant_zookeeper::pipeline_engine::engine::PipelineEngine::new(db.pool()).await?;
 
-    // Every host's agent, any one of them reaches the cluster. ant-matchmaker's anthill.json has
-    // its HTTP port.
-    let consul = Consul::new(
-        matchmakers
-            .list_hosts_with_service("ant-matchmaker")
-            .into_iter()
-            .map(|(host, _)| format!("http://{}:3245", host_address(host)))
-            .collect(),
-    );
-
     // Its identity, minted by prod's ant-notary, the one CA, before any deployment reaches a host's
     // ant-host-agent with it, and again each hour it's due. Without ant-notary it starts anyway,
     // with the certificate it has, if any.
@@ -72,6 +62,18 @@ async fn main() -> Result<(), anyhow::Error> {
     let identity_name = ant_library::identity::zookeeper_name();
     let identity_files = notary::laptop_files(&root_dir, &identity_name);
     keep_identity(&notary, &identity_files, &identity_name).await;
+
+    // Every host's agent, any one of them reaches the cluster, as its identity. ant-matchmaker's
+    // anthill.json has its HTTP port.
+    let consul = Consul::new(
+        matchmakers
+            .list_hosts_with_service("ant-matchmaker")
+            .into_iter()
+            .map(|(host, _)| host_address(host))
+            .collect(),
+        3245,
+        identity_files.clone(),
+    );
 
     let secrets = SecretStore::new(root_dir.clone(), Arc::new(Keychain::secrets_db()));
     let renewal_secrets = secrets.clone();

@@ -279,7 +279,6 @@ impl Drop for Fixture {
 #[derive(Clone)]
 struct TestAntHostAgentService {
     _ant_host_agent_handle: Arc<JoinHandle<()>>,
-    ca: Arc<Ca>,
     /// The agent's and ant-zookeeper's certificates, kept until the fixture drops.
     _certificates: Arc<(tempfile::TempDir, tempfile::TempDir)>,
 
@@ -295,13 +294,13 @@ impl TestAntHostAgentService {
     pub async fn new(
         ant_host_agent_service: axum::Router,
         services: &Services,
+        ca: &Ca,
     ) -> Result<Self, anyhow::Error> {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("Could not bind ephemeral socket");
         let addr = listener.local_addr().unwrap();
 
-        let ca = Arc::new(Ca::new("test root"));
         let agent = ca.issue(TEST_AGENT_NAME);
         let zookeeper = ca.issue("service.ant-zookeeper.infra");
         let mtls = Mtls::new(
@@ -337,7 +336,6 @@ impl TestAntHostAgentService {
 
         Ok(Self {
             _ant_host_agent_handle: Arc::new(handle),
-            ca,
             _certificates: Arc::new((agent, zookeeper)),
             cfg,
             addresses: services
@@ -398,7 +396,9 @@ impl Fixture {
         // As main does on startup.
         ant_zookeeper::fs::clear_scratch(&root_dir).unwrap();
 
-        let consul = ConsulFixture::new().await;
+        // The root ant-zookeeper's identity is issued under, which the Consul agent trusts.
+        let ca = Arc::new(Ca::new("test root"));
+        let consul = ConsulFixture::with_tls(&ca).await;
 
         let ant_host_agent_state = AntHostAgentState {
             sd: Arc::new(ServiceDiscoveryWriter::new(consul.port())),
@@ -517,11 +517,10 @@ impl Fixture {
         .unwrap();
         let services = Services::from_path(&services_path).expect("bad test services.json");
         let ant_host_agent_factory =
-            TestAntHostAgentService::new(ant_host_agent_service, &services)
+            TestAntHostAgentService::new(ant_host_agent_service, &services, &ca)
                 .await
                 .unwrap();
         let identity = ant_host_agent_factory.identity();
-        let ca = ant_host_agent_factory.ca.clone();
 
         let db = AntZooStorageClient::connect(&_guard.config).await.unwrap();
         let engine = Arc::new(
@@ -565,10 +564,11 @@ impl Fixture {
             engine,
             ant_host_agent_factory: Arc::new(Mutex::new(ant_host_agent_factory)),
             ant_gateway_config_factory: Arc::new(ant_gateway_config_factory),
-            consul: Arc::new(Consul::new(vec![format!(
-                "http://127.0.0.1:{}",
-                consul.port()
-            )])),
+            consul: Arc::new(Consul::new(
+                vec!["127.0.0.1".to_string()],
+                consul.https_port(),
+                identity.clone(),
+            )),
             identity,
             registrar: registrar.clone(),
         };
