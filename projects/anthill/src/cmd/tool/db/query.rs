@@ -223,17 +223,8 @@ pub(crate) mod test {
     /// query role may read, and its changelog, like a source's after a sync.
     pub(crate) async fn silo_hand() -> (TestDatabase, TestClient) {
         let db = TestDatabase::new("ant-data-silo").await;
-        let target = MigrationTarget {
-            host: db.config.host.clone(),
-            port: db.config.port,
-            database: db.config.database_name.clone(),
-            user: db.config.database_user.clone(),
-            password: db.config.database_password.clone(),
-            monitoring_password: Some("monitoring".to_string()),
-            tls: None,
-        };
+        let target = MigrationTarget::local(&db.config.host, db.config.port);
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-        db.put_binaries_on_path();
         apply_pending(&target, &root.join("ant-data-silo/migrations"))
             .await
             .unwrap();
@@ -257,7 +248,7 @@ pub(crate) mod test {
                 host: target.host,
                 port: target.port,
                 name: target.database,
-                user: target.user,
+                user: ant_library::db::OWNER.to_string(),
             }),
             clients: Arc::new(Lines(vec![UserHash::new(
                 "ah",

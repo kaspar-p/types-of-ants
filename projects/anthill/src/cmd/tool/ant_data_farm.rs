@@ -49,15 +49,7 @@ mod test {
     #[tokio::test]
     async fn profile_contacts_scenario_applies_again_and_logs_in() {
         let db = TestDatabase::new("ant-data-farm").await;
-        let target = MigrationTarget {
-            host: db.config.host.clone(),
-            port: db.config.port,
-            database: db.config.database_name.clone(),
-            user: db.config.database_user.clone(),
-            password: db.config.database_password.clone(),
-            monitoring_password: Some("monitoring".to_string()),
-            tls: None,
-        };
+        let target = MigrationTarget::local(&db.config.host, db.config.port);
         let scenario = scenario_path(&project().join("scenarios"), "profile-contacts").unwrap();
 
         apply_pending(&target, &migration_dir(&project()).unwrap())

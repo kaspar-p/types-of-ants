@@ -16,4 +16,4 @@ set -o allexport
 
 export_database_login "$deploy_env" ant-archive-db
 
-psql --dbname "$(read_secret "$deploy_env" ant_archive_db_db)"
+psql

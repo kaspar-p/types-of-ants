@@ -41,8 +41,6 @@ metrics_port="$(jq -r .ports.metrics "$project_dir/anthill.json")"
 # The secrets as ant-host-agent writes them, one file each.
 secrets="$work/secrets"
 mkdir -p "$secrets"
-printf typesofants >"$secrets/ant_notary_db_db.secret"
-printf notary-q7x2k9 >"$secrets/ant_notary_db_user.secret"
 openssl ecparam -name prime256v1 -genkey -noout |
   openssl pkcs8 -topk8 -nocrypt -out "$secrets/notary_root_key.secret"
 openssl req -x509 -new -key "$secrets/notary_root_key.secret" -sha256 -days 1 \
@@ -56,8 +54,8 @@ chmod -R a+rX "$work"
 # lets the socket in without a password, as pg_hba.conf does.
 socket="$work/socket"
 mkdir -p "$socket"
-docker run -d --name "$run_id-db" -e POSTGRES_DB=typesofants -e POSTGRES_USER=notary-q7x2k9 \
-  -e POSTGRES_PASSWORD=unused -v "$socket:/var/run/postgresql" \
+docker run -d --name "$run_id-db" -e POSTGRES_DB=typesofants -e POSTGRES_HOST_AUTH_METHOD=trust \
+  -v "$socket:/var/run/postgresql" \
   -v "$project_dir/../ant-base-db/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro" \
   postgres:18 -c hba_file=/etc/postgresql/pg_hba.conf >/dev/null
 for _ in $(seq 1 150); do

@@ -2,9 +2,7 @@
   "project": "ant-host-agent",
   "build": "makefile",
   "archetype": {
-    "postgres": {
-      "monitoring_database": "jwt"
-    }
+    "postgres": {}
   },
   "tls": {
     "callers": ["service.ant-on-the-web", "service.ant-zookeeper"]
@@ -16,10 +14,6 @@
   },
   "secrets": [
     { "name": "jwt", "format": "text" },
-    { "name": "ant_host_agent_db", "format": "text" },
-    { "name": "ant_host_agent_user", "format": "text" },
-    { "name": "ant_host_agent_password", "format": "text" },
-    { "name": "ant_db_monitoring_password", "format": "text" },
     { "name": "ant_db_hand_clients", "format": "text" }
   ]
 }

@@ -175,20 +175,6 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       which warns about Node 24.0.1) wrote 40 lines. Seen 2026-12-26 1x,
       2026-12-27 2x.
 
-- [ ] **Tests that apply a `.sh` migration need `psql` on PATH, which nothing
-      puts there.** `cargo test -p ant-zookeeper` fails 6 analytics tests at
-      ant-data-silo's `003_reset_monitoring_user_password.sh` unless
-      `build/pgtmp/18.3.0/bin` is on PATH; anthill's
-      `storage_explorer_scenario_applies_again` prepends the test Postgres's
-      `binary_dir()` itself, one place. Seen 2026-12-25 2x, 2026-12-26 2x: the
-      second time 17 analytics and migrate tests failed, and with them three
-      dispatch tests that pass on every run with `psql` on PATH, which read
-      like a flaky new test. Deploys too: ant-zookeeper's database_migration
-      ran ant-notary-db's 003 with "psql: command not found", its PATH having
-      Intel Homebrew's /usr/local/opt/libpq/bin where this laptop's is
-      /opt/homebrew/opt/libpq/bin. Seen 2026-12-26 3x, 2026-12-27 1x: 17
-      ant-zookeeper tests and anthill's db schema test again. (env, bug)
-
 - [ ] `name` **anthill's binary is `anthill`, not `ah`.** `cargo test --bin ah`
       failed "no bin target named `ah`"; `ah` is a wrapper script around it.
       Seen 2026-12-25 1x, 2026-12-26 1x.
@@ -309,6 +295,44 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Running the stack safely
 
+- [ ] `knowledge` **pgautoupgrade's pg_upgrade logs in as `POSTGRES_USER`**
+      (default `postgres`), so a data directory whose owner has another name
+      fails mid-upgrade ("role postgres does not exist") with its files moved
+      into `old/` and a half-made `new/`. ant-base-db's entrypoint renames the
+      owner first, with the data's own version's binary. Seen 2026-12-28 1x.
+- [ ] `bug` **Postgres's single-user mode doesn't take the CMD's settings**, and
+      a database with a logical replication slot refuses to start below
+      `wal_level=logical`. ant-base-db's entrypoint renamed in single-user mode
+      without them, so ant-notary-db crash-looped from 03:12 on 2026-12-29 and
+      ant-notary with it. The silo, which has no slot of its own, passed first,
+      and the test's database had no slot. The entrypoint passes the CMD's
+      settings now; the test has a slot. ant-notary stayed down after its
+      database came back: service units restart after systemd's default 100ms,
+      so five tries in under a second spend the start limit, and only a deploy
+      started it again. Seen 2026-12-29 1x.
+- [ ] `knowledge` **ant-host-agent registers every active service again when it
+      starts**, from each one's installed anthill.json, not only the one being
+      deployed. I assumed the opposite, so dropping `monitoring_database` from
+      its registrations took every database's Prometheus probe target away at
+      its deploy, before ant-monitor's, and fired `scrape.target_down`. A meta
+      change ships with its readers first. Seen 2026-12-29 1x.
+- [ ] `knowledge` **Old ant-host-agents check new manifests by their old
+      rules.** A database deploy whose anthill.json dropped the
+      `<prefix>_db/_user/_password` secrets failed beta's host_deployment
+      "malformed anthill manifest" and unwound. Deploy ant-host-agent first
+      whenever the manifest's rules change. Seen 2026-12-28 1x.
+- [ ] `env` **Recreating a dev database's container by hand ends `ah dev`'s
+      registration.** `docker-compose up --force-recreate ant-zookeeper-db`
+      stopped the `ah dev ant-zookeeper-db` process that registered it in dev
+      Consul, and ant-zookeeper then exited "service not found". Let `ah dev
+      <client>` start it. Seen 2026-12-28 1x.
+- [ ] `env` **`migrate.sh` needs `psql` on PATH, which this laptop's shell
+      lacks**: it ran with `PATH="$HOME/.theseus/postgresql/17.5.0/bin:$PATH"`.
+      Seen 2026-12-28 1x.
+- [ ] `bug` **A command substitution that fails under `set -e` ends the
+      script.** ant-base-db's entrypoint's `$(cat "$PGDATA/PG_VERSION")`
+      stopped a fresh volume's first start before init; its Docker test
+      caught it. Seen 2026-12-28 1x.
 - [ ] **The root replacement's last deploy failed on the laptop's stale
       roots.** (`knowledge`) ant-zookeeper's and `ah curl`'s certificates
       were minted before `add-root`, so their `roots.pem` held only the old
@@ -394,10 +418,9 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       events. Then hand-written SQL.
       Want: a demo seed (`ah seed ant-zookeeper --demo`) covering every state.
 - [ ] **No quick `psql`.** Queries went through
-      `docker exec … psql -U "$(cat /run/secrets/…)"`. Seen 2026-12-25 1x:
-      `docker exec ant-data-farm psql` without `-U` fails `role "root" does
-      not exist`; dev's user and database are in `secrets/dev/`.
-      `connect_monitoring.sh` only connects as the monitoring user.
+      `docker exec … psql`. Seen 2026-12-25 1x: `docker exec ant-data-farm
+      psql` without `-U` fails `role "root" does not exist`; every database's
+      owner is `postgres` and its database `typesofants`.
       Want: `ah psql ant-zookeeper-db [--ephemeral]`.
 - [ ] **No list endpoint for the new engine.** There is no `GET /projects`.
       Seeing every project meant looping over `services.json` and calling
@@ -670,13 +693,6 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       `already_added` only checks the contact tables, which `subscribe_email`
       fills without a code, so an address on the account may never have been
       proved.
-- [ ] **ant-data-farm's `monitoring` user can't read a single app table.**
-      Migration 043 grants `select` on schema `public`, but prod's tables live
-      in schema `typesofants` (the app user's own, first on `search_path` as
-      `"$user"`), and `public` is empty. `connect_monitoring.sh prod` connects,
-      then `registered_user_email` "does not exist", even with
-      `search_path = typesofants`. Read-only queries went through
-      `connect.sh prod` with `set default_transaction_read_only = on` instead.
 - [ ] **A CPU profile's line and column numbers are 0-based.** Reading the
       minified runtime at a frame's `lineNumber:columnNumber` as 1-based lines
       printed empty text for most frames, which looked like the wrong file.
@@ -907,14 +923,6 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       `migrate.sh dev`. Nothing in the project's own files says so;
       `service_revision_returns_200_every_project_services_json_runs` now
       fails for a services.json project without one.
-- [ ] **A fresh database's first start runs its `.sh` migrations without
-      their secrets**: the image copies `migrations/` into
-      `/docker-entrypoint-initdb.d`, and the entrypoint runs them as
-      `postgres`, which can't read `/run/secrets/*`. ant-data-silo's
-      `003_reset_monitoring_user_password.sh` failed so on its first beta
-      start, init stopped after 002, and the restarts left `migration`'s
-      sequence at 33 with 2 rows, which the database_migration step refuses
-      until `setval(..., 2)`. ant-zookeeper's step then applied 003 itself.
 - [ ] **ant-zookeeper can't read an artifact built before secret formats**:
       `AnthillSecret` refuses a bare name, so every artifact built before
       b866386 fails `artifact_manifest`. The silo's step reads every

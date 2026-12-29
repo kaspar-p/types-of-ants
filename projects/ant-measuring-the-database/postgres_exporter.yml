@@ -8,8 +8,8 @@ auth_modules:
       # postgres_exporter refuses a userpass module without a password, which no database asks for:
       # pg_hba.conf logs a TCP client in by its certificate alone.
       password: unused
-    # The database is the probe's target's, postgres://<host>:<port>/<database>, from each
-    # database's anthill.json monitoring_database: see ant-monitor's prometheus.yml.ctmpl.
+    # The database is the probe's target's, postgres://<host>:<port>/typesofants: see ant-monitor's
+    # prometheus.yml.ctmpl.
     # Its identity, from TYPESOFANTS_TLS_DIR, which run.sh puts in place of each to-be-replaced.
     # verify-ca, not verify-full: a target names its database by address, not by name.
     options:

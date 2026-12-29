@@ -20,6 +20,9 @@ if [[ "$reset" == true ]]; then
   rm -rf "$PERSIST_DIR"
 fi
 
+# ant-zookeeper-db is built FROM ant-base-db, a local image.
+make -C "$repository_root/projects/ant-base-db" image
+
 # Write the rendered file into the repo root so relative build contexts resolve correctly.
 cd "${repository_root}"
 mo --fail-not-set "projects/ant-zookeeper-db/docker-compose.yml" > compose.dev.ant-zookeeper-db.yaml

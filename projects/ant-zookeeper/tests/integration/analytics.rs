@@ -35,15 +35,7 @@ COMMIT;
 const STREAMED_WITHIN: Duration = Duration::from_secs(30);
 
 fn target(db: &TestDatabase) -> MigrationTarget {
-    MigrationTarget {
-        host: db.config.host.clone(),
-        port: db.config.port,
-        database: db.config.database_name.clone(),
-        user: db.config.database_user.clone(),
-        password: db.config.database_password.clone(),
-        monitoring_password: Some("monitoring".to_string()),
-        tls: None,
-    }
+    MigrationTarget::local(&db.config.host, db.config.port)
 }
 
 /// A source database, migrated with `BOOTSTRAP`.
@@ -57,7 +49,6 @@ async fn source() -> (TestDatabase, MigrationTarget) {
 /// ant-data-silo, with its own migrations, as its first start applies them.
 async fn silo() -> (TestDatabase, MigrationTarget) {
     let db = TestDatabase::new("ant-data-silo").await;
-    db.put_binaries_on_path();
     let target = target(&db);
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ant-data-silo/migrations");
     apply_pending(&target, &migrations).await.unwrap();
@@ -72,11 +63,15 @@ async fn migrate(target: &MigrationTarget, name: &str, sql: &str) {
 }
 
 async fn connect(target: &MigrationTarget) -> Client {
+    connect_as(target, ant_library::db::OWNER).await
+}
+
+/// `target` as `role`, through the test database's socket, which lets anyone in.
+async fn connect_as(target: &MigrationTarget, role: &str) -> Client {
     let (client, connection) = tokio_postgres::Config::new()
         .host(&target.host)
         .port(target.port)
-        .user(&target.user)
-        .password(&target.password)
+        .user(role)
         .dbname(&target.database)
         .connect(NoTls)
         .await
@@ -87,17 +82,7 @@ async fn connect(target: &MigrationTarget) -> Client {
 
 /// The silo's database as /query reads it: logged in as the query role.
 async fn reader(silo: &MigrationTarget) -> Client {
-    connect(silo)
-        .await
-        .batch_execute(&format!("alter role {QUERY_ROLE} password 'reader'"))
-        .await
-        .unwrap();
-    connect(&MigrationTarget {
-        user: QUERY_ROLE.to_string(),
-        password: "reader".to_string(),
-        ..silo.clone()
-    })
-    .await
+    connect_as(silo, QUERY_ROLE).await
 }
 
 /// Each row of `sql`'s answer, its values as text, NULL as "null".
@@ -494,6 +479,35 @@ async fn a_table_without_a_primary_key_stays_writable_and_unstreamed() {
         columns(&reader(&silo).await, "ant_data_farm", "visit").await,
         Vec::<String>::new()
     );
+}
+
+/// A service, which doesn't own the publication, makes temporary tables, like ant-archive's
+/// vacuum's list of objects to purge. A temporary table is never published, so making one leaves
+/// the publication alone, and the service's statement works.
+#[tokio::test]
+#[traced_test]
+async fn a_service_makes_temporary_tables_on_a_streamed_source() {
+    let (_s, source) = source().await;
+    sync("ant-data-farm", &source, None).await.unwrap();
+    connect(&source)
+        .await
+        .batch_execute(
+            "create role service login;
+             grant select on registered_user to service;",
+        )
+        .await
+        .unwrap();
+    let service = connect_as(&source, "service").await;
+
+    for sql in [
+        "create temporary table named as select user_id from registered_user",
+        "create temporary table empty (x int primary key)",
+        "alter table empty add column y int",
+        "comment on column empty.y is 'sensitive'",
+    ] {
+        let answer = rows(&service, sql).await;
+        assert!(answer.is_ok(), "{sql} answered {answer:?}");
+    }
 }
 
 /// A key is how the silo names a row, so marking one sensitive is refused, failing its

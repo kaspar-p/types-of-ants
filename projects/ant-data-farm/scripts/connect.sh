@@ -16,4 +16,4 @@ set -o allexport
 
 export_database_login "$deploy_env" ant-data-farm
 
-psql --dbname "$(read_secret "$deploy_env" ant_data_farm_db)"
+psql

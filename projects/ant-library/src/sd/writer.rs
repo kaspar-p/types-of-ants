@@ -17,10 +17,6 @@ pub(crate) const HAND_PORT_META: &str = "hand_port";
 /// The service meta key holding the scheme a service's port is reached with, like "http".
 pub const SCHEME_META: &str = "scheme";
 
-/// The service meta key holding the database ant-measuring-the-database connects to, which
-/// ant-monitor's prometheus.yml.ctmpl puts in its probe's target.
-const MONITORING_DATABASE_META: &str = "monitoring_database";
-
 #[derive(Debug)]
 pub struct ServiceDiscoveryWriter {
     consul_endpoint: String,
@@ -64,7 +60,6 @@ pub struct MetricsEndpoint {
 pub struct Registration<'a> {
     /// Like "postgres" or "webservice".
     pub archetype: Option<&'a str>,
-    pub monitoring_database: Option<&'a str>,
     pub metrics: Option<&'a MetricsEndpoint>,
     pub hand_port: Option<u16>,
     /// Whether its port serves mutual TLS, anthill.json `tls`.
@@ -74,14 +69,12 @@ pub struct Registration<'a> {
 /// `role` scopes lookups to a part of the fleet, `archetype` (e.g. "postgres") lets tooling like
 /// Prometheus find every service of a kind, and `metrics` tells Prometheus where to scrape: a
 /// service's port is the one its consumers use, which isn't always where its metrics are.
-/// `monitoring_database` is the database a postgres service is probed through. `hand_port` is
-/// where a database's hand listens, on the database's host. A webservice is reached with plain
+/// `hand_port` is where a database's hand listens, on the database's host. A webservice is reached with plain
 /// HTTP, its `scheme`, and one serving mutual TLS, `tls`, with `https`: its callers choose by it.
 /// A database serving TLS has no scheme, its clients negotiate TLS with Postgres itself.
 fn service_meta(role: Role, registration: &Registration) -> HashMap<String, String> {
     let Registration {
         archetype,
-        monitoring_database,
         metrics,
         hand_port,
         tls,
@@ -93,9 +86,6 @@ fn service_meta(role: Role, registration: &Registration) -> HashMap<String, Stri
             let scheme = if tls { "https" } else { "http" };
             meta.insert(SCHEME_META.to_string(), scheme.to_string());
         }
-    }
-    if let Some(database) = monitoring_database {
-        meta.insert(MONITORING_DATABASE_META.to_string(), database.to_string());
     }
     if let Some(metrics) = metrics {
         meta.insert("metrics_port".to_string(), metrics.port.to_string());

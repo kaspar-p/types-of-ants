@@ -19,17 +19,11 @@ backup_datetime="$(date "+%Y-%m-%d-%H-%M")"
 backup_file="backups/${deploy_env}/${backup_datetime}-backup.sql"
 mkdir -p "$(dirname "$backup_file")"
 
-dbname="$(read_secret "$deploy_env" ant_zookeeper_db_db)"
-address="$(consul_service_address "$deploy_env" ant-zookeeper-db)"
-read -r ip port <<< "$address"
+export_database_login "$deploy_env" ant-zookeeper-db
 
-PGPASSWORD="$(read_secret "$deploy_env" ant_zookeeper_db_password)" pg_dump \
-  --host "$ip" \
-  --port "$port" \
-  --username "$(read_secret "$deploy_env" ant_zookeeper_db_user)" \
-  --dbname "$dbname" \
+pg_dump \
   --create \
   --clean \
   --if-exists \
   --serializable-deferrable \
-  --file "backups/${deploy_env}/${backup_datetime}-${dbname}.bak.sql"
+  --file "backups/${deploy_env}/${backup_datetime}-typesofants.bak.sql"

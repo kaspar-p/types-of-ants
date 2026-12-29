@@ -44,10 +44,6 @@ pub async fn register(
     let role = role_for(manifest, install_dir)?;
     let port = manifest.ports.as_ref().and_then(|p| p.primary).unwrap_or(0);
     let archetype = manifest.archetype.as_ref().map(|a| a.name());
-    let monitoring_database = manifest
-        .archetype
-        .as_ref()
-        .and_then(|a| a.monitoring_database());
 
     state
         .sd
@@ -57,7 +53,6 @@ pub async fn register(
             role,
             Registration {
                 archetype,
-                monitoring_database,
                 metrics: metrics_endpoint(manifest).as_ref(),
                 hand_port: manifest.ports.as_ref().and_then(|p| p.hand),
                 tls: manifest.tls.as_ref().is_some_and(|tls| tls.serves()),

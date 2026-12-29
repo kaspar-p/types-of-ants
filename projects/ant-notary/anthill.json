@@ -11,8 +11,6 @@
   "secrets": [
     { "name": "notary_root_key", "format": "pem_private_key" },
     { "name": "notary_root_certificate", "format": "pem_certificate" },
-    { "name": "notary_roots", "format": "pem_certificate" },
-    { "name": "ant_notary_db_db", "format": "text" },
-    { "name": "ant_notary_db_user", "format": "text" }
+    { "name": "notary_roots", "format": "pem_certificate" }
   ]
 }

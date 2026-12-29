@@ -15,8 +15,8 @@ RUN mkdir -p /var/lib/ant-db-hand && touch /var/lib/ant-db-hand/.env
 # Who logs in how, every database's, and dev's, without an identity: see the files.
 COPY pg_hba.conf pg_hba.dev.conf /etc/postgresql/
 
-# Copies the secrets where the first start's migrations, run as Postgres's user, can read them, and
-# serves TLS once the hand has copied the database's identity.
+# Renames an older database and its owner to every database's, and serves TLS once the hand has
+# copied the database's identity.
 COPY ant-db-entrypoint.sh /usr/local/bin/ant-db-entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/ant-db-entrypoint.sh"]
 

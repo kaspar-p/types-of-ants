@@ -3,9 +3,7 @@
   "description": "the typesofants archive metadata store",
   "build": "docker",
   "archetype": {
-    "postgres": {
-      "monitoring_database": "typesofants"
-    }
+    "postgres": {}
   },
   "tls": {
     "callers": [
@@ -21,10 +19,6 @@
     "metrics": 3283
   },
   "secrets": [
-    { "name": "ant_archive_db_db", "format": "text" },
-    { "name": "ant_archive_db_user", "format": "text" },
-    { "name": "ant_archive_db_password", "format": "text" },
-    { "name": "ant_db_monitoring_password", "format": "text" },
     { "name": "ant_db_hand_clients", "format": "user_hash" }
   ]
 }

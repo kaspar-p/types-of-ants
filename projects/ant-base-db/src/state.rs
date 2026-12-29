@@ -11,7 +11,7 @@ pub struct Database {
     pub host: String,
     pub port: u16,
     pub name: String,
-    /// Its owner, POSTGRES_USER.
+    /// Its owner, ant_library::db's OWNER in a container.
     pub user: String,
 }
 

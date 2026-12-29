@@ -1,4 +1,4 @@
-//! Applies a database's pending migrations, the way scripts/migrate.sh did: every migration file
+//! Applies a database's pending migrations, the way scripts/migrate.sh did: every .sql file
 //! numbered above the highest `migration_seq` in its `migration` table, in order. Each migration
 //! adds one row to that table, so the count is also the number of the last one applied.
 
@@ -8,12 +8,12 @@ use std::{
 };
 
 use ant_library::sd::Role;
-use ant_library::secret::format::Text;
 use ant_library::{
+    db::{DATABASE, OWNER},
     identity,
     tls::{Files, PostgresClient},
 };
-use anthill_manifest::{AnthillArchetype, PostgresSecrets};
+use anthill_manifest::AnthillArchetype;
 use anyhow::Context;
 use flate2::read::GzDecoder;
 use tar::Archive;
@@ -23,28 +23,31 @@ use tracing::{info, warn};
 use crate::{
     event_loop::{replicate::artifact_manifest, roles},
     fs::artifact_persist_dir,
-    secrets::{SecretId, SecretStore},
     state::AntZookeeperState,
 };
 
-/// Every database's monitoring user's password, which its shell migrations set.
-const MONITORING_PASSWORD_SECRET: &str = "ant_db_monitoring_password";
-
-/// A database to migrate, and the secrets its shell migrations are given.
+/// A database to migrate, as its owner, whom migrations run as.
 #[derive(Debug, Clone)]
 pub struct MigrationTarget {
     pub host: String,
     pub port: u16,
     pub database: String,
-    /// Its owner, whom migrations run as.
-    pub user: String,
-    /// The owner's password, which a database without an identity, a test's or dev's, asks for.
-    pub password: String,
-    /// The monitoring user's password, which shell migrations set, when the environment has one.
-    pub monitoring_password: Option<String>,
     /// How it's reached over TLS: a fleet's database, logged in to as ant-zookeeper's identity,
-    /// acting as the owner. None for a local one, like a test's or dev's.
+    /// acting as the owner. None for a local one, a test's or dev's, logged in to as the owner
+    /// without a password.
     pub tls: Option<TargetTls>,
+}
+
+impl MigrationTarget {
+    /// The database at `host` and `port`, a test's or dev's, which has no identity.
+    pub fn local(host: &str, port: u16) -> Self {
+        Self {
+            host: host.to_string(),
+            port,
+            database: DATABASE.to_string(),
+            tls: None,
+        }
+    }
 }
 
 /// A database reached over TLS: the identity presented, and the name the database's certificate
@@ -76,21 +79,15 @@ pub(crate) async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::
     config.port(target.port).dbname(&target.database);
     match &target.tls {
         None => {
-            config
-                .host(&target.host)
-                .user(&target.user)
-                .password(&target.password);
+            config.host(&target.host).user(OWNER);
         }
         // The certificate is checked against `host`, the database's name; `hostaddr` is where it
-        // is. Config::host adds a host, so it's set once. ant-zookeeper logs in as its identity's
-        // role, which the hand made a member of the owner, and acts as the owner, so what a
-        // migration makes is the owner's, as it always was.
+        // is. Config::host adds a host, so it's set once.
         Some(tls) => {
             config
                 .host(&tls.name)
                 .hostaddr(address(&target.host, target.port).await?)
                 .user(&tls.files.name()?)
-                .options(owner_option(&target.user))
                 .ssl_mode(SslMode::Require);
         }
     }
@@ -121,6 +118,9 @@ pub(crate) async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::
                         );
                     }
                 });
+                if target.tls.is_some() {
+                    act_as_owner(&client).await?;
+                }
                 return Ok(client);
             }
             Err(e) if attempt < CONNECT_ATTEMPTS => {
@@ -139,9 +139,23 @@ pub(crate) async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::
     }
 }
 
-/// The connection's option that has it act as `owner`, from its start.
-fn owner_option(owner: &str) -> String {
-    format!("-c role={}", owner.replace('\\', "\\\\").replace(' ', "\\ "))
+/// Has ant-zookeeper's role, which the hand made a member of the owner, act as the database's
+/// owner for the rest of the session, so what a migration makes is the owner's, as it always was.
+/// The owner is the database's own, whatever its name: one made before every owner was postgres
+/// keeps its own until its entrypoint renames it.
+async fn act_as_owner(client: &Client) -> Result<(), anyhow::Error> {
+    let owner: String = client
+        .query_one(
+            "select pg_get_userbyid(datdba)::text from pg_database where datname = current_database()",
+            &[],
+        )
+        .await
+        .context("read the database's owner")?
+        .get(0);
+    client
+        .batch_execute(&format!("set role \"{}\"", owner.replace('"', "\"\"")))
+        .await
+        .with_context(|| format!("act as the owner, {owner}"))
 }
 
 /// How many migrations the database has applied, N, after checking that its records say so:
@@ -253,7 +267,7 @@ pub async fn apply_pending(
     let mut applied_files = vec![];
     for (_, name, path) in &files {
         info!("Applying migration {name}");
-        apply_file(&client, target, path).await?;
+        apply_file(&client, path).await?;
         applied_files.push(name.clone());
     }
 
@@ -277,93 +291,21 @@ pub async fn apply_pending(
 /// look at in dev.
 pub async fn apply_one(target: &MigrationTarget, path: &Path) -> Result<(), anyhow::Error> {
     let client = connect(target).await?;
-    apply_file(&client, target, path).await
+    apply_file(&client, path).await
 }
 
-/// Run a .sql file on the connection, or a .sh file with the database's secrets.
-async fn apply_file(
-    client: &Client,
-    target: &MigrationTarget,
-    path: &Path,
-) -> Result<(), anyhow::Error> {
+/// Run a .sql file on the connection.
+async fn apply_file(client: &Client, path: &Path) -> Result<(), anyhow::Error> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    match path.extension().and_then(|e| e.to_str()) {
-        Some("sql") => {
-            let sql = std::fs::read_to_string(path)?;
-            client
-                .batch_execute(&sql)
-                .await
-                .with_context(|| format!("{name}"))?;
-        }
-        Some("sh") => run_shell(target, path)
-            .await
-            .with_context(|| format!("{name}"))?,
-        _ => anyhow::bail!("{name} is neither .sql nor .sh"),
-    }
-    Ok(())
-}
-
-/// Shell migrations take the secret files, host and port as arguments, as scripts/migrate.sh ran
-/// them, and log in as `connect` does: over TLS as ant-zookeeper acting as the owner, through
-/// libpq's variables, or with the owner's password in PGPASSWORD. The files are written to a
-/// directory only this user can read, deleted when the migration ends, since secrets are otherwise
-/// only on disk encrypted.
-async fn run_shell(target: &MigrationTarget, path: &Path) -> Result<(), anyhow::Error> {
-    let files = tempfile::tempdir()?;
-    let file = |name: &str, value: Option<&str>| -> Result<PathBuf, anyhow::Error> {
-        let path = files.path().join(ant_library::secret::file_name(name));
-        if let Some(value) = value {
-            std::fs::write(&path, value)?;
-        }
-        Ok(path)
-    };
-    let login = match &target.tls {
-        Some(tls) => tls.files.name()?,
-        None => target.user.clone(),
-    };
-    let user_file = file("user", Some(&login))?;
-    let database_file = file("database", Some(&target.database))?;
-    let monitoring_password_file = file(
-        MONITORING_PASSWORD_SECRET,
-        target.monitoring_password.as_deref(),
-    )?;
-
-    let mut command = tokio::process::Command::new("bash");
-    command
-        .arg(path)
-        .arg(&user_file)
-        .arg(&database_file)
-        .arg(&monitoring_password_file);
-    match &target.tls {
-        Some(tls) => {
-            let identity = tls.files.dir();
-            command
-                .arg(&tls.name)
-                .env(
-                    "PGHOSTADDR",
-                    address(&target.host, target.port).await?.to_string(),
-                )
-                .env("PGOPTIONS", owner_option(&target.user))
-                .env("PGSSLMODE", "verify-full")
-                .env("PGSSLCERT", identity.join(identity::CERTIFICATE_FILE))
-                .env("PGSSLKEY", identity.join(identity::KEY_FILE))
-                .env("PGSSLROOTCERT", identity.join(identity::ROOTS_FILE));
-        }
-        None => {
-            command
-                .arg(&target.host)
-                .env("PGPASSWORD", &target.password);
-        }
-    }
-    let output = command.arg(target.port.to_string()).output().await?;
-    if !output.status.success() {
-        anyhow::bail!(
-            "exited with {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    Ok(())
+    anyhow::ensure!(
+        path.extension().and_then(|e| e.to_str()) == Some("sql"),
+        "{name} isn't .sql"
+    );
+    let sql = std::fs::read_to_string(path)?;
+    client
+        .batch_execute(&sql)
+        .await
+        .with_context(|| format!("{name}"))
 }
 
 /// Copy the migrations at `dir` in a build's tarball into `dest`.
@@ -408,90 +350,26 @@ pub(crate) fn read_artifact_file(artifact: &Path, path: &str) -> Result<String, 
     anyhow::bail!("no {path} in {}", artifact.display())
 }
 
-/// Every postgres database registered in `environment`'s role in Consul, by project, each with the
-/// environment's secrets its own container gets.
+/// Every postgres database registered in `environment`'s role in Consul, by project, each reached
+/// over TLS as the database it is in its environment.
 pub(crate) async fn databases(
     state: &AntZookeeperState,
     environment: &str,
 ) -> Result<Vec<(String, MigrationTarget)>, anyhow::Error> {
     let registered = state.consul.databases(environment.parse::<Role>()?).await?;
-    let (secrets, environment) = (state.secrets.clone(), environment.to_string());
-    let files = state.identity.clone();
-    tokio::task::spawn_blocking(move || {
-        registered
-            .into_iter()
-            .map(|d| {
-                let mut target =
-                    discovered_target(&secrets, &d.project, &environment, &d.address, d.port)?;
-                // A fleet's database serves TLS, as the database it is in its environment.
-                target.tls = Some(TargetTls {
-                    files: files.clone(),
-                    name: identity::service_name(&d.project, &environment),
-                });
-                Ok((d.project, target))
-            })
-            .collect()
-    })
-    .await?
-}
-
-/// `project`'s database at `address` and `port`, as Consul has it, with the secrets of
-/// `environment` its own container gets.
-pub(crate) fn discovered_target(
-    secrets: &SecretStore,
-    project: &str,
-    environment: &str,
-    address: &str,
-    port: u16,
-) -> Result<MigrationTarget, anyhow::Error> {
-    database_target(
-        project,
-        address,
-        port,
-        environment_secret(secrets, environment),
-    )
-}
-
-/// A secret of `environment` by its name, None for one that doesn't exist: a database's secrets
-/// are never a host's own, anthill-manifest refuses one.
-fn environment_secret<'a>(
-    secrets: &'a SecretStore,
-    environment: &'a str,
-) -> impl Fn(&str) -> Result<Option<String>, anyhow::Error> + 'a {
-    move |name| {
-        let id = SecretId::new(environment, name, None);
-        if !secrets.exists(id)? {
-            return Ok(None);
-        }
-        Ok(Some(secrets.load(id)?.parse::<Text>()?.0))
-    }
-}
-
-/// `project`'s database at `host` and `port`, reached with the secrets named after it, each as
-/// `secret` reads it, None for one that doesn't exist.
-pub fn database_target(
-    project: &str,
-    host: &str,
-    port: u16,
-    secret: impl Fn(&str) -> Result<Option<String>, anyhow::Error>,
-) -> Result<MigrationTarget, anyhow::Error> {
-    let names = PostgresSecrets::of(project);
-    let optional = |name: &str| -> Result<Option<String>, anyhow::Error> {
-        Ok(secret(name)?.map(|value| value.trim_end().to_string()))
-    };
-    let read = |name: &str| -> Result<String, anyhow::Error> {
-        optional(name)?.with_context(|| format!("no secret {name}"))
-    };
-
-    Ok(MigrationTarget {
-        host: host.to_string(),
-        port,
-        user: read(&names.user)?,
-        database: read(&names.database)?,
-        password: read(&names.password)?,
-        monitoring_password: optional(MONITORING_PASSWORD_SECRET)?,
-        tls: None,
-    })
+    Ok(registered
+        .into_iter()
+        .map(|d| {
+            let target = MigrationTarget {
+                tls: Some(TargetTls {
+                    files: state.identity.clone(),
+                    name: identity::service_name(&d.project, environment),
+                }),
+                ..MigrationTarget::local(&d.address, d.port)
+            };
+            (d.project, target)
+        })
+        .collect())
 }
 
 /// The database_migration step: apply what the revision's migrations add to the environment's
@@ -571,8 +449,7 @@ mod test {
     use flate2::{write::GzEncoder, Compression};
     use tempfile::TempDir;
 
-    use super::{discovered_target, extract_migrations};
-    use crate::secrets::{memory::store_with_identity, SecretId};
+    use super::extract_migrations;
 
     /// A build like `ah build` makes for a database: its files, and the migrations at `dir`.
     fn build(root: &Path, dir: &str) -> std::path::PathBuf {
@@ -591,7 +468,7 @@ mod test {
         add("./anthill.json", "{}");
         add("./docker-compose.yml", "services: {}");
         add(&format!("./{dir}/001_bootstrap.sql"), "select 1;");
-        add(&format!("./{dir}/002_reset.sh"), "#!/bin/bash");
+        add(&format!("./{dir}/002_ant.sql"), "select 2;");
         tar.into_inner().unwrap().finish().unwrap().flush().unwrap();
         path
     }
@@ -612,7 +489,7 @@ mod test {
 
         extract_migrations(&artifact, "migrations", out.path()).unwrap();
 
-        assert_eq!(names(out.path()), vec!["001_bootstrap.sql", "002_reset.sh"]);
+        assert_eq!(names(out.path()), vec!["001_bootstrap.sql", "002_ant.sql"]);
     }
 
     #[test]
@@ -622,66 +499,6 @@ mod test {
 
         extract_migrations(&artifact, "db/migrations", out.path()).unwrap();
 
-        assert_eq!(names(out.path()), vec!["001_bootstrap.sql", "002_reset.sh"]);
-    }
-
-    /// The same secrets the database's own container loads, named after its project.
-    #[test]
-    fn discovered_target_reads_the_environments_secrets() {
-        let root = TempDir::new().unwrap();
-        let secrets = store_with_identity(root.path());
-        secrets
-            .write(SecretId::new("prod", "ant_data_farm_user", None), b"ants\n")
-            .unwrap();
-        secrets
-            .write(
-                SecretId::new("prod", "ant_data_farm_db", None),
-                b"typesofants",
-            )
-            .unwrap();
-        secrets
-            .write(
-                SecretId::new("prod", "ant_data_farm_password", None),
-                b"hunter2",
-            )
-            .unwrap();
-        secrets
-            .write(
-                SecretId::new("prod", "ant_db_monitoring_password", None),
-                b"watching",
-            )
-            .unwrap();
-        let target =
-            discovered_target(&secrets, "ant-data-farm", "prod", "192.168.1.16", 3236).unwrap();
-
-        assert_eq!(target.host, "192.168.1.16");
-        assert_eq!(target.port, 3236);
-        assert_eq!(target.user, "ants");
-        assert_eq!(target.database, "typesofants");
-        assert_eq!(target.password, "hunter2");
-        assert_eq!(target.monitoring_password.as_deref(), Some("watching"));
-    }
-
-    /// Only shell migrations use the monitoring password, a database without one still migrates.
-    #[test]
-    fn discovered_target_without_a_monitoring_password() {
-        let root = TempDir::new().unwrap();
-        let secrets = store_with_identity(root.path());
-        for name in ["ant_data_farm_user", "ant_data_farm_db"] {
-            secrets
-                .write(SecretId::new("prod", name, None), b"x")
-                .unwrap();
-        }
-        secrets
-            .write(
-                SecretId::new("prod", "ant_data_farm_password", None),
-                b"hunter2",
-            )
-            .unwrap();
-
-        let target =
-            discovered_target(&secrets, "ant-data-farm", "prod", "192.168.1.16", 3236).unwrap();
-
-        assert_eq!(target.monitoring_password, None);
+        assert_eq!(names(out.path()), vec!["001_bootstrap.sql", "002_ant.sql"]);
     }
 }

@@ -9,8 +9,7 @@
     { "name": "twitter_consumer_key", "format": "text" },
     { "name": "twitter_consumer_secret", "format": "text" },
     { "name": "twitter_access_token", "format": "text" },
-    { "name": "twitter_access_token_secret", "format": "text" },
-    { "name": "ant_data_farm_db", "format": "text" }
+    { "name": "twitter_access_token_secret", "format": "text" }
   ],
   "observability": {
     "alerts": "alerts.yaml"

@@ -346,16 +346,7 @@ mod test {
             .join("..")
             .join("ant-archive-db");
         let db = TestDatabase::new("ant-archive-db").await;
-        db.put_binaries_on_path();
-        let target = MigrationTarget {
-            host: db.config.host.clone(),
-            port: db.config.port,
-            database: db.config.database_name.clone(),
-            user: db.config.database_user.clone(),
-            password: db.config.database_password.clone(),
-            monitoring_password: Some("monitoring".to_string()),
-            tls: None,
-        };
+        let target = MigrationTarget::local(&db.config.host, db.config.port);
         let scenario = scenario_path(&project.join("scenarios"), "storage-explorer").unwrap();
 
         apply_pending(&target, &migration_dir(&project).unwrap())

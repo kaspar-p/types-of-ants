@@ -11,7 +11,7 @@ use ant_base_db::{
 };
 use ant_library::{
     secret::{
-        format::{Text, UserHashes},
+        format::UserHashes,
         load_secret_file, Secret,
     },
     tls::Files,
@@ -21,8 +21,7 @@ fn var(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("No {name} variable."))
 }
 
-/// A secret the container's Compose file mounts, named by a variable like the Postgres image's
-/// own POSTGRES_PASSWORD_FILE.
+/// A secret the container's Compose file mounts, named by a variable like HAND_CLIENTS_FILE.
 fn secret(file_var: &str) -> Secret {
     let path = var(file_var);
     load_secret_file(Path::new(&path)).unwrap_or_else(|e| panic!("reading {file_var} {path}: {e}"))
@@ -53,14 +52,8 @@ async fn main() {
             port: var("DATABASE_PORT")
                 .parse()
                 .expect("DATABASE_PORT was not u16"),
-            name: secret("POSTGRES_DB_FILE")
-                .parse::<Text>()
-                .expect("POSTGRES_DB_FILE")
-                .0,
-            user: secret("POSTGRES_USER_FILE")
-                .parse::<Text>()
-                .expect("POSTGRES_USER_FILE")
-                .0,
+            name: ant_library::db::DATABASE.to_string(),
+            user: ant_library::db::OWNER.to_string(),
         }),
         clients: Arc::new(
             secret("HAND_CLIENTS_FILE")

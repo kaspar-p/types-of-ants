@@ -14,11 +14,6 @@ set +o allexport
 source "$(deploy_env_filepath "$deploy_env")"
 set -o allexport
 
-address="$(consul_service_address "$deploy_env" ant-zookeeper-db)"
-read -r ip port <<< "$address"
+export_database_login "$deploy_env" ant-zookeeper-db
 
-PGPASSWORD="$(read_secret "$deploy_env" ant_zookeeper_db_password)" psql \
-  --host "$ip" \
-  --port "$port" \
-  --username "$(read_secret "$deploy_env" ant_zookeeper_db_user)" \
-  --dbname "$(read_secret "$deploy_env" ant_zookeeper_db_db)"
+psql

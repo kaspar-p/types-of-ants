@@ -3,9 +3,7 @@
   "description": "ant-notary's datastore: SPIRE's registration entries, agents and bundle",
   "build": "docker",
   "archetype": {
-    "postgres": {
-      "monitoring_database": "typesofants"
-    }
+    "postgres": {}
   },
   "tls": {
     "callers": [
@@ -20,22 +18,6 @@
     "metrics": 3291
   },
   "secrets": [
-    {
-      "name": "ant_notary_db_db",
-      "format": "text"
-    },
-    {
-      "name": "ant_notary_db_user",
-      "format": "text"
-    },
-    {
-      "name": "ant_notary_db_password",
-      "format": "text"
-    },
-    {
-      "name": "ant_db_monitoring_password",
-      "format": "text"
-    },
     {
       "name": "ant_db_hand_clients",
       "format": "text"

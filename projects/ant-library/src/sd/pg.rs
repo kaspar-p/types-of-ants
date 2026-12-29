@@ -60,8 +60,9 @@ impl ServiceRef {
 /// How a service logs in to its database.
 #[derive(Clone)]
 pub enum Login {
-    /// With a role's password, over TCP without TLS: dev's databases, which have no identity.
-    Password { user: String, password: String },
+    /// As the database's owner, over TCP without TLS or a password: dev's databases, which have
+    /// no identity and let every login in (projects/ant-base-db/pg_hba.dev.conf).
+    Owner,
     /// With the service's identity, over TLS, as the role its certificate names, requiring the
     /// database's certificate to carry the database's name: every fleet database's.
     Identity(Box<Files>),
@@ -125,7 +126,11 @@ impl PostgresManager {
     ) -> Self {
         let service = service.into();
         let login = match login {
-            Login::Password { user, password } => Connect::Password { user, password },
+            // Dev's databases never ask for the password.
+            Login::Owner => Connect::Password {
+                user: crate::db::OWNER.to_string(),
+                password: String::new(),
+            },
             Login::Identity(files) => Connect::Identity {
                 tls: Box::new(PostgresClient::new((*files).clone())),
                 database: identity::service_name(&service, sd.role().as_str()),

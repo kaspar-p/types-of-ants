@@ -122,12 +122,11 @@ scrape_configs:
       - source_labels: [__meta_consul_service_metadata_archetype]
         regex: "postgres"
         action: keep
-      # The database as the exporter next to it reaches it, through the database its anthill.json
-      # names as monitoring_database. One without it gets no target, and its probe fails.
-      - source_labels: [__meta_consul_service_port, __meta_consul_service_metadata_monitoring_database]
-        separator: "/"
-        regex: "(.+)/(.+)"
-        replacement: "postgres://127.0.0.1:$1/$2"
+      # The database as the exporter next to it reaches it, in typesofants, every database's
+      # (ant_library::db's DATABASE).
+      - source_labels: [__meta_consul_service_port]
+        regex: "(.+)"
+        replacement: "postgres://127.0.0.1:$1/typesofants"
         target_label: __param_target
       # ant-measuring-the-database's port, see its anthill.json.
       - source_labels: [__meta_consul_address]

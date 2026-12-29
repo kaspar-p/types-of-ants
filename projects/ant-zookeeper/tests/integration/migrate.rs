@@ -29,17 +29,9 @@ fn table_migration(table: &str) -> String {
     )
 }
 
-/// The database to migrate, with the secrets its shell migrations get.
+/// The database to migrate, as its owner.
 fn target(db: &TestDatabase) -> MigrationTarget {
-    MigrationTarget {
-        host: db.config.host.clone(),
-        port: db.config.port,
-        database: db.config.database_name.clone(),
-        user: db.config.database_user.clone(),
-        password: db.config.database_password.clone(),
-        monitoring_password: Some("monitoring".to_string()),
-        tls: None,
-    }
+    MigrationTarget::local(&db.config.host, db.config.port)
 }
 
 async fn tables(db: &TestDatabase) -> Vec<String> {
@@ -135,44 +127,20 @@ async fn migrate_stops_at_a_failing_migration() {
     assert_eq!(tables(&db).await, vec!["migration"]);
 }
 
-/// Shell migrations, like resetting the monitoring user's password, get what scripts/migrate.sh
-/// gave them: the user, database and monitoring password files, the host and port, and
-/// PGPASSWORD. The files exist only while the migration runs.
+/// Migrations are SQL: nothing logs in to a database with a secret a shell script would need.
 #[tokio::test]
 #[traced_test]
-async fn migrate_runs_shell_migrations_with_the_secret_files() {
+async fn migrate_refuses_a_shell_migration() {
     let db = TestDatabase::new("ant-data-farm").await;
-    let (migrations, out_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let out = out_dir.path().join("out");
-    let files = out_dir.path().join("files");
+    let migrations = TempDir::new().unwrap();
     migration(migrations.path(), "001_bootstrap.sql", FIRST);
-    migration(
-        migrations.path(),
-        "002_reset.sh",
-        &format!(
-            "#!/bin/bash\n\
-             {{ cat \"$1\"; echo; cat \"$2\"; echo; cat \"$3\"; echo; echo \"$4\"; echo \"$5\"; }} > {out}\n\
-             echo \"pgpassword=$PGPASSWORD\" >> {out}\n\
-             printf '%s\\n' \"$1\" \"$2\" \"$3\" > {files}\n\
-             psql --host \"$4\" --port \"$5\" --username \"$(cat \"$1\")\" --dbname \"$(cat \"$2\")\" \
-             -c \"insert into migration (migration_label) values ('reset')\"\n",
-            out = out.display(),
-            files = files.display()
-        ),
-    );
-    let target = target(&db);
+    migration(migrations.path(), "002_reset.sh", "#!/bin/bash\n");
 
-    let applied = apply_pending(&target, migrations.path()).await.unwrap();
+    let err = apply_pending(&target(&db), migrations.path())
+        .await
+        .unwrap_err();
 
-    assert_eq!(applied, vec!["001_bootstrap.sql", "002_reset.sh"]);
-    let expected = format!(
-        "{}\n{}\nmonitoring\n{}\n{}\npgpassword={}\n",
-        target.user, target.database, target.host, target.port, target.password
-    );
-    assert_eq!(fs::read_to_string(&out).unwrap(), expected);
-    for file in fs::read_to_string(&files).unwrap().lines() {
-        assert!(!Path::new(file).exists(), "{file} outlived its migration");
-    }
+    assert!(format!("{err:#}").contains("002_reset.sh isn't .sql"), "{err:#}");
 }
 
 async fn client(db: &TestDatabase) -> tokio_postgres::Client {

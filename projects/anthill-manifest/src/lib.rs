@@ -375,13 +375,8 @@ pub enum AnthillBuild {
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub enum AnthillArchetype {
     #[serde(rename = "postgres")]
-    /// Reached with the secrets [`PostgresSecrets::of`] names after the project.
+    /// Named and owned as every database is, ant_library::db's DATABASE and OWNER.
     Postgres {
-        /// The database ant-measuring-the-database connects to, whose tables its per-table
-        /// metrics cover. The server-wide ones, like every database's size and the replication
-        /// slots, are the same through any.
-        monitoring_database: String,
-
         /// The directory containing migration .sql and .sh files, which ant-zookeeper applies to
         /// the database after each environment's deployment.
         /// Defaults to "migrations"
@@ -397,17 +392,6 @@ pub enum AnthillArchetype {
 }
 
 impl AnthillArchetype {
-    /// The database a postgres server is monitored through, none for any other archetype.
-    pub fn monitoring_database(&self) -> Option<&str> {
-        match self {
-            AnthillArchetype::Postgres {
-                monitoring_database,
-                ..
-            } => Some(monitoring_database),
-            AnthillArchetype::Webservice => None,
-        }
-    }
-
     /// The name as anthill.json spells it, e.g. for tagging services so tooling can find every
     /// postgres.
     pub fn name(&self) -> &'static str {
@@ -418,33 +402,8 @@ impl AnthillArchetype {
     }
 }
 
-/// The secrets a postgres project's database is reached with, named after the project:
-/// ant-data-farm's are ant_data_farm_db, ant_data_farm_user and ant_data_farm_password.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PostgresSecrets {
-    pub database: String,
-    pub user: String,
-    pub password: String,
-}
-
-impl PostgresSecrets {
-    pub fn of(project: &str) -> Self {
-        let prefix = project.replace('-', "_");
-        Self {
-            database: format!("{prefix}_db"),
-            user: format!("{prefix}_user"),
-            password: format!("{prefix}_password"),
-        }
-    }
-
-    pub fn names(&self) -> [&str; 3] {
-        [&self.database, &self.user, &self.password]
-    }
-}
-
-/// The secrets every database has beside its own: its monitoring user's password, which
-/// ant-measuring-the-database logs in with, and its hand's clients, ant-backing-it-up among them.
-pub const DATABASE_SECRETS: [&str; 2] = ["ant_db_monitoring_password", "ant_db_hand_clients"];
+/// The secret every database has: its hand's clients, ant-backing-it-up among them.
+pub const HAND_CLIENTS_SECRET: &str = "ant_db_hand_clients";
 
 fn default_migration_dir() -> String {
     "migrations".to_string()
@@ -557,23 +516,21 @@ impl AnthillManifest {
             );
         }
 
-        // A database's container loads its secrets, and ant-zookeeper reaches it with them, from
-        // the environment's secrets: Consul, where it finds another environment's database, says
-        // nothing of a host's own.
+        // A database's container loads its hand's clients from the environment's secrets:
+        // Consul, where ant-zookeeper finds another environment's database, says nothing of a
+        // host's own.
         if matches!(self.archetype, Some(AnthillArchetype::Postgres { .. })) {
-            let secrets = PostgresSecrets::of(&self.project);
-            for name in secrets.names().into_iter().chain(DATABASE_SECRETS) {
-                match self.secrets.iter().find(|s| s.name == name) {
-                    None => anyhow::bail!(
-                        "{} is a postgres database without its secret {name}",
-                        self.project
-                    ),
-                    Some(s) if s.host_specific => anyhow::bail!(
-                        "{}'s secret {name} is host_specific, a postgres database's are the environment's",
-                        self.project
-                    ),
-                    Some(_) => {}
-                }
+            match self.secrets.iter().find(|s| s.name == HAND_CLIENTS_SECRET) {
+                None => anyhow::bail!(
+                    "{} is a postgres database without its secret {HAND_CLIENTS_SECRET}",
+                    self.project
+                ),
+                Some(s) if s.host_specific => anyhow::bail!(
+                    "{}'s secret {HAND_CLIENTS_SECRET} is host_specific, a postgres database's are \
+                     the environment's",
+                    self.project
+                ),
+                Some(_) => {}
             }
 
             // Every database has a hand, which ant-backing-it-up dumps it through: it listens on
@@ -610,7 +567,7 @@ mod test {
     use std::path::PathBuf;
 
     use crate::{
-        AnthillArchetype, AnthillManifest, AnthillSecret, AnthillSecretFormat, PostgresSecrets,
+        AnthillArchetype, AnthillManifest, AnthillSecret, AnthillSecretFormat,
         Route, RouteVisibility,
     };
 
@@ -830,32 +787,17 @@ mod test {
         serde_json::from_value(serde_json::json!({
             "project": "ant-data-farm",
             "build": "docker",
-            "archetype": { "postgres": { "monitoring_database": "typesofants" } },
+            "archetype": { "postgres": {} },
             "ports": ports,
             "secrets": secrets
         }))
         .unwrap()
     }
 
-    /// Every secret a database needs: its own three, and the monitoring user's and its hand's
-    /// clients', which every database shares.
+    /// Every secret a database needs: its hand's clients. Its name and owner are every
+    /// database's, and nothing logs in to it with a password.
     fn all_secrets() -> serde_json::Value {
-        serde_json::json!([
-            { "name": "ant_data_farm_db", "format": "text" },
-            { "name": "ant_data_farm_user", "format": "text" },
-            { "name": "ant_data_farm_password", "format": "text" },
-            { "name": "ant_db_monitoring_password", "format": "text" },
-            { "name": "ant_db_hand_clients", "format": "text" }
-        ])
-    }
-
-    #[test]
-    fn postgres_secrets_are_named_after_the_project() {
-        let secrets = PostgresSecrets::of("ant-data-farm");
-
-        assert_eq!(secrets.database, "ant_data_farm_db");
-        assert_eq!(secrets.user, "ant_data_farm_user");
-        assert_eq!(secrets.password, "ant_data_farm_password");
+        serde_json::json!([{ "name": "ant_db_hand_clients", "format": "user_hash" }])
     }
 
     #[test]
@@ -866,12 +808,7 @@ mod test {
     /// Every database has a hand, which ant-backing-it-up dumps it through.
     #[test]
     fn postgres_project_without_the_hand_clients_secret_is_invalid() {
-        let manifest = database(serde_json::json!([
-            { "name": "ant_data_farm_db", "format": "text" },
-            { "name": "ant_data_farm_user", "format": "text" },
-            { "name": "ant_data_farm_password", "format": "text" },
-            { "name": "ant_db_monitoring_password", "format": "text" }
-        ]));
+        let manifest = database(serde_json::json!([]));
 
         let err = manifest.validate().unwrap_err();
 
@@ -903,32 +840,17 @@ mod test {
         assert!(err.to_string().contains("metrics"), "{err}");
     }
 
-    /// Its container loads them, and ant-zookeeper reaches the database with them.
-    #[test]
-    fn postgres_project_without_its_password_secret_is_invalid() {
-        let manifest = database(serde_json::json!([
-            { "name": "ant_data_farm_db", "format": "text" },
-            { "name": "ant_data_farm_user", "format": "text" }
-        ]));
-
-        let err = manifest.validate().unwrap_err();
-
-        assert!(err.to_string().contains("ant_data_farm_password"), "{err}");
-    }
-
     /// ant-zookeeper finds another environment's database in Consul, which says nothing of a
     /// host's own secrets.
     #[test]
-    fn postgres_project_with_a_host_specific_secret_of_its_own_is_invalid() {
+    fn postgres_project_with_a_host_specific_hand_clients_secret_is_invalid() {
         let manifest = database(serde_json::json!([
-            { "name": "ant_data_farm_db", "format": "text" },
-            { "name": "ant_data_farm_user", "format": "text" },
-            { "name": "ant_data_farm_password", "format": "text", "host_specific": true }
+            { "name": "ant_db_hand_clients", "format": "user_hash", "host_specific": true }
         ]));
 
         let err = manifest.validate().unwrap_err();
 
-        assert!(err.to_string().contains("ant_data_farm_password"), "{err}");
+        assert!(err.to_string().contains("ant_db_hand_clients"), "{err}");
     }
 
     /// Every database's Compose project runs its hand beside it, on its image.

@@ -11,7 +11,6 @@
   "secrets": [
     { "name": "ant_archive_kek", "format": "alias_key" },
     { "name": "ant_archive_tek", "format": "bytes_32" },
-    { "name": "ant_archive_db_db", "format": "text" },
     {
       "name": "ant_archive_storage_client_auths",
       "format": "host_user_password"

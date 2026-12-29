@@ -4,9 +4,7 @@
   "description": "the typesofants database",
   "build": "docker",
   "archetype": {
-    "postgres": {
-      "monitoring_database": "typesofants"
-    }
+    "postgres": {}
   },
   "tls": {
     "callers": [
@@ -23,10 +21,6 @@
     "metrics": 3274
   },
   "secrets": [
-    { "name": "ant_data_farm_db", "format": "text" },
-    { "name": "ant_data_farm_user", "format": "text" },
-    { "name": "ant_data_farm_password", "format": "text" },
-    { "name": "ant_db_monitoring_password", "format": "text" },
     { "name": "ant_db_hand_clients", "format": "user_hash" }
   ]
 }

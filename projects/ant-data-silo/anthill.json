@@ -4,9 +4,7 @@
   "description": "every typesofants database's mirror and changelog, read-only for analytics",
   "build": "docker",
   "archetype": {
-    "postgres": {
-      "monitoring_database": "ant_data_silo"
-    }
+    "postgres": {}
   },
   "tls": {
     "callers": [
@@ -20,10 +18,6 @@
     "metrics": 3281
   },
   "secrets": [
-    { "name": "ant_data_silo_db", "format": "text" },
-    { "name": "ant_data_silo_user", "format": "text" },
-    { "name": "ant_data_silo_password", "format": "text" },
-    { "name": "ant_db_monitoring_password", "format": "text" },
     { "name": "ant_db_hand_clients", "format": "user_hash" }
   ],
   "observability": {

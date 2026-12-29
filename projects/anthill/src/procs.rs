@@ -116,10 +116,6 @@ pub async fn maybe_register(
             role,
             Registration {
                 archetype: manifest.archetype.as_ref().map(|a| a.name()),
-                monitoring_database: manifest
-                    .archetype
-                    .as_ref()
-                    .and_then(|a| a.monitoring_database()),
                 metrics: metrics.as_ref(),
                 hand_port: manifest.ports.as_ref().and_then(|p| p.hand),
                 ..Default::default()

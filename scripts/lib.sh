@@ -155,34 +155,30 @@ function consul_service_address() {
 }
 
 # Export libpq's variables for psql to log in to <project>'s database in <deploy_env> as its owner,
-# its one instance as Consul has it: with the owner's password in dev, whose databases have no
-# identity; elsewhere over TLS as ant-zookeeper's identity on this laptop, acting as the owner, as
-# its migrations do, since a database logs a TCP client in by its certificate alone
+# postgres, in the database every one is, typesofants (ant_library::db's OWNER and DATABASE), its
+# one instance as Consul has it: without a password in dev, whose databases have no identity and
+# let every login in; elsewhere over TLS as ant-zookeeper's identity on this laptop, acting as the
+# owner, as its migrations do, since a database logs a TCP client in by its certificate alone
 # (projects/ant-base-db/pg_hba.conf). `ah tool notary mint-laptop` writes the identity where
 # ant-zookeeper keeps it, under its root (anthill's zookeeper_root, ant-zookeeper's laptop_files).
 function export_database_login() {
   local deploy_env="$1"
   local project="$2"
-  local prefix="${project//-/_}"
 
   local address ip port
   address="$(consul_service_address "$deploy_env" "$project")"
   read -r ip port <<< "$address"
-  local owner
-  owner="$(read_secret "$deploy_env" "${prefix}_user")"
-  export PGPORT="$port"
+  export PGPORT="$port" PGDATABASE=typesofants
 
   if [[ $deploy_env == "dev" ]]; then
-    export PGHOST="$ip" PGUSER="$owner"
-    PGPASSWORD="$(read_secret "$deploy_env" "${prefix}_password")"
-    export PGPASSWORD
+    export PGHOST="$ip" PGUSER=postgres
     return
   fi
 
   local zookeeper=service.ant-zookeeper.infra
   local identity="$repository_root/projects/ant-zookeeper/dev-fs/dev-fs/secrets/dev/tls/$zookeeper"
   export PGHOST="service.$project.$deploy_env" PGHOSTADDR="$ip" PGUSER="$zookeeper" \
-    PGOPTIONS="-c role=$owner" PGSSLMODE=verify-full PGSSLCERT="$identity/cert.pem" \
+    PGOPTIONS="-c role=postgres" PGSSLMODE=verify-full PGSSLCERT="$identity/cert.pem" \
     PGSSLKEY="$identity/key.pem" PGSSLROOTCERT="$identity/roots.pem"
 }
 

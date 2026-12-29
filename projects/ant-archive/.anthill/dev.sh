@@ -29,12 +29,11 @@ source "$repository_root/scripts/lib.sh"
 db="$(consul_service_address dev ant-archive-db)"
 read -r db_address db_port <<< "$db"
 
-PGPASSWORD="$(cat "$secrets_dir/ant_archive_db_password.secret")" \
 psql \
   --host="$db_address" \
   --port="$db_port" \
-  --username="$(cat "$secrets_dir/ant_archive_db_user.secret")" \
-  --dbname="$(cat "$secrets_dir/ant_archive_db_db.secret")" \
+  --username=postgres \
+  --dbname=typesofants \
   --no-psqlrc \
   <<SQL
 insert into archive_kek_version (kek_id, is_active)

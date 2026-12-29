@@ -13,24 +13,19 @@ getent group ant >/dev/null && group=ant
 install -d -m 2770 -g "$group" "$PERSIST_DIR/admin"
 chgrp "$group" "$PERSIST_DIR/admin"
 
-secret() {
-  cat "$TYPESOFANTS_SECRET_DIR/$1.secret"
-}
-
-# ant-notary-db's unix socket, which ant-notary logs in through without a password or TLS:
+# ant-notary-db's unix socket, which ant-notary logs in through as its owner, postgres, without a
+# password or TLS:
 # ant-notary issues every certificate, its database's and its own, so it can't need one to reach
 # its datastore, and only what shares the database's host reaches the socket
 # (docs/design/2026-12-13-mtls.md, Postgres). On a host, it's in ant-notary-db's PERSIST_DIR,
 # beside this one; dev's container has it mounted as ANT_NOTARY_DB_SOCKET.
 socket="${ANT_NOTARY_DB_SOCKET:-$(dirname "$PERSIST_DIR")/ant-notary-db/socket}"
-database="$(secret ant_notary_db_db)"
-user="$(secret ant_notary_db_user)"
 export ANT_NOTARY_DATASTORE_LOGIN
 # The quotes are libpq's, around each value in its connection string. 5432 is the port inside the
 # database's container, which names its socket.
 # shellcheck disable=SC2089
-printf -v ANT_NOTARY_DATASTORE_LOGIN "host='%s' port=5432 dbname='%s' user='%s' sslmode=disable" \
-  "$socket" "$database" "$user"
+printf -v ANT_NOTARY_DATASTORE_LOGIN \
+  "host='%s' port=5432 dbname=typesofants user=postgres sslmode=disable" "$socket"
 
 echo "Starting service..."
 exec "${SPIRE_SERVER_BIN:-./spire-server}" run -config "$config_dir/server.conf" -expandEnv

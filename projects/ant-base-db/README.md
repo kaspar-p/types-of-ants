@@ -49,15 +49,14 @@ its `ant_db_hand_token`.
 
 Its environment:
 
-| Variable                                 |                                                                                           |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `HAND_PORT`                              | its port, the database's `ports.hand`                                                     |
-| `METRICS_PORT`                           | the database's `ports.metrics`, which the hand serves                                     |
-| `DATABASE_HOST`, `DATABASE_PORT`         | the database's unix socket, its directory, `socket/` in its PERSIST_DIR, and port         |
-| `POSTGRES_DB_FILE`, `POSTGRES_USER_FILE` | the database and its owner, as the Postgres image takes them                              |
-| `HAND_CLIENTS_FILE`                      | its clients                                                                               |
-| `TYPESOFANTS_TLS_DIR`                    | the database's identity, mounted read-only from the directory ant-host-agent's unit names |
-| `ANT_DB_TLS_COPIES`                      | the hand's copies of it, a tmpfs volume shared with the database                          |
+| Variable                         |                                                                                           |
+| -------------------------------- | ----------------------------------------------------------------------------------------- |
+| `HAND_PORT`                      | its port, the database's `ports.hand`                                                     |
+| `METRICS_PORT`                   | the database's `ports.metrics`, which the hand serves                                     |
+| `DATABASE_HOST`, `DATABASE_PORT` | the database's unix socket, its directory, `socket/` in its PERSIST_DIR, and port         |
+| `HAND_CLIENTS_FILE`              | its clients                                                                               |
+| `TYPESOFANTS_TLS_DIR`            | the database's identity, mounted read-only from the directory ant-host-agent's unit names |
+| `ANT_DB_TLS_COPIES`              | the hand's copies of it, a tmpfs volume shared with the database                          |
 
 ## TLS
 
@@ -74,8 +73,10 @@ on a reload, so the hand stands between the two:
   that failed, ANT-ERR-223 a reload; both try again.
 - **ant-db-entrypoint.sh** turns on `ssl` with the copies once they're there.
   Without an identity, as in `ah dev`, whose directory is empty, the database
-  serves without TLS, and runs `pg_hba.dev.conf`, which logs a TCP client in
-  with its password.
+  serves without TLS, and runs `pg_hba.dev.conf`, which trusts every login.
+- **It renames** an older database's owner to `postgres` and its database to
+  `typesofants`, every database's names, before pgautoupgrade, whose pg_upgrade
+  logs in as `postgres`. No database has a password.
 
 Every database with an identity runs `pg_hba.conf`, the image's: over TCP, a
 client logs in only by its certificate, as the role it names; the unix socket

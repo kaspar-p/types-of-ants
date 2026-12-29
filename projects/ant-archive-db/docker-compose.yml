@@ -10,9 +10,11 @@ services:
       - "{{PRIMARY_PORT}}:5432"
     environment:
       VERSION: "{{VERSION}}"
-      POSTGRES_DB_FILE: /run/secrets/ant_archive_db_db
-      POSTGRES_USER_FILE: /run/secrets/ant_archive_db_user
-      POSTGRES_PASSWORD_FILE: /run/secrets/ant_archive_db_password
+      # Every database's name, ant_library::db's DATABASE; its owner is the image's postgres. No
+      # password: the image asks for one unless told to trust, which reaches only the pg_hba.conf in
+      # PGDATA, and hba_file names the image's own (projects/ant-base-db/pg_hba.conf).
+      POSTGRES_DB: typesofants
+      POSTGRES_HOST_AUTH_METHOD: trust
       PGDATA: /var/lib/postgresql/data/
       TYPESOFANTS_TLS_DIR: /run/typesofants/tls
       ANT_DB_TLS_COPIES: /run/ant-db-tls
@@ -25,11 +27,6 @@ services:
       # the host, not a tmpfs volume: snap's docker mounts a volume's tmpfs only where it runs,
       # and a process on the host, like ant-notary for its database, sees an empty directory.
       - "{{PERSIST_DIR}}/socket:/var/run/postgresql"
-    secrets:
-      - ant_archive_db_db
-      - ant_archive_db_user
-      - ant_archive_db_password
-      - ant_db_monitoring_password
 
   # ant-archive-db's hand, which ant-backing-it-up dumps it through, to the storage nodes.
   ant-archive-db-hand:
@@ -49,8 +46,6 @@ services:
       METRICS_PORT: "{{METRICS_PORT}}"
       DATABASE_HOST: /var/run/postgresql
       DATABASE_PORT: "5432"
-      POSTGRES_DB_FILE: /run/secrets/ant_archive_db_db
-      POSTGRES_USER_FILE: /run/secrets/ant_archive_db_user
       HAND_CLIENTS_FILE: /run/secrets/ant_db_hand_clients
       TYPESOFANTS_TLS_DIR: /run/typesofants/tls
       ANT_DB_TLS_COPIES: /run/ant-db-tls
@@ -59,19 +54,9 @@ services:
       - "ant-archive-db-tls:/run/ant-db-tls"
       - "{{PERSIST_DIR}}/socket:/var/run/postgresql"
     secrets:
-      - ant_archive_db_db
-      - ant_archive_db_user
       - ant_db_hand_clients
 
 secrets:
-  ant_archive_db_db:
-    file: "{{SECRETS_DIR}}/ant_archive_db_db.secret"
-  ant_archive_db_user:
-    file: "{{SECRETS_DIR}}/ant_archive_db_user.secret"
-  ant_archive_db_password:
-    file: "{{SECRETS_DIR}}/ant_archive_db_password.secret"
-  ant_db_monitoring_password:
-    file: "{{SECRETS_DIR}}/ant_db_monitoring_password.secret"
   ant_db_hand_clients:
     file: "{{SECRETS_DIR}}/ant_db_hand_clients.secret"
 

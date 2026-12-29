@@ -8,7 +8,7 @@ use ant_zookeeper::{
     pipeline_engine::engine::{Dispatch, DispatchDirection, Node},
     routes::service::{UpsertRevisionRequest, UpsertRevisionResponse},
 };
-use anthill_manifest::{PostgresSecrets, DATABASE_SECRETS};
+use anthill_manifest::HAND_CLIENTS_SECRET;
 use assertables::assert_contains;
 use http::StatusCode;
 use stdext::function_name;
@@ -851,13 +851,7 @@ async fn service_artifact_returns_200_routed_project_gets_route_steps() {
 async fn service_artifact_returns_200_database_project_gets_migration_steps() {
     let fixture = Fixture::new(function_name!()).await;
     for env in ["beta", "prod"] {
-        for name in PostgresSecrets::of("ant-host-agent")
-            .names()
-            .into_iter()
-            .chain(DATABASE_SECRETS)
-        {
-            fixture.secret(env, name, b"x");
-        }
+        fixture.secret(env, HAND_CLIENTS_SECRET, b"x");
     }
 
     revision_of_archive(&fixture, "ant-host-agent-database-v1", b"hunter2").await;
@@ -887,8 +881,6 @@ async fn service_artifact_returns_200_database_project_gets_migration_steps() {
     );
 }
 
-/// The database_migration step migrates the database Consul has for the project in the
-/// environment, reached with the secrets named after the project.
 /// The database over TLS as the role `identity`'s certificate names, as a fleet's client logs in.
 async fn connect_as(db: &TestDatabase, identity: &std::path::Path) -> tokio_postgres::Client {
     let files = ant_library::tls::Files::new(identity);
@@ -910,34 +902,47 @@ async fn connect_as(db: &TestDatabase, identity: &std::path::Path) -> tokio_post
     client
 }
 
-/// The step migrates over TLS as ant-zookeeper, acting as the database's owner, and keeps a role
-/// for each of the database's tls.callers in the environment: one that reads and writes every
-/// table, and none for a caller taken out of them.
+/// The step migrates the database Consul has for the project in the environment, over TLS as
+/// ant-zookeeper, acting as the database's owner, whatever its name: one made before every owner
+/// was postgres keeps its own until its entrypoint renames it. It keeps a role for each of the
+/// database's tls.callers in the environment: one that reads and writes every table, and none for
+/// a caller taken out of them.
 #[test]
 #[traced_test]
 async fn dispatch_database_migration_migrates_the_database_registered_in_consul() {
     let fixture = Fixture::new(function_name!()).await;
     let identity = fixture.ca.issue("service.ant-host-agent.prod");
     let db = TestDatabase::serving_tls("ant-host-agent", identity.path()).await;
-    ant_base_db::admin::admit_zookeeper(&ant_base_db::state::Database {
+    let database = ant_base_db::state::Database {
         host: db.config.host.clone(),
         port: db.config.port,
         name: db.config.database_name.clone(),
         user: db.config.database_user.clone(),
-    })
-    .await
-    .unwrap();
+    };
+    ant_base_db::admin::admit_zookeeper(&database).await.unwrap();
+    {
+        let (owner, connection) = database
+            .config(&database.user)
+            .connect(tokio_postgres::NoTls)
+            .await
+            .unwrap();
+        tokio::spawn(connection);
+        owner
+            .batch_execute(&format!(
+                "create role \"old-owner\" superuser;
+                 alter database {} owner to \"old-owner\";
+                 grant \"old-owner\" to \"{}\";",
+                database.name,
+                ant_library::identity::zookeeper_name()
+            ))
+            .await
+            .unwrap();
+    }
     // ant-who-tweets was a caller once: it's out of the revision's tls.callers.
     db.admit("service.ant-who-tweets.prod").await;
-    let names = PostgresSecrets::of("ant-host-agent");
     // The artifact's upload checks every environment that runs it has its secrets.
     for env in ["beta", "prod"] {
-        fixture.secret(env, &names.database, db.config.database_name.as_bytes());
-        fixture.secret(env, &names.user, db.config.database_user.as_bytes());
-        fixture.secret(env, &names.password, db.config.database_password.as_bytes());
-        for name in DATABASE_SECRETS {
-            fixture.secret(env, name, b"x");
-        }
+        fixture.secret(env, HAND_CLIENTS_SECRET, b"x");
     }
     fixture
         .ant_host_agent_state
@@ -954,7 +959,6 @@ async fn dispatch_database_migration_migrates_the_database_registered_in_consul(
         .await
         .unwrap();
     let revision_id = revision_of_archive(&fixture, "ant-host-agent-database-v1", b"hunter2").await;
-    db.put_binaries_on_path();
 
     dispatch(
         fixture.state.clone(),
@@ -1000,11 +1004,11 @@ async fn dispatch_database_migration_migrates_the_database_registered_in_consul(
         row.get::<_, Vec<String>>(0),
         vec![
             "bootstrap".to_string(),
-            format!("shell, as {}", db.config.database_user),
+            "as old-owner".to_string(),
             "written by a caller".to_string()
         ]
     );
-    assert_eq!(row.get::<_, String>(1), db.config.database_user);
+    assert_eq!(row.get::<_, String>(1), "old-owner");
     assert!(!row.get::<_, bool>(2));
 }
 

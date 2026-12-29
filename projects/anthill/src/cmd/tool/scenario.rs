@@ -4,10 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ant_library::secret::{format::Text, load_secret_in, SecretError};
-use ant_zookeeper::event_loop::migrate::{
-    apply_one, apply_pending, database_target, MigrationTarget,
-};
+use ant_zookeeper::event_loop::migrate::{apply_one, apply_pending, MigrationTarget};
 use anthill_manifest::{AnthillArchetype, AnthillManifest};
 use anyhow::Context;
 use tracing::info;
@@ -20,7 +17,7 @@ pub async fn apply_scenario(project: &str, name: &str) -> Result<(), anyhow::Err
     let root = GitState::new().context("failed to find git root")?.root;
     let dir = root.join("projects").join(project);
     let scenario = scenario_path(&dir.join("scenarios"), name)?;
-    let target = dev_target(&root, project).await?;
+    let target = dev_target(project).await?;
 
     let applied = apply_pending(&target, &migration_dir(&dir)?).await?;
     info!("Applied dev's pending migrations: {applied:?}");
@@ -58,19 +55,10 @@ pub(crate) fn migration_dir(project: &Path) -> Result<PathBuf, anyhow::Error> {
     Ok(project.join(migration_dir))
 }
 
-/// `project`'s dev database, where dev's Consul has it as `ah dev` registers it, and its secrets
-/// from secrets/dev.
-async fn dev_target(root: &Path, project: &str) -> Result<MigrationTarget, anyhow::Error> {
-    let secrets = root.join("secrets").join("dev");
+/// `project`'s dev database, where dev's Consul has it as `ah dev` registers it.
+async fn dev_target(project: &str) -> Result<MigrationTarget, anyhow::Error> {
     let endpoint = crate::cmd::curl::resolve(project, "dev", None).await?;
-
-    database_target(project, &endpoint.address, endpoint.port, |name| {
-        match load_secret_in(&secrets, name) {
-            Ok(secret) => Ok(Some(secret.parse::<Text>()?.0)),
-            Err(SecretError::SecretNotFound { .. }) => Ok(None),
-            Err(e) => Err(e.into()),
-        }
-    })
+    Ok(MigrationTarget::local(&endpoint.address, endpoint.port))
 }
 
 #[cfg(test)]

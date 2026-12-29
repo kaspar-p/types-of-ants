@@ -169,17 +169,4 @@ impl TestDatabase {
     pub fn binary_dir(&self) -> PathBuf {
         self.db.settings().binary_dir()
     }
-
-    /// Puts this Postgres's binaries first on the process's PATH: shell migrations run psql, as
-    /// ant-zookeeper's host and each database's dev.sh have it on theirs.
-    pub fn put_binaries_on_path(&self) {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let mut paths = vec![self.binary_dir()];
-        paths.extend(std::env::split_paths(&path));
-        let path = std::env::join_paths(paths).expect("a PATH");
-        // SAFETY: not sound if another thread reads the environment meanwhile, which a test's
-        // threads can; the callers' tests did this as edition 2021, where set_var isn't unsafe,
-        // and every database's binaries are the same Postgres, so either PATH finds a psql.
-        unsafe { std::env::set_var("PATH", path) };
-    }
 }
