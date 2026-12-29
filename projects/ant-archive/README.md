@@ -40,7 +40,8 @@ yet.
 - `GET /m/chunks/{object_id}`: its chunks, each shard and the storage nodes it's
   placed on.
 - `GET /m/nodes`: every storage node, its capacity, and the shard bytes placed
-  on it that the vacuum hasn't purged, as placement counts them.
+  on it that the vacuum hasn't purged, with the room uploads in progress hold on
+  it, as placement counts them.
 - `POST /vacuum`: a vacuum pass now.
 
 A client with `archive_client.capability_can_read_all_metadata`, like
@@ -63,6 +64,11 @@ An upload places each chunk on `ANT_ARCHIVE_REPLICATION_FACTOR` storage nodes, 3
 when it's unset, and is refused with 507 when fewer nodes have room. Dev runs
 one storage node, so `.anthill/dev.sh` sets it to 1. A read takes any one copy,
 whatever factor the object was written with.
+
+An upload reserves room on its nodes for all of its shards before the first
+byte, in `archive_reservation`, so uploads placed at the same time, on any
+instance, never fill a node past its capacity. Completing frees the reservation,
+and an upload that never completes holds it until the vacuum purges its object.
 
 ## Storage nodes
 

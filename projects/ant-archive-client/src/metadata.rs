@@ -54,7 +54,8 @@ pub struct StorageNode {
     pub deactivated_at: Option<DateTime<Utc>>,
     /// What ant-archive may place on it, which `used_bytes` plus a shard can't exceed.
     pub capacity_bytes: i64,
-    /// Shard bytes placed on it and not yet purged by the vacuum, as placement counts them.
+    /// Shard bytes placed on it and not yet purged by the vacuum, and the room uploads in progress
+    /// hold on it for shards still to come, as placement counts them.
     pub used_bytes: i64,
     pub placements: i64,
 }

@@ -146,7 +146,266 @@ tests:
               assert_eq!(.role, "prod")
               assert_eq!(.level, "info")
 
-  - name: a kernel error counts toward the host's kernel errors
+  - name: a Go program's logfmt error is an error, like Prometheus's or SPIRE's
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "time=2026-12-28T20:29:38.951Z level=ERROR source=http.go:585 msg=\"Error for HTTP request\""
+          container_name: ant-archive
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "error")
+
+  - name: a logfmt line's first level is its own, not one quoted in its message
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "level=info ts=2026-12-29T02:12:34Z caller=metrics.go:285 query=\"{app=\\\"x\\\"} | level=error\""
+          container_name: ant-archive
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "info")
+
+  - name: a quoted logfmt level is read, like SPIRE's
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "time=\"2026-12-28T20:00:54Z\" level=error msg=\"Synchronize failed\""
+          container_name: ant-archive
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "error")
+
+  - name: a logfmt warning is a warn
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "time=2026-12-29T02:12:24Z level=WARN source=scrape.go:371 msg=\"Error on ingesting samples\""
+          container_name: ant-archive
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "warn")
+
+  - name: a JSON line's level is read
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "{\"level\":\"error\",\"msg\":\"failed\",\"time\":\"2026-12-29T02:12:34Z\"}"
+          container_name: ant-archive
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "error")
+
+  - name: headscale's ERR is an error
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026-12-29T02:12:34Z ERR failed to update node error=\"db\""
+          container_name: ant-archive
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "error")
+
+  - name: headscale's INF is info
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026-12-29T02:12:34Z INF http request status=200"
+          container_name: ant-archive
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "info")
+
+  - name: Consul's [ERROR] is an error
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026-12-29T02:12:34.000Z [ERROR] agent: Coordinate update error: error=\"no leader\""
+          container_name: ant-archive
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "error")
+
+  - name: Postgres's ERROR is an error
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026-12-29 01:39:51.278 UTC [10303] ERROR:  must be owner of publication ant_data_silo"
+          container_name: ant-archive
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "error")
+
+  - name: Postgres's FATAL is an error
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026-12-29 01:39:51.278 UTC [10303] FATAL:  password authentication failed for user \"x\""
+          container_name: ant-archive
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "error")
+
+  - name: Postgres's LOG is info, though it says error
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026-12-29 01:56:08.939 UTC [10303] LOG:  SSL error: unexpected eof while reading"
+          container_name: ant-archive
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "info")
+
+  - name: nginx's [error] is an error
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026/12/29 02:01:58 [error] 315#315: *9885 connect() failed (111: Connection refused) while connecting to upstream"
+          container_name: ant-archive
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "error")
+
+  - name: nginx's [crit] is an error
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026/12/29 02:01:58 [crit] 315#315: *9885 open() failed"
+          container_name: ant-archive
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "error")
+
+  - name: nginx's [warn] is a warn
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026/12/29 02:01:58 [warn] 315#315: *9885 an upstream response is buffered to a temporary file"
+          container_name: ant-archive
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "warn")
+
+  - name: Next.js's cross is an error
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: " ⨯ Error: connect ECONNREFUSED 192.168.1.164:3255"
+          container_name: ant-archive
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "error")
+
+  - name: a line with no level is unknown
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "- Network:       http://0.0.0.0:3284"
+          container_name: ant-archive
+    outputs:
+      - extract_from: labeled_roles
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.level, "unknown")
+
+  - name: a service's error counts toward its errors, with its role
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026-12-29T01:39:51.278253Z ERROR ant_archive: ANT-ERR-149: vacuum failed"
+          _SYSTEMD_UNIT: ant-archive.service
+          _SYSTEMD_SLICE: typesofants.slice
+          _TRANSPORT: stdout
+          PRIORITY: "6"
+    outputs:
+      - extract_from: metrics_log_errors
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.name, "log_errors_total")
+              assert_eq!(.namespace, "ant_lumberjack")
+              assert_eq!(.tags.service, "ant-archive")
+              assert_eq!(.tags.role, "prod")
+
+  - name: a database's hand's error counts toward its database's errors
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026-12-13T23:25:00.000000Z ERROR ant_db_hand: dump failed"
+          container_name: ant-archive-hand
+    outputs:
+      - extract_from: metrics_log_errors
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.tags.service, "ant-archive")
+              assert_eq!(.tags.role, "prod")
+
+  - name: a kernel error counts toward the host's errors, under the kernel
     inputs:
       - insert_at: labeled
         type: log
@@ -155,20 +414,22 @@ tests:
           _TRANSPORT: kernel
           PRIORITY: "3"
     outputs:
-      - extract_from: metrics_kernel_errors
+      - extract_from: metrics_log_errors
         conditions:
           - type: vrl
             source: |
-              assert_eq!(.name, "kernel_errors_total")
-              assert_eq!(.namespace, "ant_lumberjack")
+              assert_eq!(.tags.service, "kernel")
+              assert_eq!(.tags.role, "host")
 
-  - name: a kernel warning doesn't count as a kernel error
+  - name: a warning doesn't count as an error
     inputs:
       - insert_at: labeled
         type: log
         log_fields:
-          message: "mmc1: Timeout waiting for hardware interrupt."
-          _TRANSPORT: kernel
-          PRIORITY: "4"
+          message: "2026-12-06T16:49:25.921823Z  WARN ant_archive: slow node"
+          _SYSTEMD_UNIT: ant-archive.service
+          _SYSTEMD_SLICE: typesofants.slice
+          _TRANSPORT: stdout
+          PRIORITY: "6"
     no_outputs_from:
-      - metrics_kernel_errors
+      - metrics_log_errors

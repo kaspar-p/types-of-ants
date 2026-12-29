@@ -293,10 +293,6 @@
         },
         {
           "env": "prod",
-          "project": "ant-archive-fe"
-        },
-        {
-          "env": "prod",
           "project": "ant-sawmill"
         },
         {
@@ -461,6 +457,14 @@
         {
           "env": "prod",
           "project": "ant-switchboard"
+        },
+        {
+          "env": "prod",
+          "project": "ant-archive"
+        },
+        {
+          "env": "prod",
+          "project": "ant-archive-fe"
         },
         {
           "env": "prod",

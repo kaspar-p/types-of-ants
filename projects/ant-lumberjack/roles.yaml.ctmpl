@@ -29,3 +29,33 @@ transforms:
     inputs: ["labeled_roles"]
     condition: .role == "{{ $role }}"
 {{- end }}
+
+  # Every line at error, from every service and the host, counted per service and the role read
+  # above, so ant-monitor alerts on any service's errors: each service's built-in
+  # {service}.log.errors, and host.log.errors for the host's own lines (the kernel's, like a disk's
+  # I/O errors and the OOM killer, and its units'). A database's hand's errors are its database's.
+  # Each host's ant-lumberjack is its own target, so Prometheus's instance names the host.
+  log_errors:
+    type: remap
+    inputs: ["labeled_roles"]
+    source: |
+      if .level != "error" {
+        abort
+      }
+      service = string(.app) ?? "unknown"
+      if .role != "host" {
+        service = replace(service, r'-hand$', "")
+      }
+      . = {"service": service, "role": .role}
+  metrics_log_errors:
+    type: log_to_metric
+    inputs: ["log_errors"]
+    metrics:
+      - type: counter
+        field: service
+        namespace: ant_lumberjack
+        name: log_errors_total
+        # Vector's templates, which consul-template writes out as they are.
+        tags:
+          service: '{{ "{{ service }}" }}'
+          role: '{{ "{{ role }}" }}'

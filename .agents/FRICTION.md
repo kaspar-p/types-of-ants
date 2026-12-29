@@ -142,6 +142,16 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       stashed to compare a test against HEAD; another session's .gitignore and
       design-doc edits went with it until the pop. Compare with a worktree
       instead. Seen 2026-12-28 1x.
+- [ ] `env` **A cargo run piped into `| head` before a second command hid a
+      compile error.** `cargo clippy ... | grep | head -40; cargo test ... |
+      grep` printed only warnings, so I took the test run for finished; the
+      test build had failed on an error `head` cut off. Write cargo's output to
+      a file and grep that. Seen 2026-12-28 1x.
+- [ ] `knowledge` **ant-archive's fixed-size chunker places chunk N only once
+      chunk N+1's bytes arrive.** It reads a chunk ahead to know which is the
+      last ("cont" vs "last" AAD), so a test holding an upload open mid-body has
+      to send two chunks before the first one's placements exist. Seen
+      2026-12-28 1x.
 - [ ] `bug` **`sd::service_discovery_resolves_every_instance` fails under
       load** (the full ant-library suite, with Postgres tests beside it) and
       passes alone. Seen 2026-12-28 1x.
@@ -403,6 +413,31 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       Want: process env wins over `build.cfg`, or `ah dev --env KEY=VAL`.
 
 ## Getting data to look at
+
+- [ ] **`bug` A service's temporary table failed on the silo's event trigger.**
+      `ant_data_silo_publish` ran `alter publication` after every `CREATE TABLE
+      AS`, as whoever issued it, so ant-archive's vacuum failed every run with
+      "must be owner of publication ant_data_silo" once it logged in as
+      `service.ant-archive.prod`. Nobody noticed for 6 hours: ANT-ERR-149 is an
+      error log line without an alert. `ah tool logs` cuts an error at its
+      first line, so the cause ("Caused by: ... owner of publication") shows
+      only by reading the exact second with `--from`/`--to`. Seen 2026-12-29
+      1x.
+- [ ] **`env` Another session's anthill.json edits broke `ah tool db query`.**
+      `ah` reads the working tree's anthill.json files at every run, so a
+      manifest change one session makes (dropping `ant_data_silo_db`) fails
+      every other session's `ah` with "malformed anthill manifest" until
+      `cargo build -p anthill` compiles again. Seen 2026-12-29 1x.
+- [ ] **`name` ant-archive's `instance_id` is `archive_job.lease_holder`.**
+      The state field naming an instance is `instance_id`, and the vacuum
+      lease's column holding it is `lease_holder`, so a query for
+      `instance_id` fails. `ah tool db schema <table>` before a query. Seen
+      2026-12-29 1x.
+- [ ] **`knowledge` `git diff services.json` lines unrelated rows up.** Moving
+      one project and adding two others to a host's list showed as
+      `ant-archive` -> `ant-on-the-web` and `ant-archive-fe` ->
+      `ant-looking-pretty`, which reads as a replacement. A per-host `jq` over
+      HEAD and the working tree tells what moved. Seen 2026-12-29 1x.
 
 - [ ] `data` **`ah tool logs` says "No lines" for every service when Loki's
       reads reach an instance holding nothing.** On 2026-12-28 ant-sawmill ran

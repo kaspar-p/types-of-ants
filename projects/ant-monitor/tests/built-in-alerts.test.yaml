@@ -1,0 +1,103 @@
+# The alerts every service has for being what it is, as alerts.yaml.ctmpl renders them from the
+# services tests/run.sh registers: ant-archive-storage, ant-data-farm (a database) and
+# ant-just-checking-in. Run with tests/run.sh.
+rule_files:
+  - alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # ant-lumberjack counts a service's first error line from 1.
+  - name: a service's first logged error alerts, under its own name
+    interval: 1m
+    input_series:
+      - series: 'ant_lumberjack_log_errors_total{job="ant-lumberjack", instance="antworker003", service="ant-archive-storage", role="prod"}'
+        values: "_ _ _ _ _ _ _ _ _ _ 1x10"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-archive-storage.log.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, project: ant-archive-storage, instance: antworker003, role: prod}
+            exp_annotations: {summary: "ant-archive-storage logged 1 errors in 10 minutes on antworker003 in prod, see ah tool logs ant-archive-storage:prod --level error"}
+
+  - name: a database's logged errors alert too
+    interval: 1m
+    input_series:
+      - series: 'ant_lumberjack_log_errors_total{job="ant-lumberjack", instance="antworker006", service="ant-data-farm", role="prod"}'
+        values: "0 0 0 0 0 0 0 0 0 0 4x10"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-data-farm.log.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, project: ant-data-farm, instance: antworker006, role: prod}
+            exp_annotations: {summary: "ant-data-farm logged 4 errors in 10 minutes on antworker006 in prod, see ah tool logs ant-data-farm:prod --level error"}
+
+  - name: another service's errors aren't this service's
+    interval: 1m
+    input_series:
+      - series: 'ant_lumberjack_log_errors_total{job="ant-lumberjack", instance="antworker003", service="ant-archive", role="prod"}'
+        values: "0+1x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-archive-storage.log.errors
+        exp_alerts: []
+
+  - name: a logged error stops alerting 10 minutes later
+    interval: 1m
+    input_series:
+      - series: 'ant_lumberjack_log_errors_total{job="ant-lumberjack", instance="antworker003", service="ant-archive-storage", role="prod"}'
+        values: "0 1x30"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: ant-archive-storage.log.errors
+        exp_alerts: []
+
+  - name: one server error from a service alerts, under its own name
+    interval: 1m
+    input_series:
+      - series: 'ant_archive_storage_http_requests_total{job="ant-archive-storage", instance="antworker003", role="prod", method="PUT", route="/{*key}", status="500"}'
+        values: "0 0 0 0 0 0 0 0 0 0 1x10"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-archive-storage.http.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, project: ant-archive-storage, role: prod}
+            exp_annotations: {summary: "ant-archive-storage answered 1 server errors in 10 minutes in prod"}
+
+  # Each status a route answers starts its own counter at 1.
+  - name: a route's first server error alerts
+    interval: 1m
+    input_series:
+      - series: 'ant_archive_storage_http_requests_total{job="ant-archive-storage", instance="antworker003", role="prod", method="GET", route="/{*key}", status="503"}'
+        values: "_ _ _ _ _ _ _ _ _ _ 1x10"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-archive-storage.http.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, project: ant-archive-storage, role: prod}
+            exp_annotations: {summary: "ant-archive-storage answered 1 server errors in 10 minutes in prod"}
+
+  # Prometheus's own counter, like ant-monitor's, says code, and Grafana's status_code.
+  - name: a server error counted by code or status_code alerts
+    interval: 1m
+    input_series:
+      - series: 'prometheus_http_requests_total{job="ant-just-checking-in", instance="antworker004", role="prod", handler="/probe", code="503"}'
+        values: "0 0 0 0 0 0 0 0 0 0 2x10"
+      - series: 'grafana_http_requests_total{job="ant-just-checking-in", instance="antworker004", role="prod", handler="/", status_code="500"}'
+        values: "0 0 0 0 0 0 0 0 0 0 1x10"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-just-checking-in.http.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, project: ant-just-checking-in, role: prod}
+            exp_annotations: {summary: "ant-just-checking-in answered 3 server errors in 10 minutes in prod"}
+
+  - name: client errors don't alert
+    interval: 1m
+    input_series:
+      - series: 'ant_archive_storage_http_requests_total{job="ant-archive-storage", instance="antworker003", role="prod", method="GET", route="/{*key}", status="404"}'
+        values: "0+50x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ant-archive-storage.http.errors
+        exp_alerts: []

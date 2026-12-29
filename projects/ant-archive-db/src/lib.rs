@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use ant_library::db::{
     database_connection, database_connection_discovered, ConnectionPool, DatabaseConfig,
@@ -162,7 +162,8 @@ pub struct PlacementOnNode {
 }
 
 /// Every storage node and what's placed on it, `filter` narrowing which: placement and listing
-/// count `used_bytes` the same way.
+/// count `used_bytes` the same way. An upload in progress counts the room it reserved, less what
+/// it has placed so far, so its shards aren't counted twice.
 fn storage_nodes_query(filter: &str) -> String {
     format!(
         "
@@ -174,7 +175,23 @@ fn storage_nodes_query(filter: &str) -> String {
             n.created_at,
             n.deactivated_at,
             n.capacity_bytes,
-            coalesce(sum(s.shard_size_bytes), 0)::bigint as used_bytes,
+            (
+                coalesce(sum(s.shard_size_bytes), 0) +
+                coalesce((
+                    select sum(greatest(r.reserved_bytes - coalesce((
+                        select sum(rs.shard_size_bytes)
+                        from archive_chunk rc
+                            join archive_shard rs on rs.chunk_id = rc.chunk_id
+                            join archive_placement rp on rp.shard_id = rs.shard_id
+                        where
+                            rc.object_id = r.object_id and
+                            rp.storage_node_id = r.storage_node_id and
+                            rp.deleted_at is null
+                    ), 0), 0))
+                    from archive_reservation r
+                    where r.storage_node_id = n.storage_node_id
+                ), 0)
+            )::bigint as used_bytes,
             count(p.placement_id) as placements
         from archive_storage_node n
             left join archive_placement p on
@@ -742,37 +759,40 @@ impl AntArchiveDb {
         let mut con = self.pool.get().await?;
         let tx = con.transaction().await.context(function_name!())?;
 
-        let key_id: Option<String> = tx
+        // Uploads creating the same key at once each get it: an insert that conflicts waits for the
+        // other's to commit, so the select after it sees that key.
+        let inserted: Option<String> = tx
             .query_opt(
                 "
-                select key_id
-                from archive_key
-                where
-                    bucket_id = $1 and
-                    key = $2
+                insert into archive_key
+                    (bucket_id, key)
+                values
+                    ($1, $2)
+                on conflict (bucket_id, key) do nothing
+                returning key_id
                 ",
                 &[&bucket_id, &key],
             )
             .await
-            .context(format!("{}: get-key", function_name!()))?
+            .context(format!("{}: write-key", function_name!()))?
             .map(|r| r.get("key_id"));
 
-        let key_id: String = match key_id {
+        let key_id: String = match inserted {
+            Some(key_id) => key_id,
             None => tx
                 .query_one(
                     "
-                    insert into archive_key
-                        (bucket_id, key)
-                    values
-                        ($1, $2)
-                    returning key_id
+                    select key_id
+                    from archive_key
+                    where
+                        bucket_id = $1 and
+                        key = $2
                     ",
                     &[&bucket_id, &key],
                 )
                 .await
-                .context(format!("{}: write-key", function_name!()))?
+                .context(format!("{}: get-key", function_name!()))?
                 .get("key_id"),
-            Some(key_id) => key_id,
         };
 
         let object_id = tx
@@ -855,7 +875,121 @@ impl AntArchiveDb {
         .await
         .context(function_name!())?;
 
+        // Its placements count for its room from now.
+        tx.execute(
+            "delete from archive_reservation where object_id = $1",
+            &[&object_id],
+        )
+        .await
+        .context(function_name!())?;
+
         tx.commit().await.context(function_name!())?;
+
+        Ok(())
+    }
+
+    /// Reserves `bytes` for `object_id` on `count` storage nodes: `forced` whether or not it has
+    /// room, then the first of `candidates`, in their order, with room. None, reserving nothing,
+    /// when fewer have room. The candidates are locked until the reservations commit, so uploads
+    /// placed at the same time, by any ant-archive instance, each count the others' reservations.
+    #[instrument(skip(self))]
+    pub async fn reserve_storage(
+        &self,
+        object_id: &str,
+        candidates: &[String],
+        forced: Option<&str>,
+        count: usize,
+        bytes: i64,
+    ) -> Result<Option<Vec<String>>, AntArchiveDbError> {
+        let mut con = self.pool.get().await?;
+        let tx = con.transaction().await.context(function_name!())?;
+
+        // In one order for every upload, so two never wait on each other's locks.
+        tx.execute(
+            "
+            select storage_node_id
+            from archive_storage_node
+            where storage_node_id = any($1)
+            order by storage_node_id
+            for update
+            ",
+            &[&candidates],
+        )
+        .await
+        .context(function_name!())?;
+
+        let nodes: HashMap<String, ArchiveStorageNode> = tx
+            .query(
+                &storage_nodes_query("n.storage_node_id = any($1)"),
+                &[&candidates],
+            )
+            .await
+            .context(function_name!())?
+            .iter()
+            .map(storage_node)
+            .map(|n| (n.storage_node_id.clone(), n))
+            .collect();
+
+        let mut reserved: Vec<String> = forced
+            .filter(|f| nodes.contains_key(*f))
+            .map(|f| vec![f.to_string()])
+            .unwrap_or_default();
+        for id in candidates {
+            if reserved.len() >= count {
+                break;
+            }
+            if reserved.contains(id) {
+                continue;
+            }
+            let Some(node) = nodes.get(id) else {
+                continue;
+            };
+            if node.used_bytes + bytes <= node.capacity_bytes {
+                reserved.push(id.clone());
+            } else {
+                debug!(
+                    "{id} has no room for {bytes} bytes: {} of {} used",
+                    node.used_bytes, node.capacity_bytes
+                );
+            }
+        }
+        if reserved.len() < count {
+            return Ok(None);
+        }
+
+        for id in &reserved {
+            tx.execute(
+                "
+                insert into archive_reservation (object_id, storage_node_id, reserved_bytes)
+                values ($1, $2, $3)
+                ",
+                &[&object_id, id, &bytes],
+            )
+            .await
+            .context(function_name!())?;
+        }
+
+        tx.commit().await.context(function_name!())?;
+        Ok(Some(reserved))
+    }
+
+    /// Frees the room `object_id` holds on a node it stopped placing on, like one that failed. Its
+    /// shards already there still count.
+    #[instrument(skip(self))]
+    pub async fn release_reservation(
+        &self,
+        object_id: &str,
+        storage_node_id: &str,
+    ) -> Result<(), AntArchiveDbError> {
+        self.pool
+            .get()
+            .await?
+            .execute(
+                "delete from archive_reservation where object_id = $1 and storage_node_id = $2",
+                &[&object_id, &storage_node_id],
+            )
+            .await
+            .context(function_name!())?;
 
         Ok(())
     }
@@ -1408,6 +1542,7 @@ impl AntArchiveDb {
             where s.chunk_id = c.chunk_id and c.object_id = purged.object_id
             ",
             "delete from archive_chunk c using purged where c.object_id = purged.object_id",
+            "delete from archive_reservation r using purged where r.object_id = purged.object_id",
             "delete from archive_object o using purged where o.object_id = purged.object_id",
             "
             delete from archive_key k

@@ -1,11 +1,13 @@
 #!/bin/bash
 
-# Renders vector.yaml.ctmpl into the directory $1 with placeholders, for checking projects' log
+# Renders vector.yaml.ctmpl into the directory $1, for checking projects' log
 # metrics against the config as deployed. Their own transforms read from its `labeled`.
 
 set -euo pipefail
 
 project_dir="$(cd "$(dirname "$0")/.." && pwd)"
 
-sed -e "s|{{ env \"PERSIST_DIR\" }}|$1|" -e 's|{{ env "METRICS_PORT" }}|3269|' \
-  "$project_dir/vector.yaml.ctmpl" >"$1/vector.yaml"
+# With consul-template itself, as a deploy renders it: a template it can't parse fails here too.
+# The file reads only the environment, so it needs no Consul agent.
+PERSIST_DIR="$1" METRICS_PORT=3269 consul-template -once \
+  -template "$project_dir/vector.yaml.ctmpl:$1/vector.yaml" >/dev/null

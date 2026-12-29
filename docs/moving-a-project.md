@@ -38,12 +38,21 @@ Recall the host from Step 2. SSH into it and grab the data.
 Move the data from the persistence directory from one host to another. No easy
 tool exists for this atm.
 
-## Step 4: Get onto the previous host and deactivate the service
+## Step 5: Deactivate the service on the previous host
 
-Recall the host from Step 2. SSH into it and `ant-host-agent` has an API for
-deactivating the service:
+Check the new instance passes in Consul, next to the old one:
 
 ```bash
-$ curl -X DELETE localhost:3232/service/service -H 'content-type: application/json' -d '{"service_id":"SERVICE"}'
+$ ah tool cluster services SERVICE
+```
+
+Then recall the host from Step 2. Its `ant-host-agent` has an API for
+deactivating the service, which stops it and takes it out of Consul. `ah curl`
+calls it from the laptop, with `ah dev ant-matchmaker client` running:
+
+```bash
+$ ah curl ant-host-agent:infra/service/service --host HOST -X DELETE -H 'Content-Type: application/json' -d '{"service_id":"SERVICE"}'
 Service disabled.
 ```
+
+`ah tool cluster services SERVICE` then lists only the new host.

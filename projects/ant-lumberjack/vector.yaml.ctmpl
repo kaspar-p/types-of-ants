@@ -26,9 +26,51 @@ transforms:
       }
       .host = get_hostname!()
       if service {
-        # tracing's lines start with a timestamp and the level, other formats have no level.
-        parsed, err = parse_regex(to_string(.message) ?? "", r'^\S+\s+(?P<level>TRACE|DEBUG|INFO|WARN|ERROR)\s')
-        .level = if err == null { downcase!(parsed.level) } else { "unknown" }
+        # Each format a service writes says its level its own way, so each is tried in turn: the
+        # ones that start a line first, then those found anywhere, whose first match is the line's
+        # own and not one quoted later in its message. A line in none of them is unknown.
+        message = to_string(.message) ?? ""
+        # tracing's, ours, and headscale's: a timestamp, then the level.
+        parsed, err = parse_regex(message, r'^\S+\s+(?P<level>TRACE|DEBUG|INFO|WARN|ERROR|TRC|DBG|INF|WRN|ERR|FTL|PNC)\s')
+        if err != null {
+          # Postgres's: a date, a time, its zone, the process, then the level.
+          parsed, err = parse_regex(message, r'^\S+ \S+ \S+ \[\d+\] (?P<level>[A-Z]+)\d?:')
+        }
+        if err != null {
+          # nginx's error log: a date, a time, then the level in brackets.
+          parsed, err = parse_regex(message, r'^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d \[(?P<level>[a-z]+)\]')
+        }
+        if err != null {
+          # Next.js marks a server error with a cross, and has no other level.
+          parsed, err = parse_regex(message, r'^\s*\x{2a2f}\s(?P<level>)')
+          if err == null { parsed.level = "error" }
+        }
+        if err != null {
+          # logfmt's, like Prometheus's, Loki's, Grafana's and SPIRE's.
+          parsed, err = parse_regex(message, r'(?:^|\s)level="?(?P<level>[A-Za-z]+)')
+        }
+        if err != null {
+          # JSON's.
+          parsed, err = parse_regex(message, r'"level"\s*:\s*"(?P<level>[A-Za-z]+)"')
+        }
+        if err != null {
+          # hclog's, Consul's.
+          parsed, err = parse_regex(message, r'\[(?P<level>TRACE|DEBUG|INFO|WARN|ERROR)\]')
+        }
+        level = if err == null { downcase(string!(parsed.level)) } else { "unknown" }
+        .level = if includes(["error", "err", "eror", "fatal", "ftl", "panic", "pnc", "crit", "critical", "alert", "emerg"], level) {
+          "error"
+        } else if includes(["warn", "wrn", "warning"], level) {
+          "warn"
+        } else if includes(["info", "inf", "notice", "log"], level) {
+          "info"
+        } else if includes(["debug", "dbg"], level) {
+          "debug"
+        } else if includes(["trace", "trc"], level) {
+          "trace"
+        } else {
+          "unknown"
+        }
       } else {
         # The host's lines carry syslog's priority instead.
         priority = to_int(.PRIORITY) ?? -1
@@ -61,22 +103,6 @@ transforms:
         field: message
         namespace: ant_lumberjack
         name: none_total
-
-  # Kernel lines at error: a disk's I/O errors and the OOM killer have no counter of their own.
-  # Each host's ant-lumberjack is its own target, so Prometheus's instance names the host.
-  # ant-monitor's host.kernel_errors alerts on it.
-  kernel_errors:
-    type: filter
-    inputs: ["labeled"]
-    condition: .app == "kernel" && .level == "error"
-  metrics_kernel_errors:
-    type: log_to_metric
-    inputs: ["kernel_errors"]
-    metrics:
-      - type: counter
-        field: message
-        namespace: ant_lumberjack
-        name: kernel_errors_total
 
 sources:
   # Named after the service like every metric, not Vector's default vector_*.

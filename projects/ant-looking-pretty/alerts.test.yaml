@@ -39,42 +39,6 @@ tests:
         alertname: ant-looking-pretty.render.errors
         exp_alerts: []
 
-  - name: server errors on every request alert
-    interval: 1m
-    input_series:
-      - series: 'ant_looking_pretty_http_requests_total{role="prod", method="GET", route="/", status="500"}'
-        values: "0+2x20"
-    alert_rule_test:
-      - eval_time: 15m
-        alertname: ant-looking-pretty.http.errors
-        exp_alerts:
-          - exp_labels: {severity: critical, role: prod}
-            exp_annotations: {summary: "ant-looking-pretty answered 20 server errors in 10 minutes in prod"}
-
-  - name: two server errors alert
-    interval: 1m
-    input_series:
-      - series: 'ant_looking_pretty_http_requests_total{role="prod", method="GET", route="/", status="500"}'
-        values: "0 0 0 0 0 0 0 0 0 0 2x10"
-    alert_rule_test:
-      - eval_time: 15m
-        alertname: ant-looking-pretty.http.errors
-        exp_alerts:
-          - exp_labels: {severity: critical, role: prod}
-            exp_annotations: {summary: "ant-looking-pretty answered 2 server errors in 10 minutes in prod"}
-
-  - name: one server error doesn't alert
-    interval: 1m
-    input_series:
-      - series: 'ant_looking_pretty_http_requests_total{role="prod", method="GET", route="/", status="500"}'
-        values: "0 0 0 0 0 0 0 0 0 0 1x10"
-      - series: 'ant_looking_pretty_http_requests_total{role="prod", method="GET", route="/", status="404"}'
-        values: "0+50x20"
-    alert_rule_test:
-      - eval_time: 15m
-        alertname: ant-looking-pretty.http.errors
-        exp_alerts: []
-
   - name: errors in many visitors' browsers warn
     interval: 1m
     input_series:

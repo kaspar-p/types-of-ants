@@ -102,9 +102,18 @@ begin
 end
 $f$;
 
+-- A temporary table is never published, and a service making one, like ant-archive's vacuum,
+-- doesn't own the publication, so a statement only about temporary relations leaves it alone.
 create or replace function ant_data_silo_publish() returns event_trigger language plpgsql as $f$
 begin
-  perform ant_data_silo_republish();
+  if exists (
+    select 1 from pg_event_trigger_ddl_commands() d
+    where not (d.classid = 'pg_class'::regclass and exists (
+      select 1 from pg_class c where c.oid = d.objid and c.relpersistence = 't'
+    ))
+  ) then
+    perform ant_data_silo_republish();
+  end if;
 end
 $f$;
 "#

@@ -1,4 +1,5 @@
-# ant-looking-pretty's alerts, from its request metrics. Tested by alerts.test.yaml.
+# ant-looking-pretty's alerts, from its render and browser metrics. Its server errors and logged
+# errors alert as every service's do, ant-monitor's built-in alerts. Tested by alerts.test.yaml.
 groups:
   - name: render
     rules:
@@ -12,17 +13,6 @@ groups:
           severity: critical
         annotations:
           summary: "ant-looking-pretty failed {{ $value | printf \"%.0f\" }} renders in 10 minutes in {{ $labels.role }}"
-
-  - name: http
-    rules:
-      # Any two: on a site this size a broken route shows up as a handful, not hundreds.
-      - alert: ant-looking-pretty.http.errors
-        expr: sum by (role) (increase(ant_looking_pretty_http_requests_total{status=~"5.."}[10m])) > 1
-        for: 5m
-        labels:
-          severity: critical
-        annotations:
-          summary: "ant-looking-pretty answered {{ $value | printf \"%.0f\" }} server errors in 10 minutes in {{ $labels.role }}"
 
   - name: browser
     rules:

@@ -71,13 +71,23 @@ groups:
         annotations:
           summary: "{{ $labels.instance }}'s {{ $labels.device }} had {{ $value | printf \"%.0f\" }} new {{ $labels.type }} errors in the last hour"
 
-      # ant-lumberjack counts the kernel's error lines: SD card timeouts, I/O errors, the OOM killer.
-      - alert: host.kernel_errors
-        expr: increase(ant_lumberjack_kernel_errors_total[1h]) > 0
+      # The host's own lines at error, the kernel's (SD card timeouts, I/O errors, the OOM killer)
+      # and its units', which ant-lumberjack counts under the kernel or the unit's name. A
+      # service's own are its built-in {service}.log.errors, see alerts.yaml.ctmpl. A counter that
+      # wasn't there 10 minutes ago starts at 1, which increase() can't see, so it counts from 0.
+      - alert: host.log.errors
+        expr: >
+          sum by (instance, service) (
+            (
+              ant_lumberjack_log_errors_total{role="host"}
+                unless ant_lumberjack_log_errors_total{role="host"} offset 10m
+            ) * 1
+            or increase(ant_lumberjack_log_errors_total{role="host"}[10m])
+          ) > 0
         labels:
-          severity: warning
+          severity: critical
         annotations:
-          summary: "{{ $labels.instance }} logged {{ $value | printf \"%.0f\" }} kernel errors in the last hour, see ah tool logs kernel:host --host {{ $labels.instance }}"
+          summary: "{{ $labels.instance }} logged {{ $value | printf \"%.0f\" }} errors from {{ $labels.service }} in 10 minutes, see ah tool logs {{ $labels.service }}:host --host {{ $labels.instance }} --level error"
 
   - name: sites
     rules:

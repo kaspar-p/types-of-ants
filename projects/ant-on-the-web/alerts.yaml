@@ -1,16 +1,6 @@
-# ant-on-the-web's alerts, from its request and auth metrics. Tested by alerts.test.yaml.
+# ant-on-the-web's alerts, from its auth metrics. Its server errors and logged
+# errors alert as every service's do, ant-monitor's built-in alerts. Tested by alerts.test.yaml.
 groups:
-  - name: http
-    rules:
-      # Any two: on a site this size a broken route or database shows up as a handful, not hundreds.
-      - alert: ant-on-the-web.http.errors
-        expr: sum by (role) (increase(ant_on_the_web_http_requests_total{status=~"5.."}[10m])) > 1
-        for: 5m
-        labels:
-          severity: critical
-        annotations:
-          summary: "ant-on-the-web answered {{ $value | printf \"%.0f\" }} server errors in 10 minutes in {{ $labels.role }}"
-
   - name: auth
     rules:
       # Auth cookies that verify as neither a login nor an API token, answered 400 where a login is

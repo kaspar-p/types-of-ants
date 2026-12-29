@@ -5,7 +5,7 @@ use ant_library::{
     ring::{Ring, RingNode},
     secret::{format::HostUserPasswords, load_secret},
 };
-use tracing::{debug, error, info, warn};
+use tracing::{error, info, warn};
 
 use crate::{AntArchiveError, AntArchiveState};
 
@@ -81,12 +81,13 @@ pub(crate) struct Placement {
     pub node: AntArchiveStorageNodeClient,
 }
 
-/// Return a vector of nodes to place onto, `num_placements_to_find` in length.
+/// `num_placements_to_find` nodes for `object_id`'s shards, `size` bytes on each, each with its
+/// room reserved, so no upload placed at the same time, on any instance, is given the same room.
 #[tracing::instrument(skip(state))]
 async fn calculate_placements(
     state: &AntArchiveState,
 
-    group_id: &str,
+    object_id: &str,
     size: usize,
 
     num_placements_to_find: i32,
@@ -95,107 +96,53 @@ async fn calculate_placements(
     disqualified: &HashSet<String>,
 ) -> Result<Vec<Placement>, AntArchiveError> {
     let storage_nodes = resolve_storage_nodes(state).await?;
-    let storage_nodes_len = storage_nodes.len();
 
-    let mut placements = vec![];
-
-    let mut available_nodes: Vec<HashRingNode> = vec![];
-
-    for node in storage_nodes.nodes().iter().cloned() {
-        let stored = state
-            .db
-            .get_storage_node(&node.node_id)
-            .await?
-            .expect("storage node not found");
-        let (capacity_bytes, bytes_stored) = (stored.capacity_bytes, stored.used_bytes);
-
-        if disqualified.contains(&node.node_id) {
-            continue;
-        }
-
-        if let Some(req) = &required_node
-            && (*req == node.host_id || *req == node.node_id)
-        {
-            info!("Forcing the use of {} ({})", node.node_id, node.host_id);
-            placements.push(Placement { node: node.client });
-            continue;
-        }
-
-        if bytes_stored + size as i64 <= capacity_bytes {
-            debug!(
-                "qualified: {} because {bytes_stored} ({}) + {size} ({}) is less than {capacity_bytes} ({})",
-                node.to_string(),
-                humansize::format_size_i(bytes_stored, humansize::DECIMAL),
-                humansize::format_size_i(size, humansize::DECIMAL),
-                humansize::format_size_i(capacity_bytes, humansize::DECIMAL)
-            );
-            available_nodes.push(node);
-        } else {
-            debug!(
-                "disqualified: {} because {bytes_stored} ({}) + {size} ({}) is more than {capacity_bytes} ({})",
-                node.to_string(),
-                humansize::format_size_i(bytes_stored, humansize::DECIMAL),
-                humansize::format_size_i(size, humansize::DECIMAL),
-                humansize::format_size_i(capacity_bytes, humansize::DECIMAL)
-            );
-        }
+    // Every node in ring order for the object: the database reserves the first with room.
+    let candidates: Vec<HashRingNode> = storage_nodes
+        .order(object_id)
+        .into_iter()
+        .filter(|node| !disqualified.contains(&node.node_id))
+        .collect();
+    let forced = required_node.and_then(|req| {
+        candidates
+            .iter()
+            .find(|node| node.host_id == req || node.node_id == req)
+    });
+    if let Some(node) = forced {
+        info!("Forcing the use of {node}");
     }
 
-    if num_placements_to_find - placements.len() as i32 > available_nodes.len() as i32 {
+    let ids: Vec<String> = candidates.iter().map(|n| n.node_id.clone()).collect();
+    let Some(reserved) = state
+        .db
+        .reserve_storage(
+            object_id,
+            &ids,
+            forced.map(|n| n.node_id.as_str()),
+            num_placements_to_find as usize,
+            size as i64,
+        )
+        .await?
+    else {
         error!(
-            "Asked for {num_placements_to_find} ({} forced), but only {}/{} available",
-            placements.len(),
-            available_nodes.len(),
-            storage_nodes_len
+            "Asked for {num_placements_to_find} nodes with room for {} each, but fewer of {} have it",
+            humansize::format_size(size, humansize::DECIMAL),
+            storage_nodes.len()
         );
         return Err(AntArchiveError::InsufficientStorage);
-    }
+    };
 
-    // Every available node in ring order; the loop below takes as many as are needed.
-    let available_nodes = Ring::new(available_nodes);
-    if available_nodes.is_empty() {
-        return Err(AntArchiveError::InsufficientStorage);
-    }
-    let mut ring_iter = available_nodes.order(group_id).into_iter();
-
-    while (placements.len() as i32) < num_placements_to_find {
-        info!("Choosing [idx={}] placement...", placements.len());
-
-        let ring_node = ring_iter.next();
-        match ring_node {
-            Some(ring_node) => {
-                // Skip placements we've already made!
-                if placements
-                    .iter()
-                    .any(|p| p.node.node_id == ring_node.node_id)
-                {
-                    continue;
-                }
-
-                placements.push(Placement {
-                    node: ring_node.client.clone(),
-                })
-            }
-
-            None => {
-                return Err(AntArchiveError::InternalServerError(
-                    "ANT-ERR-134",
-                    Some(anyhow::Error::msg(format!(
-                        "failed to place object on placement ring (l={}) after \
-                        ensuring enough space (l={}) was available.",
-                        available_nodes.len(),
-                        placements.len()
-                    ))),
-                ));
-            }
-        }
-    }
-
-    if placements.is_empty() {
-        return Err(AntArchiveError::InsufficientStorage);
-    }
-
-    Ok(placements)
+    Ok(reserved
+        .iter()
+        .map(|id| Placement {
+            node: candidates
+                .iter()
+                .find(|node| &node.node_id == id)
+                .expect("reserved one of the candidates")
+                .client
+                .clone(),
+        })
+        .collect())
 }
 
 /// Here, id means the object or chunk or whatever bytes need to be placed.

@@ -240,8 +240,12 @@ impl ObjectPlacement<'_> {
             for ((i, shard), result) in pending.into_iter().zip(results) {
                 if let Err(e) = result {
                     warn!("Failed to PUT to node, finding replacement for [i={i}]: {e:?}",);
-                    self.disqualified
-                        .insert(self.placements[i].node.node_id.to_string());
+                    let failed_node = self.placements[i].node.node_id.to_string();
+                    self.state
+                        .db
+                        .release_reservation(self.object_id, &failed_node)
+                        .await?;
+                    self.disqualified.insert(failed_node);
                     self.placements[i] = placement::find_replacement(
                         self.state,
                         self.object_id,

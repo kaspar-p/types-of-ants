@@ -39,7 +39,7 @@ until consul catalog nodes >/dev/null 2>&1; do sleep 0.2; done
 consul services register -name ant-archive-storage -tag typesofants:service -port 3253 \
   -meta role=prod -meta metrics_port=3254 >/dev/null
 consul services register -name ant-data-farm -tag typesofants:service -port 3236 \
-  -meta role=prod -meta archetype=postgres -meta monitoring_database=typesofants >/dev/null
+  -meta role=prod -meta archetype=postgres >/dev/null
 consul services register -name ant-just-checking-in -tag typesofants:service -port 3250 \
   -meta role=prod >/dev/null
 for registration in "$projects_dir"/ant-archive-storage/external-services/*.json; do
@@ -49,6 +49,20 @@ done
 ANT_MATCHMAKER_HTTP_PORT="$consul_port" PERSIST_DIR="$work" consul-template -once \
   -consul-addr "$CONSUL_HTTP_ADDR" \
   -template "$monitor_dir/prometheus.yml.ctmpl:$work/prometheus.yml" >>/dev/stderr
+
+# The alerts every registered service has for being what it is, rendered from the same agent.
+echo "ant-monitor: alerts.yaml.ctmpl built-in alerts" >>/dev/stderr
+mkdir "$work/alerts"
+consul-template -once -consul-addr "$CONSUL_HTTP_ADDR" \
+  -template "$monitor_dir/alerts.yaml.ctmpl:$work/alerts/alerts.yaml" >>/dev/stderr
+cp "$tests_dir/built-in-alerts.test.yaml" "$work/alerts/"
+promtool test rules "$work/alerts/built-in-alerts.test.yaml" || failed+=("ant-monitor (built-in alerts)")
+# A database answers no HTTP, and the storage nodes outside the fleet aren't ours to alert on.
+if ! diff <(grep -o 'alert: .*' "$work/alerts/alerts.yaml" | sort) <(printf 'alert: %s\n' \
+  ant-archive-storage.http.errors ant-archive-storage.log.errors ant-data-farm.log.errors \
+  ant-just-checking-in.http.errors ant-just-checking-in.log.errors) >>/dev/stderr; then
+  failed+=("ant-monitor (built-in alerts' names)")
+fi
 
 # Each target as Prometheus would scrape it, sorted: its URL, the target a /probe is asked about,
 # and the labels it adds. Relabeling drops a target by leaving it no labels.

@@ -599,6 +599,82 @@ async fn put_object_returns_507_deleted_object_not_yet_vacuumed() {
     assert_eq!(get_res.text().await, "y".repeat(40));
 }
 
+/// An upload holds room on its nodes for all of its shards from when it's placed, not as each
+/// lands: another upload, on any instance, isn't placed in room the first still needs.
+#[tokio::test]
+#[traced_test]
+async fn put_object_returns_507_room_held_by_an_upload_in_progress() {
+    // Each 40-byte object is four chunks of 10 + 16 shard bytes: room for one, not two.
+    let fixture = Fixture::new_with_capacity(function_name!(), 2 * 4 * (10 + 16) - 1).await;
+    let ids = fixture.bucket_ids().await;
+
+    let (send, body) = futures::channel::mpsc::unbounded::<Result<bytes::Bytes, std::io::Error>>();
+    let first = tokio::spawn(
+        fixture
+            .client
+            .put(&format!("/o/{}/first", ids.private_id))
+            .header("Authorization", &format!("Bearer {TEST_BEARER_TOKEN}"))
+            .header("Content-Length", "40")
+            .body(reqwest::Body::wrap_stream(body))
+            .send(),
+    );
+
+    // Its first chunk lands on all three nodes, and the rest is still to come. The chunker reads
+    // a chunk ahead, to know which is the last, so the second chunk's bytes go too.
+    send.unbounded_send(Ok("x".repeat(20).into())).unwrap();
+    for _ in 0..100 {
+        if fixture.count("select count(*) from archive_placement").await == 3 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        fixture.count("select count(*) from archive_placement").await,
+        3
+    );
+
+    let second = fixture
+        .new_instance("other-instance")
+        .await
+        .put(&format!("/o/{}/second", ids.private_id))
+        .header("Authorization", &format!("Bearer {TEST_BEARER_TOKEN}"))
+        .body("y".repeat(40))
+        .send()
+        .await;
+    assert_eq!(second.status(), StatusCode::INSUFFICIENT_STORAGE);
+
+    send.unbounded_send(Ok("x".repeat(20).into())).unwrap();
+    drop(send);
+    assert_eq!(first.await.unwrap().status(), StatusCode::CREATED);
+}
+
+/// Uploads racing to create the same key all land, as if one had overwritten the other.
+#[tokio::test]
+#[traced_test]
+async fn put_object_returns_201_concurrent_first_puts_to_a_new_key() {
+    let fixture = Fixture::new(function_name!()).await;
+    let ids = fixture.bucket_ids().await;
+    let other = fixture.new_instance("other-instance").await;
+
+    for round in 0..10 {
+        let path = format!("/o/{}/new-{round}", ids.private_id);
+        let put = |client: &ant_library_test::axum_test_client::TestClient, body: &'static str| {
+            client
+                .put(&path)
+                .header("Authorization", &format!("Bearer {TEST_BEARER_TOKEN}"))
+                .body(body)
+                .send()
+        };
+        let (a, b) = tokio::join!(put(&fixture.client, "from a"), put(&other, "from b"));
+
+        assert_eq!(
+            (a.status(), b.status()),
+            (StatusCode::CREATED, StatusCode::CREATED),
+            "round {round}"
+        );
+    }
+}
+
 #[tokio::test]
 #[traced_test]
 async fn delete_object_returns_200_even_when_storage_node_unreachable() {

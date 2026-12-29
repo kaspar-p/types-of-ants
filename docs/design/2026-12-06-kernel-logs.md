@@ -10,24 +10,29 @@ a disk that starts failing raises an alert before anyone reads a log.
 
 The journald source (`projects/ant-lumberjack/journald.yaml`) keeps three kinds
 of entries: typesofants services (`_SYSTEMD_SLICE=typesofants.slice`), the
-kernel's (`_TRANSPORT=kernel`), and any unit's at `info` or worse
-(`PRIORITY` 0 to 6), like a failed logrotate or systemd starting
-`apt-daily-upgrade.service`, which says what else ran when a host slowed. Only
-`debug` is left out. Vector applies `include_matches`
-itself, keeping an entry when any one field matches, and runs journalctl
-without match arguments: it reads the whole journal either way, so the kernel's
-lines cost no extra reading and share the source's saved cursor. Boot messages
-are in the journal before ant-lumberjack starts, and `current_boot_only: false`
-keeps them.
+kernel's (`_TRANSPORT=kernel`), and any unit's at `info` or worse (`PRIORITY` 0
+to 6), like a failed logrotate or systemd starting `apt-daily-upgrade.service`,
+which says what else ran when a host slowed. Only `debug` is left out. Vector
+applies `include_matches` itself, keeping an entry when any one field matches,
+and runs journalctl without match arguments: it reads the whole journal either
+way, so the kernel's lines cost no extra reading and share the source's saved
+cursor. Boot messages are in the journal before ant-lumberjack starts, and
+`current_boot_only: false` keeps them.
 
 The `labeled` transform (`vector.yaml.ctmpl`) tells a service's line, from a
 container or in the slice, from the host's own:
 
-| Label   | Service line                    | Host line                                                   |
-| ------- | ------------------------------- | ----------------------------------------------------------- |
-| `app`   | unit or container name          | `kernel`, the unit's name (`logrotate`), or a scope's program (`systemd`, `sudo`) |
-| `level` | tracing's line prefix           | journald's `PRIORITY`: 0-3 error, 4 warn, 5-6 info, 7 debug |
-| `role`  | the service's role in Consul    | `host`                                                      |
+| Label   | Service line                 | Host line                                                                         |
+| ------- | ---------------------------- | --------------------------------------------------------------------------------- |
+| `app`   | unit or container name       | `kernel`, the unit's name (`logrotate`), or a scope's program (`systemd`, `sudo`) |
+| `level` | the level its format writes  | journald's `PRIORITY`: 0-3 error, 4 warn, 5-6 info, 7 debug                       |
+| `role`  | the service's role in Consul | `host`                                                                            |
+
+A service line's level is read from whichever format it's in: tracing's, ours
+and headscale's after the timestamp, Postgres's, nginx's error log's, Next.js's
+cross, logfmt's `level=`, JSON's `"level"` and Consul's `[ERROR]`, each spelling
+mapped to `error`, `warn`, `info`, `debug` or `trace`; a line in none of them is
+`unknown`.
 
 A scope's lines are named after their program, journald's `SYSLOG_IDENTIFIER`:
 systemd's own, in `init.scope`, are `systemd`, and a login's, in
@@ -40,9 +45,11 @@ filters list dev, beta, prod and infra, so host lines reach ant-sawmill and
 never a project's log metrics. `infra` keeps meaning our own global
 infrastructure services.
 
-`vector.yaml.ctmpl` also counts kernel lines at `error`, as
-`ant_lumberjack_kernel_errors_total`. Each host's ant-lumberjack is its own
-Prometheus target, so `instance` names the host.
+`roles.yaml.ctmpl` also counts every line at `error`, the host's and every
+service's, as `ant_lumberjack_log_errors_total{service, role}`: a host line's
+`service` is its `app`, like `kernel` or `logrotate`, and its `role` is `host`.
+Each host's ant-lumberjack is its own Prometheus target, so `instance` names the
+host.
 
 ### Reading
 
@@ -55,7 +62,8 @@ ah tool logs kernel:host --level error --since 7d --stats --by host
 
 The Grafana dashboard `log/host` reads `{role="host"}`, by host and app. The ops
 dashboard's Hosts section has a "Disk errors" table, btrfs's error counts above
-zero, and a "Kernel errors" panel per host.
+zero, and a "Kernel errors" panel per host, from
+`ant_lumberjack_log_errors_total{service="kernel"}`.
 
 ### Alerting: ant-monitor
 
@@ -65,10 +73,10 @@ In the `hosts` group of `projects/ant-monitor/alerts.yaml`:
   `increase(node_btrfs_device_errors_total[1h]) > 0`. btrfs keeps its error
   counters on disk, across reboots, so only new errors alert: a disk with old
   ones doesn't alert forever.
-- **`host.kernel_errors`** (warning):
-  `increase(ant_lumberjack_kernel_errors_total[1h]) > 0`. It covers what has no
-  counter of its own: SD card timeouts, I/O errors on other filesystems, the OOM
-  killer.
+- **`host.log.errors`** (critical): any line at `error` with `role="host"` in
+  the last 10 minutes, per host and `service`, a counter's first one included.
+  It covers what has no counter of its own: SD card timeouts, I/O errors on
+  other filesystems, the OOM killer, and the host's units' errors.
 
 ### Tests
 
@@ -81,12 +89,10 @@ In the `hosts` group of `projects/ant-monitor/alerts.yaml`:
   only `since_now` off and the journal's directory set. Unit lines at info and
   warning are kept, debug lines only from the kernel and typesofants.slice.
 - `projects/ant-monitor/alerts.test.yaml`: growing btrfs errors alert, a count
-  that doesn't grow doesn't, and kernel error lines alert.
+  that doesn't grow doesn't, and the host's error lines alert.
 
 ## Later
 
-- **The `host.kernel_errors` threshold** is any error in an hour. It is tuned
-  once the hosts' baseline of kernel errors is known.
 - **hisbaan01 and alex01** hold archive shards and run neither ant-lumberjack
   nor ant-worker-node-metrics-exporter, so none of this reaches them.
 - **Crashes that never reach disk** (a panic, a hard hang) leave nothing in the

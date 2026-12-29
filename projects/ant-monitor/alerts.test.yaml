@@ -112,6 +112,7 @@ tests:
           - exp_labels: {severity: critical, integration: email}
             exp_annotations: {summary: "ant-siren can't send email notifications"}
 
+  # A service counts a route's status from its first request with it: the counter starts at 1.
   - name: a disk whose btrfs errors grow has disk errors
     interval: 1m
     input_series:
@@ -134,17 +135,34 @@ tests:
         alertname: host.disk_errors
         exp_alerts: []
 
-  - name: a host logging kernel errors has kernel errors
+  # ant-lumberjack counts the host's own lines at error under the kernel or the unit's name.
+  - name: a host's own error lines alert, the kernel's first one too
     interval: 1m
     input_series:
-      - series: 'ant_lumberjack_kernel_errors_total{job="ant-lumberjack", instance="antworker005", role="infra"}'
-        values: "0 0 0 2 4 4"
+      - series: 'ant_lumberjack_log_errors_total{job="ant-lumberjack", instance="antworker005", service="kernel", role="host"}'
+        values: "_ _ _ 2 4 4"
+      - series: 'ant_lumberjack_log_errors_total{job="ant-lumberjack", instance="antworker005", service="logrotate", role="host"}'
+        values: "0 0 0 1 1 1"
+      - series: 'ant_lumberjack_log_errors_total{job="ant-lumberjack", instance="antworker005", service="ant-archive", role="prod"}'
+        values: "0 0 0 5 5 5"
     alert_rule_test:
       - eval_time: 5m
-        alertname: host.kernel_errors
+        alertname: host.log.errors
         exp_alerts:
-          - exp_labels: {severity: warning, job: ant-lumberjack, instance: antworker005, role: infra}
-            exp_annotations: {summary: "antworker005 logged 4 kernel errors in the last hour, see ah tool logs kernel:host --host antworker005"}
+          - exp_labels: {severity: critical, instance: antworker005, service: kernel}
+            exp_annotations: {summary: "antworker005 logged 4 errors from kernel in 10 minutes, see ah tool logs kernel:host --host antworker005 --level error"}
+          - exp_labels: {severity: critical, instance: antworker005, service: logrotate}
+            exp_annotations: {summary: "antworker005 logged 1 errors from logrotate in 10 minutes, see ah tool logs logrotate:host --host antworker005 --level error"}
+
+  - name: a host's error line stops alerting 10 minutes later
+    interval: 1m
+    input_series:
+      - series: 'ant_lumberjack_log_errors_total{job="ant-lumberjack", instance="antworker005", service="kernel", role="host"}'
+        values: "0 1x30"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: host.log.errors
+        exp_alerts: []
 
   # antworker003's grew 2-4 MB an hour for a week, z3fold's handles left behind by zswap.
   - name: unreclaimable slab growing 48 MB a day is growing
