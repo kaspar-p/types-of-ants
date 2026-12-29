@@ -73,6 +73,7 @@ hyper-util = { version = "0.1.20", features = [
 ] }
 listenfd = "1"
 sd-notify = "0.4"
+if-addrs = "0.16"
 
 [dev-dependencies]
 ant-library-test = { path = "../ant-library-test" }

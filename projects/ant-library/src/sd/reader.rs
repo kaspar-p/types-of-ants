@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 use tracing::{error, info};
@@ -67,6 +70,31 @@ pub struct ServiceDiscovery {
 
     /// The caller's role, which the instances it finds are of, or infrastructure.
     role: Role,
+
+    /// This host's own addresses: an instance at one of them runs here.
+    own: Arc<HashSet<String>>,
+}
+
+/// This host's own addresses, none if they can't be read: then every instance is another host's.
+fn own_addresses() -> HashSet<String> {
+    match if_addrs::get_if_addrs() {
+        Ok(interfaces) => interfaces.iter().map(|i| i.ip().to_string()).collect(),
+        Err(e) => {
+            error!("ANT-ERR-226: reading this host's addresses: {e}");
+            HashSet::new()
+        }
+    }
+}
+
+/// Any one of `endpoints` at random, preferring those on this host.
+fn pick(endpoints: Vec<ServiceEndpoint>, own: &HashSet<String>) -> Option<ServiceEndpoint> {
+    use rand::seq::IndexedRandom;
+
+    let (here, elsewhere): (Vec<_>, Vec<_>) = endpoints
+        .into_iter()
+        .partition(|e| own.contains(&e.address));
+    let pool = if here.is_empty() { elsewhere } else { here };
+    pool.choose(&mut rand::rng()).cloned()
 }
 
 /// One entry of Consul's /v1/health/service/{service} response, only what's read of it.
@@ -129,6 +157,7 @@ impl ServiceDiscovery {
             catalog_filter: Arc::new(role_filter(role, "ServiceMeta")),
             consul_address: Arc::new(consul_address),
             role,
+            own: Arc::new(own_addresses()),
         }
     }
 
@@ -228,8 +257,12 @@ impl ServiceDiscovery {
         self.role
     }
 
+    /// One healthy instance of `service`: one on this host if any runs here, which a call reaches
+    /// without crossing the network, and otherwise any other. Picked at random each call: Consul
+    /// lists instances in the same order to every caller, so taking the first would send them all
+    /// to one.
     pub async fn resolve(&self, service: &str) -> Option<ServiceEndpoint> {
-        self.resolve_all(service).await.into_iter().next()
+        pick(self.resolve_all(service).await, &self.own)
     }
 
     /// Reads `service`'s healthy instances into `cache`, waiting up to 30 seconds for a change

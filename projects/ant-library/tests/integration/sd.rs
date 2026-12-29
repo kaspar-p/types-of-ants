@@ -654,3 +654,57 @@ async fn service_discovery_lists_every_instance_in_the_catalog() {
         "the unhealthy instance is only in the catalog"
     );
 }
+
+/// Callers spread over a service's instances, with no load balancer between: each lookup picks
+/// any one, rather than every caller the first Consul lists.
+#[test]
+#[traced_test]
+async fn service_discovery_resolves_every_instance() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+    for node in ["node-a", "node-b", "node-c"] {
+        sd_writer
+            .register_remote_service("ant-archive", node, "10.0.0.4", 3255, Role::Prod)
+            .await
+            .unwrap();
+    }
+
+    let sd = ServiceDiscovery::new(consul.port(), Role::Prod);
+    let mut resolved = vec![];
+    // Each instance is missed by all 100 with a chance of (2/3)^100, about 2e-18.
+    for _ in 0..100 {
+        resolved.push(sd.resolve("ant-archive").await.unwrap());
+    }
+    let mut nodes = node_names(&resolved);
+    nodes.dedup();
+
+    assert_eq!(nodes, vec!["node-a", "node-b", "node-c"]);
+}
+
+/// An instance at one of this host's own addresses is called without crossing the network, and
+/// isn't lost with another host. A local registration is at 127.0.0.1, this host's.
+#[test]
+#[traced_test]
+async fn service_discovery_resolves_only_the_instance_on_its_own_host() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+    sd_writer
+        .register_local_service("ant-archive", 3255, Role::Prod, Registration::default())
+        .await
+        .unwrap();
+    for (node, address) in [("node-a", "10.0.0.5"), ("node-b", "10.0.0.6")] {
+        sd_writer
+            .register_remote_service("ant-archive", node, address, 3255, Role::Prod)
+            .await
+            .unwrap();
+    }
+
+    let sd = ServiceDiscovery::new(consul.port(), Role::Prod);
+    let mut addresses = vec![];
+    for _ in 0..100 {
+        addresses.push(sd.resolve("ant-archive").await.unwrap().address);
+    }
+    addresses.dedup();
+
+    assert_eq!(addresses, vec!["127.0.0.1"]);
+}
