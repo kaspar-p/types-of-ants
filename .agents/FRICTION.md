@@ -1262,3 +1262,9 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       a newer npm wrote; the lock was edited by hand instead. Seen 2026-12-29 1x.
 - [ ] `env` **macOS's bash 3.2 has no `mapfile`.** Read lines into an array with
       `while IFS= read -r`. Seen 2026-12-29 1x.
+- [ ] `bug` **A deploy to antworker006 pages ant-matchmaker.log.errors on every
+      host.** Load on 006 (4 cores) reached 7.5, 10.9 and 15.6 during the
+      deploys at 21:20, 21:50 (ant-monitor-fe's image import) and 22:20
+      (ant-data-farm) on 2026-12-29, and each other agent logged "Failed
+      fallback TCP ping: timeout 1s" to 192.168.1.164:3246 until it settled.
+      Seen 2026-12-29 3x.
