@@ -958,7 +958,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       added to `tests/integration/main.rs`** (46 tests, 6 matched). The same
       command with another filter right after compiled them. Check that a new
       test shows up in the run before trusting a pass.
-- [ ] **`ah` doesn't run while the working tree doesn't compile.** `bin/ah` rebuilds anthill before every command, so another session's half-finished change (`SecretError` in `ant_data_farm.rs`) stopped `ah curl`, `ah tool cluster` and `ah dev ant-matchmaker client`, whose run.sh calls `ah tool secret read`. That held up an operation that had nothing to do with the change. I got around it with a shim earlier on PATH that runs the last good `target/debug/anthill`. Seen 2026-12-27 1x: another session's half-done bollard 0.22 / testcontainers 0.29 bump didn't compile ant-host-agent (`BuildInfo` has no `error`), which anthill depends on, so no anthill test ran. I tested in a `git worktree` at HEAD with only my file copied in, sharing `CARGO_TARGET_DIR`.
+- [ ] **`ah` doesn't run while the working tree doesn't compile.** `bin/ah` rebuilds anthill before every command, so another session's half-finished change (`SecretError` in `ant_data_farm.rs`) stopped `ah curl`, `ah tool cluster` and `ah dev ant-matchmaker client`, whose run.sh calls `ah tool secret read`. That held up an operation that had nothing to do with the change. I got around it with a shim earlier on PATH that runs the last good `target/debug/anthill`. Seen 2026-12-27 1x: another session's half-done bollard 0.22 / testcontainers 0.29 bump didn't compile ant-host-agent (`BuildInfo` has no `error`), which anthill depends on, so no anthill test ran. I tested in a `git worktree` at HEAD with only my file copied in, sharing `CARGO_TARGET_DIR`. Seen 2026-12-29 1x: another session's new fifth argument to ant-backing-it-up's `StorageNodes::new` didn't compile anthill's `ant_archive.rs`; same workaround.
 - [ ] **`ah curl` prints the response body as a DEBUG log line on stderr** (`[ant-host-agent stdout] {...}`), not on its own stdout. `2>/dev/null` hides the answer, and `-s -w '%{http_code}'` prints nothing. Seen 2026-12-25 2x (checking ant-archive-fe's prod token against `/buckets`, where only the exit status, 22 or 0, told 401 from 200), 2026-12-26 1x (Loki's JSON from each ant-sawmill came
       back on stderr).
 - [ ] **`cargo fmt -p <crate>` formats every file in the crate**, not the ones
@@ -1191,3 +1191,9 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       sends `codec: text`, so a line's journal fields (SYSLOG_IDENTIFIER,
       _SYSTEMD_UNIT) aren't in Loki either. Its `app` label says the unit.
       Seen 2026-12-29 1x.
+- [ ] `bug` **Deploying ant-monitor fires ant-gateway.log.errors.** Prometheus
+      is down while it replays its WAL (about a minute on antworker005), and
+      Grafana's queries through the gateway get `connect() failed (111:
+      Connection refused)` from nginx, at error. The replay also took 2.9 of
+      005's cores, enough to make 005 and 006 suspect in Consul. Seen
+      2026-12-29 1x.

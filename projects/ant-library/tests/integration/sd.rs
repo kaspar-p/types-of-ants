@@ -41,6 +41,26 @@ async fn service_discovery_finds_service_if_writer_before_reader() {
     assert_eq!(endpoint.port, 20012);
 }
 
+/// The laptop has no agent of its own: it asks a server's, over the client it's given.
+#[test]
+#[traced_test]
+async fn service_discovery_at_an_address_finds_its_services() {
+    let consul = ConsulFixture::new().await;
+    ServiceDiscoveryWriter::new(consul.port())
+        .register_local_service("ant-on-the-web", 20033, Role::Prod, Registration::default())
+        .await
+        .unwrap();
+
+    let sd = ServiceDiscovery::at(
+        format!("http://127.0.0.1:{}", consul.port()),
+        reqwest::Client::new(),
+        Role::Prod,
+    );
+
+    let endpoint = sd.resolve("ant-on-the-web").await.unwrap();
+    assert_eq!(endpoint.port, 20033);
+}
+
 #[test]
 #[traced_test]
 async fn service_discovery_finds_if_reader_before_writer() {
@@ -344,6 +364,57 @@ async fn register_local_service_sets_metrics_meta() {
             ("metrics_port".to_string(), "20020".to_string()),
             ("metrics_path".to_string(), "/v1/agent/metrics".to_string()),
         ])
+    );
+}
+
+/// Prometheus scrapes metrics served on the port that serves mutual TLS over https, like
+/// ant-matchmaker's, and every other metrics port as it is.
+#[test]
+#[traced_test]
+async fn register_local_service_sets_metrics_scheme_for_metrics_on_its_mtls_port() {
+    let consul = ConsulFixture::new().await;
+    let sd_writer = ServiceDiscoveryWriter::new(consul.port());
+    let metrics_on = |port| MetricsEndpoint { port, path: None };
+
+    sd_writer
+        .register_local_service(
+            "ant-matchmaker",
+            20030,
+            Role::Infra,
+            Registration {
+                metrics: Some(&metrics_on(20030)),
+                tls: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    sd_writer
+        .register_local_service(
+            "ant-printing-press",
+            20031,
+            Role::Prod,
+            Registration {
+                metrics: Some(&metrics_on(20032)),
+                tls: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        service_meta(&consul, "ant-matchmaker")
+            .await
+            .get("metrics_scheme")
+            .map(String::as_str),
+        Some("https")
+    );
+    assert_eq!(
+        service_meta(&consul, "ant-printing-press")
+            .await
+            .get("metrics_scheme"),
+        None
     );
 }
 

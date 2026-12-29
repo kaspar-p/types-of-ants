@@ -32,9 +32,10 @@ they're plain SQL, and only the name says otherwise.
 
 `cargo run --bin fetch-backup -- ant-data-farm --source ant-archive` writes the
 project's newest backup's SQL under `restore/{env}/`, decompressing a `.zst`
-and copying a `.zip` as it is. It finds ant-archive through a local Consul
-client at `build.cfg`'s `ANT_MATCHMAKER_HTTP_PORT`, like
-`ah dev ant-matchmaker client`.
+and copying a `.zip` as it is. It finds ant-archive through the Consul agent at
+`build.cfg`'s `ANT_MATCHMAKER_HTTP_PORT` on the machine it runs on: on the
+laptop, dev's own. `ah tool ant-archive fetch-db-backup` reads prod's from the
+laptop.
 
 ## Rotation
 

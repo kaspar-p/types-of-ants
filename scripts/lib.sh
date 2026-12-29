@@ -121,29 +121,55 @@ function read_secret() {
 }
 
 # Print "<address> <port>" of the one instance of a service in the environment's role, from Consul:
-# dev's own for dev, the cluster through `ah dev ant-matchmaker client` for the others, as `ah curl`
-# finds them. The catalog holds every role's instances, so an unfiltered first one may be prod's.
+# dev's own agent for dev, and for the others a server's API over mutual TLS as the person at the
+# laptop, user.<$USER>, the first that answers of the servers in prod's join list, from a random
+# one, as `ah curl` finds them (anthill's Consul). The catalog holds every role's instances, so an
+# unfiltered first one may be prod's.
 function consul_service_address() {
   local deploy_env="$1"
   local service="$2"
 
-  local port_variable=ANT_MATCHMAKER_CLIENT_HTTP_PORT
-  if [[ $deploy_env == "dev" ]]; then
-    port_variable=ANT_MATCHMAKER_HTTP_PORT
-  fi
-  local consul_port
-  consul_port="$(
-    # shellcheck disable=SC1091
-    source "$repository_root/secrets/dev/build.cfg"
-    echo "${!port_variable}"
-  )"
-
+  local query=(--silent --fail --max-time 5 --get --data-urlencode "filter=ServiceMeta.role == \"$deploy_env\"")
   local instances
-  instances="$(curl --silent --fail --get "http://localhost:$consul_port/v1/catalog/service/$service" \
-    --data-urlencode "filter=ServiceMeta.role == \"$deploy_env\"")" || {
-    echo "No answer from Consul on $consul_port: is \`ah dev ant-matchmaker$([[ $deploy_env == dev ]] || echo ' client')\` running?" >> /dev/stderr
-    return 1
-  }
+  if [[ $deploy_env == "dev" ]]; then
+    local consul_port
+    consul_port="$(
+      # shellcheck disable=SC1091
+      source "$repository_root/secrets/dev/build.cfg"
+      echo "$ANT_MATCHMAKER_HTTP_PORT"
+    )"
+    instances="$(curl "${query[@]}" "http://localhost:$consul_port/v1/catalog/service/$service")" || {
+      echo "No answer from Consul on $consul_port: is \`ah dev ant-matchmaker\` running?" >> /dev/stderr
+      return 1
+    }
+  else
+    local identity="$repository_root/secrets/dev/tls/user.$USER"
+    if [[ ! -f $identity/cert.pem ]]; then
+      echo "No certificate in $identity: run \`ah tool notary mint-laptop\`" >> /dev/stderr
+      return 1
+    fi
+    local port servers
+    read -r port servers <<< "$(
+      # shellcheck disable=SC1091
+      source "$repository_root/projects/ant-zookeeper/dev-fs/dev-fs/envs/prod.build.cfg"
+      echo "$ANT_MATCHMAKER_HTTP_PORT $(sed -E 's/-retry-join //g; s/:[0-9]+//g' <<< "$ANT_MATCHMAKER_RETRY_JOIN_FLAGS")"
+    )"
+    local hosts
+    read -r -a hosts <<< "$servers"
+    local name=service.ant-matchmaker.infra
+    local first=$((RANDOM % ${#hosts[@]})) i
+    for ((i = 0; i < ${#hosts[@]}; i++)); do
+      local host="${hosts[$(((first + i) % ${#hosts[@]}))]}"
+      instances="$(curl "${query[@]}" --connect-to "$name:$port:$host:$port" \
+        --cert "$identity/cert.pem" --key "$identity/key.pem" --cacert "$identity/roots.pem" \
+        "https://$name:$port/v1/catalog/service/$service")" && break
+      instances=""
+    done
+    if [[ -z $instances ]]; then
+      echo "No Consul server answered of ${hosts[*]}, as $(basename "$identity")" >> /dev/stderr
+      return 1
+    fi
+  fi
 
   local count
   count="$(jq 'length' <<< "$instances")"

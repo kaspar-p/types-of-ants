@@ -50,7 +50,7 @@ impl std::fmt::Display for ServiceEndpoint {
 #[derive(Clone)]
 /// Use typesofants' Consul deployments to discover the (IP, Port) pairs of services on other hosts.
 pub struct ServiceDiscovery {
-    /// Asks the local agent's HTTP API.
+    /// Asks `consul_address`.
     client: reqwest::Client,
 
     /// Map of service-id to the task that keeps cache refreshed
@@ -65,7 +65,7 @@ pub struct ServiceDiscovery {
     /// `filter`, for the catalog, which names a service's meta `ServiceMeta`.
     catalog_filter: Arc<String>,
 
-    /// The local agent's HTTP API.
+    /// The agent asked: the host's own, or for the laptop a server's.
     consul_address: Arc<String>,
 
     /// The caller's role, which the instances it finds are of, or infrastructure.
@@ -142,15 +142,24 @@ impl ServiceDiscovery {
     /// Lookups only return instances registered with `role`, the caller's environment, or with
     /// the infra role, which serves every environment.
     pub fn new(ant_matchmaker_http_port: u16, role: Role) -> Self {
-        info!("init service discovery on port {ant_matchmaker_http_port} for role {role}");
+        Self::at(
+            format!("http://localhost:{ant_matchmaker_http_port}"),
+            reqwest::Client::new(),
+            role,
+        )
+    }
+
+    /// Asks the agent at `consul_address`, like `https://service.ant-matchmaker.infra:3245`, with
+    /// `client`: the laptop, which has no agent of its own, asks a server's over mutual TLS.
+    pub fn at(consul_address: String, client: reqwest::Client, role: Role) -> Self {
+        info!("init service discovery at {consul_address} for role {role}");
         // rustls 0.23 requires an explicit CryptoProvider when more than one is built in;
         // install aws-lc-rs's, which prefers the hybrid post-quantum key exchange
         // (X25519MLKEM768), here so any caller doesn't need to know about this detail.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let consul_address = format!("http://localhost:{ant_matchmaker_http_port}");
 
         Self {
-            client: reqwest::Client::new(),
+            client,
             refreshers: Arc::new(RwLock::new(HashMap::new())),
             cache: Arc::new(RwLock::new(HashMap::new())),
             filter: Arc::new(role_filter(role, "Service.Meta")),
@@ -275,7 +284,8 @@ impl ServiceDiscovery {
         service: &str,
         index: Option<u64>,
     ) -> Result<u64, anyhow::Error> {
-        let mut url = format!("{consul_address}/v1/health/service/{service}?passing=true&filter={filter}");
+        let mut url =
+            format!("{consul_address}/v1/health/service/{service}?passing=true&filter={filter}");
         if let Some(index) = index {
             url.push_str(&format!("&index={index}&wait=30s"));
         }

@@ -48,7 +48,7 @@ $ ah tool cluster services SERVICE
 
 Then recall the host from Step 2. Its `ant-host-agent` has an API for
 deactivating the service, which stops it and takes it out of Consul. `ah curl`
-calls it from the laptop, with `ah dev ant-matchmaker client` running:
+calls it from the laptop:
 
 ```bash
 $ ah curl ant-host-agent:infra/service/service --host HOST -X DELETE -H 'Content-Type: application/json' -d '{"service_id":"SERVICE"}'

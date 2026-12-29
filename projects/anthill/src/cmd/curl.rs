@@ -10,6 +10,7 @@ use anyhow::Context;
 use clap_complete::engine::{ArgValueCandidates, ArgValueCompleter};
 use tracing::{debug, info};
 
+use crate::cmd::tool::cluster::Consul;
 use crate::complete::{complete_hosts, complete_projects};
 use crate::git::GitState;
 
@@ -36,8 +37,8 @@ pub struct CurlCmd {
 pub async fn curl(cmd: CurlCmd) -> Result<(), anyhow::Error> {
     let (service, env, path) = parse_arg(&cmd.service_env);
 
-    let (sd, _) = service_discovery(&env)?;
-    let endpoint = resolve(&service, &env, cmd.host.as_deref()).await?;
+    let sd = service_discovery(&env).await?;
+    let endpoint = find(&sd, &service, &env, cmd.host.as_deref()).await?;
     let instance = sd
         .resolve_catalog(&service)
         .await?
@@ -107,36 +108,21 @@ fn parse_arg(input: &str) -> (String, String, String) {
     (service, env, path)
 }
 
-/// Service discovery in `env`, through the local Consul agent `ah dev` runs for it, and what to do
-/// when it isn't running.
-pub(crate) fn service_discovery(env: &str) -> Result<(ServiceDiscovery, String), anyhow::Error> {
+/// Service discovery in `env`: dev's through the Consul agent `ah dev ant-matchmaker` runs on this
+/// laptop, prod's and beta's through a server's API over mutual TLS (`Consul::find`).
+pub(crate) async fn service_discovery(env: &str) -> Result<ServiceDiscovery, anyhow::Error> {
+    if env != "dev" {
+        return Ok(Consul::find(None).await?.service_discovery(env.parse()?));
+    }
     let git = GitState::new()?;
     let build_cfg = git.root.join("secrets").join("dev").join("build.cfg");
     let vars = ant_library::env::env_vars_to_map(&build_cfg)
         .context("failed to read secrets/dev/build.cfg")?;
-
-    let (port_key, not_running_hint) = if env == "dev" {
-        (
-            "ANT_MATCHMAKER_HTTP_PORT",
-            "run `ah dev ant-matchmaker` first".to_string(),
-        )
-    } else {
-        (
-            "ANT_MATCHMAKER_CLIENT_HTTP_PORT",
-            "run `ah dev ant-matchmaker client` first to connect to the typesofants cluster"
-                .to_string(),
-        )
-    };
-
     let consul_port: u16 = vars
-        .get(port_key)
-        .with_context(|| format!("{port_key} not set in build.cfg"))?
+        .get("ANT_MATCHMAKER_HTTP_PORT")
+        .context("ANT_MATCHMAKER_HTTP_PORT not set in build.cfg")?
         .parse()?;
-
-    Ok((
-        ServiceDiscovery::new(consul_port, env.parse()?),
-        not_running_hint,
-    ))
+    Ok(ServiceDiscovery::new(consul_port, env.parse()?))
 }
 
 pub(crate) async fn resolve(
@@ -144,11 +130,25 @@ pub(crate) async fn resolve(
     env: &str,
     host: Option<&str>,
 ) -> Result<ServiceEndpoint, anyhow::Error> {
-    let (sd, not_running_hint) = service_discovery(env)?;
+    find(&service_discovery(env).await?, service, env, host).await
+}
+
+/// `service`'s instance in `env` through `sd`, as `resolve` finds it.
+async fn find(
+    sd: &ServiceDiscovery,
+    service: &str,
+    env: &str,
+    host: Option<&str>,
+) -> Result<ServiceEndpoint, anyhow::Error> {
     let endpoints = sd.resolve_all(service).await;
     anyhow::ensure!(
         !endpoints.is_empty(),
-        "service '{service}' not found in {env} Consul — {not_running_hint}"
+        "service '{service}' not found in {env}'s Consul{}",
+        if env == "dev" {
+            ", is `ah dev ant-matchmaker` running?"
+        } else {
+            ""
+        }
     );
     choose(endpoints, host)
 }

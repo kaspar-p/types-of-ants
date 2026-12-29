@@ -2,6 +2,7 @@
   "project": "ant-matchmaker",
   "description": "the typesofants service discovery mechanism",
   "build": "makefile",
+  "cluster": "global_infrastructure",
   "ports": {
     "primary": 3245,
     "metrics": {
@@ -11,5 +12,6 @@
   },
   "secrets": [
     { "name": "consul_gossip_encryption_key", "format": "consul_config" }
-  ]
+  ],
+  "tls": { "callers": ["service.ant-monitor", "user.*"] }
 }

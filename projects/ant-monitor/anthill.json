@@ -13,5 +13,6 @@
   },
   "observability": {
     "alerts": "alerts.yaml"
-  }
+  },
+  "tls": { "callers": [] }
 }

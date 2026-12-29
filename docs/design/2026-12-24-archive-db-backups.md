@@ -240,7 +240,7 @@ so its blobs can't be read again; vacuum deletes them as orphans, which loses
 nothing. An object deleted since then is in the restored database with blobs
 vacuum already deleted: reading it fails, and deleting it again works.
 
-From the laptop, with `ah dev ant-matchmaker client` running:
+From the laptop:
 
 1. Stop ant-archive: the dump drops and creates the database, which Postgres
    refuses while ant-archive is connected.

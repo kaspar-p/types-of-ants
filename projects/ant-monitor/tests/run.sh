@@ -42,6 +42,13 @@ consul services register -name ant-data-farm -tag typesofants:service -port 3236
   -meta role=prod -meta archetype=postgres >/dev/null
 consul services register -name ant-just-checking-in -tag typesofants:service -port 3250 \
   -meta role=prod >/dev/null
+# One ant-matchmaker serving its API over mutual TLS, metrics included, and one from before.
+consul services register -name ant-matchmaker -id ant-matchmaker-mtls -tag typesofants:service \
+  -port 3245 -meta role=infra -meta metrics_port=3245 -meta metrics_path=/v1/agent/metrics \
+  -meta metrics_scheme=https >/dev/null
+consul services register -name ant-matchmaker -id ant-matchmaker-http -tag typesofants:service \
+  -port 13245 -meta role=infra -meta metrics_port=13245 -meta metrics_path=/v1/agent/metrics \
+  >/dev/null
 for registration in "$projects_dir"/ant-archive-storage/external-services/*.json; do
   curl -sf -X PUT --data @"$registration" "http://$CONSUL_HTTP_ADDR/v1/catalog/register" >/dev/null
 done
@@ -49,6 +56,24 @@ done
 ANT_MATCHMAKER_HTTP_PORT="$consul_port" PERSIST_DIR="$work" consul-template -once \
   -consul-addr "$CONSUL_HTTP_ADDR" \
   -template "$monitor_dir/prometheus.yml.ctmpl:$work/prometheus.yml" >>/dev/stderr
+
+# Prometheus loads the config with ant-monitor's certificate, as ant-host-agent starts it, and
+# without one, as `ah dev` does.
+echo "ant-monitor: prometheus.yml.ctmpl with and without a certificate" >>/dev/stderr
+mkdir "$work/tls" "$work/with-tls"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
+  -subj /CN=service.ant-monitor.prod -keyout "$work/tls/key.pem" -out "$work/tls/cert.pem" 2>/dev/null
+cp "$work/tls/cert.pem" "$work/tls/roots.pem"
+ANT_MATCHMAKER_HTTP_PORT="$consul_port" PERSIST_DIR="$work" TYPESOFANTS_TLS_DIR="$work/tls" \
+  consul-template -once -consul-addr "$CONSUL_HTTP_ADDR" \
+  -template "$monitor_dir/prometheus.yml.ctmpl:$work/with-tls/prometheus.yml" >>/dev/stderr
+promtool check config --syntax-only "$work/prometheus.yml" >/dev/null || failed+=("ant-monitor (config)")
+promtool check config --syntax-only "$work/with-tls/prometheus.yml" >/dev/null ||
+  failed+=("ant-monitor (config with a certificate)")
+if ! grep -q "cert_file: $work/tls/cert.pem" "$work/with-tls/prometheus.yml"; then
+  echo "prometheus.yml with a certificate presents none" >>/dev/stderr
+  failed+=("ant-monitor (config with a certificate)")
+fi
 
 # The alerts every registered service has for being what it is, rendered from the same agent.
 echo "ant-monitor: alerts.yaml.ctmpl built-in alerts" >>/dev/stderr
@@ -60,7 +85,8 @@ promtool test rules "$work/alerts/built-in-alerts.test.yaml" || failed+=("ant-mo
 # A database answers no HTTP, and the storage nodes outside the fleet aren't ours to alert on.
 if ! diff <(grep -o 'alert: .*' "$work/alerts/alerts.yaml" | sort) <(printf 'alert: %s\n' \
   ant-archive-storage.http.errors ant-archive-storage.log.errors ant-data-farm.log.errors \
-  ant-just-checking-in.http.errors ant-just-checking-in.log.errors) >>/dev/stderr; then
+  ant-just-checking-in.http.errors ant-just-checking-in.log.errors ant-matchmaker.http.errors \
+  ant-matchmaker.log.errors) >>/dev/stderr; then
   failed+=("ant-monitor (built-in alerts' names)")
 fi
 
@@ -71,7 +97,7 @@ targets() {
     jq -S '[.[] | .labels | select(length > 0) | {
       url: "\(.__scheme__)://\(.__address__)\(.__metrics_path__)",
       job, instance, role
-    } + if .__param_target then {probe: .__param_target} else {} end] | sort_by(.instance)'
+    } + if .__param_target then {probe: .__param_target} else {} end] | sort_by(.instance, .url)'
 }
 
 # Expects job $1's targets to be $2.
@@ -84,6 +110,11 @@ expect_targets() {
 
 expect_targets "services" '[
   {"url": "http://127.0.0.1:3254/metrics", "job": "ant-archive-storage", "instance": "monitor-test", "role": "prod"}
+]'
+# Each Consul agent, over mutual TLS once its API is.
+expect_targets "ant-matchmaker" '[
+  {"url": "http://127.0.0.1:13245/v1/agent/metrics", "job": "ant-matchmaker", "instance": "monitor-test", "role": "infra"},
+  {"url": "https://127.0.0.1:3245/v1/agent/metrics", "job": "ant-matchmaker", "instance": "monitor-test", "role": "infra"}
 ]'
 expect_targets "postgres" '[
   {"url": "http://127.0.0.1:3244/probe", "job": "ant-data-farm", "instance": "monitor-test", "role": "prod", "probe": "postgres://127.0.0.1:3236/typesofants"}

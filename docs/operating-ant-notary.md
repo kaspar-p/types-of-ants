@@ -103,7 +103,9 @@ other commands take.
    ```
 
    Don't go on until it does: a host without the new root would refuse
-   certificates the new root signs.
+   certificates the new root signs. Then `ah deploy --block ant-matchmaker`:
+   Consul reads `roots.pem` only when it starts, and would refuse Prometheus's
+   and the laptop's certificates once the new root signs them.
 6. **`ah tool notary mint-laptop`.** The laptop isn't a host: its certificates,
    yours and ant-zookeeper's, hold the roots from when they were minted, up to
    2 days ago. Minted now, they trust the new root too. Without it,

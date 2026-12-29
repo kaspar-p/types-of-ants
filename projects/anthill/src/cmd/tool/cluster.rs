@@ -3,7 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use ant_library::services::host_address;
+use ant_library::{
+    identity,
+    sd::{reader::ServiceDiscovery, Role},
+    services::host_address,
+    tls,
+};
+use ant_zookeeper::notary;
 use anyhow::Context;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
@@ -12,7 +18,7 @@ use super::window::{format, Window};
 use crate::git::GitState;
 
 /// The typesofants Consul cluster: its members, its services' health, and what happened to its
-/// members over time. Asks a server's agent directly, no `ah dev ant-matchmaker client` needed.
+/// members over time. Asks a server's agent over mutual TLS.
 #[derive(clap::Args)]
 pub struct ClusterCmd {
     #[command(subcommand)]
@@ -105,15 +111,20 @@ pub async fn cluster(cmd: ClusterCmd) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
-/// A Consul agent's HTTP API.
+/// A Consul agent's HTTP API, over mutual TLS as the person at the laptop.
 pub(crate) struct Consul {
     base: String,
     client: reqwest::Client,
 }
 
+/// The project whose agents serve the API.
+const MATCHMAKER: &str = "ant-matchmaker";
+
 impl Consul {
-    /// The agent on `host`, or the first of the servers the cluster's members join through that
-    /// answers, from prod's build.cfg.
+    /// The agent on `host`, or one of the servers the cluster's members join through, from prod's
+    /// build.cfg, the first in a random order that answers: every server holds the whole catalog,
+    /// and asking them in the order they're listed would send every lookup to the first. Each
+    /// agent is ant-matchmaker in the infra role, and its certificate must name it so.
     pub(crate) async fn find(host: Option<&str>) -> Result<Consul, anyhow::Error> {
         let root = GitState::new().context("failed to find git root")?.root;
         let vars = ant_library::env::env_vars_to_map(
@@ -124,26 +135,36 @@ impl Consul {
             .context("no ANT_MATCHMAKER_HTTP_PORT in prod's build.cfg")?;
         let hosts: Vec<String> = match host {
             Some(host) => vec![host_address(host)],
-            None => vars
-                .get("ANT_MATCHMAKER_RETRY_JOIN_FLAGS")
-                .context("no ANT_MATCHMAKER_RETRY_JOIN_FLAGS in prod's build.cfg")?
-                .split_whitespace()
-                .filter(|word| *word != "-retry-join")
-                .map(|join| join.split(':').next().unwrap_or(join).to_string())
-                .collect(),
+            None => servers(
+                vars.get("ANT_MATCHMAKER_RETRY_JOIN_FLAGS")
+                    .context("no ANT_MATCHMAKER_RETRY_JOIN_FLAGS in prod's build.cfg")?,
+            ),
         };
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(5))
-            .build()?;
+        let files = notary::person_files(&root).await?;
+        let name = identity::service_name(MATCHMAKER, Role::Infra.as_str());
+        let base = format!("https://{name}:{port}");
         for host in &hosts {
-            let base = format!("http://{host}:{port}");
-            match client.get(format!("{base}/v1/status/leader")).send().await {
+            let client = tls::client(&files, host)?;
+            match client
+                .get(format!("{base}/v1/status/leader"))
+                .timeout(std::time::Duration::from_secs(5))
+                .send()
+                .await
+            {
                 Ok(res) if res.status().is_success() => return Ok(Consul { base, client }),
                 Ok(res) => tracing::warn!("{host}'s agent answered {}", res.status()),
-                Err(e) => tracing::warn!("{host}'s agent unreachable: {e}"),
+                Err(e) => tracing::warn!(
+                    "{host}'s agent unreachable: {}",
+                    ant_library::errors::chain(&e)
+                ),
             }
         }
         anyhow::bail!("no Consul agent answered on {}", hosts.join(", "))
+    }
+
+    /// Looks up `role`'s services through this agent.
+    pub(crate) fn service_discovery(&self, role: Role) -> ServiceDiscovery {
+        ServiceDiscovery::at(self.base.clone(), self.client.clone(), role)
     }
 
     pub(crate) async fn get<T: serde::de::DeserializeOwned>(
@@ -186,6 +207,18 @@ impl Consul {
         );
         Ok(())
     }
+}
+
+/// The servers' hosts in `join_flags`, `-retry-join <host>:<port>` each, in a random order.
+fn servers(join_flags: &str) -> Vec<String> {
+    use rand::seq::SliceRandom;
+    let mut hosts: Vec<String> = join_flags
+        .split_whitespace()
+        .filter(|word| *word != "-retry-join")
+        .map(|join| join.split(':').next().unwrap_or(join).to_string())
+        .collect();
+    hosts.shuffle(&mut rand::rng());
+    hosts
 }
 
 #[derive(Deserialize)]
@@ -497,6 +530,22 @@ pub fn events(lines: &[(DateTime<Utc>, String, String)]) -> Vec<Event> {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn servers_are_the_hosts_every_member_joins_through() {
+        let mut hosts = servers(
+            "-retry-join antworker001.hosts.typesofants.org:3246 \
+             -retry-join antworker003.hosts.typesofants.org:3246",
+        );
+        hosts.sort();
+        assert_eq!(
+            hosts,
+            [
+                "antworker001.hosts.typesofants.org",
+                "antworker003.hosts.typesofants.org"
+            ]
+        );
+    }
 
     fn member(name: &str, status: u8, role: &str) -> Member {
         Member {

@@ -56,7 +56,7 @@ enum Action {
     },
     /// Writes ant-archive-db's newest backup, or the one at --key, to stdout: SQL to restore it
     /// from, read from the storage nodes and decrypted with the Keychain's identity. It finds the
-    /// nodes in Consul, through `ah dev ant-matchmaker client`.
+    /// nodes in Consul.
     FetchDbBackup {
         /// A backup's key, as the log line of the backup that saved it names it.
         #[arg(long)]
@@ -229,7 +229,7 @@ async fn fetch_db_backup(
     client: &Client,
     key: Option<String>,
 ) -> Result<(), anyhow::Error> {
-    let (sd, not_running_hint) = service_discovery(env)?;
+    let sd = service_discovery(env).await?;
     let store = StorageNodes::new(
         Arc::new(sd),
         read_logins(secrets, env, client)?,
@@ -243,7 +243,7 @@ async fn fetch_db_backup(
             let newest = store
                 .list_backups(&backup_key_prefix(ARCHIVE_DB))
                 .await
-                .with_context(|| format!("listing {ARCHIVE_DB}'s backups: {not_running_hint}"))?
+                .with_context(|| format!("listing {ARCHIVE_DB}'s backups"))?
                 .into_iter()
                 .max_by_key(|b| b.created)
                 .with_context(|| format!("the storage nodes have no backup of {ARCHIVE_DB}"))?;

@@ -86,7 +86,6 @@ Use `ah` instead of curl. Run `ah tool <name> --help` for usage.
 - `ant-archive` manages storage nodes and backups
 - `notary` manages the CA
 
-`ah curl <service>:<env>/<path>` calls any service and needs
-`ah dev ant-matchmaker client` running.
+`ah curl <service>:<env>/<path>` calls any service.
 
 New tools go under `ah tool <name>` and serve every project.

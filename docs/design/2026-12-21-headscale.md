@@ -22,12 +22,9 @@ coordinated by our own headscale on antworker007. `ah tool`, `ah curl`,
     `<host>.hosts.typesofants.org` (`ant_library::services::host_address`).
 - The router does NAT loopback: a host on the LAN reaches the public IP's
   forwarded ports.
-- `ah curl` needs `ah dev ant-matchmaker client`, a Consul client agent on the
-  laptop that joins the cluster (`ant-matchmaker/.anthill/dev.sh`). Its
-  `bind_addr` is `{{ GetPrivateIP }}` (`ant-matchmaker/consul.hcl`), so it
-  advertises whatever private address the laptop has. The servers gossip back to
-  that address on `ANT_MATCHMAKER_CLIENT_GOSSIP_PORT`, 13991
-  (`secrets/dev/build.cfg`).
+- `ah curl` asks a Consul server's API over mutual TLS at
+  `<host>.hosts.typesofants.org` (`anthill/src/cmd/tool/cluster.rs`,
+  `Consul::find`). The laptop isn't a member of the cluster.
 - ant-naming-domains runs ddclient, which keeps `ip.typesofants.org` and
   `prod-v2.typesofants.org` on the home's public IP (`prod.build.cfg`,
   `ANT_NAMING_DOMAINS_FQDN`).
@@ -358,8 +355,7 @@ ant-tunneler can't deploy, having no key.
    and no other.
 7. From outside the LAN: `ah tool logs`, `ah tool metrics`,
    `ah tool cluster members`, `ssh antworker003.hosts.typesofants.org`, and
-   `ah curl` after `ah dev ant-matchmaker client`. `tailscale ping <host>` says
-   direct, not DERP.
+   `ah curl`. `tailscale ping <host>` says direct, not DERP.
 8. At home, with tailscaled up: the same commands still work.
 9. Close the `130NN` forwards except `13009`.
 

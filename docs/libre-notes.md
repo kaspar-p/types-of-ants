@@ -376,6 +376,11 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now ant-matchmaker ant-notary-agent ant-host-agent
 ```
 
+The units give ant-matchmaker no certificate, `TYPESOFANTS_TLS_DIR`, so it
+serves its API on 127.0.0.1 alone until its first deploy gives it one
+(`projects/ant-matchmaker/.anthill/run.sh`). It joins the cluster all the same:
+gossip and the servers' RPC take no certificate.
+
 Then, from the laptop, the host's join token and `machine.<host>` entry
 (`docs/operating-ant-notary.md`, a new host):
 
@@ -390,7 +395,6 @@ ant-host-agent has written its own identity unit,
 its certificate; until then it logs ANT-ERR-220 each minute. Check it answers:
 
 ```bash
-ah dev ant-matchmaker client   # once, in another terminal
 ah curl ant-host-agent:infra/ping --host $ANTWORKER
 ```
 

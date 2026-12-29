@@ -127,6 +127,14 @@ system. Facts go in `DESIGN.md` instead.
 
 ## Open questions about the system
 
+- [ ] How does a new host bootstrap once Consul's internal RPC requires mutual
+      TLS (`verify_incoming` on `internal_rpc`, servers named
+      `server.typesofants.consul`)? The host's Consul client would need a
+      certificate to reach the servers, and its ant-notary-agent finds
+      ant-notary through that Consul, so neither can start first. Consul's
+      HTTPS API went first without it (2026-12-29); RPC and gossip stay as
+      they are until this is answered.
+
 - [ ] Does ant-zookeeper's persist dir hold any per-project
       `{project}.{env}.build.cfg` in beta or prod, and what's in them?
       `env_variables` reads one after the global build.cfg, but the repository

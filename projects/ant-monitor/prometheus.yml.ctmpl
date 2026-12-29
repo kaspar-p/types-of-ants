@@ -93,11 +93,20 @@ scrape_configs:
       - *instance
       - *role
 
-  # The Consul agent on every host.
+  # The Consul agent on every host, over mutual TLS where it serves its API so, its
+  # metrics_scheme, as ant-monitor's identity, requiring the agents' own name. ant-matchmaker is
+  # global infrastructure, so every agent's name is the same.
   - job_name: "ant-matchmaker"
     metrics_path: /v1/agent/metrics
     params:
       format: [prometheus]
+{{- with env "TYPESOFANTS_TLS_DIR" }}
+    tls_config:
+      ca_file: {{ . }}/roots.pem
+      cert_file: {{ . }}/cert.pem
+      key_file: {{ . }}/key.pem
+      server_name: service.ant-matchmaker.infra
+{{- end }}
     consul_sd_configs:
       - server: "localhost:{{ env "ANT_MATCHMAKER_HTTP_PORT" }}"
         services: ["ant-matchmaker"]
@@ -106,6 +115,9 @@ scrape_configs:
       - source_labels: [__meta_consul_address, __meta_consul_service_port]
         separator: ":"
         target_label: __address__
+      - source_labels: [__meta_consul_service_metadata_metrics_scheme]
+        regex: "(.+)"
+        target_label: __scheme__
       - *instance
       - *role
 
