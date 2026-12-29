@@ -13,5 +13,12 @@
   "secrets": [
     { "name": "mailjet_api_key", "format": "text" },
     { "name": "mailjet_secret_key", "format": "text" }
-  ]
+  ],
+  "tls": {
+    "callers": [
+      "service.ant-monitor",
+      "service.ant-gateway",
+      "user.kasparpoland"
+    ]
+  }
 }
