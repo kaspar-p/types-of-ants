@@ -1253,10 +1253,6 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       the restart job stopped the old container from 22:55:16 to 22:55:38, and
       the new one's nginx started at 22:56:15: 521 and 525 at Cloudflare
       meanwhile. Seen 2026-12-29 1x.
-- [ ] `data` **A project moved to global_infrastructure keeps its old role's log
-      metrics.** ant-gateway's prod-scoped transforms stay under
-      `typesofants/observability/log_metrics` after it became infra, matching no
-      lines; nothing deletes a role's key. Seen 2026-12-29 1x.
 - [ ] `env` **The laptop's npm 11.3 drops lockfile `libc` fields.** `npm install`
       in ant-looking-pretty deleted 54 lines of `"libc": ["glibc"]`/`["musl"]`
       a newer npm wrote; the lock was edited by hand instead. Seen 2026-12-29 1x.
