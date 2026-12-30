@@ -116,10 +116,6 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Commands
 
-- [ ] `bug` **`ah curl` writes the response body to stderr, among its log
-      lines.** `ah curl ant-siren:prod/api/v2/alerts | jq` gets nothing and
-      `2>/dev/null` hides the body; only `2>&1` and picking the JSON line out
-      works. Seen 2026-12-30 3x.
 - [ ] `env` **`ah dev ant-siren` stayed in the foreground and wrote no
       `dev-fs/processes/ant-siren.log`.** CLAUDE.md says it logs there and
       prints a `kill` command; run as `ah dev ant-siren | tail -5` it never

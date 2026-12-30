@@ -7,3 +7,6 @@ edition = "2024"
 anyhow = "1.0.104"
 tokio = { version = "1.53.1", features = ["full", "rt"] }
 tracing = "0.1.44"
+
+[dev-dependencies]
+tracing-test = { version = "0.2.6", features = ["no-env-filter"] }

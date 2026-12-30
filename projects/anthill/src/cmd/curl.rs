@@ -74,19 +74,15 @@ pub async fn curl(cmd: CurlCmd) -> Result<(), anyhow::Error> {
         }
     }
 
-    let mut child = curl
+    // curl writes to ah's own stdout and stderr: the response is ah curl's output, for `| jq`, and
+    // curl's errors sit beside ah's logs.
+    let status = curl
         .arg("--no-progress-meter")
         .arg("--fail-with-body")
         .args(&cmd.args)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
+        .status()
+        .await
         .context("failed to curl")?;
-
-    let handles = ant_library_process::prefix_log(&service, &mut child).context("logs")?;
-
-    let status = child.wait().await.context("curl failed")?;
-    futures::future::join_all(handles).await;
 
     info!("{status}");
 
