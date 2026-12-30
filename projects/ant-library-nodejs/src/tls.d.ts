@@ -6,3 +6,6 @@ export function identityAgent(): Agent;
 
 /** See tls.js. */
 export function createServer(listener: RequestListener): Server;
+
+/** See tls.js. */
+export function createMetricsServer(listener: RequestListener): Server;

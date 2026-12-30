@@ -31,7 +31,6 @@ const base = 21000 + Math.floor(Math.random() * 400);
 const CONSUL_PORT = base;
 const PORT = base + 400;
 const METRICS_PORT = base + 800;
-const metricsUrl = `http://127.0.0.1:${METRICS_PORT}/metrics`;
 
 const root = mkdtempSync(join(tmpdir(), "ca-"));
 let consul: ChildProcess;
@@ -51,7 +50,7 @@ function openssl(...args: string[]) {
  */
 function issue(name: string): string {
   const dir = join(root, name);
-  mkdirSync(dir);
+  mkdirSync(dir, { recursive: true });
   openssl(
     "req",
     "-new",
@@ -187,7 +186,13 @@ before(async () => {
   });
   frontend.stdout?.on("data", (d) => (output += d.toString()));
   frontend.stderr?.on("data", (d) => (output += d.toString()));
-  await until(async () => (await fetch(metricsUrl)).ok, "the frontend");
+  const monitor = issue("service.ant-monitor.infra");
+  await until(
+    async () =>
+      (await get(METRICS_PORT, "/metrics", monitor).catch(() => undefined))
+        ?.status === 200,
+    "the frontend",
+  );
 });
 
 after(() => {
@@ -196,8 +201,9 @@ after(() => {
   backend?.close();
 });
 
-/** GETs `path` over mutual TLS as `identity`'s certificate, or as none. */
+/** GETs `path` on `port` over mutual TLS as `identity`'s certificate, or as none. */
 function get(
+  port: number,
   path: string,
   identity?: string,
 ): Promise<{ status: number; body: string }> {
@@ -211,7 +217,7 @@ function get(
     const req = request(
       {
         host: "127.0.0.1",
-        port: PORT,
+        port,
         path,
         ...own,
         ca: readFileSync(join(root, "ca.pem")),
@@ -230,7 +236,7 @@ function get(
 }
 
 test("page_returns_200_to_a_caller_calling_ant_on_the_web_as_itself", async () => {
-  const res = await get("/", issue("service.ant-gateway.infra"));
+  const res = await get(PORT, "/", issue("service.ant-gateway.infra"));
 
   assert.equal(res.status, 200, output);
   assert.ok(backendCallers.length > 0, "ant-on-the-web was never called");
@@ -241,11 +247,32 @@ test("page_returns_200_to_a_caller_calling_ant_on_the_web_as_itself", async () =
 });
 
 test("page_returns_403_to_a_caller_not_among_its_callers", async () => {
-  const res = await get("/", issue("service.stranger.test"));
+  const res = await get(PORT, "/", issue("service.stranger.test"));
 
   assert.equal(res.status, 403);
 });
 
 test("page_returns_nothing_to_a_caller_without_a_certificate", async () => {
-  await assert.rejects(get("/"));
+  await assert.rejects(get(PORT, "/"));
+});
+
+test("metrics_returns_200_to_ant_monitor", async () => {
+  const res = await get(
+    METRICS_PORT,
+    "/metrics",
+    issue("service.ant-monitor.infra"),
+  );
+
+  assert.equal(res.status, 200);
+  assert.match(res.body, /ant_looking_pretty_/);
+});
+
+test("metrics_returns_403_to_the_services_own_callers", async () => {
+  const res = await get(
+    METRICS_PORT,
+    "/metrics",
+    issue("service.ant-gateway.infra"),
+  );
+
+  assert.equal(res.status, 403);
 });

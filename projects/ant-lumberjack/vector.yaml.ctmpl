@@ -139,6 +139,20 @@ sinks:
     type: prometheus_exporter
     inputs: ["vector_metrics", "metrics_*"]
     address: "0.0.0.0:{{ env "METRICS_PORT" }}"
+{{- with env "TYPESOFANTS_TLS_DIR" }}
+    # As this host's ant-lumberjack, to a certificate from the roots: Vector names no callers, so
+    # any of ours may scrape it, not only ant-monitor. Inline, like sink.yaml's, so a renewed
+    # certificate changes this file and consul-template has Vector rebuild the sink.
+    tls:
+      enabled: true
+      verify_certificate: true
+      crt_file: |
+{{ file (printf "%s/cert.pem" .) | indent 8 }}
+      key_file: |
+{{ file (printf "%s/key.pem" .) | indent 8 }}
+      ca_file: |
+{{ file (printf "%s/roots.pem" .) | indent 8 }}
+{{- end }}
     # A metric not updated for this long is dropped. The default minute would drop a quiet app's
     # counters between its requests, and break rate().
     flush_period_secs: 86400

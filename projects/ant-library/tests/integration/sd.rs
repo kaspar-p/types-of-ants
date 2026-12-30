@@ -411,6 +411,7 @@ async fn register_local_service_sets_metrics_meta() {
                 metrics: Some(&MetricsEndpoint {
                     port: 20019,
                     path: None,
+                    tls: false,
                 }),
                 ..Default::default()
             },
@@ -426,6 +427,7 @@ async fn register_local_service_sets_metrics_meta() {
                 metrics: Some(&MetricsEndpoint {
                     port: 20020,
                     path: Some("/v1/agent/metrics".to_string()),
+                    tls: false,
                 }),
                 ..Default::default()
             },
@@ -452,55 +454,57 @@ async fn register_local_service_sets_metrics_meta() {
     );
 }
 
-/// Prometheus scrapes metrics served on the port that serves mutual TLS over https, like
-/// ant-matchmaker's, and every other metrics port as it is.
+/// Prometheus scrapes metrics served over mutual TLS with https, on the service's own port like
+/// ant-matchmaker's or on one of their own, and every other metrics port as it is.
 #[test]
 #[traced_test]
-async fn register_local_service_sets_metrics_scheme_for_metrics_on_its_mtls_port() {
+async fn register_local_service_sets_metrics_scheme_for_metrics_over_mtls() {
     let consul = ConsulFixture::new().await;
     let sd_writer = ServiceDiscoveryWriter::new(consul.port());
-    let metrics_on = |port| MetricsEndpoint { port, path: None };
+    let metrics_on = |port, tls| MetricsEndpoint {
+        port,
+        path: None,
+        tls,
+    };
 
-    sd_writer
-        .register_local_service(
-            "ant-matchmaker",
-            20030,
-            Role::Infra,
-            Registration {
-                metrics: Some(&metrics_on(20030)),
-                tls: true,
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    sd_writer
-        .register_local_service(
-            "ant-printing-press",
-            20031,
-            Role::Prod,
-            Registration {
-                metrics: Some(&metrics_on(20032)),
-                tls: true,
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
+    for (service, port, metrics) in [
+        ("ant-matchmaker", 20030, metrics_on(20030, true)),
+        ("ant-printing-press", 20031, metrics_on(20032, true)),
+        (
+            "ant-measuring-the-database",
+            20033,
+            metrics_on(20033, false),
+        ),
+    ] {
+        sd_writer
+            .register_local_service(
+                service,
+                port,
+                Role::Infra,
+                Registration {
+                    metrics: Some(&metrics),
+                    tls: service == "ant-matchmaker",
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+    }
 
-    assert_eq!(
-        service_meta(&consul, "ant-matchmaker")
-            .await
-            .get("metrics_scheme")
-            .map(String::as_str),
-        Some("https")
-    );
-    assert_eq!(
-        service_meta(&consul, "ant-printing-press")
-            .await
-            .get("metrics_scheme"),
-        None
-    );
+    for (service, scheme) in [
+        ("ant-matchmaker", Some("https")),
+        ("ant-printing-press", Some("https")),
+        ("ant-measuring-the-database", None),
+    ] {
+        assert_eq!(
+            service_meta(&consul, service)
+                .await
+                .get("metrics_scheme")
+                .map(String::as_str),
+            scheme,
+            "{service}"
+        );
+    }
 }
 
 /// ant-backing-it-up finds a database's hand through the database's own registration.

@@ -61,6 +61,8 @@ pub struct MetricsEndpoint {
     pub port: u16,
     /// None for the usual /metrics.
     pub path: Option<String>,
+    /// Served over mutual TLS, which Prometheus scrapes with `https`.
+    pub tls: bool,
 }
 
 /// What a service registers besides its name, port and role.
@@ -81,9 +83,8 @@ pub struct Registration<'a> {
 /// HTTP, its `scheme`, and one serving mutual TLS, `tls`, with `https`: its callers choose by it.
 /// A database has no scheme, its clients negotiate TLS with Postgres itself; its hand's is its
 /// `hand_scheme`, `https` for a database with an identity, which its hand serves mutual TLS as.
-/// Metrics served on `port` itself, when it serves mutual TLS, are scraped with `https`, their
-/// `metrics_scheme`, like ant-matchmaker's: a metrics port of its own is plain http.
-fn service_meta(role: Role, port: u16, registration: &Registration) -> HashMap<String, String> {
+/// Metrics served over mutual TLS are scraped with `https`, their `metrics_scheme`.
+fn service_meta(role: Role, registration: &Registration) -> HashMap<String, String> {
     let Registration {
         archetype,
         metrics,
@@ -103,7 +104,7 @@ fn service_meta(role: Role, port: u16, registration: &Registration) -> HashMap<S
         if let Some(path) = &metrics.path {
             meta.insert("metrics_path".to_string(), path.clone());
         }
-        if tls && metrics.port == port {
+        if metrics.tls {
             meta.insert(METRICS_SCHEME_META.to_string(), "https".to_string());
         }
     }
@@ -247,7 +248,7 @@ impl ServiceDiscoveryWriter {
             name: service.to_string(),
             port,
             tags: vec![SERVICE_TAG.to_string()],
-            meta: service_meta(role, port, &registration),
+            meta: service_meta(role, &registration),
         };
 
         self.register_service(req).await

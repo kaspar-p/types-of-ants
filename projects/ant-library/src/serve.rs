@@ -132,7 +132,24 @@ async fn run(
     mtls: Option<Arc<Mtls>>,
 ) -> Result<(), anyhow::Error> {
     ready();
+    accept(listener, router, mtls).await
+}
 
+/// A port besides the service's own, like its metrics': served the same way, but the service
+/// isn't ready for it.
+pub(crate) async fn serve_another(
+    listener: tokio::net::TcpListener,
+    router: Router,
+    mtls: Option<Mtls>,
+) -> Result<(), anyhow::Error> {
+    accept(listener, router, mtls.map(Arc::new)).await
+}
+
+async fn accept(
+    listener: tokio::net::TcpListener,
+    router: Router,
+    mtls: Option<Arc<Mtls>>,
+) -> Result<(), anyhow::Error> {
     let stopping = Arc::new(AtomicBool::new(false));
     let router = router.layer(middleware::from_fn_with_state(
         stopping.clone(),

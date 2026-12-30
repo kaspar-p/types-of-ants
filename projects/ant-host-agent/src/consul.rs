@@ -23,12 +23,20 @@ pub fn role_for(manifest: &AnthillManifest, install_dir: &Path) -> Result<Role, 
         .parse()
 }
 
-/// Where Prometheus scrapes the service, from its anthill.json's `ports.metrics`.
+/// Where Prometheus scrapes the service, from its anthill.json's `ports.metrics`. On the service's
+/// own port they're over mutual TLS when it serves that; on a port of their own whenever it has an
+/// identity, which ant_library's Telemetry serves them to ant-monitor as.
 pub fn metrics_endpoint(manifest: &AnthillManifest) -> Option<MetricsEndpoint> {
-    let metrics = manifest.ports.as_ref()?.metrics.as_ref()?;
+    let ports = manifest.ports.as_ref()?;
+    let metrics = ports.metrics.as_ref()?;
+    let tls = match ports.primary == Some(metrics.port()) {
+        true => manifest.tls.as_ref().is_some_and(|tls| tls.serves()),
+        false => manifest.tls.is_some(),
+    };
     Some(MetricsEndpoint {
         port: metrics.port(),
         path: metrics.path().map(str::to_string),
+        tls,
     })
 }
 
@@ -121,7 +129,8 @@ mod test {
             metrics_endpoint(&manifest),
             Some(MetricsEndpoint {
                 port: 3262,
-                path: None
+                path: None,
+                tls: false
             })
         );
     }
@@ -137,9 +146,43 @@ mod test {
             metrics_endpoint(&manifest),
             Some(MetricsEndpoint {
                 port: 3245,
-                path: Some("/v1/agent/metrics".to_string())
+                path: Some("/v1/agent/metrics".to_string()),
+                tls: false
             })
         );
+    }
+
+    /// Metrics on a port of their own are over mutual TLS whenever the service has an identity,
+    /// even one only for its own calls; on its own port, as that port is.
+    #[test]
+    fn metrics_endpoint_is_over_mtls_as_its_service_serves_it() {
+        for (manifest, tls) in [
+            (
+                r#"{ "project": "ant-who-tweets", "build": "makefile", "ports": { "metrics": 3266 }, "tls": { "callers": [] } }"#,
+                true,
+            ),
+            (
+                r#"{ "project": "ant-on-the-web", "build": "makefile", "ports": { "primary": 3231, "metrics": 3262 } }"#,
+                false,
+            ),
+            (
+                r#"{ "project": "ant-matchmaker", "build": "makefile", "ports": { "primary": 3245, "metrics": 3245 }, "tls": { "callers": ["user.*"] } }"#,
+                true,
+            ),
+            (
+                r#"{ "project": "ant-measuring-the-database", "build": "makefile", "ports": { "primary": 3244, "metrics": 3244 }, "tls": { "callers": [] } }"#,
+                false,
+            ),
+        ] {
+            let (_dir, manifest) = installation(manifest, "");
+
+            assert_eq!(
+                metrics_endpoint(&manifest).map(|m| m.tls),
+                Some(tls),
+                "{}",
+                manifest.project
+            );
+        }
     }
 
     #[test]

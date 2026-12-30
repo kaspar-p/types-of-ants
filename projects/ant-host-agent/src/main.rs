@@ -64,7 +64,6 @@ async fn main() {
         .register_shared(|registry| registry.register_collector(Box::new(certificates.clone())));
     certificates.spawn();
     let api = telemetry.instrument(api);
-    telemetry.serve().await.expect("failed to serve metrics");
 
     info!("Evicting old installations...");
     ant_host_agent::eviction::evict_all(&state).await;
@@ -117,6 +116,10 @@ async fn main() {
     let files = ant_host_agent::routes::service::own_identity(&state)
         .await
         .expect("the agent's identity unit");
+    telemetry
+        .serve_as(Some(files.clone()))
+        .await
+        .expect("failed to serve metrics");
     let mtls = ant_library::tls::serving_as(files).expect("reading the agent's anthill.json");
 
     // Listening, with its certificate: this version is one the rollback can go back to.

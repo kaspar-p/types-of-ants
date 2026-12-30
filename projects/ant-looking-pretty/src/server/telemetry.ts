@@ -3,7 +3,6 @@ import { subscribe } from "node:diagnostics_channel";
 import { readFileSync } from "node:fs";
 import {
   type ClientRequest,
-  createServer,
   type IncomingMessage,
   Server,
   type ServerResponse,
@@ -19,6 +18,7 @@ import {
   Histogram,
   Registry,
 } from "prom-client";
+import { createMetricsServer } from "ant-library-nodejs/tls";
 import * as z from "zod/mini";
 import { BackendRecorder, TELEMETRY } from "./backend";
 import { log } from "./log";
@@ -540,9 +540,12 @@ export class Telemetry implements BackendRecorder {
       : routeOf(pathname, this.routes);
   }
 
-  /** `GET /metrics` on its own port: the gateway only routes to the primary port. */
+  /**
+   * `GET /metrics` on its own port, to ant-monitor alone once the service has an identity: the
+   * gateway only routes to the primary port.
+   */
   serve(port: number): Server {
-    const server = createServer(async (req, res) => {
+    const server = createMetricsServer(async (req, res) => {
       if (req.method !== "GET" || req.url !== "/metrics") {
         res.writeHead(404).end();
         return;

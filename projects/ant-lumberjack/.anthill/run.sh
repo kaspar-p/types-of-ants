@@ -23,11 +23,13 @@ configs+=(--config "$PERSIST_DIR/log-metrics.yaml")
 
 mkdir -p "$PERSIST_DIR/vector"
 
-# sink.yaml holds this host's key once ant-sawmill serves mutual TLS: what consul-template renders
-# is readable only by the service. It keeps an existing file's mode, so that's set too.
+# sink.yaml and vector.yaml hold this host's key: what consul-template renders is readable only by
+# the service. It keeps an existing file's mode, so that's set too.
 umask 077
-touch "$PERSIST_DIR/sink.yaml"
-chmod 600 "$PERSIST_DIR/sink.yaml"
+for file in sink.yaml vector.yaml; do
+  touch "$PERSIST_DIR/$file"
+  chmod 600 "$PERSIST_DIR/$file"
+done
 
 echo "Starting service..."
 # consul-template follows Consul: ant-sawmill for the sink, this host's services for their roles,

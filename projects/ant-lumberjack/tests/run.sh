@@ -50,6 +50,7 @@ vector validate --no-environment "$rendered/vector.yaml" "$tests_dir/../docker.y
   "$rendered/roles.yaml" "$rendered/sink.yaml" >>/dev/stderr
 
 "$tests_dir/metrics.sh" "$rendered"
+"$tests_dir/metrics_tls.sh" "$rendered"
 
 # The entries the journal source keeps, read by the Vector that deploys, in a container.
 "$tests_dir/journald.sh"

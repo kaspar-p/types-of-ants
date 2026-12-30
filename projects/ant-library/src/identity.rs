@@ -28,6 +28,15 @@ pub fn zookeeper_name() -> String {
     service_name(ZOOKEEPER_SERVICE_ID, "infra")
 }
 
+/// The project whose Prometheus scrapes every role's services.
+pub const MONITOR_SERVICE_ID: &str = "ant-monitor";
+
+/// ant-monitor's identity, global infrastructure: every service's metrics port admits it, and
+/// nothing else.
+pub fn monitor_name() -> String {
+    service_name(MONITOR_SERVICE_ID, "infra")
+}
+
 /// A person's identity, their laptop's.
 pub fn user_name(user: &str) -> String {
     format!("user.{user}")

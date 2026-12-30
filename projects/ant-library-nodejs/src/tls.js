@@ -113,7 +113,36 @@ export function createServer(listener) {
       .filter((name) => name !== ""),
   );
   if (callers.size === 0) return createHttpServer(listener);
+  return serveMtls(listener, callers);
+}
 
+/**
+ * ant-monitor's identity, global infrastructure: every service's metrics port admits it, and
+ * nothing else, as ant_library::identity::monitor_name says.
+ */
+const MONITOR_NAME = "service.ant-monitor.infra";
+
+/**
+ * A metrics server answering with `listener`, like ant_library's Telemetry: over mutual TLS to
+ * ant-monitor alone when the service has an identity, whichever role it is, and over plain HTTP
+ * without one, as in ah dev.
+ *
+ * @param {import("node:http").RequestListener} listener
+ * @returns {import("node:http").Server}
+ */
+export function createMetricsServer(listener) {
+  if (!process.env.TYPESOFANTS_TLS_DIR) return createHttpServer(listener);
+  return serveMtls(listener, new Set([MONITOR_NAME]));
+}
+
+/**
+ * `listener` over mutual TLS as the process's identity, to `callers` alone.
+ *
+ * @param {import("node:http").RequestListener} listener
+ * @param {Set<string>} callers
+ * @returns {import("node:http").Server}
+ */
+function serveMtls(listener, callers) {
   const identity = reloading(identityDir(), (identity) => identity);
   let serving = identity();
   const server = createHttpsServer(

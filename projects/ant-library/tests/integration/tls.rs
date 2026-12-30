@@ -432,7 +432,9 @@ async fn serve_in_returns_200_over_plain_http_without_callers() {
     let installation = installation(serde_json::json!({ "callers": [] }));
     let address = serve_installation(&installation, Some(&identity)).await;
 
-    let res = reqwest::get(format!("http://{address}/caller")).await.unwrap();
+    let res = reqwest::get(format!("http://{address}/caller"))
+        .await
+        .unwrap();
 
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(res.text().await.unwrap(), "anyone");
@@ -444,8 +446,99 @@ async fn serve_in_returns_200_over_plain_http_without_an_identity() {
     let installation = installation(serde_json::json!({ "callers": ["service.ant-on-the-web"] }));
     let address = serve_installation(&installation, None).await;
 
-    let res = reqwest::get(format!("http://{address}/caller")).await.unwrap();
+    let res = reqwest::get(format!("http://{address}/caller"))
+        .await
+        .unwrap();
 
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(res.text().await.unwrap(), "anyone");
+}
+
+/// A service's metrics on a port of their own, as `identity`.
+async fn serve_metrics(identity: Option<&TempDir>) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    Telemetry::new("ant-printing-press")
+        .serve_on(listener, identity.map(|dir| Files::new(dir.path())));
+    address
+}
+
+async fn scrape(client: &TempDir, server_name: &str, address: SocketAddr) -> reqwest::Response {
+    tls::client(&Files::new(client.path()), &address.ip().to_string())
+        .unwrap()
+        .get(format!("https://{server_name}:{}/metrics", address.port()))
+        .send()
+        .await
+        .unwrap()
+}
+
+/// Prometheus, global infrastructure, scrapes every role's services as its identity.
+#[tokio::test]
+async fn metrics_returns_200_over_mtls_to_ant_monitor() {
+    let ca = Ca::new("test root");
+    let identity = ca.issue("service.ant-printing-press.beta");
+    let address = serve_metrics(Some(&identity)).await;
+
+    let res = scrape(
+        &ca.issue("service.ant-monitor.infra"),
+        "service.ant-printing-press.beta",
+        address,
+    )
+    .await;
+
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(res.text().await.unwrap().contains("ant_printing_press_"));
+}
+
+/// Nothing but Prometheus reads a service's metrics, even its own callers.
+#[tokio::test]
+async fn metrics_returns_403_to_anyone_but_ant_monitor() {
+    let ca = Ca::new("test root");
+    let identity = ca.issue("service.ant-printing-press.beta");
+    let address = serve_metrics(Some(&identity)).await;
+
+    for caller in [
+        "service.ant-on-the-web.beta",
+        "service.ant-monitor.beta",
+        "user.kasparpoland",
+    ] {
+        let res = scrape(
+            &ca.issue(caller),
+            "service.ant-printing-press.beta",
+            address,
+        )
+        .await;
+
+        assert_eq!(res.status(), StatusCode::FORBIDDEN, "{caller}");
+    }
+}
+
+/// A plaintext scrape of a service with an identity gets nothing.
+#[tokio::test]
+async fn metrics_closes_a_plaintext_connection_with_an_identity() {
+    let ca = Ca::new("test root");
+    let identity = ca.issue("service.ant-printing-press.beta");
+    let address = serve_metrics(Some(&identity)).await;
+
+    let res = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(format!("http://{address}/metrics"))
+        .send()
+        .await;
+
+    assert!(res.is_err(), "{res:?}");
+}
+
+/// Without an identity, as in `ah dev`, metrics are plain HTTP.
+#[tokio::test]
+async fn metrics_returns_200_over_plain_http_without_an_identity() {
+    let address = serve_metrics(None).await;
+
+    let res = reqwest::get(format!("http://{address}/metrics"))
+        .await
+        .unwrap();
+
+    assert_eq!(res.status(), StatusCode::OK);
 }

@@ -71,9 +71,11 @@ pub async fn maybe_register(
 
     // Like ant-host-agent: no primary port registers as 0, for services Prometheus only scrapes.
     let ports = manifest.ports.as_ref()?;
+    // Without an identity in dev, metrics are plain HTTP.
     let metrics = ports.metrics.as_ref().map(|m| MetricsEndpoint {
         port: m.port(),
         path: m.path().map(str::to_string),
+        tls: false,
     });
     if ports.primary.is_none() && metrics.is_none() {
         return None;

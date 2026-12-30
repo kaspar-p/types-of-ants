@@ -15,7 +15,7 @@ import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
 import { after, before, test } from "node:test";
 
-import { createServer, identityAgent } from "./tls.js";
+import { createMetricsServer, createServer, identityAgent } from "./tls.js";
 
 const root = mkdtempSync(join(tmpdir(), "ca-"));
 
@@ -182,6 +182,47 @@ test("createServer serves the certificate written last", async () => {
 
 test("createServer serves plain HTTP without callers", async () => {
   const port = await serving("");
+
+  const status = await new Promise((ok, fail) =>
+    httpGet(`http://127.0.0.1:${port}/`, (res) => {
+      res.resume();
+      ok(res.statusCode);
+    }).on("error", fail),
+  );
+
+  assert.equal(status, 200);
+});
+
+/** `createMetricsServer` as service.callee.test with `callers`, or without an identity. */
+async function servingMetrics(identity: boolean): Promise<number> {
+  const own = process.env.TYPESOFANTS_TLS_DIR;
+  process.env.TYPESOFANTS_TLS_CALLERS = "service.caller.test";
+  if (identity) process.env.TYPESOFANTS_TLS_DIR = issue("service.callee.test");
+  else delete process.env.TYPESOFANTS_TLS_DIR;
+  const server = createMetricsServer((_, res) => res.end("metrics"));
+  process.env.TYPESOFANTS_TLS_DIR = own;
+  return await listen(server);
+}
+
+test("createMetricsServer returns 200 to ant-monitor", async () => {
+  const port = await servingMetrics(true);
+
+  const answer = await call(port, issue("service.ant-monitor.infra"));
+
+  assert.equal(answer.status, 200);
+  assert.equal(answer.body, "metrics");
+});
+
+test("createMetricsServer returns 403 to the service's own callers", async () => {
+  const port = await servingMetrics(true);
+
+  const answer = await call(port, join(root, "service.caller.test"));
+
+  assert.equal(answer.status, 403);
+});
+
+test("createMetricsServer serves plain HTTP without an identity", async () => {
+  const port = await servingMetrics(false);
 
   const status = await new Promise((ok, fail) =>
     httpGet(`http://127.0.0.1:${port}/`, (res) => {

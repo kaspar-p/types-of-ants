@@ -200,6 +200,8 @@ fn request_buckets() -> Histogram {
 /// A service's metrics, served at `/metrics`. Every metric is named after the service, so the
 /// same names from two services never mix: ant-on-the-web's are ant_on_the_web_*.
 pub struct Telemetry {
+    /// Its refusals on the metrics port count for it.
+    service: String,
     registry: Arc<RwLock<Registry>>,
     /// Metrics named the same in every service, `ant_*`, each labeled with what it's about, like
     /// `ant_tls_handshake_failures_total{service}`: the service's prefix would make them one
@@ -275,6 +277,7 @@ impl Telemetry {
         );
 
         Self {
+            service: service.to_string(),
             registry: Arc::new(RwLock::new(registry)),
             shared: Arc::new(RwLock::new(shared)),
             http,
@@ -315,35 +318,51 @@ impl Telemetry {
             .with_state((self.registry.clone(), self.shared.clone()))
     }
 
-    /// Serve `/metrics` on `METRICS_PORT`, its own listener: gateway routes only ever point at
-    /// a service's primary port, so metrics are never public.
+    /// Serve `/metrics` on `METRICS_PORT`, its own listener, as the service's identity: gateway
+    /// routes only ever point at a service's primary port, so metrics are never public.
     pub async fn serve(self) -> Result<tokio::task::JoinHandle<()>, anyhow::Error> {
-        let port = match std::env::var("METRICS_PORT") {
-            Ok(port) => Some(port.parse().context("METRICS_PORT was not u16")?),
-            Err(_) => None,
-        };
-        self.serve_on(port).await
+        self.serve_as(crate::tls::Files::from_env()).await
     }
 
-    pub async fn serve_on(
+    /// [`Telemetry::serve`] as `identity`, for ant-host-agent, whose identity is its host's.
+    pub async fn serve_as(
         self,
-        port: Option<u16>,
+        identity: Option<crate::tls::Files>,
     ) -> Result<tokio::task::JoinHandle<()>, anyhow::Error> {
-        let port =
-            port.context("no METRICS_PORT, declare ports.metrics in the project's anthill.json")?;
+        let port: u16 = std::env::var("METRICS_PORT")
+            .context("no METRICS_PORT, declare ports.metrics in the project's anthill.json")?
+            .parse()
+            .context("METRICS_PORT was not u16")?;
         let listener = crate::serve::listener(port)
             .await
             .with_context(|| format!("metrics on {port}"))?;
         info!("Serving metrics on {port}");
+        Ok(self.serve_on(listener, identity))
+    }
+
+    /// Serve `/metrics` from `listener`: with an identity, mutual TLS to ant-monitor's alone,
+    /// whichever role the service is, and plain HTTP without one, as in `ah dev`.
+    pub fn serve_on(
+        self,
+        listener: tokio::net::TcpListener,
+        identity: Option<crate::tls::Files>,
+    ) -> tokio::task::JoinHandle<()> {
+        let mtls = identity.map(|files| {
+            crate::tls::Mtls::new(
+                &self.service,
+                files,
+                crate::tls::Callers::new(
+                    vec![format!("service.{}", crate::identity::MONITOR_SERVICE_ID)],
+                    crate::sd::Role::Infra.as_str(),
+                ),
+            )
+        });
         let router = self.metrics_router();
-        Ok(tokio::spawn(async move {
-            if let Err(e) = axum::serve(listener, router).await {
-                tracing::error!(
-                    "ANT-ERR-162: Metrics server stopped: {}",
-                    crate::errors::chain(&e)
-                );
+        tokio::spawn(async move {
+            if let Err(e) = crate::serve::serve_another(listener, router, mtls).await {
+                tracing::error!("ANT-ERR-162: Metrics server stopped: {e:#}");
             }
-        }))
+        })
     }
 }
 
@@ -644,12 +663,12 @@ mod test {
         assert!(text.contains("ant_on_the_web_build_info{"));
     }
 
-    /// A service recording metrics must declare where they're served.
+    /// A service recording metrics must declare where they're served. No test sets METRICS_PORT.
     #[tokio::test]
     async fn serve_without_metrics_port_is_an_error() {
         let telemetry = Telemetry::new("ant-on-the-web");
 
-        assert!(telemetry.serve_on(None).await.is_err());
+        assert!(telemetry.serve().await.is_err());
     }
 
     /// Requests being answered right now, by route: 1 while the handler runs, 0 after.
