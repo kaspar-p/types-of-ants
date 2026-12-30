@@ -33,14 +33,13 @@ setting where a product decision fits.
 
 ## Tests
 
-Write a failing test before changing behavior. Assert only the correct
+Before changing behavior, write a failing test. Assert only the correct
 end-state. If no correct test can fail, fix the test harness first.
 
-Test only code this repository owns. Never keep tests of upstream software.
-Changes without behavior need no test.
-
-All tests run under `cargo test` or `npm test`. No shell tests. One harness per
-language.
+Tests assert properties of behavior that affect our programs. Tests may be
+written to check behavior of external programs or interactions, but those should
+be deleted afterward. Continuous testing is about ensuring the behavioral
+contracts our code is intended to enforce, stays.
 
 Prefer real code over fakes and fakes over mocks. Fakes hold state. Asserting on
 calls is mocking. Never mock code in this repository.
