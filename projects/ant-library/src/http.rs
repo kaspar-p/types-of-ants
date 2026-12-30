@@ -1,7 +1,8 @@
 //! Calls from one service to another, found through service discovery: over mutual TLS when the
 //! callee registered `https`, presenting this process's identity and requiring the callee's
 //! certificate to name the callee, and over plain HTTP when it registered `http`, as `ah dev`'s
-//! services do. docs/design/2026-12-13-mtls.md, What Rust code does.
+//! services do. An instance registered by hand serving `https`, like a friend's storage node, is
+//! reached over its own public TLS. docs/design/2026-12-13-mtls.md, What Rust code does.
 
 use std::{
     collections::HashMap,
@@ -104,13 +105,22 @@ impl Client {
     /// An instance's root URL, `https://service.ant-archive.prod:3255/`, with the client that
     /// reaches it, for a caller building its own paths.
     pub async fn base(&self) -> Result<(reqwest::Client, Url), Error> {
-        let endpoint = self.endpoint().await?;
+        self.base_of(&self.endpoint().await?)
+    }
+
+    /// `endpoint`'s root URL, with the client that reaches it, for a caller that resolves the
+    /// instances itself, like one putting a piece on several storage nodes. Over mutual TLS when
+    /// typesofants deployed it serving `https`; over its own public TLS at its address when it was
+    /// registered by hand serving `https`, like a friend's storage node; over plain HTTP otherwise.
+    pub fn base_of(&self, endpoint: &ServiceEndpoint) -> Result<(reqwest::Client, Url), Error> {
         let scheme_meta = match self.callee {
             Callee::Service(_) => SCHEME_META,
             Callee::Hand(_) => HAND_SCHEME_META,
         };
-        if endpoint.meta.get(scheme_meta).map(String::as_str) != Some("https") {
-            let base = format!("http://{}:{}/", endpoint.address, endpoint.port);
+        let https = endpoint.meta.get(scheme_meta).map(String::as_str) == Some("https");
+        if !https || !endpoint.deployed() {
+            let scheme = if https { "https" } else { "http" };
+            let base = format!("{scheme}://{}:{}/", endpoint.address, endpoint.port);
             let url = Url::parse(&base).map_err(|_| Error::Url(base))?;
             return Ok((self.plain.clone(), url));
         }

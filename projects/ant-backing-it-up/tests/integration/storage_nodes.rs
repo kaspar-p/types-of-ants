@@ -15,20 +15,27 @@ use ant_backing_it_up::{
 };
 use ant_library::{
     env::DEFAULT_REPLICATION_FACTOR,
+    identity::service_name,
     metrics::Telemetry,
     sd::{reader::ServiceDiscovery, Role},
     secret::format::{HostUserPassword, HostUserPasswords, Lines},
+    serve::serve_mtls,
+    tls::{serving_in, Files},
 };
-use ant_library_test::{axum_test_client::TestClient, consul_fixture::ConsulFixture};
+use ant_library_test::{consul_fixture::ConsulFixture, tls_fixture::Ca};
 use tempfile::TempDir;
 use tracing_test::traced_test;
 
 const PROJECT_PREFIX: &str = "ant-backing-it-up/backups/ant-archive-db/";
 
-/// Storage nodes, each in the catalog as the fleet's are, and the store backing up to them.
+/// Storage nodes, each in the catalog as the fleet's are, serving mutual TLS to the callers
+/// ant-archive-storage's anthill.json names, and the store backing up to them as
+/// ant-backing-it-up.
 struct Fleet {
     _consul: ConsulFixture,
-    _servers: Vec<TestClient>,
+    _servers: Vec<tokio::task::JoinHandle<()>>,
+    /// The nodes' certificate and ant-backing-it-up's, kept until the fleet drops.
+    _certificates: (TempDir, TempDir),
     roots: Vec<(String, TempDir)>,
     identity: age::pq::Identity,
     store: StorageNodes,
@@ -65,7 +72,7 @@ fn blobs_under(dir: &Path) -> usize {
         .sum()
 }
 
-/// A node in the catalog, as `projects/ant-archive-storage/external-services` registers one.
+/// A node in the catalog, deployed by typesofants as the fleet's are.
 async fn register(consul: &ConsulFixture, node: &str, port: u16, scheme: Option<&str>) {
     let mut meta = serde_json::json!({ "role": "prod" });
     if let Some(scheme) = scheme {
@@ -84,6 +91,7 @@ async fn register(consul: &ConsulFixture, node: &str, port: u16, scheme: Option<
                 "Service": "ant-archive-storage",
                 "Port": port,
                 "Meta": meta,
+                "Tags": ["typesofants:service"],
             },
         }))
         .send()
@@ -123,8 +131,13 @@ async fn fleet_of(
             "TYPESOFANTS_SECRET_DIR",
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/integration/test-secrets"),
         );
+        // The nodes serve as prod's, admitting prod's callers.
+        std::env::set_var("TYPESOFANTS_ENV", "prod");
     }
     let consul = ConsulFixture::new().await;
+    let ca = Ca::new("test root");
+    let node_certificate = ca.issue(&service_name("ant-archive-storage", "prod"));
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ant-archive-storage");
 
     let mut servers = vec![];
     let mut roots = vec![];
@@ -135,25 +148,27 @@ async fn fleet_of(
         let state = AntArchiveStorageState::load(root.path().to_path_buf(), metrics)
             .await
             .unwrap();
-        let server = TestClient::new(make_routes(state, &telemetry).unwrap()).await;
-        let port = server
-            .base_url()
-            .rsplit(':')
-            .next()
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mtls = serving_in(&project, Some(Files::new(node_certificate.path())))
             .unwrap()
-            .parse()
-            .unwrap();
-        register(&consul, node, port, Some("http")).await;
-        servers.push(server);
+            .expect("ant-archive-storage serves mutual TLS");
+        let app = make_routes(state, &telemetry).unwrap();
+        servers.push(tokio::spawn(async move {
+            serve_mtls(listener, app, mtls).await.unwrap();
+        }));
+        register(&consul, node, port, Some("https")).await;
         roots.push((node.to_string(), root));
     }
     for node in down {
-        register(&consul, node, dead_port().await, Some("http")).await;
+        register(&consul, node, dead_port().await, Some("https")).await;
     }
 
+    let caller = ca.issue(&service_name("ant-backing-it-up", "prod"));
     let identity = age::pq::Identity::generate();
     let store = StorageNodes::new(
         Arc::new(ServiceDiscovery::new(consul.port(), Role::Prod)),
+        Some(Files::new(caller.path())),
         logins,
         identity.to_public(),
         Retry {
@@ -165,6 +180,7 @@ async fn fleet_of(
     Fleet {
         _consul: consul,
         _servers: servers,
+        _certificates: (node_certificate, caller),
         roots,
         identity,
         store,

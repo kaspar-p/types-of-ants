@@ -7,6 +7,13 @@
     "primary": 3253,
     "metrics": 3254
   },
+  "tls": {
+    "callers": [
+      "service.ant-archive",
+      "service.ant-backing-it-up",
+      "user.kasparpoland"
+    ]
+  },
   "secrets": [
     {
       "name": "ant_archive_storage_auth",

@@ -21,7 +21,10 @@ use ant_library::{
     sd::writer::SCHEME_META,
     secret::format::{HostUserPassword, HostUserPasswords, Lines, UserHash, UserHashes},
 };
-use ant_zookeeper::secrets::{SecretId, SecretStore};
+use ant_zookeeper::{
+    notary,
+    secrets::{SecretId, SecretStore},
+};
 use anyhow::Context;
 use base64ct::{Base64UrlUnpadded, Encoding};
 use serde::Deserialize;
@@ -233,6 +236,7 @@ async fn fetch_db_backup(
     // Only reads, which every node holding a backup answers, so its copies' count isn't used.
     let store = StorageNodes::new(
         Arc::new(sd),
+        Some(notary::person_files(&GitState::new()?.root).await?),
         read_logins(secrets, env, client)?,
         secrets.recipient()?,
         Retry::BACKUPS,

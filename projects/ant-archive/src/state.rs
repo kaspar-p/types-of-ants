@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ant_archive_db::AntArchiveDb;
-use ant_library::{rng::Rng, sd::reader::ServiceDiscovery};
+use ant_library::{http, rng::Rng, sd::reader::ServiceDiscovery};
 
 use crate::metrics::Metrics;
 
@@ -12,6 +12,8 @@ pub const DEFAULT_REPLICATION_FACTOR: i32 = ant_library::env::DEFAULT_REPLICATIO
 pub struct AntArchiveState {
     pub db: AntArchiveDb,
     pub sd: Arc<ServiceDiscovery>,
+    /// ant-archive-storage's nodes, reached as this process's identity.
+    pub storage: Arc<http::Client>,
     pub rng: Arc<dyn Rng>,
     pub metrics: Metrics,
 

@@ -10,9 +10,11 @@ use std::{collections::HashMap, future::Future, io::Write, path::Path, sync::Arc
 
 use ant_archive_storage_client::{AntArchiveStorageError, AntArchiveStorageNodeClient};
 use ant_library::{
+    http,
     ring::{Ring, RingNode},
     sd::{reader::ServiceDiscovery, writer::SCHEME_META},
     secret::format::HostUserPasswords,
+    tls::Files,
 };
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
@@ -40,6 +42,9 @@ pub enum StorageNodesError {
 
     #[error("ant_backing_it_up_storage_client_auths has no login for {0}")]
     NoLogin(String),
+
+    #[error("a client for {0}")]
+    Client(String, #[source] http::Error),
 
     #[error("a backup is put on {need} storage nodes, and Consul's catalog has {have}")]
     TooFewNodes { have: usize, need: usize },
@@ -116,6 +121,9 @@ impl RingNode for Node {
 #[derive(Clone)]
 pub struct StorageNodes {
     sd: Arc<ServiceDiscovery>,
+    /// Reaches each node as this process's identity: over mutual TLS to the fleet's, over its own
+    /// TLS to a friend's.
+    storage: Arc<http::Client>,
     /// One login per node, ant-backing-it-up's own, granted only `.sys-bootstrap`.
     logins: HostUserPasswords,
     /// The Keychain identity's public key: the host writes backups and can't read them.
@@ -126,14 +134,17 @@ pub struct StorageNodes {
 }
 
 impl StorageNodes {
+    /// As `identity`: `Files::from_env()` on a host, the person's on the laptop.
     pub fn new(
         sd: Arc<ServiceDiscovery>,
+        identity: Option<Files>,
         logins: HostUserPasswords,
         recipient: age::pq::Recipient,
         retry: Retry,
         replication_factor: usize,
     ) -> Self {
         StorageNodes {
+            storage: Arc::new(http::Client::new(sd.clone(), SERVICE, identity)),
             sd,
             logins,
             recipient,
@@ -153,19 +164,23 @@ impl StorageNodes {
         let nodes = instances
             .into_iter()
             .map(|instance| {
-                let scheme = instance
-                    .meta
-                    .get(SCHEME_META)
-                    .ok_or_else(|| StorageNodesError::NoScheme(instance.node.clone()))?;
+                if !instance.meta.contains_key(SCHEME_META) {
+                    return Err(StorageNodesError::NoScheme(instance.node.clone()));
+                }
                 let login = self
                     .logins
                     .for_host(&instance.node)
                     .ok_or_else(|| StorageNodesError::NoLogin(instance.node.clone()))?;
+                let (client, base) = self
+                    .storage
+                    .base_of(&instance)
+                    .map_err(|e| StorageNodesError::Client(instance.node.clone(), e))?;
                 Ok(Node {
                     client: AntArchiveStorageNodeClient::new(
                         &instance.node,
                         &instance.node,
-                        format!("{scheme}://{}:{}", instance.address, instance.port),
+                        client,
+                        base,
                         &login.user,
                         &login.password,
                     )
@@ -283,12 +298,13 @@ impl BackupStore for StorageNodes {
     /// key, or fails.
     async fn put_backup(&self, key: &str, path: &Path) -> Result<(), StorageNodesError> {
         let nodes = self.nodes().await?;
-        let placed = nodes
-            .place(key, self.replication_factor)
-            .ok_or(StorageNodesError::TooFewNodes {
-                have: nodes.len(),
-                need: self.replication_factor,
-            })?;
+        let placed =
+            nodes
+                .place(key, self.replication_factor)
+                .ok_or(StorageNodesError::TooFewNodes {
+                    have: nodes.len(),
+                    need: self.replication_factor,
+                })?;
 
         let recipient = self.recipient.clone();
         let path = path.to_path_buf();

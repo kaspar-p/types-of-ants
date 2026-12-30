@@ -171,3 +171,41 @@ async fn http_client_returns_200_from_a_databases_https_hand() {
         (StatusCode::OK, "service.test-caller.prod".to_string())
     );
 }
+
+/// A storage node a friend runs is registered by hand, serving its own public certificate at its
+/// own name: it's reached there over TLS, without this process's identity.
+#[tokio::test]
+async fn http_client_reaches_a_hand_registered_https_instance_at_its_address() {
+    let consul = ConsulFixture::new().await;
+    reqwest::Client::new()
+        .put(format!(
+            "http://localhost:{}/v1/catalog/register",
+            consul.port()
+        ))
+        .json(&serde_json::json!({
+            "Node": "friend01",
+            "Address": "storage.friend.example",
+            "Service": {
+                "Service": "test-callee",
+                "Port": 443,
+                "Meta": { "role": "prod", "scheme": "https" },
+            },
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let sd = Arc::new(ServiceDiscovery::new(consul.port(), Role::Prod));
+    let endpoint = sd
+        .resolve_catalog("test-callee")
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    let client = http::Client::new(sd, "test-callee", None);
+
+    let (_, base) = client.base_of(&endpoint).unwrap();
+    assert_eq!(base.as_str(), "https://storage.friend.example/");
+}

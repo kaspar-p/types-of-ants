@@ -196,18 +196,19 @@ can't name its node type.
 
 ant-archive builds the ring's nodes from Consul and ant-archive-db
 (`resolve_storage_node_clients`). Its `archive_storage_node` table maps each
-Consul node to the `storage_node_id` the ring hashes, its protocol, which Consul
-doesn't have, and whether it's active. ant-backing-it-up builds them from
-Consul's catalog alone:
+Consul node to the `storage_node_id` the ring hashes, and whether it's active.
+ant-backing-it-up builds them from Consul's catalog alone:
 
 - **The ring hashes the Consul node's name**, like `antworker003` or `alex01`.
   Its placements aren't ant-archive's, and don't need to be: `.sys-bootstrap` is
   a namespace of its own.
 - **The protocol is a `scheme` key in the service's `Meta`**, as the
   external-services files already carry `metrics_scheme`: `https` for hisbaan01
-  and alex01, and `http` for every webservice ant-host-agent registers
-  (`service_meta`), TLS ending at ant-gateway. A node without one fails the
-  backup.
+  and alex01, their own public TLS, and `https` for the fleet's nodes, which
+  ant-host-agent registers serving mutual TLS (`service_meta`). Both callers
+  reach a node through `ant_library::http::Client::base_of`, which tells the two
+  apart by the `typesofants:service` tag only ant-host-agent's registrations
+  carry. A node without a `scheme` fails the backup.
 - **Every node in the catalog is in the ring**, from
   `ServiceDiscovery::resolve_catalog`. Health checks aren't read: see
   [A node that fails fails the backup](#a-node-that-fails-fails-the-backup).

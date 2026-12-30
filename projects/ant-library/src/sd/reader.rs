@@ -18,15 +18,19 @@ pub struct ServiceEndpoint {
     /// Its registration's meta, like its `role` and `scheme`.
     #[serde(default)]
     pub meta: HashMap<String, String>,
+    /// Its registration's tags.
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
-/// An instance of a service in Consul's catalog, whether or not it's healthy, with its meta.
-#[derive(Debug, Clone)]
-pub struct ServiceInstance {
-    pub node: String,
-    pub address: String,
-    pub port: u16,
-    pub meta: HashMap<String, String>,
+impl ServiceEndpoint {
+    /// Whether typesofants deployed it, so it serves as its identity, and isn't one registered by
+    /// hand, like a friend's storage node serving its own public certificate.
+    pub fn deployed(&self) -> bool {
+        self.tags
+            .iter()
+            .any(|tag| tag == super::writer::SERVICE_TAG)
+    }
 }
 
 /// One entry of Consul's /v1/catalog/service/{service} response, only what's read of it.
@@ -39,6 +43,8 @@ struct CatalogEntry {
     service_port: u16,
     #[serde(default)]
     service_meta: HashMap<String, String>,
+    #[serde(default)]
+    service_tags: Vec<String>,
 }
 
 impl std::fmt::Display for ServiceEndpoint {
@@ -119,6 +125,8 @@ struct HealthService {
     port: u16,
     #[serde(default)]
     meta: HashMap<String, String>,
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 /// Consul's filter expression for the instances `role` may use, encoded for a URL.
@@ -208,6 +216,7 @@ impl ServiceDiscovery {
                 address,
                 port,
                 meta: entry.service.meta,
+                tags: entry.service.tags,
             }));
         }
 
@@ -220,7 +229,7 @@ impl ServiceDiscovery {
     pub async fn resolve_catalog(
         &self,
         service: &str,
-    ) -> Result<Vec<ServiceInstance>, anyhow::Error> {
+    ) -> Result<Vec<ServiceEndpoint>, anyhow::Error> {
         let entries: Vec<CatalogEntry> = self
             .client
             .get(format!(
@@ -235,13 +244,14 @@ impl ServiceDiscovery {
 
         Ok(entries
             .into_iter()
-            .map(|entry| ServiceInstance {
+            .map(|entry| ServiceEndpoint {
                 node: entry.node,
                 address: Some(entry.service_address)
                     .filter(|s| !s.is_empty())
                     .unwrap_or(entry.address),
                 port: entry.service_port,
                 meta: entry.service_meta,
+                tags: entry.service_tags,
             })
             .collect())
     }
@@ -332,6 +342,7 @@ impl ServiceDiscovery {
                     address,
                     port: entry.service.port,
                     meta: entry.service.meta,
+                    tags: entry.service.tags,
                 }
             })
             .collect();

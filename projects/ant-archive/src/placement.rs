@@ -9,6 +9,9 @@ use tracing::{error, info, warn};
 
 use crate::{AntArchiveError, AntArchiveState};
 
+/// The storage nodes' service in Consul.
+pub const STORAGE: &str = "ant-archive-storage";
+
 #[derive(Debug, Clone)]
 pub struct HashRingNode {
     pub node_id: String,
@@ -35,12 +38,13 @@ pub async fn resolve_storage_nodes(
     Ok(Ring::new(resolve_storage_node_clients(state).await?))
 }
 
-/// Every storage node currently in service discovery that's registered in the database.
+/// Every storage node currently in service discovery that's registered in the database, reached as
+/// Consul says: over mutual TLS to the fleet's, over its own TLS to a friend's.
 pub async fn resolve_storage_node_clients(
     state: &AntArchiveState,
 ) -> Result<Vec<HashRingNode>, AntArchiveError> {
     let logins = load_secret("ant_archive_storage_client_auths")?.parse::<HostUserPasswords>()?;
-    let endpoints = state.sd.resolve_all("ant-archive-storage").await;
+    let endpoints = state.sd.resolve_all(STORAGE).await;
 
     let mut nodes = vec![];
 
@@ -49,18 +53,20 @@ pub async fn resolve_storage_node_clients(
             "No credentials for node: {}",
             ep.node
         )))?;
-        if let Some((node_id, protocol)) = state
+        if let Some(node_id) = state
             .db
             .get_storage_node_by_node_name_or_id(&ep.node)
             .await?
         {
+            let (client, base) = state.storage.base_of(ep).map_err(anyhow::Error::from)?;
             nodes.push(HashRingNode {
                 node_id: node_id.clone(),
                 host_id: ep.node.clone(),
                 client: AntArchiveStorageNodeClient::new(
                     node_id.clone(),
                     ep.node.clone(),
-                    format!("{protocol}://{}:{}", ep.address, ep.port),
+                    client,
+                    base,
                     &login.user,
                     &login.password,
                 ),

@@ -35,9 +35,10 @@ that into a JSON file like:
 `infra`), lookups only find services in their own role.
 
 `Meta.scheme` is how the node's `Port` is reached, `https` for a node behind TLS
-of its own. ant-backing-it-up reads it to put ant-archive-db's backups on the
-node, and refuses a node without it. ant-host-agent registers the fleet's own
-nodes with `http`, as every webservice.
+of its own. ant-archive reads it to place chunks on the node, and
+ant-backing-it-up to put ant-archive-db's backups there, refusing a node without
+it. A node registered here has no `typesofants:service` tag, so both reach it
+over its own public TLS, not the fleet's mutual TLS.
 
 The `metrics_*` keys are where ant-monitor scrapes the node's `METRICS_PORT`, as
 its owner serves it: `metrics_address` only when it isn't `Address`, like a

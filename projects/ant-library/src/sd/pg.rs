@@ -52,6 +52,7 @@ impl ServiceRef {
                 address: host.clone(),
                 port: *port,
                 meta: Default::default(),
+                tags: vec![],
             }),
             ServiceRef::Dynamic { sd, service } => sd.resolve(service).await,
         }

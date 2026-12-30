@@ -5,7 +5,7 @@ pub mod err;
 pub mod headers;
 pub mod metrics;
 mod pages;
-mod placement;
+pub mod placement;
 mod redundancy;
 pub mod routes;
 pub mod state;

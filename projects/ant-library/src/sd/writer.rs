@@ -9,7 +9,7 @@ use tracing::{debug, error};
 use super::Role;
 
 /// Marks the services typesofants deploys, as opposed to ones registered on an agent by hand.
-const SERVICE_TAG: &str = "typesofants:service";
+pub(crate) const SERVICE_TAG: &str = "typesofants:service";
 
 /// The service meta key holding a database's hand's port.
 pub(crate) const HAND_PORT_META: &str = "hand_port";

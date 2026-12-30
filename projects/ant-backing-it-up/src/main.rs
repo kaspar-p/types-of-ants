@@ -48,6 +48,7 @@ async fn main() {
 
     let storage_nodes = StorageNodes::new(
         sd.clone(),
+        ant_library::tls::Files::from_env(),
         ant_library::secret::load_secret("ant_backing_it_up_storage_client_auths")
             .and_then(|secret| secret.parse::<HostUserPasswords>())
             .context("no ant_backing_it_up_storage_client_auths found")

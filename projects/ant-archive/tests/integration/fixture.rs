@@ -20,12 +20,16 @@ use ant_archive_storage::{
 };
 use ant_library::{
     db::TypesOfAntsDatabase as _,
+    identity::service_name,
     rng::TestSeededRng,
     sd::{Role, reader::ServiceDiscovery, writer::ServiceDiscoveryWriter},
+    serve::serve_mtls,
+    tls::{Files, Mtls, serving_in},
 };
 use ant_library_test::{
-    axum_test_client::TestClient, consul_fixture::ConsulFixture, db::TestDatabase,
+    axum_test_client::TestClient, consul_fixture::ConsulFixture, db::TestDatabase, tls_fixture::Ca,
 };
+use tempfile::TempDir;
 use tokio::{net::TcpListener, task::JoinHandle};
 
 pub const TEST_BEARER_TOKEN: &str = "test-bearer-token-for-ant-archive";
@@ -56,7 +60,8 @@ impl Drop for StorageNode {
 }
 
 impl StorageNode {
-    pub async fn new(name: &str, bind_host: &str) -> Self {
+    /// Serving `mtls`, as a node on a host does.
+    pub async fn new(name: &str, bind_host: &str, mtls: Mtls) -> Self {
         let root = PathBuf::from(dotenv::var("CARGO_MANIFEST_DIR").unwrap())
             .join("tests")
             .join("integration")
@@ -93,7 +98,7 @@ impl StorageNode {
             ));
 
         let join = tokio::spawn(async move {
-            axum::serve(listener, app)
+            serve_mtls(listener, app, mtls)
                 .await
                 .expect("storage server error");
         });
@@ -120,6 +125,10 @@ pub struct Fixture {
     _db: TestDatabase,
     _storages: Vec<StorageNode>,
     _consul: ConsulFixture,
+    /// ant-archive's identity, which the storage nodes admit.
+    identity: Files,
+    /// The storage nodes' certificate and ant-archive's, kept until the fixture drops.
+    _certificates: (TempDir, TempDir),
 }
 
 impl Fixture {
@@ -199,7 +208,14 @@ impl Fixture {
                     .join("integration")
                     .join("test-secrets"),
             );
+            // The storage nodes serve as prod's, admitting prod's callers.
+            set_var("TYPESOFANTS_ENV", "prod");
         }
+        let ca = Ca::new("test root");
+        let storage_certificate = ca.issue(&service_name("ant-archive-storage", "prod"));
+        let archive_certificate = ca.issue(&service_name("ant-archive", "prod"));
+        let storage_project = PathBuf::from(dotenv::var("CARGO_MANIFEST_DIR").unwrap())
+            .join("../ant-archive-storage");
 
         let consul = ConsulFixture::new().await;
         let db = TestDatabase::new("ant-archive-db").await;
@@ -214,20 +230,16 @@ impl Fixture {
             ("sn4", "127.0.0.1"),
         ] {
             let node_name = format!("{name}-{suffix}");
-            let sn = StorageNode::new(&node_name, host).await;
-            ServiceDiscoveryWriter::new(consul.port())
-                .register_remote_service("ant-archive-storage", suffix, host, sn.port, Role::Prod)
-                .await
-                .expect("failed to register storage node with Consul");
+            let mtls = serving_in(
+                &storage_project,
+                Some(Files::new(storage_certificate.path())),
+            )
+            .unwrap()
+            .expect("ant-archive-storage serves mutual TLS");
+            let sn = StorageNode::new(&node_name, host, mtls).await;
+            register_storage_node(&consul, suffix, host, sn.port).await;
             storages.push(sn);
         }
-
-        let storages2 = ServiceDiscovery::new(consul.port(), ant_library::sd::Role::Prod)
-            .resolve_all("ant-archive-storage")
-            .await;
-        println!("ALL STORAGES: {:?}", storages2);
-
-        // Register the storage node with the test Consul instance.
 
         let archive_db = AntArchiveDb::connect(&db.config).await.unwrap();
         seed_db(&archive_db, capacities).await;
@@ -237,9 +249,11 @@ impl Fixture {
             ant_library::sd::Role::Prod,
         ));
         let (telemetry, metrics) = ant_archive::metrics::telemetry(&archive_db);
+        let identity = Files::new(archive_certificate.path());
         let app = make_routes(make_state(
             &archive_db,
             &sd,
+            &identity,
             vacuum_grace,
             replication_factor,
             "test-instance",
@@ -258,6 +272,8 @@ impl Fixture {
             _db: db,
             _storages: storages,
             _consul: consul,
+            identity,
+            _certificates: (storage_certificate, archive_certificate),
         }
     }
 
@@ -283,6 +299,7 @@ impl Fixture {
         TestClient::new(make_routes(make_state(
             &self.db,
             &self.sd,
+            &self.identity,
             self.vacuum_grace,
             self.replication_factor,
             instance_id,
@@ -378,6 +395,7 @@ impl Fixture {
 fn make_state(
     db: &AntArchiveDb,
     sd: &Arc<ServiceDiscovery>,
+    identity: &Files,
     vacuum_grace: chrono::Duration,
     replication_factor: i32,
     instance_id: &str,
@@ -388,11 +406,40 @@ fn make_state(
         replication_factor,
         db: db.clone(),
         sd: sd.clone(),
+        storage: Arc::new(ant_library::http::Client::new(
+            sd.clone(),
+            ant_archive::placement::STORAGE,
+            Some(identity.clone()),
+        )),
         rng: Arc::new(TestSeededRng::new(42)),
         metrics,
         vacuum_grace,
         instance_id: instance_id.to_string(),
     }
+}
+
+/// A storage node in the catalog, deployed by typesofants serving mutual TLS, as the fleet's are.
+async fn register_storage_node(consul: &ConsulFixture, node: &str, host: &str, port: u16) {
+    reqwest::Client::new()
+        .put(format!(
+            "http://localhost:{}/v1/catalog/register",
+            consul.port()
+        ))
+        .json(&serde_json::json!({
+            "Node": node,
+            "Address": host,
+            "Service": {
+                "Service": ant_archive::placement::STORAGE,
+                "Port": port,
+                "Meta": { "role": "prod", "scheme": "https" },
+                "Tags": ["typesofants:service"],
+            },
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
 }
 
 async fn seed_db(db: &AntArchiveDb, capacities: HashMap<String, i64>) {

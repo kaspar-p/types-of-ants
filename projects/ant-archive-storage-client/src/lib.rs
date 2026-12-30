@@ -9,7 +9,7 @@ pub struct AntArchiveStorageNodeClient {
     pub node_id: String,
     pub host_id: String,
     client: Client,
-    base_url: String,
+    base_url: Url,
     username: String,
     password: String,
     /// A system namespace, like `.sys-bootstrap`. None for `main`, ant-archive's.
@@ -40,18 +40,21 @@ pub enum AntArchiveStorageError {
 }
 
 impl AntArchiveStorageNodeClient {
+    /// The node at `base_url`, reached with `client`: ant_library::http's for the instance, over
+    /// mutual TLS to a node typesofants deployed.
     pub fn new(
         node_id: impl Into<String>,
         host_id: impl Into<String>,
-        base_url: impl Into<String>,
+        client: Client,
+        base_url: Url,
         username: impl Into<String>,
         password: impl Into<String>,
     ) -> Self {
         Self {
             node_id: node_id.into(),
             host_id: host_id.into(),
-            client: Client::new(),
-            base_url: base_url.into(),
+            client,
+            base_url,
             username: username.into(),
             password: password.into(),
             namespace: None,
@@ -66,12 +69,11 @@ impl AntArchiveStorageNodeClient {
 
     /// The node's URL with `segments` added, each escaped, so a key with slashes is one segment.
     fn url(&self, segments: &[&str]) -> Result<Url, AntArchiveStorageError> {
-        let mut url = Url::parse(&self.base_url)
-            .map_err(|_| AntArchiveStorageError::BaseUrl(self.base_url.clone()))?;
+        let mut url = self.base_url.clone();
         {
             let mut path = url
                 .path_segments_mut()
-                .map_err(|_| AntArchiveStorageError::BaseUrl(self.base_url.clone()))?;
+                .map_err(|_| AntArchiveStorageError::BaseUrl(self.base_url.to_string()))?;
             path.pop_if_empty();
             if let Some(namespace) = &self.namespace {
                 path.push(namespace);
@@ -217,9 +219,13 @@ impl AntArchiveStorageNodeClient {
     /// For blobs in `main` whose storage key isn't known, e.g. ones from `list_blobs` that no
     /// placement points to. Returns false if there was no blob with that hash.
     pub async fn delete_blob_by_hash(&self, hash: &str) -> Result<bool, AntArchiveStorageError> {
+        let url = self
+            .base_url
+            .join(&format!("blobs/{hash}"))
+            .map_err(|_| AntArchiveStorageError::BaseUrl(self.base_url.to_string()))?;
         let res = self
             .client
-            .delete(format!("{}/blobs/{}", self.base_url, hash))
+            .delete(url)
             .basic_auth(&self.username, Some(&self.password))
             .send()
             .await?;

@@ -39,6 +39,11 @@ async fn main() {
         chunk_size: 1024 * 1024 * 4, // 4mb
         replication_factor,
         db,
+        storage: Arc::new(ant_library::http::Client::new(
+            sd.clone(),
+            ant_archive::placement::STORAGE,
+            ant_library::tls::Files::from_env(),
+        )),
         sd,
         rng: Arc::new(SystemRng),
         metrics,

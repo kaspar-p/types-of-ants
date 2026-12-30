@@ -180,6 +180,7 @@ mod test {
             address: format!("{node}.hosts.typesofants.org"),
             port: 3232,
             meta: Default::default(),
+            tags: vec![],
         }
     }
 

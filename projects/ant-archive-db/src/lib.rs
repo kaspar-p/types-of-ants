@@ -410,20 +410,19 @@ impl AntArchiveDb {
         Ok(rows.iter().map(storage_node).collect())
     }
 
-    /// Returns (node_id, protocol)
-    /// where protocol is like 'http' or 'https' or something.
+    /// The active storage node's ID, by its host or its ID. How it's reached is Consul's to say.
     #[instrument(skip(self))]
     pub async fn get_storage_node_by_node_name_or_id(
         &self,
         node_name_or_id: &str,
-    ) -> Result<Option<(String, String)>, AntArchiveDbError> {
+    ) -> Result<Option<String>, AntArchiveDbError> {
         let row = self
             .pool
             .get()
             .await?
             .query_opt(
                 "
-                select storage_node_id, protocol
+                select storage_node_id
                 from archive_storage_node
                 where
                     (host_id = $1 or storage_node_id = $1) and
@@ -433,7 +432,7 @@ impl AntArchiveDb {
             )
             .await
             .context(function_name!())?;
-        Ok(row.map(|r| (r.get("storage_node_id"), r.get("protocol"))))
+        Ok(row.map(|r| r.get("storage_node_id")))
     }
 
     /// Returns (kek_id, alias) where alias is the human-readable string
