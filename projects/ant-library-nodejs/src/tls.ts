@@ -1,16 +1,19 @@
-// @ts-check
 /**
  * Mutual TLS for a Node.js service, like ant_library's tls and serve modules for the Rust ones
  * (docs/design/2026-12-13-mtls.md). A service's identity is the certificate, key and roots
- * spiffe-helper writes into TYPESOFANTS_TLS_DIR, read again whenever it rewrites them. Plain
- * JavaScript, as Node.js runs next.js from node_modules, where it strips no types.
+ * spiffe-helper writes into TYPESOFANTS_TLS_DIR, read again whenever it rewrites them.
  */
 import { readFileSync, statSync } from "node:fs";
-import { createServer as createHttpServer } from "node:http";
+import {
+  createServer as createHttpServer,
+  type RequestListener,
+  type Server,
+} from "node:http";
 import { Agent, createServer as createHttpsServer } from "node:https";
 import { join } from "node:path";
+import type { PeerCertificate, TLSSocket } from "node:tls";
 
-/** @typedef {{ cert: Buffer; key: Buffer; ca: Buffer }} Identity */
+type Identity = { cert: Buffer; key: Buffer; ca: Buffer };
 
 const FILES = ["cert.pem", "key.pem", "roots.pem"];
 
@@ -20,8 +23,7 @@ const FILES = ["cert.pem", "key.pem", "roots.pem"];
  */
 const KEEP_ALIVE_MS = 60_000;
 
-/** @param {string} level @param {string} message */
-function log(level, message) {
+function log(level: string, message: string) {
   // Shaped like tracing's lines in the Rust services, so ant-lumberjack reads the level.
   process.stderr.write(
     `${new Date().toISOString()} ${level.padStart(5)} ant_library_nodejs::tls: ${message}\n`,
@@ -29,7 +31,7 @@ function log(level, message) {
 }
 
 /** Where ant-host-agent says the service's identity is. */
-function identityDir() {
+function identityDir(): string {
   const dir = process.env.TYPESOFANTS_TLS_DIR;
   if (!dir) {
     throw new Error(
@@ -42,15 +44,9 @@ function identityDir() {
 /**
  * `build` of the identity in `dir`, built again once one of its files changed. Each call stats
  * them, which costs microseconds next to a handshake.
- *
- * @template T
- * @param {string} dir
- * @param {(identity: Identity) => T} build
- * @returns {() => T}
  */
-function reloading(dir, build) {
-  /** @type {{ stamp: string; value: T } | undefined} */
-  let built;
+function reloading<T>(dir: string, build: (identity: Identity) => T): () => T {
+  let built: { stamp: string; value: T } | undefined;
   return () => {
     // turbopackIgnore: the files are outside the project, the build has none of them to trace.
     const stamp = FILES.map((file) => {
@@ -67,15 +63,14 @@ function reloading(dir, build) {
   };
 }
 
-/** @type {(() => Agent) | undefined} */
-let agent;
+let agent: (() => Agent) | undefined;
 
 /**
  * The agent calling services serving mutual TLS as this process's identity, trusting only the
  * roots. A caller gives each request the `servername` the service's certificate must carry,
  * `service.<service>.<role>` for the role it registered, since an address can lie.
  */
-export function identityAgent() {
+export function identityAgent(): Agent {
   agent ??= reloading(
     identityDir(),
     (identity) =>
@@ -87,10 +82,8 @@ export function identityAgent() {
 /**
  * The dotted name a certificate carries, its first DNS name, as ant_library::tls::name_of reads
  * it.
- *
- * @param {import("node:tls").PeerCertificate} certificate
  */
-function nameOf(certificate) {
+function nameOf(certificate: PeerCertificate): string | undefined {
   return (certificate.subjectaltname ?? "")
     .split(", ")
     .find((name) => name.startsWith("DNS:"))
@@ -102,11 +95,8 @@ function nameOf(certificate) {
  * names its callers, in TYPESOFANTS_TLS_CALLERS from the project's tls.callers: it presents its
  * identity, the handshake refuses a caller without a certificate from the roots, and a caller
  * whose name isn't among them gets 403. Over plain HTTP without callers, as in ah dev.
- *
- * @param {import("node:http").RequestListener} listener
- * @returns {import("node:http").Server}
  */
-export function createServer(listener) {
+export function createServer(listener: RequestListener): Server {
   const callers = new Set(
     (process.env.TYPESOFANTS_TLS_CALLERS ?? "")
       .split(",")
@@ -126,29 +116,20 @@ const MONITOR_NAME = "service.ant-monitor.infra";
  * A metrics server answering with `listener`, like ant_library's Telemetry: over mutual TLS to
  * ant-monitor alone when the service has an identity, whichever role it is, and over plain HTTP
  * without one, as in ah dev.
- *
- * @param {import("node:http").RequestListener} listener
- * @returns {import("node:http").Server}
  */
-export function createMetricsServer(listener) {
+export function createMetricsServer(listener: RequestListener): Server {
   if (!process.env.TYPESOFANTS_TLS_DIR) return createHttpServer(listener);
   return serveMtls(listener, new Set([MONITOR_NAME]));
 }
 
-/**
- * `listener` over mutual TLS as the process's identity, to `callers` alone.
- *
- * @param {import("node:http").RequestListener} listener
- * @param {Set<string>} callers
- * @returns {import("node:http").Server}
- */
-function serveMtls(listener, callers) {
+/** `listener` over mutual TLS as the process's identity, to `callers` alone. */
+function serveMtls(listener: RequestListener, callers: Set<string>): Server {
   const identity = reloading(identityDir(), (identity) => identity);
   let serving = identity();
   const server = createHttpsServer(
     { ...serving, requestCert: true, rejectUnauthorized: true },
     (req, res) => {
-      const socket = /** @type {import("node:tls").TLSSocket} */ (req.socket);
+      const socket = req.socket as TLSSocket;
       const name = nameOf(socket.getPeerCertificate());
       if (name !== undefined && callers.has(name)) {
         listener(req, res);

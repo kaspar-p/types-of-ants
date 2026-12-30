@@ -8,4 +8,4 @@ export KEEP_ALIVE_TIMEOUT=65000
 
 # ant-library-nodejs serves the standalone build in place of its server.js, over mutual TLS to
 # tls.callers.
-exec "${NODE_BIN:-/home/ant/.nvm/versions/node/current}" ./node_modules/ant-library-nodejs/src/next.js
+exec "${NODE_BIN:-/home/ant/.nvm/versions/node/current}" ./node_modules/ant-library-nodejs/dist/next.js

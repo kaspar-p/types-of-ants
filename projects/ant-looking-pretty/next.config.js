@@ -13,7 +13,7 @@ const nextConfig = {
   serverExternalPackages: ["prom-client", "ant-library-nodejs"],
   // No page imports next.js, which runs the server: the standalone build needs it all the same.
   outputFileTracingIncludes: {
-    "/*": ["./node_modules/ant-library-nodejs/src/*.js"],
+    "/*": ["./node_modules/ant-library-nodejs/dist/*.js"],
   },
 
   // See docs/debug/2025may03.md for a learning!

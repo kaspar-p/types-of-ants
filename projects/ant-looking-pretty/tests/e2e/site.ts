@@ -22,7 +22,7 @@ const ENVIRONMENT = process.argv[2] ?? "e2e";
 const SITE_PORT = Number(process.argv[3] ?? PORT);
 const STANDALONE = join(import.meta.dirname, "../../.next/standalone");
 /** What serves the standalone build, as .anthill/run.sh runs it on a host. */
-const SERVER = "node_modules/ant-library-nodejs/src/next.js";
+const SERVER = "node_modules/ant-library-nodejs/dist/next.js";
 
 /** Who a visitor with the auth cookie is. */
 const USER = {

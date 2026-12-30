@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["ant-library-nodejs"],
   // No page imports next.js: the standalone build needs it all the same.
   outputFileTracingIncludes: {
-    "/*": ["./node_modules/ant-library-nodejs/src/*.js"],
+    "/*": ["./node_modules/ant-library-nodejs/dist/*.js"],
   },
 };
 

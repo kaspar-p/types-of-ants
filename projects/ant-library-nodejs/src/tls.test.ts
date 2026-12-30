@@ -15,7 +15,7 @@ import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
 import { after, before, test } from "node:test";
 
-import { createMetricsServer, createServer, identityAgent } from "./tls.js";
+import { createMetricsServer, createServer, identityAgent } from "./tls.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ca-"));
 

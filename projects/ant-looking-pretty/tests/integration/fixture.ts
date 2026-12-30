@@ -7,7 +7,7 @@ import { join } from "node:path";
 export const STANDALONE = join(import.meta.dirname, "../../.next/standalone");
 
 /** What serves the standalone build, as .anthill/run.sh runs it on a host. */
-export const SERVER = "node_modules/ant-library-nodejs/src/next.js";
+export const SERVER = "node_modules/ant-library-nodejs/dist/next.js";
 
 export function assertBuilt() {
   if (!existsSync(join(STANDALONE, SERVER))) {

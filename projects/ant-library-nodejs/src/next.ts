@@ -1,7 +1,6 @@
-// @ts-check
 /**
  * Serves a Next.js standalone build, run from its directory in place of the server.js the build
- * writes, which can't ask callers for certificates: through tls.js's createServer, over mutual TLS
+ * writes, which can't ask callers for certificates: through tls.ts's createServer, over mutual TLS
  * to the project's tls.callers, or plain HTTP without them. Next.js answers each request as its
  * own server would, through the request handler it gives a custom server. A project's run.sh runs
  * it, and so do its tests of the standalone build.
@@ -10,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
-import { createServer } from "./tls.js";
+import { createServer } from "./tls.ts";
 
 const dir = process.cwd();
 
