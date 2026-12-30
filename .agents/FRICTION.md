@@ -148,6 +148,14 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       `DEFAULT_REPLICATION_FACTOR`" for a constant that was there. Touching
       the changed files rebuilds them; a worktree builds into its own target.
       Seen 2026-12-29 1x.
+- [ ] `env` **Sessions building in the main tree's `target/` break and block
+      each other.** Two `cargo test` runs failed mid-build with "extern location
+      for quote does not exist" and "for tracing_core does not exist" as another
+      session's build replaced those files, and another session's `cargo test`
+      held the build lock for 20 minutes, so `ah dev ant-zookeeper`, which builds
+      in `target/` (its dev.sh runs `$repository_root/target/...`), waited
+      behind it, then rebuilt from cold. Tests run with their own
+      `CARGO_TARGET_DIR`; `ah dev` can't. Seen 2026-12-29 3x.
 - [ ] `knowledge` **ESC/POS feeds a line with `ESC d 1`, not `\n`.** escpos's
       `writeln` sends text then `ESC d 1`, and status requests are 4 bytes
       (`DLE EOT n 0`), so a receipt's raw bytes don't read as lines.
@@ -177,13 +185,15 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       host.log.errors{service="sudo"} on antworker001. Read what ant can
       read, or `ah tool logs`. Seen 2026-12-29 1x.
 
-- [ ] `bug` **A database's first deploy fails its migration step.** Beta's new
-      ant-archive-db (pipe-4805b17a34d4): `deployment_verification` finished at
-      18:00:00 with the container up but initdb still running, and
-      `database_migration` gave up at 18:01:04 ("connect to
-      192.168.1.160:3257 ... Connection refused"); Postgres accepted
-      connections at 18:01:10. `ah tool deployments retry` on the step went on.
-      Seen 2026-12-29 1x.
+- [ ] `bug` **A database deploy fails its migration step when Postgres is
+      slow to come up.** Beta's new ant-archive-db (pipe-4805b17a34d4):
+      `deployment_verification` finished at 18:00:00 with the container up but
+      initdb still running, and `database_migration` gave up at 18:01:04
+      ("connect to 192.168.1.160:3257 ... Connection refused"); Postgres
+      accepted connections at 18:01:10. Not only the first deploy: beta's
+      ant-data-farm (pipe-c98d28ac8dcf) failed the same at 03:09:26 on
+      2026-12-30, while four databases deployed at once. `ah tool deployments
+      retry` on the step went on. Seen 2026-12-30 2x.
 - [ ] `bug` **`rotate-node-password --env beta` tells you to run
       `derive-node-auth` without `--env`.** Its hint ("send its owner `ah tool
       ant-archive derive-node-auth antworker002`") drops the environment, so
@@ -422,6 +432,29 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Running the stack safely
 
+- [ ] `bug` **ant-monitor restarted three times during ant-host-agent's
+      deploy** on 2026-12-30 from 02:55:39: consul-template exited 0 once,
+      then 255 twice with "child process exited with code -1", and systemd
+      restarted it. Each start replays the WAL for 45s, so Prometheus was
+      unready about 2 minutes. No OOM in antworker005's logs, and its
+      ant-host-agent was not deploying at 02:55:39. Cause unknown.
+      Seen 2026-12-30 1x.
+- [ ] `knowledge` **`ah tool logs ant-monitor` reads `role="prod"`**, but a
+      global_infrastructure project's lines are `role="infra"`: it answers
+      "No lines". `ant-monitor:infra` works. The mTLS design says `ah` reads
+      the role from the manifest; logs.rs takes it from `:<env>` only.
+      Seen 2026-12-30 2x.
+- [ ] `bug` **Moving ant-monitor to global_infrastructure took Prometheus
+      down for 7 minutes.** ant-zookeeper put its alerts under
+      `alerts/infra/ant-monitor` and left `alerts/prod/ant-monitor`, so the
+      rendered rules had each group twice, and Prometheus exits on that
+      (status 2). The deploy's verification had passed 16s before it exited.
+      ant-zookeeper now removes the other role's key. Seen 2026-12-29 1x.
+- [ ] `bug` **Stopping `ah dev ant-zookeeper` stops the dev Consul it
+      started, and a new one started right after finds it still shutting
+      down**: "ant-matchmaker is already running outside of ah dev", then
+      every lookup refused and ant-zookeeper exited "service not found:
+      ant-zookeeper-db". Starting it once more worked. Seen 2026-12-29 1x.
 - [ ] `knowledge` **pgautoupgrade's pg_upgrade logs in as `POSTGRES_USER`**
       (default `postgres`), so a data directory whose owner has another name
       fails mid-upgrade ("role postgres does not exist") with its files moved
