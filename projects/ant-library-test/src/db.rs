@@ -169,4 +169,10 @@ impl TestDatabase {
     pub fn binary_dir(&self) -> PathBuf {
         self.db.settings().binary_dir()
     }
+
+    /// What this Postgres has written to its log, what a fleet's database writes to its
+    /// container's output for ant-lumberjack to read: pg_ctl started it writing to start.log.
+    pub fn server_log(&self) -> String {
+        std::fs::read_to_string(self.db.settings().data_dir.join("start.log")).unwrap()
+    }
 }

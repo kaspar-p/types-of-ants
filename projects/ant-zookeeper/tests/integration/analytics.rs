@@ -581,6 +581,32 @@ async fn the_query_role_only_reads() {
     .await;
 }
 
+/// A person's mistake in a query is answered to them, and isn't the silo's error: written to its
+/// log at error, it alerted as ant-data-silo.log.errors. Anyone else's errors still are.
+#[tokio::test]
+#[traced_test]
+async fn the_query_roles_mistakes_alone_stay_out_of_the_log() {
+    let (db, silo) = silo().await;
+
+    let answer = rows(
+        &reader(&silo).await,
+        "select readers_mistake from migration",
+    )
+    .await;
+    assert!(answer.is_err(), "the reader's mistake answered {answer:?}");
+    let answer = rows(
+        &connect(&silo).await,
+        "select owners_mistake from migration",
+    )
+    .await;
+    assert!(answer.is_err(), "the owner's mistake answered {answer:?}");
+
+    // Each backend writes its error before answering it, so both are in the log by now.
+    let log = db.server_log();
+    assert!(log.contains("owners_mistake"), "{log}");
+    assert!(!log.contains("readers_mistake"), "{log}");
+}
+
 /// In an environment without a silo, a source still keeps its publication, so it streams from the
 /// moment one runs.
 #[tokio::test]
