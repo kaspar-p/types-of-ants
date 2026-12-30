@@ -67,7 +67,7 @@ ANT_MATCHMAKER_HTTP_PORT="$consul_port" PERSIST_DIR="$work" consul-template -onc
 echo "ant-monitor: prometheus.yml.ctmpl with and without a certificate" >>/dev/stderr
 mkdir "$work/tls" "$work/with-tls"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
-  -subj /CN=service.ant-monitor.prod -keyout "$work/tls/key.pem" -out "$work/tls/cert.pem" 2>/dev/null
+  -subj /CN=service.ant-monitor.infra -keyout "$work/tls/key.pem" -out "$work/tls/cert.pem" 2>/dev/null
 cp "$work/tls/cert.pem" "$work/tls/roots.pem"
 ANT_MATCHMAKER_HTTP_PORT="$consul_port" PERSIST_DIR="$work" TYPESOFANTS_TLS_DIR="$work/tls" \
   consul-template -once -consul-addr "$CONSUL_HTTP_ADDR" \
