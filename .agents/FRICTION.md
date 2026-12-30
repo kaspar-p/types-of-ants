@@ -113,14 +113,26 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       passed US for everything and broke seven tests. Seen 2026-12-25 1x: a
       test typing the fixture's number as `(111) 222-3333`, without `+1`, got
       400; the fixture's fake area code is the trap.
+
 ## Commands
 
+- [ ] `env` **A worktree sharing `target/` serves its builds to the main tree.**
+      Cargo hashes a path crate by its path in the workspace, so a worktree at
+      HEAD built with `CARGO_TARGET_DIR` set to the main tree's replaced the
+      main tree's `ant-library`, and its newer timestamps made cargo take the
+      main tree's older edits as built: "cannot find
+      `DEFAULT_REPLICATION_FACTOR`" for a constant that was there. Touching
+      the changed files rebuilds them; a worktree builds into its own target.
+      Seen 2026-12-29 1x.
 - [ ] `env` **Another session's half-finished edit breaks every `ah` build.**
       `ah` rebuilds anthill from the main working tree, and an uncommitted
       `StorageNodes::new` signature change left
       `anthill/src/cmd/tool/ant_archive.rs` calling it with 4 of 5 arguments,
       so `cargo build -p anthill` failed for every session. Building from a
-      clean worktree at HEAD works around it. Seen 2026-12-29 1x.
+      clean worktree at HEAD works around it, unless HEAD is broken too:
+      d50780c1 changed ant-zookeeper's `entries` and `Entry`
+      without `anthill/src/cmd/tool/notary.rs`, so HEAD's `ah` doesn't
+      build. Seen 2026-12-29 2x.
 - [ ] `knowledge` **`security import` takes no PKCS#8 PEM key.** `-f openssl`
       and `-f pkcs8` both answer "Unknown format in import" for a `BEGIN
       PRIVATE KEY` file; a PKCS#12 of the key and its certificates imports.
@@ -137,6 +149,19 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       host.log.errors{service="sudo"} on antworker001. Read what ant can
       read, or `ah tool logs`. Seen 2026-12-29 1x.
 
+- [ ] `bug` **A database's first deploy fails its migration step.** Beta's new
+      ant-archive-db (pipe-4805b17a34d4): `deployment_verification` finished at
+      18:00:00 with the container up but initdb still running, and
+      `database_migration` gave up at 18:01:04 ("connect to
+      192.168.1.160:3257 ... Connection refused"); Postgres accepted
+      connections at 18:01:10. `ah tool deployments retry` on the step went on.
+      Seen 2026-12-29 1x.
+- [ ] `bug` **`rotate-node-password --env beta` tells you to run
+      `derive-node-auth` without `--env`.** Its hint ("send its owner `ah tool
+      ant-archive derive-node-auth antworker002`") drops the environment, so
+      following it word for word derives prod's node file from prod's
+      passwords, not beta's (`projects/anthill/src/cmd/tool/ant_archive.rs`).
+      Seen 2026-12-29 1x.
 - [ ] `knowledge` **A tmpfs Docker volume is empty to a process on a host.**
       Docker is the snap, whose daemon runs in snap's own mount namespace: a
       volume's tmpfs is mounted at its `_data` only there, and the host sees
@@ -145,12 +170,14 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       .s.PGSQL.5432: no such file or directory") while every container test
       passed. A host directory, bind-mounted, is seen by both. Seen 2026-12-28
       1x.
+
 - [ ] `name` **ant-zookeeper's `ANT_ZOOKEEPER_ROOT_PATH` is relative to
       PERSIST_DIR, not the working directory**, and an absolute one replaces
       PERSIST_DIR outright (`PathBuf::join`). Running ant-zookeeper from
       another checkout with it absolute found an empty secrets-db and refused
       every artifact, and minted the laptop's certificate into the wrong
       directory. Seen 2026-12-28 1x.
+
 - [ ] `knowledge` **postgres_exporter refuses a `userpass` auth module
       without a password**, "has no username or password", even when the
       database logs in by certificate. It needs a placeholder password; found
@@ -177,6 +204,29 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] `bug` **`sd::service_discovery_resolves_every_instance` fails under
       load** (the full ant-library suite, with Postgres tests beside it) and
       passes alone. Seen 2026-12-28 1x.
+- [ ] `knowledge` **mise bootstrap's pgdg source conflicts with libre-notes'
+      pgdg.list.** mise writes `mise-pgdg.sources` with Signed-By; next to the
+      old `pgdg.list` without it, `apt-get update` fails ("Conflicting values
+      set for option Signed-By"), found in an ubuntu:22.04 container. The old
+      file has to go `absent` in `phase = "pre-packages"`. Seen 2026-12-28 1x.
+- [ ] `data` **`mise bootstrap remote status` prints only counts per kind**,
+      even with `--json`, and `remote exec` uploads nothing, so seeing which
+      resource drifted takes staging mise and the config in a host's /tmp by
+      hand and running `mise bootstrap plan --unprivileged`. Seen 2026-12-28 1x.
+- [ ] `knowledge` **`mise bootstrap remote --dry-run` needs sudo.** On the
+      first step past packages it stops with "sudo requires a password but no
+      TTY is available", since ant's sudo takes a password; it needs
+      `--ask-sudo-password` and a person. Seen 2026-12-28 1x.
+- [ ] `name` **mise plan says "installed (any version)" for a `"latest"`
+      package it will upgrade.** The action is `update`, to apt's candidate
+      (postgresql-client-15 15.15 to 15.20). Seen 2026-12-28 1x.
+- [ ] `env` **curl to mise.jdx.dev timed out** (exit 56, "Recv failure")
+      fetching its schema; `gh api repos/jdx/mise/contents/schema/mise.json`
+      got the same file. Seen 2026-12-28 1x.
+- [ ] `knowledge` **mise bootstrap installs snaps.** `snap:` packages take
+      `channel` and `classic`. Its overview pages list only apt, dnf, pacman
+      and Homebrew, so I first told the user snaps weren't supported; the
+      schema (`bootstrap.packages`) says otherwise. Seen 2026-12-28 1x.
 - [ ] `bug` **Nothing checks a project's `.anthill/run.sh` before it runs on a
       host.** An apostrophe in a `${VAR:?message}` inside double quotes made
       ant-measuring-the-database's run.sh a syntax error (exit 2), found only
@@ -232,7 +282,9 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       backslashes.
 - [ ] `env` **zsh expands an unquoted `--include=*.md`.** `grep -r ...
       --include=*.md` or `*.tsx` fails "no matches found" before grep runs;
-      quote it, `--include='*.md'`. Seen 2026-12-26 5x.
+      quote it, `--include='*.md'`. Seen 2026-12-26 5x, 2026-12-28 4x
+      (`*.rs`, an unquoted `build/tmp.project.build/*/` that matched
+      nothing, and `ls .github/workflows/*` when the directory is absent).
 - [ ] `knowledge` **macOS sed has no `\b`.** A `s/word\b/.../` silently
       matches nothing there; use Python or perl for word-boundary renames. Seen
       2026-12-26 2x: a `ConsulKv` rename did nothing.
@@ -277,7 +329,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       pathspec glob matches the path itself, not files under it, so it printed
       no matches though `metrics!` is used in two projects' src. Use
       `'projects/*/src/**'`, or `grep -rn --include='*.rs'`. Seen 2026-12-26
-      1x; `\b` in `git grep -E` matched nothing too, use `-w`.
+      1x, 2026-12-28 1x (`'projects/*/tests/**/*.rs'` counted 79 integration
+      tests, not ~600); `\b` in `git grep -E` matched nothing too, use `-w`.
 - [ ] **The shell's `grep` is ugrep, which refuses big repeats.** A pattern
       like `[^"]{0,250}` fails with "exceeds complexity limits"; read the
       transcript with Python instead.
@@ -285,6 +338,20 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       rebuilds `.next/standalone`, so another session's build deletes it under
       a running test ("no standalone build"). Check `ps` for a `next build` in
       the same project first.
+- [ ] `env` **zsh reads `$c:services.json` as `$c` with the `:s` modifier.**
+      `git cat-file -p $c:services.json` in a loop got only the commit hash,
+      so `git show` printed the whole commit and json.load/jq failed on every
+      revision; it looked like git or Python was broken. Write `${c}:path`.
+      Seen 2026-12-28 6x.
+- [ ] `knowledge` **`git log -S'"x"' -- services.json` doesn't find a move.**
+      -S finds changes in how many times the string occurs, so moving
+      ant-sawmill from antworker005 to 004 (de095ff2) didn't show; comparing
+      each revision's placement with jq did. Seen 2026-12-28 1x.
+- [ ] **Sessions share one git index.** Another session's staged files sit in
+      it, so a plain `git commit` takes them along. Commit only your files from
+      a private index: `GIT_INDEX_FILE=<tmp> git read-tree HEAD`, `update-index
+      --cacheinfo`, `write-tree`, `commit-tree`, `update-ref main <new> <old>`.
+      Seen 2026-12-29 1x.
 - [ ] **zsh doesn't split `$F`.** `F="a b"; git checkout -- $F` passes one
       path "a b". Write the paths out or use an array.
 - [ ] **`ah tool` needs to run inside the repository.** From the scratchpad it
@@ -436,6 +503,11 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Getting data to look at
 
+- [ ] `env` **A PromQL range inside single quotes keeps a shell `$(( ))`
+      literal.** A polling loop's `'...[$(( i + 2 ))m]'` sent an invalid query
+      every minute, and counting matching lines read that as "no PUTs yet", so
+      it would have waited 55 minutes for nothing. Build the query in double
+      quotes and run it once by hand before looping. Seen 2026-12-29 1x.
 - [ ] **`bug` A service's temporary table failed on the silo's event trigger.**
       `ant_data_silo_publish` ran `alter publication` after every `CREATE TABLE
       AS`, as whoever issued it, so ant-archive's vacuum failed every run with
@@ -467,7 +539,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       antworker005 (129 streams, the one Vector writes to). "No lines" read
       like a quiet service, not a broken read; only
       `loki_ingester_memory_streams` per instance told them apart. Seen
-      2026-12-28 1x.
+      2026-12-28 2x (`loki_distributor_lines_received_total` per instance
+      the second time).
 
 - [ ] **The silo's mirror shows NULL for a column added to rows that existed before.**
       `ant_archive_db.archive_client.capability_can_read_all_metadata` is
@@ -524,7 +597,9 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] `knowledge` **An alert shorter than the step is missing from `ALERTS
       --since 1d --changes`.** At the default ~12m step the 5m-long
       ant-on-the-web.http.errors firing didn't show at all; `--step 1m` found it.
-      Seen 2026-12-26 1x.
+      Nor does `--changes` print when a series ends, so it can't say what is
+      still firing: the last sample of each over `--since 25m --step 1m` can.
+      Seen 2026-12-29 2x.
 - [ ] `knowledge` **anthill.json's `dependencies` order only `ah dev`.**
       ant-on-the-web lists ant-data-farm, but ant-zookeeper runs each service's
       pipeline on its own, so ant-on-the-web reached prod 10 minutes before the
@@ -585,12 +660,21 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       first compared Consul node names and registered "other host" instances
       through the catalog, which the user rejected as needless. Seen 2026-12-28
       1x.
-- [ ] `bug` **Two ant-sawmills are in Consul, and `ah tool logs` asks either.**
-      services.json runs ant-sawmill on antworker004, but antworker005's is
-      still registered and holds the last 30 days. The same `--stats` query
-      counted 796 lines once and "No lines" the next time; asking each with
-      `ah curl ... --host` found 1132 on antworker005 and none on 004. Seen
-      2026-12-26 1x.
+- [ ] `bug` **A project moved in services.json keeps running where it was.**
+      Nothing deactivates the old host's instance; docs/moving-a-project.md
+      does it by hand. It stays passing in Consul, so service discovery mixes
+      it with the new one, while the gateway's route follows only the last
+      deploy's hosts. ant-sawmill moved 005 -> 004 in de095ff2 and both ran:
+      ant-lumberjack's sink.yaml.ctmpl silently kept the last passing
+      ant-sawmill (005) and the gateway sent `ah tool logs` to 004, empty, from
+      deploy 893 (2026-12-27) until it moved back on 2026-12-28. Seen
+      2026-12-26 1x, 2026-12-28 1x.
+- [ ] `knowledge` **"Deployed" in an old session didn't mean where
+      services.json said.** de095ff2's session put ant-sawmill on 004 and
+      reported it deployed; it ran on 005, likely because ant-zookeeper then
+      read services.json only at startup (re-read per request since
+      0857aa1d). Check the host with `ah tool cluster services <project>`.
+      Seen 2026-12-28 1x.
 
 - [ ] **I wrongly concluded `ah dev ant-zookeeper-fe` didn't work.** My search
       didn't include `.anthill/dev.sh`, and nothing lists which projects `ah dev`
@@ -645,6 +729,27 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       in their own directory.
 
 ## Noise
+
+- [ ] `bug` **ant-lumberjack's counters vanish 5 minutes after their last
+      increment.** Vector's prometheus_exporter stamps each sample with the
+      last event's time (`time() - timestamp(...)` is minutes while the scrape
+      is seconds), so Prometheus's 5m lookback drops the series until the next
+      line. `{service}.log.errors` then reads the reappearing series as new and
+      counts its whole total: ant-sawmill's "20 errors" were 17 new and 3 from
+      hours before. Want: `suppress_timestamp: true` on the metrics sink. Seen
+      2026-12-29 1x.
+- [ ] `knowledge` **ant-sawmill logs errors for every log query that hits its
+      limit.** The frontend cancels the remaining split sub-queries, and the
+      queriers log `error notifying scheduler about finished query` EOF,
+      `context canceled` and `closing iterator`, all at level=error, while the
+      query answers 200. `ant-sawmill.log.errors` fired 2026-12-29 17:57 on
+      three 48h `ah tool logs` filter queries that returned 40 of 40 lines. Seen
+      2026-12-29 1x.
+- [ ] `knowledge` **`host.log.errors` for `user@1001` is an SSH login.** Each
+      login as `ant` that starts its systemd user manager starts PipeWire, whose
+      pw.conf logs `execvp error 'pactl': No such file or directory` at error.
+      Every user@1001 error on every host in 7 days was that line. Seen
+      2026-12-29 1x (antworker004).
 
 - [ ] **Consul health errors every tick.** With no local ant-matchmaker, the dev
       backend logs `ANT-ERR-045` and `ANT-ERR-046` continuously, which buries
@@ -723,6 +828,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       the whole string in `$1`, so a loop read an empty secret and Twilio said
       401. Use `${=pair}` or an array. Seen 2026-12-26 1x, a `for p in "3309
       ant-looking-pretty"` loop cd'd into a path with the space in it.
+      2026-12-29 1x: `set -- $w` over time windows gave `ah tool logs` an
+      empty `--from` time.
 - [ ] **`head` and `curl` weren't on the shell's PATH** partway through the
       session; `/usr/bin/curl` worked. Check a failing command exists before
       reading its silence as an answer.
@@ -737,7 +844,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       show. Look up where both ends run before blaming the network.
 - [ ] **`ah tool metrics names '.*'` is refused.** Prometheus says "match[]
       must contain at least one non-empty matcher": `.*` matches the empty
-      name. Use `'.+'`.
+      name. Use `'.+'`. Its regex matches the whole name too: `'node'` and
+      `'loki|go_gc'` match nothing, `'node_.*'` works. Seen 2026-12-29 1x.
 - [ ] **zsh doesn't split `$M` either**, with `M="ah tool metrics query"`.
       Write a function, `q(){ ah tool metrics query "$1"; }`.
 - [ ] **"Worktrees blow up space" is really `target/` blowing up.** A
@@ -875,7 +983,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       `to_entries[]` on the file finds one key, `hosts`, and no hardware.
 - [ ] **`tar` is aliased to `tar --disable-copyfile` in the shell.** Extracting
       fails with "Must specify one of -c, -r, -t, -u, -x" or "Option
-      --no-mac-metadata is not permitted in mode -t". Call `/usr/bin/tar`.
+      --no-mac-metadata is not permitted in mode -t". Call `/usr/bin/tar`. Seen
+      2026-12-28 1x, unpacking a mise release.
 - [ ] **`pg_replication_lag_seconds` isn't any replication's lag.** It's
       postgres_exporter's `replication` collector, a standby's time behind its
       primary; on every primary it reads 0, with or without anything
@@ -982,7 +1091,9 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       test shows up in the run before trusting a pass.
 - [ ] **`ah` doesn't run while the working tree doesn't compile.** `bin/ah` rebuilds anthill before every command, so another session's half-finished change (`SecretError` in `ant_data_farm.rs`) stopped `ah curl`, `ah tool cluster` and `ah dev ant-matchmaker client`, whose run.sh calls `ah tool secret read`. That held up an operation that had nothing to do with the change. I got around it with a shim earlier on PATH that runs the last good `target/debug/anthill`. Seen 2026-12-27 1x: another session's half-done bollard 0.22 / testcontainers 0.29 bump didn't compile ant-host-agent (`BuildInfo` has no `error`), which anthill depends on, so no anthill test ran. I tested in a `git worktree` at HEAD with only my file copied in, sharing `CARGO_TARGET_DIR`. Seen 2026-12-29 1x: another session's new fifth argument to ant-backing-it-up's `StorageNodes::new` didn't compile anthill's `ant_archive.rs`; same workaround.
 - [ ] **`ah curl` prints the response body as a DEBUG log line on stderr** (`[ant-host-agent stdout] {...}`), not on its own stdout. `2>/dev/null` hides the answer, and `-s -w '%{http_code}'` prints nothing. Seen 2026-12-25 2x (checking ant-archive-fe's prod token against `/buckets`, where only the exit status, 22 or 0, told 401 from 200), 2026-12-26 1x (Loki's JSON from each ant-sawmill came
-      back on stderr).
+      back on stderr), 2026-12-28 1x (same, labels on 004 and 005), 2026-12-29
+      3x (Prometheus's /api/v1/rules after ant-monitor's deploy; Loki's /config
+      came back as `[ant-sawmill stderr]` lines, read as a local Loki).
 - [ ] **`cargo fmt -p <crate>` formats every file in the crate**, not the ones
       changed: it rewrapped an `ensure!` in ant-base-db's untouched `health.rs`.
       Run `rustfmt <file>` on the files you edit instead. Seen 2026-12-24 2x,
@@ -1202,6 +1313,67 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       numbers are unique, so they only belong to a single user"**, but pending
       codes aren't unique per user, so it cancels other users' codes (#3107).
       Seen 2026-12-27 1x.
+- [ ] `data` **A scrape target's past error is gone once it recovers.**
+      ant-monitor's Prometheus doesn't log failed scrapes, and only the
+      targets page holds `lastError`, for the current scrape. Debugging
+      hisbaan01's 15 minutes down left only `up` and `scrape_duration_seconds`
+      (1.05s failures, two 10s timeouts) to tell a refused connection, a 502
+      and a timeout apart. Seen 2026-12-27 1x.
+- [ ] `knowledge` **`ah tool logs` takes `--grep` as one argument and one
+      environment per call.** `--grep -i 'x'` fails "unexpected argument
+      '-i'" (case-insensitive is `(?i)x`), and `ant-monitor:infra
+      ant-monitor` fails "services read together are in one environment".
+      Seen 2026-12-27 1x.
+- [ ] `data` **`ah tool metrics query` can't read one past moment.** `--from
+      '2026-12-28 17:30' --to '2026-12-28 17:30'` fails "the window starts at
+      ... but ends earlier, at ..." (the times are equal, not earlier). An
+      instant at a past time takes a small range instead. Seen 2026-12-28 1x.
+- [ ] `knowledge` **Laptop traffic to any worker goes through antworker007.**
+      antworker007 is the tailnet's subnet router (192.168.1.0/24), so a
+      laptop pushing data to the fleet loads 007's tailscaled (1.3 cores) and
+      the home link, and every public probe's connect/TLS time goes up, except
+      headscale's, which is on 007 itself. The laptop's own connections show
+      up in the servers' logs as from 192.168.1.165, 007's address: an
+      ant-matchmaker error "from=192.168.1.165" was the laptop's `ah dev
+      ant-matchmaker client`, not antworker007. Seen 2026-12-29 2x.
+- [ ] `env` **The Bash tool's shell is zsh: `$VAR` and `set -- $w` don't
+      word-split.** `S='--since 10h --step 1h'; ah tool metrics query q $S`
+      passes one argument and fails "unexpected argument". Write flags inline
+      or use an array. Seen 2026-12-28 2x.
+- [ ] `knowledge` **ant-gateway answers the probes from nginx's cache.** About
+      80% of www's probe hits are `cache: HIT` at `request_time: 0.000`, so a
+      probe's `processing` phase on a Cloudflare-fronted site is mostly
+      Cloudflare's edge reaching the home origin, not our code. Gateway logs
+      carry `cache` and `request_time` per request. Seen 2026-12-28 1x.
+- [ ] `data` **Which Cloudflare colo the probes go through isn't recorded.**
+      ant-gateway's log line has no `cf-ray` (whose suffix is the colo) and
+      blackbox doesn't keep it, and `ssh ant@<tailnet ip>` from the laptop
+      fails "Host key verification failed", so `/cdn-cgi/trace` can't be run
+      from the fleet's side. There's also no probe straight to the origin, so
+      the dashboard can't tell Cloudflare's time from ours. Seen 2026-12-28 1x.
+- [ ] `name` **In ant-gateway's logs, `| json` turns the request's `host` into
+      `host_extracted`.** `host` is already the stream label (the worker), so
+      `--pipeline '| json | host="www.typesofants.org"'` finds no lines
+      without saying why; `host_extracted="www.typesofants.org"` works.
+      Seen 2026-12-28 2x.
+- [ ] `data` **ant-gateway's `request_time` for a `STALE` hit counts the
+      background refresh.** With `proxy_cache_background_update on`, a probe
+      answered from the stale copy in ~0ms logs ~160ms, so the gateway's
+      response-time histograms overstate what clients waited for.
+      Seen 2026-12-28 1x.
+- [ ] `bug` **ant-gateway's test once logged an empty `ssl_server_name`.** The
+      first run after adding the field failed its SNI check; four runs since
+      passed. Unknown whether curl sometimes skips SNI on `--resolve` to
+      127.0.0.1 or the test read a line too early. Seen 2026-12-28 1x.
+- [ ] `knowledge` **A Vector unit test sees a log_to_metric histogram as a
+      distribution.** The event is `.distribution.samples[0].value`, not
+      `.histogram.sum`; asserting the latter "resolved to false" with nothing
+      else said. Seen 2026-12-28 1x.
+- [ ] `knowledge` **The probes' wait rises every weekday 13:00-22:00 UTC.**
+      Processing goes from ~45-60ms to ~85-100ms at www and 6krill alike,
+      weekends and Christmas week stay flat, so a "step-up" on a Monday after
+      a holiday is the weekday pattern coming back. Compare against the same
+      weekday, not the days before. Seen 2026-12-28 1x.
 - [ ] `knowledge` **Internet SSH scanners reach every host through the 13xxx
       forwards.** sshd logs `Invalid user ... from <public ip>` and
       `MaxStartups throttling` (about 1000 an hour on 004 and 006 on

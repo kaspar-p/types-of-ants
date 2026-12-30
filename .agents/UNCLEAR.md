@@ -6,12 +6,6 @@ system. Facts go in `DESIGN.md` instead.
 
 ## Production state
 
-- **Why does ant-sawmill run on antworker005 too?** services.json places it on
-  antworker004 only, yet on 2026-12-28 both answered in Consul: 005's (up 68h)
-  holds every stream Vector writes, 004's (up 24h) none, and queries reach
-  004's, so `ah tool logs` reads nothing. Was 005's left behind by a move to
-  004, and which should Vector and queries use?
-
 - [ ] Logs from past `ant-backing-it-up` runs: do backups succeed, and how long
       do they take?
 - [ ] Which host is `ant-backing-it-up` running on right now? Was the old
