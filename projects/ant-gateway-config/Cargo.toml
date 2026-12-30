@@ -8,7 +8,7 @@ ant-library = { version = "1.0.0", path = "../ant-library" }
 anyhow = "1.0.98"
 async-trait = "0.1.89"
 axum = { version = "0.8.4", features = ["tracing", "json"] }
-reqwest = { version = "0.12.15", features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12.15", default-features = false, features = ["charset", "default-tls", "http2", "json", "rustls-tls"] }
 dotenv = "0.15.0"
 hyper = "1.6.0"
 serde = { version = "1.0.219", features = ["derive"] }

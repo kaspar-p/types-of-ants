@@ -30,7 +30,7 @@ async-tempfile = "0.8.0"
 async-compression = { version = "0.4.42", features = ["gzip", "tokio"] }
 ignore = "0.4.26"
 pathdiff = "0.2.3"
-reqwest = { version = "0.12", features = ["json"] }
+reqwest = { version = "0.12", default-features = false, features = ["charset", "default-tls", "http2", "json"] }
 rand = "0.9"
 serde = { version = "1", features = ["derive"] }
 ant-library-process = { version = "0.1.0", path = "../ant-library-process" }
@@ -39,6 +39,7 @@ base64ct = { version = "1.8.3", features = ["alloc"] }
 openssl = "0.10.81"
 
 [dev-dependencies]
+toml = "1.1.8"
 axum = "0.8.4"
 ant-archive-db = { version = "1.0.0", path = "../ant-archive-db" }
 ant-data-farm = { version = "0.1.0", path = "../ant-data-farm-client" }

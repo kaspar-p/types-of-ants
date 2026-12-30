@@ -38,7 +38,7 @@ async-trait = "0.1.88"
 cookie = "0.18.1"
 tower-cookies = "0.11.0"
 serde-json-assert = "0.4.0"
-reqwest = { version = "0.13.4", features = ["form", "json"] }
+reqwest = { version = "0.13.4", default-features = false, features = ["charset", "default-tls", "http2", "form", "json"] }
 base64 = "0.22.1"
 form_urlencoded = "1.2.2"
 hmac = "0.13.0"

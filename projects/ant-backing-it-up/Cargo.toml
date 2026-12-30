@@ -34,7 +34,10 @@ tracing = { version = "0.1.41", features = ["max_level_debug"] }
 dotenv = "0.15.0"
 futures = "0.3.31"
 chrono = { version = "0.4.42", features = ["serde"] }
-reqwest = { version = "0.12.23", features = [
+reqwest = { version = "0.12.23", default-features = false, features = [
+  "charset",
+  "default-tls",
+  "http2",
   "json",
   "multipart",
   "rustls-tls",
