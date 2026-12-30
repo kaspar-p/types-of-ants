@@ -177,14 +177,17 @@ impl ServiceDiscovery {
         &self,
         database: &str,
     ) -> Result<Option<ServiceEndpoint>, anyhow::Error> {
-        let entries: Vec<HealthEntry> = reqwest::get(format!(
-            "{}/v1/health/service/{database}?passing=true&filter={}",
-            self.consul_address, self.filter
-        ))
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+        let entries: Vec<HealthEntry> = self
+            .client
+            .get(format!(
+                "{}/v1/health/service/{database}?passing=true&filter={}",
+                self.consul_address, self.filter
+            ))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
 
         for entry in entries {
             let Some(port) = entry.service.meta.get(super::writer::HAND_PORT_META) else {
@@ -218,14 +221,17 @@ impl ServiceDiscovery {
         &self,
         service: &str,
     ) -> Result<Vec<ServiceInstance>, anyhow::Error> {
-        let entries: Vec<CatalogEntry> = reqwest::get(format!(
-            "{}/v1/catalog/service/{service}?filter={}",
-            self.consul_address, self.catalog_filter
-        ))
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+        let entries: Vec<CatalogEntry> = self
+            .client
+            .get(format!(
+                "{}/v1/catalog/service/{service}?filter={}",
+                self.consul_address, self.catalog_filter
+            ))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
 
         Ok(entries
             .into_iter()
@@ -247,14 +253,17 @@ impl ServiceDiscovery {
             "ServiceMeta.archetype%20%3D%3D%20%22postgres%22%20and%20({})",
             self.catalog_filter
         );
-        let services: HashMap<String, Vec<String>> = reqwest::get(format!(
-            "{}/v1/catalog/services?filter={filter}",
-            self.consul_address
-        ))
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+        let services: HashMap<String, Vec<String>> = self
+            .client
+            .get(format!(
+                "{}/v1/catalog/services?filter={filter}",
+                self.consul_address
+            ))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
 
         let mut databases: Vec<String> = services.into_keys().collect();
         databases.sort();

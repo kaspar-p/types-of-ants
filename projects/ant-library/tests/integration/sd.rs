@@ -41,7 +41,23 @@ async fn service_discovery_finds_service_if_writer_before_reader() {
     assert_eq!(endpoint.port, 20012);
 }
 
-/// The laptop has no agent of its own: it asks a server's, over the client it's given.
+/// Discovery the way the laptop has it: no agent of its own, so it asks a server's, at a name
+/// only the client it's given can reach, as only the laptop's mTLS client reaches
+/// service.ant-matchmaker.infra.
+fn sd_at_an_address(consul: &ConsulFixture) -> ServiceDiscovery {
+    let name = "consul.ant-matchmaker.test";
+    let client = reqwest::Client::builder()
+        .resolve(name, ([127, 0, 0, 1], consul.port()).into())
+        .build()
+        .unwrap();
+
+    ServiceDiscovery::at(
+        format!("http://{name}:{}", consul.port()),
+        client,
+        Role::Prod,
+    )
+}
+
 #[test]
 #[traced_test]
 async fn service_discovery_at_an_address_finds_its_services() {
@@ -51,14 +67,78 @@ async fn service_discovery_at_an_address_finds_its_services() {
         .await
         .unwrap();
 
-    let sd = ServiceDiscovery::at(
-        format!("http://127.0.0.1:{}", consul.port()),
-        reqwest::Client::new(),
-        Role::Prod,
-    );
+    let sd = sd_at_an_address(&consul);
 
     let endpoint = sd.resolve("ant-on-the-web").await.unwrap();
     assert_eq!(endpoint.port, 20033);
+}
+
+/// `ah curl` reads the catalog for the instance's scheme.
+#[test]
+#[traced_test]
+async fn service_discovery_at_an_address_lists_the_catalog() {
+    let consul = ConsulFixture::new().await;
+    ServiceDiscoveryWriter::new(consul.port())
+        .register_local_service("ant-host-agent", 20034, Role::Prod, Registration::default())
+        .await
+        .unwrap();
+
+    let sd = sd_at_an_address(&consul);
+
+    let instances = sd.resolve_catalog("ant-host-agent").await.unwrap();
+    assert_eq!(
+        instances.iter().map(|i| i.port).collect::<Vec<_>>(),
+        vec![20034]
+    );
+}
+
+#[test]
+#[traced_test]
+async fn service_discovery_at_an_address_finds_a_databases_hand() {
+    let consul = ConsulFixture::new().await;
+    ServiceDiscoveryWriter::new(consul.port())
+        .register_local_service(
+            "ant-data-farm",
+            20035,
+            Role::Prod,
+            Registration {
+                archetype: Some("postgres"),
+                hand_port: Some(20036),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let sd = sd_at_an_address(&consul);
+
+    let hand = sd.resolve_hand("ant-data-farm").await.unwrap().unwrap();
+    assert_eq!(hand.port, 20036);
+}
+
+#[test]
+#[traced_test]
+async fn service_discovery_at_an_address_lists_its_roles_databases() {
+    let consul = ConsulFixture::new().await;
+    ServiceDiscoveryWriter::new(consul.port())
+        .register_local_service(
+            "ant-data-farm",
+            20037,
+            Role::Prod,
+            Registration {
+                archetype: Some("postgres"),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let sd = sd_at_an_address(&consul);
+
+    assert_eq!(
+        sd.databases().await.unwrap(),
+        vec!["ant-data-farm".to_string()]
+    );
 }
 
 #[test]
