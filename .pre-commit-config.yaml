@@ -7,6 +7,10 @@ repos:
         entry: bash -c 'pre-commit install -f'
         language: system
         stages: [pre-commit]
+        # Once per commit: given the files, pre-commit runs batches of them in parallel, and the
+        # installs race on .git/hooks, failing a commit of many files.
+        pass_filenames: false
+        always_run: true
       - id: check-commit-msg
         name: check-commit-msg
         entry: .githooks/check-commit-msg.sh
