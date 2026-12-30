@@ -32,17 +32,8 @@ async fn main() {
 
     let (telemetry, metrics) = ant_archive::metrics::telemetry(&db);
 
-    // Dev runs one storage node, so it sets 1.
-    let replication_factor: i32 = match dotenv::var("ANT_ARCHIVE_REPLICATION_FACTOR") {
-        Ok(factor) => factor
-            .parse()
-            .expect("ANT_ARCHIVE_REPLICATION_FACTOR was not a number"),
-        Err(_) => ant_archive::DEFAULT_REPLICATION_FACTOR,
-    };
-    assert!(
-        replication_factor >= 1,
-        "ANT_ARCHIVE_REPLICATION_FACTOR must be at least 1"
-    );
+    let replication_factor =
+        ant_library::env::replication_factor("ANT_ARCHIVE_REPLICATION_FACTOR") as i32;
 
     let state = ant_archive::AntArchiveState {
         chunk_size: 1024 * 1024 * 4, // 4mb

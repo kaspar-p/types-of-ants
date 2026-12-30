@@ -57,7 +57,9 @@ ant-archive-db is dumped like ant-data-farm, through its hand,
   prefix and the backup's key. The node only checks that what it's sent
   decrypts; the backup is age-encrypted inside, so a TEK anyone can work out
   gives nothing away, and a restore needs nothing stored to find it.
-- **Puts** each backup on the 3 nodes the ring (below) picks for its key.
+- **Puts** each backup on the `ANT_BACKING_IT_UP_REPLICATION_FACTOR` nodes the
+  ring (below) picks for its key, 3 when it's unset. Dev and beta run one
+  storage node, so `.anthill/dev.sh` and beta's `build.cfg` set it to 1.
 - **Lists** by asking every node for the prefix, and merges the lists by key. A
   backup's `created` is the oldest `modified` of its copies.
 - **Deletes** a backup from every node that listed it, not the nodes the ring
@@ -78,7 +80,8 @@ request to a node that fails is tried 4 times, 4, 8 then 16 seconds apart
 (`Retry::BACKUPS`), and then:
 
 - **A put** fails the backup, which counts in ant-backing-it-up's metrics as a
-  failed backup (`record_backup`). A backup is on its 3 nodes, or it failed.
+  failed backup (`record_backup`). A backup is on all of its nodes, or it
+  failed.
 - **A listing** fails the rotation before it deletes anything: slots worked out
   from some of the nodes aren't the ones worked out from all of them.
 - **A delete** fails the rotation. The backup is still listed by the nodes that

@@ -26,9 +26,6 @@ use crate::{rotation::BackupStore, slots::SlotEntry};
 /// never deletes them as orphans.
 pub const NAMESPACE: &str = ".sys-bootstrap";
 
-/// The nodes each backup is put on.
-pub const REPLICAS: usize = 3;
-
 const SERVICE: &str = "ant-archive-storage";
 
 const LIST_PAGE: usize = 1000;
@@ -124,6 +121,8 @@ pub struct StorageNodes {
     /// The Keychain identity's public key: the host writes backups and can't read them.
     recipient: age::pq::Recipient,
     retry: Retry,
+    /// The nodes each backup is put on.
+    replication_factor: usize,
 }
 
 impl StorageNodes {
@@ -132,12 +131,14 @@ impl StorageNodes {
         logins: HostUserPasswords,
         recipient: age::pq::Recipient,
         retry: Retry,
+        replication_factor: usize,
     ) -> Self {
         StorageNodes {
             sd,
             logins,
             recipient,
             retry,
+            replication_factor,
         }
     }
 
@@ -278,15 +279,15 @@ impl BackupStore for StorageNodes {
             .collect())
     }
 
-    /// Encrypts the backup, then puts it on the `REPLICAS` nodes the ring picks for its key, or
-    /// fails.
+    /// Encrypts the backup, then puts it on the `replication_factor` nodes the ring picks for its
+    /// key, or fails.
     async fn put_backup(&self, key: &str, path: &Path) -> Result<(), StorageNodesError> {
         let nodes = self.nodes().await?;
         let placed = nodes
-            .place(key, REPLICAS)
+            .place(key, self.replication_factor)
             .ok_or(StorageNodesError::TooFewNodes {
                 have: nodes.len(),
-                need: REPLICAS,
+                need: self.replication_factor,
             })?;
 
         let recipient = self.recipient.clone();

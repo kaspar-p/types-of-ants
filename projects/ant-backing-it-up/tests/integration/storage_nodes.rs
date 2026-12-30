@@ -14,6 +14,7 @@ use ant_backing_it_up::{
     BackupStore,
 };
 use ant_library::{
+    env::DEFAULT_REPLICATION_FACTOR,
     metrics::Telemetry,
     sd::{reader::ServiceDiscovery, Role},
     secret::format::{HostUserPassword, HostUserPasswords, Lines},
@@ -111,7 +112,12 @@ fn logins(nodes: &[&str]) -> HostUserPasswords {
     )
 }
 
-async fn fleet_of(up: &[&str], down: &[&str], logins: HostUserPasswords) -> Fleet {
+async fn fleet_of(
+    up: &[&str],
+    down: &[&str],
+    logins: HostUserPasswords,
+    replication_factor: usize,
+) -> Fleet {
     unsafe {
         std::env::set_var(
             "TYPESOFANTS_SECRET_DIR",
@@ -154,6 +160,7 @@ async fn fleet_of(up: &[&str], down: &[&str], logins: HostUserPasswords) -> Flee
             attempts: 2,
             backoff: Duration::from_millis(10),
         },
+        replication_factor,
     );
     Fleet {
         _consul: consul,
@@ -166,7 +173,7 @@ async fn fleet_of(up: &[&str], down: &[&str], logins: HostUserPasswords) -> Flee
 
 async fn fleet(up: &[&str], down: &[&str]) -> Fleet {
     let all: Vec<&str> = up.iter().chain(down).copied().collect();
-    fleet_of(up, down, logins(&all)).await
+    fleet_of(up, down, logins(&all), DEFAULT_REPLICATION_FACTOR).await
 }
 
 /// A dump on disk, as ant-backing-it-up saves one before it's put.
@@ -192,6 +199,21 @@ async fn a_backup_is_put_on_three_of_four_nodes_in_sys_bootstrap() {
         .unwrap();
 
     assert_eq!(fleet.holders().len(), 3, "{:?}", fleet.holders());
+}
+
+/// Beta has one storage node, and a replication factor of 1 for it.
+#[tokio::test]
+#[traced_test]
+async fn a_backup_is_put_on_the_only_node_when_the_replication_factor_is_one() {
+    let fleet = fleet_of(&["node-a"], &[], logins(&["node-a"]), 1).await;
+
+    fleet
+        .store
+        .put_backup(&key(1), dump(b"a dump").path())
+        .await
+        .unwrap();
+
+    assert_eq!(fleet.holders(), vec!["node-a".to_string()]);
 }
 
 /// The host that writes a backup can't read it: only the identity, on the laptop, decrypts it.
@@ -319,6 +341,7 @@ async fn a_backup_fails_when_a_node_has_no_login() {
         &["node-a", "node-b", "node-c"],
         &[],
         logins(&["node-a", "node-b"]),
+        DEFAULT_REPLICATION_FACTOR,
     )
     .await;
 

@@ -57,6 +57,7 @@ async fn main() {
             .parse::<age::pq::Recipient>()
             .expect("ANT_BACKING_IT_UP_AGE_RECIPIENT is not an age recipient"),
         Retry::BACKUPS,
+        ant_library::env::replication_factor("ANT_BACKING_IT_UP_REPLICATION_FACTOR"),
     );
 
     let mut telemetry = ant_library::metrics::Telemetry::new("ant-backing-it-up");

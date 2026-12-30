@@ -61,8 +61,9 @@ before they paged.
 ## Replication
 
 An upload places each chunk on `ANT_ARCHIVE_REPLICATION_FACTOR` storage nodes, 3
-when it's unset, and is refused with 507 when fewer nodes have room. Dev runs
-one storage node, so `.anthill/dev.sh` sets it to 1. A read takes any one copy,
+when it's unset, and is refused with 507 when fewer nodes have room. Dev and
+beta run one storage node, so `.anthill/dev.sh` and beta's `build.cfg` set it
+to 1. A read takes any one copy,
 whatever factor the object was written with.
 
 An upload reserves room on its nodes for all of its shards before the first

@@ -36,6 +36,23 @@ pub fn load_dotenv() -> Result<Option<PathBuf>, dotenvy::Error> {
     missing_is_none(dotenvy::dotenv())
 }
 
+/// Copies of each piece a project puts on the storage nodes when its variable doesn't say.
+pub const DEFAULT_REPLICATION_FACTOR: usize = 3;
+
+/// Copies of each piece a project puts on the storage nodes, each on its own node: `var`, or
+/// [`DEFAULT_REPLICATION_FACTOR`]. An environment with fewer nodes, like dev's or beta's one, sets
+/// it lower, since a piece with fewer nodes than copies can't be put at all.
+pub fn replication_factor(var: &str) -> usize {
+    let factor = match dotenvy::var(var) {
+        Ok(factor) => factor
+            .parse()
+            .unwrap_or_else(|_| panic!("{var} was not a number")),
+        Err(_) => DEFAULT_REPLICATION_FACTOR,
+    };
+    assert!(factor >= 1, "{var} must be at least 1");
+    factor
+}
+
 fn missing_is_none<T>(loaded: Result<T, dotenvy::Error>) -> Result<Option<T>, dotenvy::Error> {
     match loaded {
         Err(dotenvy::Error::Io(io_err)) if io_err.kind() == std::io::ErrorKind::NotFound => {

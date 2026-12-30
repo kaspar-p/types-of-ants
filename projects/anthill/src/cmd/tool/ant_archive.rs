@@ -230,11 +230,13 @@ async fn fetch_db_backup(
     key: Option<String>,
 ) -> Result<(), anyhow::Error> {
     let sd = service_discovery(env).await?;
+    // Only reads, which every node holding a backup answers, so its copies' count isn't used.
     let store = StorageNodes::new(
         Arc::new(sd),
         read_logins(secrets, env, client)?,
         secrets.recipient()?,
         Retry::BACKUPS,
+        ant_library::env::DEFAULT_REPLICATION_FACTOR,
     );
 
     let key = match key {

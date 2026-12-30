@@ -6,7 +6,7 @@ use ant_library::{rng::Rng, sd::reader::ServiceDiscovery};
 use crate::metrics::Metrics;
 
 /// Copies of each chunk an upload places when ANT_ARCHIVE_REPLICATION_FACTOR doesn't say.
-pub const DEFAULT_REPLICATION_FACTOR: i32 = 3;
+pub const DEFAULT_REPLICATION_FACTOR: i32 = ant_library::env::DEFAULT_REPLICATION_FACTOR as i32;
 
 #[derive(Clone)]
 pub struct AntArchiveState {

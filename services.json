@@ -176,6 +176,18 @@
         {
           "env": "beta",
           "project": "ant-fs"
+        },
+        {
+          "env": "beta",
+          "project": "ant-archive-db"
+        },
+        {
+          "env": "beta",
+          "project": "ant-archive-storage"
+        },
+        {
+          "env": "beta",
+          "project": "ant-archive"
         }
       ]
     },
