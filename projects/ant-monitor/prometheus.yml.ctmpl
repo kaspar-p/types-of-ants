@@ -86,11 +86,12 @@ scrape_configs:
       - regex: exported_role
         action: labeldrop
 
-  # Every service whose metrics are on its mutual TLS port, its metrics_scheme https, as
-  # ant-monitor's identity, requiring the service's name in its role. Prometheus checks one name a
-  # job, so each project in each role is a job of its own. A service's tags are all its instances',
-  # so each instance's are checked again: ant-archive-storage's outside the network have none.
-{{- range services }}{{ if and (.Tags | contains "typesofants:service") (ne .Name "ant-matchmaker") }}
+  # Every service whose metrics are over mutual TLS, its metrics_scheme https, as ant-monitor's
+  # identity, requiring the service's name in its role. Prometheus checks one name a job, so each
+  # project in each role is a job of its own. A service's tags are all its instances', so each
+  # instance's are checked again: ant-archive-storage's outside the network have none.
+  # ant-host-agent's name is its host's, its jobs after these.
+{{- range services }}{{ if and (.Tags | contains "typesofants:service") (ne .Name "ant-matchmaker") (ne .Name "ant-host-agent") }}
 {{- range service (printf "%s|any" .Name) }}
 {{- if and (.Tags | contains "typesofants:service") (eq (index .ServiceMeta "metrics_scheme") "https") }}
 {{- scratch.MapSet "tls_services" (printf "%s.%s" .Name (index .ServiceMeta "role")) . }}
@@ -123,6 +124,39 @@ scrape_configs:
       - *role
     metric_relabel_configs: *exported_role
 {{- end }}
+
+  # Each host's ant-host-agent, whose certificate names the host, machine.<host>, as
+  # ant_library::identity::server_name says: a job for each.
+{{- range service "ant-host-agent|any" }}
+{{- if and (.Tags | contains "typesofants:service") (eq (index .ServiceMeta "metrics_scheme") "https") }}
+  - job_name: "services ant-host-agent {{ .Node }}"
+    scheme: https
+{{- $node := .Node }}
+{{- with env "TYPESOFANTS_TLS_DIR" }}
+    tls_config:
+      ca_file: {{ . }}/roots.pem
+      cert_file: {{ . }}/cert.pem
+      key_file: {{ . }}/key.pem
+      server_name: machine.{{ $node }}
+{{- end }}
+    consul_sd_configs:
+      - server: "localhost:{{ env "ANT_MATCHMAKER_HTTP_PORT" }}"
+        services: ["ant-host-agent"]
+        tags: ["typesofants:service"]
+    relabel_configs:
+      - source_labels: [__meta_consul_node]
+        regex: "{{ $node }}"
+        action: keep
+      - source_labels: [__meta_consul_service_metadata_metrics_scheme]
+        regex: "https"
+        action: keep
+      - *metrics_address
+      - *metrics_path
+      - *job
+      - *instance
+      - *role
+    metric_relabel_configs: *exported_role
+{{- end }}{{ end }}
 
   # Services outside the network, registered by hand without the tag (see
   # docs/adding-remote-ant-archive-storage.md). Their metrics are wherever their owner serves them,

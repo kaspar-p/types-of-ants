@@ -36,8 +36,15 @@ export CONSUL_HTTP_ADDR="127.0.0.1:$consul_port"
 until consul members >/dev/null 2>&1; do sleep 0.2; done
 until consul catalog nodes >/dev/null 2>&1; do sleep 0.2; done
 
+# A storage node with an identity, its metrics on a port of their own over mutual TLS, and an
+# exporter without one.
 consul services register -name ant-archive-storage -tag typesofants:service -port 3253 \
-  -meta role=prod -meta metrics_port=3254 >/dev/null
+  -meta role=prod -meta scheme=https -meta metrics_port=3254 -meta metrics_scheme=https >/dev/null
+consul services register -name ant-worker-node-metrics-exporter -tag typesofants:service \
+  -port 3249 -meta role=infra -meta metrics_port=3249 >/dev/null
+# The host's ant-host-agent, whose certificate is the host's own.
+consul services register -name ant-host-agent -tag typesofants:service -port 3232 \
+  -meta role=infra -meta scheme=https -meta metrics_port=3263 -meta metrics_scheme=https >/dev/null
 consul services register -name ant-data-farm -tag typesofants:service -port 3236 \
   -meta role=prod -meta archetype=postgres >/dev/null
 consul services register -name ant-just-checking-in -tag typesofants:service -port 3250 \
@@ -80,9 +87,10 @@ if ! grep -q "cert_file: $work/tls/cert.pem" "$work/with-tls/prometheus.yml"; th
   failed+=("ant-monitor (config with a certificate)")
 fi
 # Every program serving mutual TLS is asked for its own name: each Consul agent, each project's
-# metrics, and ant-siren for alerts.
+# metrics, each host's ant-host-agent, and ant-siren for alerts.
 if ! diff <(grep -o 'server_name: .*' "$work/with-tls/prometheus.yml" | sort) <(printf 'server_name: %s\n' \
-  service.ant-matchmaker.infra service.ant-sawmill.prod service.ant-siren.prod service.ant-siren.prod) \
+  machine.monitor-test service.ant-archive-storage.prod service.ant-matchmaker.infra \
+  service.ant-sawmill.prod service.ant-siren.prod service.ant-siren.prod) \
   >>/dev/stderr; then
   failed+=("ant-monitor (names with a certificate)")
 fi
@@ -97,9 +105,11 @@ promtool test rules "$work/alerts/built-in-alerts.test.yaml" || failed+=("ant-mo
 # A database answers no HTTP, and the storage nodes outside the fleet aren't ours to alert on.
 if ! diff <(grep -o 'alert: .*' "$work/alerts/alerts.yaml" | sort) <(printf 'alert: %s\n' \
   ant-archive-storage.http.errors ant-archive-storage.log.errors ant-data-farm.log.errors \
-  ant-just-checking-in.http.errors ant-just-checking-in.log.errors ant-matchmaker.http.errors \
-  ant-matchmaker.log.errors ant-sawmill.http.errors ant-sawmill.log.errors ant-siren.http.errors \
-  ant-siren.log.errors) >>/dev/stderr; then
+  ant-host-agent.http.errors ant-host-agent.log.errors ant-just-checking-in.http.errors \
+  ant-just-checking-in.log.errors ant-matchmaker.http.errors ant-matchmaker.log.errors \
+  ant-sawmill.http.errors ant-sawmill.log.errors ant-siren.http.errors ant-siren.log.errors \
+  ant-worker-node-metrics-exporter.http.errors ant-worker-node-metrics-exporter.log.errors) \
+  >>/dev/stderr; then
   failed+=("ant-monitor (built-in alerts' names)")
 fi
 
@@ -122,7 +132,7 @@ expect_targets() {
 }
 
 expect_targets "services" '[
-  {"url": "http://127.0.0.1:3254/metrics", "job": "ant-archive-storage", "instance": "monitor-test", "role": "prod"}
+  {"url": "http://127.0.0.1:3249/metrics", "job": "ant-worker-node-metrics-exporter", "instance": "monitor-test", "role": "infra"}
 ]'
 # Each Consul agent, over mutual TLS once its API is.
 expect_targets "ant-matchmaker" '[
@@ -130,6 +140,13 @@ expect_targets "ant-matchmaker" '[
   {"url": "https://127.0.0.1:3245/v1/agent/metrics", "job": "ant-matchmaker", "instance": "monitor-test", "role": "infra"}
 ]'
 # Each project serving its metrics over mutual TLS, a job for each role, requiring its name.
+expect_targets "services ant-archive-storage prod" '[
+  {"url": "https://127.0.0.1:3254/metrics", "job": "ant-archive-storage", "instance": "monitor-test", "role": "prod"}
+]'
+# Each host's ant-host-agent, a job for each, requiring the host's name.
+expect_targets "services ant-host-agent monitor-test" '[
+  {"url": "https://127.0.0.1:3263/metrics", "job": "ant-host-agent", "instance": "monitor-test", "role": "infra"}
+]'
 expect_targets "services ant-sawmill prod" '[
   {"url": "https://127.0.0.1:3270/metrics", "job": "ant-sawmill", "instance": "monitor-test", "role": "prod"}
 ]'
