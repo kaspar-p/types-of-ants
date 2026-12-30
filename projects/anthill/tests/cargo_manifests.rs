@@ -15,10 +15,7 @@ fn every_reqwest_dependency_leaves_out_the_system_proxy() {
         };
         let manifest: toml::Table = toml::from_str(&manifest).unwrap();
         for table in ["dependencies", "dev-dependencies", "build-dependencies"] {
-            let Some(reqwest) = manifest
-                .get(table)
-                .and_then(|deps| deps.get("reqwest"))
-            else {
+            let Some(reqwest) = manifest.get(table).and_then(|deps| deps.get("reqwest")) else {
                 continue;
             };
             let features: Vec<&str> = reqwest

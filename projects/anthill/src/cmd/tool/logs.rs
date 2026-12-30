@@ -6,9 +6,9 @@ use chrono::{TimeDelta, Utc};
 use clap_complete::engine::ArgValueCompleter;
 use serde::Deserialize;
 
-use super::{prod_client, prod_url};
 use super::series::{self, Steps};
 use super::window::{format, Window};
+use super::{prod_client, prod_url};
 use crate::complete::complete_projects;
 use crate::git::GitState;
 

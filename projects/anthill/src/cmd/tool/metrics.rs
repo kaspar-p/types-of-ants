@@ -5,9 +5,9 @@ use chrono::{TimeDelta, Utc};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
-use super::{prod_client, prod_url};
 use super::series::{self, Steps};
 use super::window::Window;
+use super::{prod_client, prod_url};
 
 /// Metrics from ant-monitor (Prometheus), every environment's, told apart by their role label.
 #[derive(clap::Args)]

@@ -346,9 +346,15 @@ mod test {
         let receipts = dir.path().join("receipts");
         let press = TestPress::new(ReceiptFile::new(receipts.clone())).await;
 
-        create(&secrets, &press, JWT, AnthillSecretFormat::Text, b"hunter2\n")
-            .await
-            .unwrap();
+        create(
+            &secrets,
+            &press,
+            JWT,
+            AnthillSecretFormat::Text,
+            b"hunter2\n",
+        )
+        .await
+        .unwrap();
 
         let printed = printed(&receipts);
         assert!(printed.contains("name:    jwt\n"), "{printed}");
@@ -364,9 +370,15 @@ mod test {
         let receipts = dir.path().join("receipts");
         let press = TestPress::new(ReceiptFile::out_of_paper(receipts.clone())).await;
 
-        create(&secrets, &press, JWT, AnthillSecretFormat::Text, b"hunter2\n")
-            .await
-            .unwrap();
+        create(
+            &secrets,
+            &press,
+            JWT,
+            AnthillSecretFormat::Text,
+            b"hunter2\n",
+        )
+        .await
+        .unwrap();
 
         assert_eq!(secrets.read(JWT).unwrap(), b"hunter2\n");
         assert!(!printed(&receipts).contains("hunter2"));
@@ -380,9 +392,15 @@ mod test {
         let receipts = dir.path().join("receipts");
         let press = TestPress::new(ReceiptFile::new(receipts.clone())).await;
 
-        create(&secrets, &press, JWT, AnthillSecretFormat::Text, b"hunter2\n")
-            .await
-            .unwrap();
+        create(
+            &secrets,
+            &press,
+            JWT,
+            AnthillSecretFormat::Text,
+            b"hunter2\n",
+        )
+        .await
+        .unwrap();
         press
             .print(&identity_receipt(&secrets).unwrap())
             .await

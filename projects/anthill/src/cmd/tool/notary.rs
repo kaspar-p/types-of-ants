@@ -222,7 +222,10 @@ pub async fn notary(cmd: NotaryCmd) -> Result<(), anyhow::Error> {
         }
         Action::MintLaptop => {
             let server = env.server()?;
-            let (user, zookeeper) = (notary::user_name()?, ant_library::identity::zookeeper_name());
+            let (user, zookeeper) = (
+                notary::user_name()?,
+                ant_library::identity::zookeeper_name(),
+            );
             for (files, name) in [
                 (notary::laptop_files(&env.root, &user), user),
                 (
