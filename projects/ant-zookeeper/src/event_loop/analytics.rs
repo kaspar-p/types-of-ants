@@ -803,9 +803,6 @@ mod tests {
             host: "192.168.1.5".to_string(),
             port: 7001,
             database: "typesofants".to_string(),
-            user: "ant".to_string(),
-            password: "unused".to_string(),
-            monitoring_password: None,
             tls,
         }
     }

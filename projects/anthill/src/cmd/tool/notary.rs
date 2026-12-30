@@ -283,7 +283,11 @@ pub async fn notary(cmd: NotaryCmd) -> Result<(), anyhow::Error> {
 
 /// Deletes node/<host>'s entries, and evicts the agents they're aliases of.
 async fn evict(server: &Server, host: &str) -> Result<(), anyhow::Error> {
-    for entry in server.entries(&notary::node_id(host)).await?.entries {
+    for entry in server
+        .entries_issuing(&notary::node_id(host))
+        .await?
+        .entries
+    {
         server
             .run(&["entry", "delete", "-entryID", &entry.id])
             .await?;

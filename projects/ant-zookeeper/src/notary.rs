@@ -296,6 +296,8 @@ impl Entries {
 #[derive(Deserialize)]
 pub struct Entry {
     pub id: String,
+    /// What it's issued under: a host's node alias, or for an alias, the agent it stands for.
+    pub parent_id: SpiffeId,
     pub spiffe_id: SpiffeId,
 }
 
@@ -315,21 +317,20 @@ impl Server {
     /// The entries on `host` issuing to `service_id`'s identity unit.
     pub async fn entries(&self, host: &str, service_id: &str) -> Result<Entries, anyhow::Error> {
         let selector = format!("systemd:id:{}", identity::identity_unit(service_id));
-        serde_json::from_str(
-            &self
-                .run(&[
-                    "entry",
-                    "show",
-                    "-parentID",
-                    &node_id(host),
-                    "-selector",
-                    &selector,
-                    "-output",
-                    "json",
-                ])
-                .await?,
-        )
-        .context("reading spire-server's entries")
+        self.show_entries(&["-parentID", &node_id(host), "-selector", &selector])
+            .await
+    }
+
+    /// The entries issuing the SPIFFE ID `spiffe_id`, like a host's node alias, whose parents are
+    /// the agents it stands for.
+    pub async fn entries_issuing(&self, spiffe_id: &str) -> Result<Entries, anyhow::Error> {
+        self.show_entries(&["-spiffeID", spiffe_id]).await
+    }
+
+    /// The entries `filter` selects.
+    async fn show_entries(&self, filter: &[&str]) -> Result<Entries, anyhow::Error> {
+        let args = [&["entry", "show"], filter, &["-output", "json"]].concat();
+        serde_json::from_str(&self.run(&args).await?).context("reading spire-server's entries")
     }
 }
 
@@ -489,6 +490,10 @@ mod test {
         assert_eq!(
             entry.spiffe_id.uri(),
             "spiffe://typesofants.org/machine/antworker001"
+        );
+        assert_eq!(
+            entry.parent_id.uri(),
+            "spiffe://typesofants.org/node/antworker001"
         );
     }
 
