@@ -48,9 +48,15 @@ fn socket_name(service_id: &str) -> String {
     format!("{service_id}.socket")
 }
 
+/// The directory holding everything a service is given in confidence: its secrets, its identity's
+/// files and their config.
+pub(crate) fn service_credstore_dir(credstore_dir: &Path, service_id: &str) -> PathBuf {
+    credstore_dir.join(service_id)
+}
+
 /// The directory a service's identity's files are in, beside its secrets.
 fn tls_dir(credstore_dir: &Path, service_id: &str) -> PathBuf {
-    credstore_dir.join(service_id).join("tls")
+    service_credstore_dir(credstore_dir, service_id).join("tls")
 }
 
 /// The path unit watching a service's certificate, and the unit it starts to reload the service.
@@ -67,7 +73,7 @@ const TLS_CALLERS_VAR: &str = "TYPESOFANTS_TLS_CALLERS";
 
 /// spiffe-helper's config for a service's identity.
 fn identity_config_path(credstore_dir: &Path, service_id: &str) -> PathBuf {
-    credstore_dir.join(service_id).join("identity.conf")
+    service_credstore_dir(credstore_dir, service_id).join("identity.conf")
 }
 
 /// Service IDs and versions become file names, directory names and systemd unit names, so they
@@ -107,7 +113,9 @@ fn systemd_unit_file_content(
             let file = ant_library::secret::file_name(name);
             format!(
                 "LoadCredential={file}:{}\n",
-                credstore_dir.join(service_id).join(&file).display()
+                service_credstore_dir(credstore_dir, service_id)
+                    .join(&file)
+                    .display()
             )
         })
         .collect();
@@ -133,7 +141,10 @@ fn systemd_unit_file_content(
             tls_dir(credstore_dir, service_id).display()
         );
         if !identity.callers.is_empty() {
-            tls += &format!("Environment={TLS_CALLERS_VAR}={}\n", identity.callers.join(","));
+            tls += &format!(
+                "Environment={TLS_CALLERS_VAR}={}\n",
+                identity.callers.join(",")
+            );
         }
         if let Some(script) = &identity.reload {
             reload = format!("ExecReload=/home/ant/service/{service_id}/current/{script}\n");
@@ -517,8 +528,14 @@ async fn ensure_systemd(
         if write_unit_file(&unit, &reload_unit_file_content(service_id))? {
             changed = true;
         }
-        if write_unit_file(&reload_path, &reload_path_file_content(service_id, &tls_dir))? {
-            info!("The reload {} didn't exist or was outdated", reload_path.display());
+        if write_unit_file(
+            &reload_path,
+            &reload_path_file_content(service_id, &tls_dir),
+        )? {
+            info!(
+                "The reload {} didn't exist or was outdated",
+                reload_path.display()
+            );
             systemd.enable_unit_file(&reload_path).await?;
             changed = true;
             start_reload = true;
@@ -1058,25 +1075,17 @@ async fn disable_service(
     systemd.reset_failed_unit(&unit_name).await?;
     remove_unit_file(&unit_path(&state.unit_dir, &req.service_id))?;
     remove_socket(systemd, &state.unit_dir, &req.service_id).await?;
-    // A copy of its certificate would work until it expired.
     remove_identity_unit(systemd, &state.unit_dir, &req.service_id).await?;
     remove_reload_units(systemd, &state.unit_dir, &req.service_id).await?;
-    for path in [
-        tls_dir(&state.credstore_dir, &req.service_id),
-        identity_config_path(&state.credstore_dir, &req.service_id),
-    ] {
-        let removed = match path.is_dir() {
-            true => std::fs::remove_dir_all(&path),
-            false => std::fs::remove_file(&path),
-        };
-        match removed {
-            Ok(()) => {}
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(anyhow::Error::from(e)
-                    .context(format!("remove {}", path.display()))
-                    .into())
-            }
+    // A copy of its secrets or its certificate would work until they were changed or expired.
+    let credstore = service_credstore_dir(&state.credstore_dir, &req.service_id);
+    match std::fs::remove_dir_all(&credstore) {
+        Ok(()) => {}
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(anyhow::Error::from(e)
+                .context(format!("remove {}", credstore.display()))
+                .into())
         }
     }
     // A stopped service's installations are only code and logs, ~/persist keeps its data.

@@ -985,6 +985,34 @@ async fn disable_service_returns_200_removes_the_identity() {
     assert!(!tls_dir(&fixture).exists());
 }
 
+/// A service gone from the host takes its secrets with it: nothing of it is left in the
+/// credstore.
+#[test]
+#[traced_test]
+async fn disable_service_returns_200_removes_its_secrets() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_with_identity(&fixture, "v1").await;
+    issue(&fixture);
+    let response = fixture
+        .client
+        .post("/secret/secret?service_id=proj1&name=jwt")
+        .body("hunter2".as_bytes().to_vec())
+        .send()
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    let response = fixture
+        .client
+        .delete("/service/service")
+        .json(&json!({ "service_id": "proj1" }))
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!fixture.credstore_dir.join("proj1").exists());
+}
+
 /// proj1 serving mutual TLS from a program that reads its certificate again only when told to,
 /// anthill.json `tls.reload`, and that lists each caller it admits, like Prometheus.
 async fn install_with_reload(fixture: &TestFixture, version: &str) {
@@ -1054,7 +1082,8 @@ async fn enable_service_returns_200_admits_the_hosts_agent_to_a_tls_project() {
         .join(ant_library::identity::MACHINE_SERVICE_ID)
         .join("tls");
     std::fs::create_dir_all(&agent_tls).unwrap();
-    ant_library_test::tls_fixture::Ca::new("test root").issue_into("machine.antworker004", &agent_tls);
+    ant_library_test::tls_fixture::Ca::new("test root")
+        .issue_into("machine.antworker004", &agent_tls);
     install_with_reload(&fixture, "v1").await;
     issue(&fixture);
 

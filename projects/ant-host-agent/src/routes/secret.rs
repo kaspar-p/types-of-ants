@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 use tracing::info;
 
 use crate::{
-    err::AntHostAgentError, routes::service::validate_path_component, state::AntHostAgentState,
+    err::AntHostAgentError,
+    routes::service::{service_credstore_dir, validate_path_component},
+    state::AntHostAgentState,
 };
 
 /// The query of `POST /secret/secret`. The body is the secret's raw bytes: it may be text or key
@@ -56,9 +58,7 @@ fn secret_path(
     validate_path_component("service_id", service_id)?;
     validate_path_component("name", name)?;
 
-    Ok(state
-        .credstore_dir
-        .join(service_id)
+    Ok(service_credstore_dir(&state.credstore_dir, service_id)
         .join(ant_library::secret::file_name(name)))
 }
 

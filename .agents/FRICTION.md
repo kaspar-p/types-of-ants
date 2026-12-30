@@ -124,12 +124,15 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       `/secret/secret`.** The handlers are written as `/service` and `/secret`
       and nested under their module's name, so `DELETE /service` answers 404.
       The 404 lists the routes. Seen 2026-12-29 1x.
-- [ ] `bug` **Retiring a service leaves its secrets on the host.**
-      `DELETE /service/service` removes the unit, installs, certificate and
-      registration, but not `/etc/credstore/typesofants/<service>/` and the
-      secrets in it. `DELETE /secret/secret` removes each file, and the
-      root-owned directory stays: ant-fs's is on antworker002 and 004.
-      Seen 2026-12-29 1x.
+- [ ] `env` **A retired service's `~/persist/<service>` can't be removed
+      over ssh.** The directories are root's, and on antworker002 so is
+      `~/persist`; `ant` has no sudo without a password, and
+      `DELETE /service/service` keeps the data on purpose. ant-fs's stayed on
+      antworker002 and 004. Seen 2026-12-30 1x.
+- [ ] `bug` **`service_registration_returns_400_path_traversal_service_id`
+      flakes.** In a full `cargo test -p ant-host-agent --test integration`
+      its request failed to send (`axum_test_client.rs:127`, the `send`
+      unwrap); alone, and in the next full run, it passed. Seen 2026-12-30 1x.
 - [ ] `knowledge` **`ah tool secret` can't delete a secret.** A retired
       service's secrets were taken out of secrets-db by removing
       `projects/ant-zookeeper/dev-fs/dev-fs/secrets-db/<env>/<name>.secret.age`.
