@@ -116,6 +116,12 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Commands
 
+- [ ] `env` **`ah dev ant-siren` stayed in the foreground and wrote no
+      `dev-fs/processes/ant-siren.log`.** CLAUDE.md says it logs there and
+      prints a `kill` command; run as `ah dev ant-siren | tail -5` it never
+      returned and printed nothing, though ant-siren and Mailpit came up.
+      Seen 2026-12-30 1x.
+
 - [ ] `bug` **`bin/ah` says it rebuilds anthill, and doesn't.** Its comment
       still says "Rebuilds anthill when it changed", but since bd34fadb it only
       execs `target/debug/anthill`, so `ah curl` kept failing after the fix to
