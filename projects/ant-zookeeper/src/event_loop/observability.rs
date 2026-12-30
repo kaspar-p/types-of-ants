@@ -205,6 +205,17 @@ async fn push_step(
     let role = role(&manifest(deployed.to_string()).await?, environment)?;
     let key = format!("{prefix}/{role}/{project}");
     let what = contribution.what;
+    // A project is its environment's or infra: a key under the other is from before it changed
+    // role, and its consumers would read both.
+    let other = match role {
+        Role::Infra => environment,
+        _ => Role::Infra.as_str(),
+    };
+    let stale = format!("{prefix}/{other}/{project}");
+    if state.consul.get(&stale).await?.is_some() {
+        info!("Removing {project}'s {what} at {stale}, from before it was {role}");
+        state.consul.delete(&stale).await?;
+    }
 
     let declared = match revision {
         Some(revision) => manifest(revision.to_string())

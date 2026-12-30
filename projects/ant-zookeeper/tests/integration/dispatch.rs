@@ -1270,6 +1270,42 @@ async fn dispatch_observability_alerts_puts_the_rules_in_consul() {
     assert_contains!(value, "\"alert\":\"ant-host-agent.down\"");
 }
 
+/// A project that became global infrastructure puts its alerts under infra, and its key from its
+/// environment goes: Prometheus refuses the same group twice.
+#[test]
+#[traced_test]
+async fn dispatch_observability_alerts_moves_them_with_the_projects_role() {
+    let fixture = Fixture::new(function_name!()).await;
+    fixture
+        .state
+        .consul
+        .put(
+            ALERTS_KEY,
+            "- {\"name\": \"ant-host-agent/host-agent\", \"rules\": []}\n",
+        )
+        .await
+        .unwrap();
+    let revision_id =
+        revision_of_archive(&fixture, "ant-host-agent-infra-observability-v1", b"hunter2").await;
+
+    dispatch(
+        fixture.state.clone(),
+        alerts_dispatch(&revision_id, DispatchDirection::Deploy),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(fixture.state.consul.get(ALERTS_KEY).await.unwrap(), None);
+    let value = fixture
+        .state
+        .consul
+        .get("typesofants/observability/alerts/infra/ant-host-agent")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_contains!(value, "\"name\":\"ant-host-agent/host-agent\"");
+}
+
 /// A revision that no longer declares alerts takes the previous ones away.
 #[test]
 #[traced_test]
