@@ -77,6 +77,9 @@ pub(crate) async fn declared_routes(
         .with_context(|| format!("{project} has routes but no primary port"))?;
     let tls = manifest.tls.as_ref().is_some_and(|tls| tls.serves());
     let callers = route_callers(&manifest, environment)?;
+    // Global infrastructure serves every environment as infra, its routes still its environment's.
+    let role = super::observability::role(&manifest, environment)?;
+    let role = (role.as_str() != environment).then(|| role.as_str().to_string());
     let upstreams: Vec<Upstream> = hosts_running(state, project, environment)?
         .into_iter()
         .map(|host| Upstream {
@@ -106,6 +109,7 @@ pub(crate) async fn declared_routes(
                     seconds: cache.seconds,
                 }),
                 tls,
+                role: role.clone(),
                 callers: match route.visibility {
                     RouteVisibility::Internal => callers.clone(),
                     RouteVisibility::Public => vec![],

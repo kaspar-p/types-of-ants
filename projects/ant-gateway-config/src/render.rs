@@ -70,7 +70,8 @@ fn proxy(conf: &mut String, route: &Route, config: &RenderConfig) {
             writeln!(
                 conf,
                 "        proxy_ssl_name service.{}.{};",
-                route.project, route.env
+                route.project,
+                route.role.as_deref().unwrap_or(&route.env)
             )
             .unwrap();
             writeln!(conf, "        proxy_ssl_server_name on;").unwrap();
@@ -273,6 +274,7 @@ mod test {
             ],
             cache: None,
             tls: false,
+            role: None,
             callers: vec![],
         }
     }
@@ -606,6 +608,22 @@ mod test {
         assert!(location.contains("proxy_ssl_verify on;"));
         assert!(location.contains("proxy_ssl_name service.ant-archive-fe.prod;"));
         assert!(location.contains("proxy_ssl_server_name on;"));
+    }
+
+    /// ant-monitor is global infrastructure: its route is prod's, its certificate infra's.
+    #[test]
+    fn render_requires_the_name_of_an_upstream_in_its_own_role() {
+        let conf = render(
+            &[Route {
+                role: Some("infra".to_string()),
+                ..internal()
+            }],
+            &config(),
+        );
+
+        let location = block(&conf, "location / {");
+        assert!(location.contains("proxy_pass https://ant_archive_fe_prod;"));
+        assert!(location.contains("proxy_ssl_name service.ant-archive-fe.infra;"));
     }
 
     #[test]

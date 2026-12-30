@@ -34,9 +34,13 @@ pub struct Route {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<RouteCache>,
     /// The upstreams serve mutual TLS: nginx proxies to them as ant-gateway, requiring their
-    /// certificates to name `service.<project>.<env>`.
+    /// certificates to name `service.<project>.<role>`.
     #[serde(default)]
     pub tls: bool,
+    /// The upstreams' role when it isn't `env`: infra for global infrastructure, which serves
+    /// every environment, while its routes are its environment's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
     /// The certificates an internal route lets through, by name: the project's tls.callers in its
     /// environment. None lets any source on the LAN through, as before routes had callers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -83,8 +87,11 @@ impl Route {
     /// Every field is written into nginx's config, so only characters that can't end or open a
     /// directive are allowed.
     pub fn validate(&self) -> Result<(), anyhow::Error> {
-        if !valid_name(&self.project) || !valid_name(&self.env) {
-            anyhow::bail!("project and env must be [a-z0-9-]");
+        if !valid_name(&self.project)
+            || !valid_name(&self.env)
+            || self.role.as_deref().is_some_and(|role| !valid_name(role))
+        {
+            anyhow::bail!("project, env and role must be [a-z0-9-]");
         }
         if !valid_host(&self.domain) || self.domain.chars().any(|c| c.is_ascii_uppercase()) {
             anyhow::bail!("invalid domain [{}]", self.domain);
@@ -199,6 +206,7 @@ mod test {
             }],
             cache: None,
             tls: false,
+            role: None,
             callers: vec![],
         }
     }
@@ -303,6 +311,10 @@ mod test {
                     host: "x; deny all".to_string(),
                     port: 1,
                 }],
+                ..route("ant-on-the-web", "typesofants.org", &[])
+            },
+            Route {
+                role: Some("infra; return 200".to_string()),
                 ..route("ant-on-the-web", "typesofants.org", &[])
             },
         ] {

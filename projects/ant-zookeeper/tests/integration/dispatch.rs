@@ -583,6 +583,7 @@ fn gateway_route(project: &str, domain: &str) -> ant_gateway_config::route::Rout
         }],
         cache: None,
         tls: false,
+        role: None,
         callers: vec![],
     }
 }
@@ -639,6 +640,42 @@ async fn dispatch_route_proxy_update_pushes_an_internal_routes_callers() {
         vec![ant_gateway_config::route::Route {
             visibility: ant_gateway_config::route::Visibility::Internal,
             tls: true,
+            callers: vec![
+                "service.ant-monitor-fe.prod".to_string(),
+                "service.ant-monitor-fe.infra".to_string(),
+                "user.kasparpoland".to_string(),
+            ],
+            ..gateway_route("ant-host-agent", "ant-host-agent.typesofants.org")
+        }]
+    );
+}
+
+/// Global infrastructure's route is its environment's, with that environment's callers, but its
+/// certificate names it as infra.
+#[test]
+#[traced_test]
+async fn dispatch_route_proxy_update_requires_global_infrastructures_infra_name() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id =
+        revision_of_archive(&fixture, "ant-host-agent-infra-tls-v1", b"hunter2").await;
+
+    dispatch(
+        fixture.state.clone(),
+        route_dispatch(
+            "route_proxy_update",
+            &revision_id,
+            DispatchDirection::Deploy,
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        fixture.ant_gateway_config_state.routes().await,
+        vec![ant_gateway_config::route::Route {
+            visibility: ant_gateway_config::route::Visibility::Internal,
+            tls: true,
+            role: Some("infra".to_string()),
             callers: vec![
                 "service.ant-monitor-fe.prod".to_string(),
                 "service.ant-monitor-fe.infra".to_string(),

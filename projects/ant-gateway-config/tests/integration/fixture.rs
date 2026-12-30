@@ -100,6 +100,7 @@ pub fn route(project: &str, domain: &str, paths: &[&str], port: u16) -> Route {
         }],
         cache: None,
         tls: false,
+        role: None,
         callers: vec![],
     }
 }
