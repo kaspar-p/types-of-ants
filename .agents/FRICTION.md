@@ -1158,6 +1158,12 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       back on stderr), 2026-12-28 1x (same, labels on 004 and 005), 2026-12-29
       3x (Prometheus's /api/v1/rules after ant-monitor's deploy; Loki's /config
       came back as `[ant-sawmill stderr]` lines, read as a local Loki).
+- [ ] **`ah curl ant-siren:prod/...` fails after discovering ant-siren.**
+      (`bug`) The first lookup finds antworker005, then the background worker's
+      fetch of `https://service.ant-matchmaker.infra:3245/v1/catalog/...` fails
+      with "dns error: nodename nor servname provided" and the command exits 1
+      without calling ant-siren. Read Prometheus's `ALERTS` instead. Seen
+      2026-12-29 2x.
 - [ ] **`cargo fmt -p <crate>` formats every file in the crate**, not the ones
       changed: it rewrapped an `ensure!` in ant-base-db's untouched `health.rs`.
       Run `rustfmt <file>` on the files you edit instead. Seen 2026-12-24 2x,
