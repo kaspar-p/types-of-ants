@@ -313,10 +313,6 @@
         },
         {
           "env": "prod",
-          "project": "ant-sawmill"
-        },
-        {
-          "env": "prod",
           "project": "ant-notary"
         },
         {
@@ -375,6 +371,10 @@
         {
           "env": "prod",
           "project": "ant-monitor"
+        },
+        {
+          "env": "prod",
+          "project": "ant-sawmill"
         },
         {
           "env": "prod",

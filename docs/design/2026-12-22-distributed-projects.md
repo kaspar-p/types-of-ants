@@ -85,7 +85,7 @@ Prod instances from `services.json`.
 | ant-backing-it-up                                                                            | 003                         | none; dumps ant-data-farm hourly from a loop in `main.rs`                                                                       | No                                                                        |
 | ant-monitor                                                                                  | 005                         | Prometheus TSDB on disk                                                                                                         | No                                                                        |
 | ant-siren                                                                                    | 005                         | Alertmanager silences and notification log                                                                                      | No                                                                        |
-| ant-sawmill                                                                                  | 004                         | Loki, `replication_factor: 1`, in-memory ring, filesystem chunks (`loki.yaml`)                                                  | No                                                                        |
+| ant-sawmill                                                                                  | 005                         | Loki, `replication_factor: 1`, in-memory ring, filesystem chunks (`loki.yaml`)                                                  | No                                                                        |
 | ant-monitor-fe                                                                               | 006                         | Grafana's SQLite in `PERSIST_DIR/grafana_storage`: dashboards written by `ah tool ant-monitor write`, users, sessions           | No                                                                        |
 | ant-just-checking-in                                                                         | 004                         | none (blackbox exporter)                                                                                                        | No                                                                        |
 | ant-who-tweets                                                                               | 005                         | none; tweets on a cron (`main.rs`)                                                                                              | No                                                                        |
@@ -270,16 +270,36 @@ None of these is on the site's path. Each one down loses sight, not the site.
   `ant-siren`). What reads them sees two slightly different TSDBs: Grafana and
   `ah tool metrics` reach `https://ant-monitor.typesofants.org`, a gateway route
   that would alternate between the two, so graphs jitter and a gap on one shows
-  half the time. The route sticks a client to one instance (`hash`), or a
-  querier that merges both (Thanos Query, Promxy) goes in front, another process
-  on a 2 GB board. Costs: every target scraped twice, the TSDB on two SD cards.
-  Thanos's sidecar and Mimir need an S3-compatible object store, which
-  ant-archive's API isn't, so long-term merged storage isn't possible without
-  adding one.
+  half the time. A route that sticks a client to one instance (`hash`) still
+  shows that instance's gaps. Instead ant-monitor-proxy, a new project running
+  Thanos Query, merges both: a Thanos sidecar next to each Prometheus serves its
+  local TSDB over gRPC (`ports.grpc`), and Query dedups the two by a `replica`
+  external label, the host, following one and filling its gaps from the other.
+  The label is dropped from alerts (`alert_relabel_configs`), so both send the
+  same alerts. The sidecar's upload to object storage is optional, and none is
+  needed for this. Grafana (`ANT_MONITOR_URL`) and `ah tool metrics` read
+  `ant-monitor-proxy.typesofants.org`. ant-monitor runs on antworker003 and
+  antworker007, ant-monitor-proxy on antworker004 and antworker005: Prometheus
+  peaks near 800 MB, too much next to ant-gateway on 001 or ant-data-farm
+  on 006. Every new connection is mTLS from the first deploy: the sidecar to
+  Prometheus over loopback, ant-monitor-proxy to each sidecar's gRPC, and
+  Grafana, ant-gateway and `ah` to ant-monitor-proxy, which admits its
+  `tls.callers`. Thanos documents no reload of its TLS files, so both Thanos
+  processes restart through `tls.reload` on a new certificate unless its source
+  shows they re-read them. Costs: every target scraped twice, the TSDB on two SD
+  cards. Mimir, and long-term storage past the 30 days, need an S3-compatible
+  object store, which ant-archive's API isn't. Design: #3272.
 - **ant-siren (Alertmanager): a cluster.** Alertmanager gossips with its peers
   (`--cluster.peer`) so only one emails each alert, and silences reach both. Two
   instances without it send every email twice. Peers come from Consul, as
-  consul-template does elsewhere. One more port.
+  consul-template does elsewhere. The gossip port, bound by Alertmanager itself,
+  is a typed `ports.gossip` in anthill.json, which ant-matchmaker's gossip port
+  moves to from build.cfg. Gossip is mTLS (`--cluster.tls-config`,
+  `RequireAndVerifyClientCert` against `roots.pem`), which makes it TCP only
+  (`cluster/tls_transport.go`). That transport loads its certificate once, at
+  start, so ant-siren restarts through `tls.reload` on each new one. ant-siren
+  runs on antworker004 and antworker005, neither of them ant-monitor's, so
+  alerting survives any one host. Design: #3273.
 - **ant-sawmill (Loki): two independent copies.** Loki's own replication needs
   its chunks in shared object storage; on the filesystem store (`loki.yaml`)
   every instance has its own, so a replicated ring isn't possible without S3.
