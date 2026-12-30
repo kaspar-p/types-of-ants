@@ -60,7 +60,7 @@ webservice where the old one isn't, and its units would hand the old one a
 socket and wait for it to report ready.
 
 Rust services that serve with it: ant-archive, ant-archive-storage,
-ant-backing-it-up, ant-fs, ant-gateway-config, ant-host-agent, ant-on-the-web,
+ant-backing-it-up, ant-gateway-config, ant-host-agent, ant-on-the-web,
 ant-printing-press. A server is the main task in ant-archive and
 ant-backing-it-up as well, so their background loops stop with the process once
 it has drained.

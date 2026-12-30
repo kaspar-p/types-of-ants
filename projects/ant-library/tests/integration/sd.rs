@@ -310,16 +310,16 @@ async fn list_local_services_skips_services_registered_by_hand() {
         .register_local_service("ant-on-the-web", 20017, Role::Prod, Registration::default())
         .await
         .unwrap();
-    // Like ant-fs-greg01 on the hosts: registered on the agent by hand, without the tag.
+    // Registered on the agent by hand, without the tag.
     reqwest::Client::new()
         .put(format!(
             "http://localhost:{}/v1/agent/service/register",
             consul.port()
         ))
         .json(&serde_json::json!({
-            "ID": "ant-fs-greg01",
-            "Name": "ant-fs",
-            "Address": "ant.flower.beer",
+            "ID": "registered-by-hand",
+            "Name": "registered-by-hand",
+            "Address": "localhost",
             "Port": 443,
         }))
         .send()

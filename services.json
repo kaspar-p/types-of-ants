@@ -175,10 +175,6 @@
         },
         {
           "env": "beta",
-          "project": "ant-fs"
-        },
-        {
-          "env": "beta",
           "project": "ant-archive-db"
         },
         {
@@ -290,10 +286,6 @@
           "additional_vars": {
             "ANT_MATCHMAKER_SERVER_FLAGS": "-server -bootstrap-expect=3"
           }
-        },
-        {
-          "env": "prod",
-          "project": "ant-fs"
         },
         {
           "env": "prod",
@@ -615,10 +607,6 @@
       "services": [
         {
           "env": "prod",
-          "project": "ant-fs"
-        },
-        {
-          "env": "prod",
           "project": "ant-archive-storage"
         }
       ]
@@ -630,10 +618,6 @@
         {
           "env": "prod",
           "project": "nextcloud-webdav"
-        },
-        {
-          "env": "prod",
-          "project": "ant-fs"
         }
       ]
     }

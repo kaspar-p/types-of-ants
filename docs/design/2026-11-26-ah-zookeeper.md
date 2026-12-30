@@ -90,8 +90,7 @@ WireGuard address.
 
 Not covered, because they live in a service's own data rather than in the fleet:
 the `b-typesofants` bucket contents, ant-archive object counts and storage node
-capacity, ant-fs backups, and ant-archive client
-usage. Those need commands on the services that own the data (for example
+capacity, and ant-archive client usage. Those need commands on the services that own the data (for example
 `ah archive …`) and are out of scope here.
 
 ## Order

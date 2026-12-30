@@ -54,8 +54,8 @@ take, or why it can't be, and what it costs.
   `discovery.ts`, `found[0]`). Callers using it never spread load, and never
   move to a second instance while the first is registered. Callers of `resolve`:
   ant-looking-pretty's server-side fetches to ant-on-the-web, ant-on-the-web's
-  Postgres pool (`sd/pg.rs`) and its calls to ant-printing-press, ant-archive's
-  clients (`ant-archive-client`), and ant-fs-client. `resolve_all` is used by
+  Postgres pool (`sd/pg.rs`) and its calls to ant-printing-press, and
+  ant-archive's clients (`ant-archive-client`). `resolve_all` is used by
   ant-archive's placement and `ah curl`.
 - Consul servers are on antworker001, 003 and 004 (`-bootstrap-expect=3`); every
   other host runs an agent.
@@ -94,7 +94,6 @@ Prod instances from `services.json`.
 | ant-tunneler                                                                                 | every host                  | node key                                                                                                                        | Per host; only 007 is the subnet router (`ANT_TUNNELER_ADVERTISE_ROUTES`) |
 | ant-host-agent, ant-lumberjack, ant-worker-node-metrics-exporter, ant-measuring-the-database | every host                  | per host                                                                                                                        | Per host by design                                                        |
 | ant-zookeeper, -db, -fe                                                                      | the laptop                  | deployments; secrets in the Keychain                                                                                            | No, and off the serving path                                              |
-| ant-fs, ant-backing-it-up-db                                                                 | retired                     | old backups                                                                                                                     | n/a                                                                       |
 
 antworker001 alone runs the gateway, its config, the frontend, the backend,
 ant-naming-domains and a Consul server: losing that one board takes the site

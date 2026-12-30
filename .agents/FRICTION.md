@@ -116,6 +116,30 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Commands
 
+- [ ] `bug` **`bin/ah` says it rebuilds anthill, and doesn't.** Its comment
+      still says "Rebuilds anthill when it changed", but since bd34fadb it only
+      execs `target/debug/anthill`, so `ah curl` kept failing after the fix to
+      its bug was committed, until `cargo build -p anthill`. Seen 2026-12-29 1x.
+- [ ] `name` **ant-host-agent's routes are `/service/service` and
+      `/secret/secret`.** The handlers are written as `/service` and `/secret`
+      and nested under their module's name, so `DELETE /service` answers 404.
+      The 404 lists the routes. Seen 2026-12-29 1x.
+- [ ] `bug` **Retiring a service leaves its secrets on the host.**
+      `DELETE /service/service` removes the unit, installs, certificate and
+      registration, but not `/etc/credstore/typesofants/<service>/` and the
+      secrets in it. `DELETE /secret/secret` removes each file, and the
+      root-owned directory stays: ant-fs's is on antworker002 and 004.
+      Seen 2026-12-29 1x.
+- [ ] `knowledge` **`ah tool secret` can't delete a secret.** A retired
+      service's secrets were taken out of secrets-db by removing
+      `projects/ant-zookeeper/dev-fs/dev-fs/secrets-db/<env>/<name>.secret.age`.
+      Seen 2026-12-29 1x.
+- [ ] `knowledge` **A caller added to anthill.json is refused until the project
+      deploys.** `tls.callers` is the deployed manifest's, so a new `ah`
+      command calling it answers 403 (ANT-ERR-216, "not among the service's
+      tls.callers") until then: `ah tool secret backup` did for
+      ant-printing-press, committed but not deployed. Deploy the callee with
+      the commit that adds its caller. Seen 2026-12-29 1x.
 - [ ] `env` **A worktree sharing `target/` serves its builds to the main tree.**
       Cargo hashes a path crate by its path in the workspace, so a worktree at
       HEAD built with `CARGO_TARGET_DIR` set to the main tree's replaced the
@@ -440,8 +464,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       Consul, and ant-zookeeper then exited "service not found". Let `ah dev
       <client>` start it. Seen 2026-12-28 1x.
 - [ ] `env` **`migrate.sh` needs `psql` on PATH, which this laptop's shell
-      lacks**: it ran with `PATH="$HOME/.theseus/postgresql/17.5.0/bin:$PATH"`.
-      Seen 2026-12-28 1x.
+      lacks**: it ran with `PATH="$HOME/.theseus/postgresql/17.5.0/bin:$PATH"`,
+      or `/opt/homebrew/opt/libpq/bin`. Seen 2026-12-29 2x.
 - [ ] `bug` **A command substitution that fails under `set -e` ends the
       script.** ant-base-db's entrypoint's `$(cat "$PGDATA/PG_VERSION")`
       stopped a fresh volume's first start before init; its Docker test
@@ -910,7 +934,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       though the database is up on its port.
 - [ ] **Eleven `run.sh` files weren't executable in git.** Packaging sets the
       mode, so the hosts never noticed, but a `dev.sh` that `exec`s its
-      `run.sh`, like ant-fs's, ant-backing-it-up's and ant-looking-pretty's
+      `run.sh`, like ant-backing-it-up's and ant-looking-pretty's
       release run, failed with "Permission denied".
 - [ ] **ant-looking-pretty's build fails without `commit_sha`.**
       `next.config.js` returns it as the build id, and Next.js refuses an
@@ -1170,7 +1194,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       psql moved to /opt/homebrew/opt/libpq/bin in ~/.zshrc, three anthill
       tests failed "psql: command not found" until the test run got the new
       PATH; ant-zookeeper's analytics tests too, applying ant-data-silo's
-      003 .sh migration. Seen 2026-12-25 2x.
+      003 .sh migration. Seen 2026-12-29 3x.
 - [ ] `knowledge` **A host's quiet night looks like a log outage**:
       antworker003's host and ant-host-agent lines in Loki stopped from 02:20
       to the 05:33 reboot, which I first took for the host hanging; the night

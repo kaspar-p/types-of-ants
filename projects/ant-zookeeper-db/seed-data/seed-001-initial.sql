@@ -35,7 +35,6 @@ insert into project
   (project_id, owned)
 values
   ('ant-data-farm', true),
-  ('ant-fs', true),
   ('ant-looking-pretty', true),
   ('ant-on-the-web', true),
   ('ant-backing-it-up', true),
@@ -81,10 +80,8 @@ values
   
 --   -- PROD 004
 --   ('ant-host-agent', 'antworker004', 'prod', 'live'),
---   ('ant-fs', 'antworker004', 'prod', 'live'),
   
 --   -- PROD other
---   ('ant-fs', 'ant.hisbaan.com', 'prod', 'live'),
 --   ('nextcloud-webdav', 'ant.flower.beer', 'prod', 'live'),
 
 --   -- BETA
@@ -94,8 +91,7 @@ values
 --   ('ant-on-the-web', 'antworker002', 'beta', 'live'),
 --   ('ant-data-farm', 'antworker002', 'beta', 'live'),
 --   ('ant-gateway', 'antworker002', 'beta', 'live'),
---   ('ant-naming-domains', 'antworker002', 'beta', 'live'),
---   ('ant-fs', 'antworker002', 'beta', 'live')
+--   ('ant-naming-domains', 'antworker002', 'beta', 'live')
 -- ;
 
 commit;

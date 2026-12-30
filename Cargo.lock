@@ -385,41 +385,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ant-fs"
-version = "1.0.0"
-dependencies = [
- "ant-library",
- "ant-library-test",
- "anyhow",
- "axum",
- "axum-extra",
- "base16ct 0.3.0",
- "dotenv",
- "futures",
- "http",
- "sha2 0.10.9",
- "stdext",
- "tokio",
- "tokio-util",
- "tower",
- "tower-http 0.7.1",
- "tracing",
- "tracing-test",
-]
-
-[[package]]
-name = "ant-fs-client"
-version = "0.1.0"
-dependencies = [
- "ant-library",
- "anyhow",
- "bytes",
- "reqwest 0.12.28",
- "serde",
- "tracing",
-]
-
-[[package]]
 name = "ant-gateway-config"
 version = "0.1.0"
 dependencies = [

@@ -454,15 +454,9 @@ impl Fixture {
                 .await
                 .unwrap();
                 ant_host_agent_env
-                .write_all(
-                    format!(
-                        "ANT_FS_HOST_PORTS={}\n",
-                        serde_json::json!([{ "url": "antworker002.hosts.typesofants.org:3237", "tls": false }])
-                    .to_string().replace("\"", "\\\""))
-                    .as_bytes(),
-                )
-                .await
-                .unwrap();
+                    .write_all("ANT_HOST_AGENT_INSTALL_ROOT_DIR=\"/home/ant/service\"\n".as_bytes())
+                    .await
+                    .unwrap();
 
                 ant_host_agent_env
                     .write_all("PRIMARY_PORT=3232\n".as_bytes())
