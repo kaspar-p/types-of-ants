@@ -209,3 +209,29 @@ async fn http_client_reaches_a_hand_registered_https_instance_at_its_address() {
     let (_, base) = client.base_of(&endpoint).unwrap();
     assert_eq!(base.as_str(), "https://storage.friend.example/");
 }
+
+/// A service calls its own port as itself, like ant-backing-it-up's loop or a hand's health
+/// check: it admits its own name.
+#[tokio::test]
+async fn own_returns_200_as_the_service_itself() {
+    let ca = Ca::new("test root");
+    let files = ca.issue("service.test-callee.prod");
+    let address = mtls_server(&files, &["service.test-callee"]).await;
+
+    let (client, base) = http::own(address.port(), Some(&Files::new(files.path()))).unwrap();
+    let res = client.get(format!("{base}/caller")).send().await.unwrap();
+
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.text().await.unwrap(), "service.test-callee.prod");
+}
+
+/// Without an identity, as in `ah dev`, the service serves and calls itself over plain HTTP.
+#[tokio::test]
+async fn own_returns_200_over_plain_http_without_an_identity() {
+    let address = plain_server().await;
+
+    let (client, base) = http::own(address.port(), None).unwrap();
+    let res = client.get(format!("{base}/caller")).send().await.unwrap();
+
+    assert_eq!(res.status(), StatusCode::OK);
+}

@@ -70,12 +70,9 @@ pub(crate) async fn declared_routes(
     if routes.is_empty() {
         return Ok(vec![]);
     }
-    let port = manifest
-        .ports
-        .as_ref()
-        .and_then(|p| p.primary)
+    let (port, tls) = manifest
+        .primary_endpoint()
         .with_context(|| format!("{project} has routes but no primary port"))?;
-    let tls = manifest.tls.as_ref().is_some_and(|tls| tls.serves());
     let callers = route_callers(&manifest, environment)?;
     // Global infrastructure serves every environment as infra, its routes still its environment's.
     let role = super::observability::role(&manifest, environment)?;
@@ -132,12 +129,14 @@ fn route_callers(
     };
     let mut names = vec![];
     for entry in &tls.callers {
-        names.extend(ant_library::tls::names(entry, environment).with_context(|| {
-            format!(
-                "{}'s internal routes let each caller through by name, not {entry:?}",
-                manifest.project
-            )
-        })?);
+        names.extend(
+            ant_library::tls::names(entry, environment).with_context(|| {
+                format!(
+                    "{}'s internal routes let each caller through by name, not {entry:?}",
+                    manifest.project
+                )
+            })?,
+        );
     }
     Ok(names)
 }

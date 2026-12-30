@@ -15,8 +15,9 @@ services:
       GF_SERVER_ROOT_URL: "https://ant-monitor-fe.typesofants.org"
       ANT_SAWMILL_URL: "{{ANT_SAWMILL_URL}}"
       ANT_MONITOR_URL: "{{ANT_MONITOR_URL}}"
+    # Only ant-bouncer is on the network, serving mutual TLS in front of Grafana, which serves none.
     ports:
-      - "{{PRIMARY_PORT}}:3000"
+      - "127.0.0.1:{{PRIMARY_PORT}}:3000"
     user: "0:0"
     volumes:
       - "{{PERSIST_DIR}}/grafana_storage:/var/lib/grafana"

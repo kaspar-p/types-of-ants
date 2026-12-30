@@ -25,17 +25,26 @@ pub fn role_for(manifest: &AnthillManifest, install_dir: &Path) -> Result<Role, 
 
 /// Where Prometheus scrapes the service, from its anthill.json's `ports.metrics`. On the service's
 /// own port they're over mutual TLS when it serves that; on a port of their own whenever it has an
-/// identity, which ant_library's Telemetry serves them to ant-monitor as.
+/// identity, which ant_library's Telemetry serves them to ant-monitor as. Behind ant-bouncer, on
+/// its port, always over mutual TLS.
 pub fn metrics_endpoint(manifest: &AnthillManifest) -> Option<MetricsEndpoint> {
     let ports = manifest.ports.as_ref()?;
     let metrics = ports.metrics.as_ref()?;
+    let path = metrics.path().map(str::to_string);
+    if let Some(bouncer) = manifest.bouncer_in_front_of(metrics.port()) {
+        return Some(MetricsEndpoint {
+            port: bouncer,
+            path,
+            tls: true,
+        });
+    }
     let tls = match ports.primary == Some(metrics.port()) {
         true => manifest.tls.as_ref().is_some_and(|tls| tls.serves()),
         false => manifest.tls.is_some(),
     };
     Some(MetricsEndpoint {
         port: metrics.port(),
-        path: metrics.path().map(str::to_string),
+        path,
         tls,
     })
 }
@@ -50,7 +59,7 @@ pub async fn register(
     install_dir: &Path,
 ) -> Result<(), anyhow::Error> {
     let role = role_for(manifest, install_dir)?;
-    let port = manifest.ports.as_ref().and_then(|p| p.primary).unwrap_or(0);
+    let (port, tls) = manifest.primary_endpoint().unwrap_or((0, false));
     let archetype = manifest.archetype.as_ref().map(|a| a.name());
 
     state
@@ -63,7 +72,7 @@ pub async fn register(
                 archetype,
                 metrics: metrics_endpoint(manifest).as_ref(),
                 hand_port: manifest.ports.as_ref().and_then(|p| p.hand),
-                tls: manifest.tls.as_ref().is_some_and(|tls| tls.serves()),
+                tls,
             },
         )
         .await
@@ -193,5 +202,41 @@ mod test {
         );
 
         assert_eq!(metrics_endpoint(&manifest), None);
+    }
+
+    /// Prometheus scrapes ant-bouncer, over mutual TLS, never the program behind it.
+    #[test]
+    fn metrics_endpoint_is_the_bouncer_in_front_of_the_metrics_port() {
+        let (_dir, manifest) = installation(
+            r#"{ "project": "ant-worker-ebpf-exporter", "build": "makefile", "cluster": "global_infrastructure", "ports": { "metrics": 3278, "bouncer": 3290 }, "tls": { "callers": [] } }"#,
+            "",
+        );
+
+        assert_eq!(
+            metrics_endpoint(&manifest),
+            Some(MetricsEndpoint {
+                port: 3290,
+                path: None,
+                tls: true
+            })
+        );
+    }
+
+    /// On Grafana's one port, Prometheus scrapes ant-bouncer in front of it.
+    #[test]
+    fn metrics_endpoint_is_the_bouncer_in_front_of_a_primary_metrics_port() {
+        let (_dir, manifest) = installation(
+            r#"{ "project": "ant-monitor-fe", "build": "docker", "ports": { "primary": 3243, "metrics": 3243, "bouncer": 3292 }, "tls": { "callers": ["service.ant-gateway"] } }"#,
+            "",
+        );
+
+        assert_eq!(
+            metrics_endpoint(&manifest),
+            Some(MetricsEndpoint {
+                port: 3292,
+                path: None,
+                tls: true
+            })
+        );
     }
 }

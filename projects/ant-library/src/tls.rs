@@ -164,23 +164,32 @@ pub fn fingerprint(certificate: &CertificateDer) -> String {
 /// Who a server admits: its anthill.json's `tls.callers`, in its own role.
 #[derive(Debug, Clone)]
 pub struct Callers {
-    entries: Vec<String>,
-    role: String,
+    /// Each entry, with the role it admits names in.
+    entries: Vec<(String, String)>,
 }
 
 impl Callers {
     /// `role` is the server's Consul `Meta.role`: prod, beta, dev or infra.
     pub fn new(entries: Vec<String>, role: &str) -> Self {
         Callers {
-            entries,
-            role: role.to_string(),
+            entries: entries
+                .into_iter()
+                .map(|entry| (entry, role.to_string()))
+                .collect(),
         }
+    }
+
+    /// Admits whom either admits, each in its own role: a port that's a project's and its metrics
+    /// port, like ant-bouncer's in front of one.
+    pub fn or(mut self, other: Callers) -> Self {
+        self.entries.extend(other.entries);
+        self
     }
 
     pub fn admits(&self, name: &str) -> bool {
         self.entries
             .iter()
-            .any(|entry| admits(entry, &self.role, name))
+            .any(|(entry, role)| admits(entry, role, name))
     }
 }
 
@@ -296,15 +305,22 @@ fn mtls_of(
         .tls
         .as_ref()
         .with_context(|| format!("{} has no tls", manifest.project))?;
-    let role = match manifest.cluster {
-        anthill_manifest::AnthillCluster::GlobalInfrastructure => crate::sd::Role::Infra,
-        anthill_manifest::AnthillCluster::IsolatedEnvironment => crate::sd::Role::from_env()?,
-    };
     Ok(Mtls::new(
         &manifest.project,
         files,
-        Callers::new(tls.callers.clone(), role.as_str()),
+        Callers::new(tls.callers.clone(), role_of(manifest)?.as_str()),
     ))
+}
+
+/// The role the running process of `manifest`'s project serves: infra for global
+/// infrastructure, else the environment it was deployed for.
+pub fn role_of(
+    manifest: &anthill_manifest::AnthillManifest,
+) -> Result<crate::sd::Role, anyhow::Error> {
+    Ok(match manifest.cluster {
+        anthill_manifest::AnthillCluster::GlobalInfrastructure => crate::sd::Role::Infra,
+        anthill_manifest::AnthillCluster::IsolatedEnvironment => crate::sd::Role::from_env()?,
+    })
 }
 
 /// A server's side: its certificate, who it admits, and the service its refusals count for.

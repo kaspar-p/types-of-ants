@@ -9,6 +9,7 @@ set -euo pipefail
 
 tests_dir="$(cd "$(dirname "$0")" && pwd)"
 project_dir="$(cd "$tests_dir/.." && pwd)"
+consul-template() { "$(git -C "$project_dir" rev-parse --show-toplevel)/scripts/consul-template.sh" "$project_dir" "$@"; }
 work="$(mktemp -d)"
 trap 'kill "${consul_pid:-}" 2>/dev/null; rm -rf "$work"' EXIT
 

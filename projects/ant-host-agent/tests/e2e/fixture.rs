@@ -92,6 +92,8 @@ fn build() -> &'static Build {
             "build",
             "-p",
             SERVICE,
+            "-p",
+            "ant-bouncer",
         ]));
         run(Command::new("docker").args([
             "build",
@@ -136,13 +138,14 @@ impl Artifact {
     /// The agent as it's built from this commit.
     pub fn good(version: &str) -> Self {
         // What the Makefile puts in the build's output directory.
-        let mut files: BTreeMap<String, (u32, Vec<u8>)> = [SERVICE, "ant-host-agent-rollback"]
-            .into_iter()
-            .map(|name| {
-                let bytes = std::fs::read(build().out_dir.join(name)).unwrap();
-                (name.to_string(), (0o755, bytes))
-            })
-            .collect();
+        let mut files: BTreeMap<String, (u32, Vec<u8>)> =
+            [SERVICE, "ant-host-agent-rollback", "ant-bouncer"]
+                .into_iter()
+                .map(|name| {
+                    let bytes = std::fs::read(build().out_dir.join(name)).unwrap();
+                    (name.to_string(), (0o755, bytes))
+                })
+                .collect();
         files.insert(
             "run.sh".to_string(),
             (
@@ -456,7 +459,9 @@ impl Host {
             return None;
         }
         let pid = self
-            .sh(&format!("systemctl show -p MainPID --value {service}.service"))
+            .sh(&format!(
+                "systemctl show -p MainPID --value {service}.service"
+            ))
             .await;
         match pid.as_str() {
             "" | "0" => None,

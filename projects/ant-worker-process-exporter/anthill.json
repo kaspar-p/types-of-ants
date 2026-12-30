@@ -4,6 +4,8 @@
   "build": "makefile",
   "cluster": "global_infrastructure",
   "ports": {
+    "primary": 3277,
     "metrics": 3277
-  }
+  },
+  "tls": { "callers": ["service.ant-monitor"] }
 }

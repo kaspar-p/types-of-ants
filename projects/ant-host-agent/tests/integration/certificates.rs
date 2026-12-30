@@ -99,11 +99,10 @@ async fn certificates_are_every_identity_on_the_host_and_its_roots() {
     );
 }
 
-/// What each service with an identity serves on its port, read as the agent, so one that didn't
-/// reload its files shows beside them.
-#[tokio::test]
-async fn certificates_are_what_each_service_serves() {
-    let fixture = TestFixture::new("certificates_are_what_each_service_serves").await;
+/// The served certificate the agent reads of ant-on-the-web, serving mutual TLS as the
+/// anthill.json `manifest(port)` says, on a port of the test's.
+async fn served_as(test: &str, manifest: fn(u16) -> String) -> (String, i64) {
+    let fixture = TestFixture::new(test).await;
     let ca = Ca::new("test root");
     let agent_tls = fixture
         .credstore_dir
@@ -128,18 +127,7 @@ async fn certificates_are_what_each_service_serves() {
         .join("ant-on-the-web")
         .join("current");
     fs::create_dir_all(&current).unwrap();
-    fs::write(
-        current.join("anthill.json"),
-        format!(
-            r#"{{
-                "project": "ant-on-the-web",
-                "build": "makefile",
-                "tls": {{ "callers": ["user.*"] }},
-                "ports": {{ "primary": {port} }}
-            }}"#
-        ),
-    )
-    .unwrap();
+    fs::write(current.join("anthill.json"), manifest(port)).unwrap();
     let certificates = Certificates::new(
         fixture.credstore_dir.clone(),
         fixture.install_root_dir.clone(),
@@ -148,8 +136,49 @@ async fn certificates_are_what_each_service_serves() {
 
     certificates.refresh().await;
 
-    let metrics = metrics(&certificates).await;
     let (_, expires) = tls::validity(&certificate(served.path())).unwrap();
+    (metrics(&certificates).await, expires)
+}
+
+/// What each service with an identity serves on its port, read as the agent, so one that didn't
+/// reload its files shows beside them.
+#[tokio::test]
+async fn certificates_are_what_each_service_serves() {
+    let (metrics, expires) = served_as("certificates_are_what_each_service_serves", |port| {
+        format!(
+            r#"{{
+                "project": "ant-on-the-web",
+                "build": "makefile",
+                "tls": {{ "callers": ["user.*"] }},
+                "ports": {{ "primary": {port} }}
+            }}"#
+        )
+    })
+    .await;
+
+    assert!(
+        metrics.contains(&format!(
+            r#"ant_tls_certificate_expiry_timestamp_seconds{{identity="service.ant-on-the-web.prod",service="ant-on-the-web",source="served"}} {expires}"#
+        )),
+        "{metrics}"
+    );
+}
+
+/// ant-bouncer serves the identity for a program that can't, even one only ant-monitor calls.
+#[tokio::test]
+async fn certificates_are_what_each_bouncer_serves() {
+    let (metrics, expires) = served_as("certificates_are_what_each_bouncer_serves", |port| {
+        format!(
+            r#"{{
+                "project": "ant-on-the-web",
+                "build": "makefile",
+                "tls": {{ "callers": [] }},
+                "ports": {{ "metrics": 1, "bouncer": {port} }}
+            }}"#
+        )
+    })
+    .await;
+
     assert!(
         metrics.contains(&format!(
             r#"ant_tls_certificate_expiry_timestamp_seconds{{identity="service.ant-on-the-web.prod",service="ant-on-the-web",source="served"}} {expires}"#

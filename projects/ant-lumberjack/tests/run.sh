@@ -8,6 +8,7 @@ set -euo pipefail
 
 tests_dir="$(cd "$(dirname "$0")" && pwd)"
 projects_dir="$(cd "$tests_dir/../.." && pwd)"
+consul-template() { "$(git -C "$tests_dir/.." rev-parse --show-toplevel)/scripts/consul-template.sh" "$tests_dir/.." "$@"; }
 rendered="$(mktemp -d)"
 trap 'rm -rf "$rendered"' EXIT
 

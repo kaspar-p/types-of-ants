@@ -7,6 +7,7 @@
   "secrets": [{ "name": "jwt", "format": "text" }],
   "observability": {
     "log_metrics": "log-metrics.yaml",
-    "alerts": "alerts.yaml"
+    "alerts": "alerts.yaml",
+    "metrics_scrape_jobs": "metrics-scrape-jobs.yaml"
   }
 }

@@ -126,6 +126,13 @@ system. Facts go in `DESIGN.md` instead.
 
 ## Open questions about the system
 
+- [ ] Was the root replaced after ant-host-agent switched to mutual TLS
+      (docs/design/2026-12-13-mtls.md, Rollout)? Its first key reached
+      antworker004 over plaintext. `ant_tls_roots{fingerprint}` and the issue
+      date of `notary_root_certificate` would say.
+- [ ] Is there a `TLS` row in Grafana's `ops` dashboard? Dashboards live only
+      in Grafana, so the repository can't say (`ah tool ant-monitor`).
+
 - [ ] How does a new host bootstrap once Consul's internal RPC requires mutual
       TLS (`verify_incoming` on `internal_rpc`, servers named
       `server.typesofants.consul`)? The host's Consul client would need a

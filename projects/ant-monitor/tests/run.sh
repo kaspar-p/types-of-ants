@@ -25,6 +25,7 @@ done
 # ant-archive-storage/external-services register them.
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+consul-template() { "$(git -C "$monitor_dir" rev-parse --show-toplevel)/scripts/consul-template.sh" "$monitor_dir" "$@"; }
 free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("", 0)); print(s.getsockname()[1])'; }
 consul_port="$(free_port)"
 consul agent -dev -datacenter typesofants -node monitor-test -http-port "$consul_port" \
@@ -65,6 +66,17 @@ for registration in "$projects_dir"/ant-archive-storage/external-services/*.json
   curl -sf -X PUT --data @"$registration" "http://$CONSUL_HTTP_ADDR/v1/catalog/register" >/dev/null
 done
 
+# Each project's scrape jobs (anthill.json observability.metrics_scrape_jobs), where ant-zookeeper's
+# prod deploy of it puts them: under its role, infra for global infrastructure.
+for manifest in "$projects_dir"/*/anthill.json; do
+  metrics_scrape_jobs="$(jq -r '.observability.metrics_scrape_jobs // empty' "$manifest")"
+  [[ -n "$metrics_scrape_jobs" ]] || continue
+  project="$(jq -r .project "$manifest")"
+  role="$(jq -r 'if .cluster == "global_infrastructure" then "infra" else "prod" end' "$manifest")"
+  consul kv put "typesofants/observability/metrics_scrape_jobs/$role/$project" \
+    @"$(dirname "$manifest")/$metrics_scrape_jobs" >/dev/null
+done
+
 ANT_MATCHMAKER_HTTP_PORT="$consul_port" PERSIST_DIR="$work" consul-template -once \
   -consul-addr "$CONSUL_HTTP_ADDR" \
   -template "$monitor_dir/prometheus.yml.ctmpl:$work/prometheus.yml" >>/dev/stderr
@@ -87,10 +99,13 @@ if ! grep -q "cert_file: $work/tls/cert.pem" "$work/with-tls/prometheus.yml"; th
   failed+=("ant-monitor (config with a certificate)")
 fi
 # Every program serving mutual TLS is asked for its own name: each Consul agent, each project's
-# metrics, each host's ant-host-agent, and ant-siren for alerts.
+# metrics, each host's ant-host-agent, ant-siren for alerts, and each exporter a project's own
+# scrape jobs ask, in the role its key in Consul names.
+probes="$(grep -c 'job_name:' "$projects_dir/ant-just-checking-in/metrics-scrape-jobs.yaml")"
 if ! diff <(grep -o 'server_name: .*' "$work/with-tls/prometheus.yml" | sort) <(printf 'server_name: %s\n' \
   machine.monitor-test service.ant-archive-storage.prod service.ant-matchmaker.infra \
-  service.ant-sawmill.prod service.ant-siren.prod service.ant-siren.prod) \
+  service.ant-measuring-the-database.infra service.ant-sawmill.prod service.ant-siren.prod \
+  service.ant-siren.prod $(printf 'service.ant-just-checking-in.prod %.0s' $(seq "$probes")) | sort) \
   >>/dev/stderr; then
   failed+=("ant-monitor (names with a certificate)")
 fi
@@ -153,8 +168,8 @@ expect_targets "services ant-sawmill prod" '[
 expect_targets "services ant-siren prod" '[
   {"url": "https://127.0.0.1:3272/metrics", "job": "ant-siren", "instance": "monitor-test", "role": "prod"}
 ]'
-expect_targets "postgres" '[
-  {"url": "http://127.0.0.1:3244/probe", "job": "ant-data-farm", "instance": "monitor-test", "role": "prod", "probe": "postgres://127.0.0.1:3236/typesofants"}
+expect_targets "ant-measuring-the-database postgres" '[
+  {"url": "https://127.0.0.1:3244/probe", "job": "ant-data-farm", "instance": "monitor-test", "role": "prod", "probe": "postgres://127.0.0.1:3236/typesofants"}
 ]'
 expect_targets "external services" '[
   {"url": "https://ext-ant-archive-storage.alexycn.ca:3254/metrics", "job": "ant-archive-storage", "instance": "alex01", "role": "prod"},
@@ -162,11 +177,11 @@ expect_targets "external services" '[
 ]'
 # Cloudflare's own page, which its edge answers without asking any origin: next to the sites' probes,
 # it tells a slow edge from a slow trip to the origin.
-expect_targets "blackbox www.typesofants.org/cdn-cgi/trace" '[
-  {"url": "http://127.0.0.1:3250/probe", "job": "ant-just-checking-in", "instance": "https://www.typesofants.org/cdn-cgi/trace", "role": null, "probe": "https://www.typesofants.org/cdn-cgi/trace"}
+expect_targets "ant-just-checking-in www.typesofants.org/cdn-cgi/trace" '[
+  {"url": "https://127.0.0.1:3250/probe", "job": "ant-just-checking-in", "instance": "https://www.typesofants.org/cdn-cgi/trace", "role": null, "probe": "https://www.typesofants.org/cdn-cgi/trace"}
 ]'
-expect_targets "blackbox ipv6 www.typesofants.org/cdn-cgi/trace" '[
-  {"url": "http://127.0.0.1:3250/probe", "job": "ant-just-checking-in", "instance": "https://www.typesofants.org/cdn-cgi/trace", "role": null, "probe": "https://www.typesofants.org/cdn-cgi/trace"}
+expect_targets "ant-just-checking-in ipv6 www.typesofants.org/cdn-cgi/trace" '[
+  {"url": "https://127.0.0.1:3250/probe", "job": "ant-just-checking-in", "instance": "https://www.typesofants.org/cdn-cgi/trace", "role": null, "probe": "https://www.typesofants.org/cdn-cgi/trace"}
 ]'
 
 if ((${#failed[@]})); then

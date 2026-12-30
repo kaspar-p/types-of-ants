@@ -236,6 +236,7 @@ async fn register_artifact(
     let mut has_database = false;
     let mut has_log_metrics = false;
     let mut has_alerts = false;
+    let mut has_metrics_scrape_jobs = false;
     {
         std::io::Seek::seek(&mut temp_file, std::io::SeekFrom::Start(0))?;
         let gz = GzDecoder::new(&temp_file);
@@ -288,6 +289,7 @@ async fn register_artifact(
                 if let Some(observability) = &manifest.observability {
                     has_log_metrics = observability.log_metrics.is_some();
                     has_alerts = observability.alerts.is_some();
+                    has_metrics_scrape_jobs = observability.metrics_scrape_jobs.is_some();
                 }
 
                 for secret in manifest.secrets {
@@ -416,6 +418,7 @@ async fn register_artifact(
                 has_database,
                 has_routes,
                 has_alerts,
+                has_metrics_scrape_jobs,
                 has_log_metrics,
                 beta_hosts,
                 prod_hosts,

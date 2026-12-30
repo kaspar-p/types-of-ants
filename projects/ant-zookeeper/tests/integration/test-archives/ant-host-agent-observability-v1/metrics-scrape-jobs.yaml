@@ -1,0 +1,6 @@
+scrape_configs:
+  - job_name: "ant-host-agent probes"
+    metrics_path: /probe
+    consul_sd_configs:
+      - server: "${CONSUL_ADDRESS}"
+        services: ["ant-host-agent"]

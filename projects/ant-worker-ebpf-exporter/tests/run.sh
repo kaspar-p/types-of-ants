@@ -57,6 +57,13 @@ for _ in $(seq 1 100); do
 done
 scrape >/dev/null || fail "ebpf_exporter never answered: $(docker exec "$run_id" cat /tmp/exporter.log)"
 
+# Only ant-bouncer is on the network, serving mutual TLS: ebpf_exporter listens on 127.0.0.1 alone.
+# Each listening socket's local address, as /proc/net/tcp and tcp6 write it, in hex.
+listening="$(docker exec "$run_id" cat /proc/net/tcp /proc/net/tcp6 |
+  awk -v port="$(printf '%04X' "$port")" '$4 == "0A" && $2 ~ ":" port "$" { print $2 }')"
+[[ "$listening" == "0100007F:$(printf '%04X' "$port")" ]] ||
+  fail "ebpf_exporter listens on $(tr '\n' ' ' <<<"$listening")rather than 127.0.0.1 alone"
+
 started="$SECONDS"
 allocations="ebpf_exporter_slab_vmap_area_allocations_total"
 frees="ebpf_exporter_slab_vmap_area_frees_total"

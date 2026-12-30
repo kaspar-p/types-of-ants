@@ -5,7 +5,7 @@ use crate::{
         analytics::sync_schema_step,
         deploy::{deploy_artifact, verify_deployment},
         migrate::migrate_step,
-        observability::{push_alerts_step, push_log_metrics_step},
+        observability::{push_alerts_step, push_log_metrics_step, push_metrics_scrape_jobs_step},
         replicate::{push_secrets_step, replicate_artifact_step},
         route_dns::push_route_dns_step,
         routes::push_routes_step,
@@ -142,6 +142,20 @@ pub async fn dispatch(state: AntZookeeperState, d: Dispatch) -> Result<(), anyho
             environment,
         } => {
             push_alerts_step(
+                &state,
+                &d.revision_id,
+                routed_revision(&d),
+                &service_id,
+                &environment,
+            )
+            .await
+        }
+
+        DeploymentEvent::ObservabilityMetricsScrapeJobs {
+            service_id,
+            environment,
+        } => {
+            push_metrics_scrape_jobs_step(
                 &state,
                 &d.revision_id,
                 routed_revision(&d),

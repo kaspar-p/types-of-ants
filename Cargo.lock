@@ -360,6 +360,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant-bouncer"
+version = "0.1.0"
+dependencies = [
+ "ant-library",
+ "ant-library-test",
+ "anthill-manifest",
+ "anyhow",
+ "axum",
+ "futures-util",
+ "http",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "ant-data-farm"
 version = "0.1.0"
 dependencies = [

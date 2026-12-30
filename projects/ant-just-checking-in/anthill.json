@@ -6,5 +6,9 @@
     "primary": 3250,
     "metrics": 3250
   },
-  "secrets": []
+  "secrets": [],
+  "tls": { "callers": ["service.ant-monitor"] },
+  "observability": {
+    "metrics_scrape_jobs": "metrics-scrape-jobs.yaml"
+  }
 }

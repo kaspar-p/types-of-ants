@@ -72,3 +72,5 @@ grep -q '^node_vmstat_zswpin ' <<<"$metrics" || fail "no zswap loads"
 grep -q '^node_memory_Zswapped_bytes ' <<<"$metrics" || fail "no pages zswap holds: $(grep '^node_memory_Zswap' <<<"$metrics")"
 
 echo "ant-worker-node-metrics-exporter: ok" >&2
+
+"$(git -C "$project_dir" rev-parse --show-toplevel)/scripts/exporter-mtls-test.sh" "$project_dir"

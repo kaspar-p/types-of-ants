@@ -650,6 +650,43 @@ async fn dispatch_route_proxy_update_pushes_an_internal_routes_callers() {
     );
 }
 
+/// A program behind ant-bouncer is reached through it, over mutual TLS, never on its own port.
+#[test]
+#[traced_test]
+async fn dispatch_route_proxy_update_proxies_to_the_bouncer() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = revision_of_archive(&fixture, "ant-host-agent-bouncer-v1", b"hunter2").await;
+
+    dispatch(
+        fixture.state.clone(),
+        route_dispatch(
+            "route_proxy_update",
+            &revision_id,
+            DispatchDirection::Deploy,
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        fixture.ant_gateway_config_state.routes().await,
+        vec![ant_gateway_config::route::Route {
+            visibility: ant_gateway_config::route::Visibility::Internal,
+            upstreams: vec![ant_gateway_config::route::Upstream {
+                host: "antworker001.hosts.typesofants.org".to_string(),
+                port: 3290,
+            }],
+            tls: true,
+            callers: vec![
+                "service.ant-gateway.prod".to_string(),
+                "service.ant-gateway.infra".to_string(),
+                "user.kasparpoland".to_string(),
+            ],
+            ..gateway_route("ant-host-agent", "ant-host-agent.typesofants.org")
+        }]
+    );
+}
+
 /// Global infrastructure's route is its environment's, with that environment's callers, but its
 /// certificate names it as infra.
 #[test]
@@ -992,7 +1029,9 @@ async fn dispatch_database_migration_migrates_the_database_registered_in_consul(
         name: db.config.database_name.clone(),
         user: db.config.database_user.clone(),
     };
-    ant_base_db::admin::admit_zookeeper(&database).await.unwrap();
+    ant_base_db::admin::admit_zookeeper(&database)
+        .await
+        .unwrap();
     {
         let (owner, connection) = database
             .config(&database.user)
@@ -1085,7 +1124,7 @@ async fn dispatch_database_migration_migrates_the_database_registered_in_consul(
     assert!(!row.get::<_, bool>(2));
 }
 
-/// A revision whose anthill.json has observability.log_metrics and alerts.
+/// A revision whose anthill.json has observability.log_metrics, alerts and metrics_scrape_jobs.
 async fn observability_revision(fixture: &Fixture) -> String {
     revision_of_archive(fixture, "ant-host-agent-observability-v1", b"hunter2").await
 }
@@ -1196,7 +1235,7 @@ async fn dispatch_observability_log_metrics_unwind_without_previous_revision_rem
 }
 
 /// A project whose anthill.json has observability gets its steps where the test services.json runs
-/// it, beta and prod: log metrics in each environment, alerts in prod only.
+/// it, beta and prod: log metrics in each environment, alerts and scrape jobs in prod only.
 #[test]
 #[traced_test]
 async fn service_artifact_returns_200_observability_project_gets_observability_steps() {
@@ -1219,6 +1258,7 @@ async fn service_artifact_returns_200_observability_project_gets_observability_s
     for (step, count) in [
         ("observability_log_metrics", 2),
         ("observability_alerts", 1),
+        ("observability_metrics_scrape_jobs", 1),
     ] {
         let steps = nodes.iter().filter(|n| n.event.contains(step)).count();
         assert_eq!(
@@ -1285,8 +1325,12 @@ async fn dispatch_observability_alerts_moves_them_with_the_projects_role() {
         )
         .await
         .unwrap();
-    let revision_id =
-        revision_of_archive(&fixture, "ant-host-agent-infra-observability-v1", b"hunter2").await;
+    let revision_id = revision_of_archive(
+        &fixture,
+        "ant-host-agent-infra-observability-v1",
+        b"hunter2",
+    )
+    .await;
 
     dispatch(
         fixture.state.clone(),
@@ -1361,6 +1405,88 @@ async fn dispatch_observability_alerts_unwind_without_previous_revision_removes_
     .unwrap();
 
     assert_eq!(fixture.state.consul.get(ALERTS_KEY).await.unwrap(), None);
+}
+
+const METRICS_SCRAPE_JOBS_KEY: &str =
+    "typesofants/observability/metrics_scrape_jobs/prod/ant-host-agent";
+
+fn metrics_scrape_jobs_dispatch(revision_id: &str, direction: DispatchDirection) -> Dispatch {
+    Dispatch {
+        direction,
+        revision_id: revision_id.to_string(),
+        node: Node {
+            node_id: "test-node-metrics-scrape-jobs".to_string(),
+            revision_id: revision_id.to_string(),
+            event: serde_json::json!({
+                "type": "observability_metrics_scrape_jobs",
+                "service_id": "ant-host-agent",
+                "environment": "prod",
+            })
+            .to_string(),
+            state: "executable".to_string(),
+            resource_key: None,
+        },
+    }
+}
+
+/// The project's scrape jobs go to Consul as it wrote them, for ant-monitor to fill in its own
+/// Consul agent.
+#[test]
+#[traced_test]
+async fn dispatch_observability_metrics_scrape_jobs_puts_the_jobs_in_consul() {
+    let fixture = Fixture::new(function_name!()).await;
+    let revision_id = observability_revision(&fixture).await;
+
+    dispatch(
+        fixture.state.clone(),
+        metrics_scrape_jobs_dispatch(&revision_id, DispatchDirection::Deploy),
+    )
+    .await
+    .unwrap();
+
+    let value = fixture
+        .state
+        .consul
+        .get(METRICS_SCRAPE_JOBS_KEY)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_contains!(value, "job_name: \"ant-host-agent probes\"");
+    assert_contains!(value, "server: \"${CONSUL_ADDRESS}\"");
+}
+
+/// A revision that no longer declares scrape jobs takes the previous ones away.
+#[test]
+#[traced_test]
+async fn dispatch_observability_metrics_scrape_jobs_removes_what_the_manifest_dropped() {
+    let fixture = Fixture::new(function_name!()).await;
+    fixture
+        .state
+        .consul
+        .put(
+            METRICS_SCRAPE_JOBS_KEY,
+            "scrape_configs:\n  - job_name: ant-host-agent\n",
+        )
+        .await
+        .unwrap();
+    let dropping = revision_with_secret(&fixture, b"hunter2").await;
+
+    dispatch(
+        fixture.state.clone(),
+        metrics_scrape_jobs_dispatch(&dropping, DispatchDirection::Deploy),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        fixture
+            .state
+            .consul
+            .get(METRICS_SCRAPE_JOBS_KEY)
+            .await
+            .unwrap(),
+        None
+    );
 }
 
 /// Every record in the zone, as (name, content, proxied).

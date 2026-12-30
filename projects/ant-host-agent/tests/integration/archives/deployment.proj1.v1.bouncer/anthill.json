@@ -1,0 +1,11 @@
+{
+  "project": "ant-host-agent",
+  "build": "makefile",
+  "ports": {
+    "metrics": 4001,
+    "bouncer": 4002
+  },
+  "tls": {
+    "callers": []
+  }
+}

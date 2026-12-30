@@ -985,6 +985,82 @@ async fn disable_service_returns_200_removes_the_identity() {
     assert!(!tls_dir(&fixture).exists());
 }
 
+/// proj1 behind ant-bouncer: anthill.json `ports.bouncer`, in front of its metrics port.
+async fn install_with_bouncer(fixture: &TestFixture, version: &str) {
+    install_archive(fixture, "deployment.proj1.v1.bouncer", version).await
+}
+
+/// ant-bouncer runs beside the program, in its installation, as its identity, and stops and
+/// starts with it.
+#[test]
+#[traced_test]
+async fn enable_service_returns_200_runs_a_bouncer_in_front_of_the_program() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_with_bouncer(&fixture, "v1").await;
+    issue(&fixture);
+
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    assert_eq!(
+        fixture
+            .systemd
+            .unit("proj1-bouncer.service")
+            .map(|u| (u.enabled, u.active)),
+        Some((true, "active".to_string()))
+    );
+    let bouncer = std::fs::read_to_string(fixture.unit_dir.join("proj1-bouncer.service")).unwrap();
+    let root = fixture.install_root_dir.display();
+    assert_contains!(bouncer, "PartOf=proj1.service\n");
+    assert_contains!(
+        bouncer,
+        &format!("ExecStart={root}/ant-host-agent/current/ant-bouncer\n")
+    );
+    assert_contains!(bouncer, &format!("WorkingDirectory={root}/proj1/current\n"));
+    assert_contains!(
+        bouncer,
+        &format!(
+            "Environment=TYPESOFANTS_TLS_DIR={}\n",
+            tls_dir(&fixture).display()
+        )
+    );
+    assert_eq!(fixture.systemd.unit("proj1.service"), running("v1.1"));
+}
+
+#[test]
+#[traced_test]
+async fn enable_service_returns_200_removes_the_bouncer_its_manifest_dropped() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_with_bouncer(&fixture, "v1").await;
+    install_with_identity(&fixture, "v2").await;
+    issue(&fixture);
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    assert_eq!(enable(&fixture, "v2").await, StatusCode::OK);
+
+    assert_eq!(fixture.systemd.unit("proj1-bouncer.service"), None);
+    assert!(!fixture.unit_dir.join("proj1-bouncer.service").exists());
+}
+
+#[test]
+#[traced_test]
+async fn disable_service_returns_200_removes_the_bouncer() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_with_bouncer(&fixture, "v1").await;
+    issue(&fixture);
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    let response = fixture
+        .client
+        .delete("/service/service")
+        .json(&json!({ "service_id": "proj1" }))
+        .send()
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(fixture.systemd.unit("proj1-bouncer.service"), None);
+    assert!(!fixture.unit_dir.join("proj1-bouncer.service").exists());
+}
+
 /// A service gone from the host takes its secrets with it: nothing of it is left in the
 /// credstore.
 #[test]

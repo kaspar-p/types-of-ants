@@ -1,0 +1,38 @@
+# Every postgres database (archetype postgres in its anthill.json), probed through the postgres
+# exporter on its own host, this project, which runs on every host. ant-monitor scrapes it
+# (anthill.json observability.metrics_scrape_jobs).
+scrape_configs:
+  - job_name: "ant-measuring-the-database postgres"
+    metrics_path: /probe
+    scheme: https
+    tls_config:
+      ca_file: "${TLS_DIR}/roots.pem"
+      cert_file: "${TLS_DIR}/cert.pem"
+      key_file: "${TLS_DIR}/key.pem"
+      server_name: "service.ant-measuring-the-database.${ROLE}"
+    params:
+      auth_module: [typesofants-monitoring]
+    consul_sd_configs:
+      - server: "${CONSUL_ADDRESS}"
+        tags: ["typesofants:service"]
+    relabel_configs:
+      - source_labels: [__meta_consul_service_metadata_archetype]
+        regex: "postgres"
+        action: keep
+      # The database as the exporter next to it reaches it, in typesofants, every database's
+      # (ant_library::db's DATABASE).
+      - source_labels: [__meta_consul_service_port]
+        regex: "(.+)"
+        replacement: "postgres://127.0.0.1:$1/typesofants"
+        target_label: __param_target
+      # This project's port, see its anthill.json.
+      - source_labels: [__meta_consul_address]
+        regex: "(.+)"
+        replacement: "$1:3244"
+        target_label: __address__
+      - source_labels: [__meta_consul_service]
+        target_label: job
+      - source_labels: [__meta_consul_node]
+        target_label: instance
+      - source_labels: [__meta_consul_service_metadata_role]
+        target_label: role

@@ -8,6 +8,7 @@ set -euo pipefail
 
 rendered="$1"
 project_dir="$(cd "$(dirname "$0")/.." && pwd)"
+consul-template() { "$(git -C "$project_dir" rev-parse --show-toplevel)/scripts/consul-template.sh" "$project_dir" "$@"; }
 work="$(mktemp -d)"
 vector_pid=""
 cleanup() {

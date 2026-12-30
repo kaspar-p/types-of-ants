@@ -543,20 +543,26 @@ async fn build_artifact<'a>(
 
 /// The files anthill.json's `observability` names, into the artifact at the same paths, where
 /// ant-zookeeper reads them to put in Consul during the project's deploy. Each is checked against
-/// the config of the service that loads it, which would refuse to start with a bad one. Their tests
-/// are run by hand, like `cargo test`.
+/// the config of the service that loads it, which would refuse to start with a bad one, by its
+/// `scripts/validate.sh <field> <file>`. Their tests are run by hand, like `cargo test`.
 async fn package_observability(
     repository_root: &Path,
     project_src: &Path,
     observability: &AnthillObservability,
     dest: &Path,
 ) -> Result<(), anyhow::Error> {
-    // Each file and the project whose config loads it, which has the script that checks it.
+    // Each file, its anthill.json field, and the project whose config loads it, which has the
+    // script that checks it.
     let checked = [
-        (&observability.log_metrics, "ant-lumberjack"),
-        (&observability.alerts, "ant-monitor"),
+        (&observability.log_metrics, "log_metrics", "ant-lumberjack"),
+        (&observability.alerts, "alerts", "ant-monitor"),
+        (
+            &observability.metrics_scrape_jobs,
+            "metrics_scrape_jobs",
+            "ant-monitor",
+        ),
     ];
-    for (file, consumer) in checked {
+    for (file, field, consumer) in checked {
         let Some(file) = file else {
             continue;
         };
@@ -568,6 +574,7 @@ async fn package_observability(
             .join("scripts")
             .join("validate.sh");
         let output = tokio::process::Command::new(&validate)
+            .arg(field)
             .arg(&path)
             .output()
             .await
@@ -581,10 +588,10 @@ async fn package_observability(
         }
     }
 
-    for file in [&observability.log_metrics, &observability.alerts]
-        .into_iter()
-        .flatten()
-    {
+    for (file, _, _) in checked {
+        let Some(file) = file else {
+            continue;
+        };
         let to = dest.join(file);
         if let Some(parent) = to.parent() {
             tokio::fs::create_dir_all(parent).await?;
@@ -676,6 +683,7 @@ mod test {
         AnthillObservability {
             log_metrics: Some(log_metrics.to_string()),
             alerts: None,
+            metrics_scrape_jobs: None,
         }
     }
 
@@ -743,6 +751,7 @@ mod test {
             &AnthillObservability {
                 log_metrics: None,
                 alerts: Some("alerts.yaml".to_string()),
+                metrics_scrape_jobs: None,
             },
             dest.path(),
         )
@@ -751,6 +760,63 @@ mod test {
 
         assert!(format!("{err:#}").contains("alerts.yaml"), "{err:#}");
         assert!(!dest.path().join("alerts.yaml").exists());
+    }
+
+    fn metrics_scrape_jobs(path: &str) -> AnthillObservability {
+        AnthillObservability {
+            log_metrics: None,
+            alerts: None,
+            metrics_scrape_jobs: Some(path.to_string()),
+        }
+    }
+
+    /// The artifact holds the scrape jobs at the path anthill.json names, where ant-zookeeper
+    /// reads them.
+    #[tokio::test]
+    async fn package_observability_packs_the_metrics_scrape_jobs() {
+        let (project, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let jobs = "scrape_configs:\n  - job_name: mine\n    consul_sd_configs:\n      - server: \"${CONSUL_ADDRESS}\"\n";
+        std::fs::write(project.path().join("metrics-scrape-jobs.yaml"), jobs).unwrap();
+
+        package_observability(
+            &repository_root(),
+            project.path(),
+            &metrics_scrape_jobs("metrics-scrape-jobs.yaml"),
+            dest.path(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(dest.path().join("metrics-scrape-jobs.yaml")).unwrap(),
+            jobs
+        );
+    }
+
+    /// Jobs Prometheus can't load would stop it from reloading, they never leave the build.
+    #[tokio::test]
+    async fn package_observability_refuses_invalid_metrics_scrape_jobs() {
+        let (project, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(
+            project.path().join("metrics-scrape-jobs.yaml"),
+            "scrape_configs:\n  - job_name: mine\n    scrape_interval: often\n",
+        )
+        .unwrap();
+
+        let err = package_observability(
+            &repository_root(),
+            project.path(),
+            &metrics_scrape_jobs("metrics-scrape-jobs.yaml"),
+            dest.path(),
+        )
+        .await
+        .unwrap_err();
+
+        assert!(
+            format!("{err:#}").contains("metrics-scrape-jobs.yaml"),
+            "{err:#}"
+        );
+        assert!(!dest.path().join("metrics-scrape-jobs.yaml").exists());
     }
 
     /// A binary's needed glibc versions are named in its dynamic string table, like a linker

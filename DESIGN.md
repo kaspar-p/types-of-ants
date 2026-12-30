@@ -116,7 +116,8 @@ flowchart LR
   only that role's log lines, their metrics tagged `role`. ant-lumberjack's
   consul-template renders every key into Vector's config and reloads it.
   `anthill build` packs the file and validates it with
-  `ant-lumberjack/scripts/validate.sh`; the tests next to it run with
+  `ant-lumberjack/scripts/validate.sh log_metrics <file>`, each consumer's
+  script taking the anthill.json field first; the tests next to it run with
   `ant-lumberjack/tests/run.sh`.
 - `observability.alerts` (Prometheus rules) gets an `observability_alerts` step
   in prod only, after the hosts: one Prometheus evaluates every environment's
@@ -130,6 +131,19 @@ flowchart LR
   Prometheus. `anthill build` validates it with
   `ant-monitor/scripts/validate.sh` (promtool). ant-monitor's own `alerts.yaml`
   holds the platform-wide alerts.
+- `observability.metrics_scrape_jobs` (Prometheus `scrape_configs`) gets an
+  `observability_metrics_scrape_jobs` step in prod only, after the alerts, for
+  targets a project's own metrics port doesn't cover, like an exporter's
+  probes. It puts the file as written at
+  `typesofants/observability/metrics_scrape_jobs/{role}/{project}`. Jobs are
+  named `{project}` or `{project} <more>`, ant-zookeeper refuses others, and
+  find their targets with `server: "${CONSUL_ADDRESS}"`, which ant-monitor's
+  prometheus.yml.ctmpl fills in with its Consul agent as it renders every key.
+  A target serving mutual TLS gets a `tls_config` with `${TLS_DIR}`, filled in
+  with ant-monitor's identity's directory, and
+  `server_name: "service.{project}.${ROLE}"`, `${ROLE}` filled in from the key.
+  `anthill build` validates it with `ant-monitor/scripts/validate.sh`
+  (promtool); `ant-monitor/tests/run.sh` checks the targets.
 - ant-zookeeper-db has no pipeline, it runs on the laptop and its migrations
   are applied by hand with `projects/ant-zookeeper-db/scripts/migrate.sh dev`.
 

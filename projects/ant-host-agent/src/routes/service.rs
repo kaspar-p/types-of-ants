@@ -44,6 +44,11 @@ fn unit_name(service_id: &str) -> String {
     format!("{service_id}.service")
 }
 
+/// ant-bouncer's unit, serving mutual TLS in front of the service's program.
+fn bouncer_unit_name(service_id: &str) -> String {
+    format!("{service_id}-bouncer.service")
+}
+
 fn socket_name(service_id: &str) -> String {
     format!("{service_id}.socket")
 }
@@ -388,6 +393,54 @@ async fn identity_written(credstore_dir: &Path, service_id: &str, wait: Duration
     true
 }
 
+/// ant-bouncer in the service's installation, which reads its anthill.json there, serving as its
+/// identity. Part of the service's unit: it stops and restarts with it, so it reads each version's
+/// anthill.json. ant-bouncer ships with the agent.
+fn bouncer_unit_file_content(service_id: &str, install_root_dir: &Path, tls_dir: &Path) -> String {
+    let current = install_root_dir.join(service_id).join("current");
+    format!(
+        "[Unit]
+Description={service_id}'s mutual TLS, in front of its program
+PartOf={}
+
+[Service]
+Type=simple
+EnvironmentFile={}
+Environment={TLS_DIR_VAR}={}
+ExecStart={}
+WorkingDirectory={}
+Slice={SLICE_NAME}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+",
+        unit_name(service_id),
+        current.join(".env").display(),
+        tls_dir.display(),
+        install_root_dir
+            .join(AGENT_SERVICE_ID)
+            .join("current")
+            .join("ant-bouncer")
+            .display(),
+        current.display(),
+    )
+}
+
+/// Stops and removes a service's ant-bouncer. Already gone is fine.
+async fn remove_bouncer_unit(
+    systemd: &dyn Systemd,
+    unit_dir: &Path,
+    service_id: &str,
+) -> Result<(), anyhow::Error> {
+    let unit = bouncer_unit_name(service_id);
+    systemd.disable_unit_file(&unit).await?;
+    systemd.stop_unit(&unit).await?;
+    systemd.reset_failed_unit(&unit).await?;
+    remove_unit_file(&unit_dir.join(&unit))
+}
+
 /// The socket holding every port the project listens on, across its process's restarts.
 fn socket_unit_file_content(service_id: &str, ports: &[u16]) -> String {
     let listen: String = ports
@@ -565,6 +618,30 @@ async fn ensure_systemd(
         changed = true;
     }
 
+    let bouncer_path = unit_dir.join(bouncer_unit_name(service_id));
+    let mut start_bouncer = false;
+    if manifest.ports.as_ref().is_some_and(|p| p.bouncer.is_some()) {
+        let content = bouncer_unit_file_content(
+            service_id,
+            install_root_dir,
+            &tls_dir(credstore_dir, service_id),
+        );
+        if write_unit_file(&bouncer_path, &content)? {
+            info!(
+                "The bouncer {} didn't exist or was outdated",
+                bouncer_path.display()
+            );
+            systemd.enable_unit_file(&bouncer_path).await?;
+            changed = true;
+            start_bouncer = true;
+        }
+        start_bouncer = start_bouncer || !systemd.is_active(&bouncer_unit_name(service_id)).await?;
+    } else if bouncer_path.exists() {
+        info!("{service_id} has no bouncer, removing its bouncer");
+        remove_bouncer_unit(systemd, unit_dir, service_id).await?;
+        changed = true;
+    }
+
     if changed {
         systemd.reload().await?;
     } else {
@@ -579,6 +656,12 @@ async fn ensure_systemd(
     }
     if start_reload {
         let unit = reload_path_name(service_id);
+        if let Err(e) = systemd.restart_unit(&unit).await? {
+            anyhow::bail!("{unit} didn't start: {e:?}");
+        }
+    }
+    if start_bouncer {
+        let unit = bouncer_unit_name(service_id);
         if let Err(e) = systemd.restart_unit(&unit).await? {
             anyhow::bail!("{unit} didn't start: {e:?}");
         }
@@ -1077,6 +1160,7 @@ async fn disable_service(
     remove_socket(systemd, &state.unit_dir, &req.service_id).await?;
     remove_identity_unit(systemd, &state.unit_dir, &req.service_id).await?;
     remove_reload_units(systemd, &state.unit_dir, &req.service_id).await?;
+    remove_bouncer_unit(systemd, &state.unit_dir, &req.service_id).await?;
     // A copy of its secrets or its certificate would work until they were changed or expired.
     let credstore = service_credstore_dir(&state.credstore_dir, &req.service_id);
     match std::fs::remove_dir_all(&credstore) {

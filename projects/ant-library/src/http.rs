@@ -23,6 +23,23 @@ use crate::{
     tls::{self, Files, Stamp},
 };
 
+/// A client to the service itself on this host's `port`, and the base URL to join paths to: as
+/// `identity` over mutual TLS, asking for its own name, which it admits among its callers, or over
+/// plain HTTP without one, as in `ah dev`. Built from the files as they are now, so a caller
+/// keeping one across a renewal builds it again.
+pub fn own(
+    port: u16,
+    identity: Option<&Files>,
+) -> Result<(reqwest::Client, String), anyhow::Error> {
+    match identity {
+        Some(files) => Ok((
+            tls::client(files, "127.0.0.1")?,
+            format!("https://{}:{port}", files.name()?),
+        )),
+        None => Ok((reqwest::Client::new(), format!("http://127.0.0.1:{port}"))),
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("no {0} in Consul")]

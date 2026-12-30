@@ -119,13 +119,22 @@ async fn main() {
         .unwrap_or_else(|e| panic!("failed to listen on {primary_port}: {e:#}"));
 
     // The backups stop with the process, once the server has drained. Every database in Consul
-    // each hour, so a new one is backed up from its first hour.
+    // each hour, so a new one is backed up from its first hour. It posts to its own port as
+    // itself, which its anthill.json admits alone.
     let backup_sd = sd.clone();
+    let identity = ant_library::tls::Files::from_env();
     tokio::spawn(async move {
-        let client = reqwest::Client::new();
-
         loop {
             info!("Creating periodic backup...");
+            // Built each hour, from the certificate as it is after any renewal.
+            let (client, base) = match ant_library::http::own(primary_port, identity.as_ref()) {
+                Ok(own) => own,
+                Err(e) => {
+                    error!("ANT-ERR-231: no client to its own port: {e:#}");
+                    sleep(Duration::ZERO.add_hours(1)).await;
+                    continue;
+                }
+            };
 
             let databases = backup_sd.databases().await.unwrap_or_else(|e| {
                 error!("ANT-ERR-213: listing the databases in Consul: {e:#}");
@@ -133,7 +142,7 @@ async fn main() {
             });
             for project in databases {
                 let res = client
-                    .post(format!("http://{}:{}/backup", addr.ip(), addr.port()))
+                    .post(format!("{base}/backup"))
                     .json(&BackupRequest {
                         source_project: project.to_string(),
                     })

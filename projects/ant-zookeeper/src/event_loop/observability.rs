@@ -1,5 +1,6 @@
 //! A project's anthill.json `observability`, put in Consul during its own deploy, where the
-//! consumers render it into their config: ant-lumberjack the log metrics, ant-monitor the alerts.
+//! consumers render it into their config: ant-lumberjack the log metrics, ant-monitor the alerts
+//! and the scrape jobs.
 
 use std::collections::BTreeMap;
 
@@ -24,6 +25,10 @@ pub const LOG_METRICS_PREFIX: &str = "typesofants/observability/log_metrics";
 /// Every project's alert rules, `prod/{project}` under it. ant-monitor's alerts.yaml.ctmpl reads
 /// them.
 pub const ALERTS_PREFIX: &str = "typesofants/observability/alerts";
+
+/// Every project's scrape jobs, `prod/{project}` under it, as the project wrote them. ant-monitor's
+/// prometheus.yml.ctmpl reads them.
+pub const METRICS_SCRAPE_JOBS_PREFIX: &str = "typesofants/observability/metrics_scrape_jobs";
 
 /// The project whose alerts are the platform-wide ones, named for what they're about, like
 /// `host.down`, instead of after it.
@@ -166,6 +171,30 @@ pub(crate) fn scope_alerts(alerts: &str, project: &str) -> Result<String, anyhow
     Ok(scoped)
 }
 
+/// `jobs`, Prometheus scrape jobs, checked to share ant-monitor's one config: nothing but
+/// `scrape_configs`, each job named `{project}` or `{project} <more>`, names having to be unique in
+/// a config. Kept as written: ant-monitor's template fills in its Consul agent, `${CONSUL_ADDRESS}`.
+pub(crate) fn scope_metrics_scrape_jobs(
+    jobs: &str,
+    project: &str,
+) -> Result<String, anyhow::Error> {
+    let config: BTreeMap<String, Vec<Value>> =
+        serde_norway::from_str(jobs).context("parse the scrape jobs")?;
+    if let Some(other) = config.keys().find(|k| *k != "scrape_configs") {
+        anyhow::bail!("scrape jobs are scrape_configs, not {other}");
+    }
+    for job in config.get("scrape_configs").into_iter().flatten() {
+        let name = job
+            .get("job_name")
+            .and_then(Value::as_str)
+            .context("a scrape job has no job_name")?;
+        if name != project && !name.starts_with(&format!("{project} ")) {
+            anyhow::bail!("scrape job {name} isn't named {project} or \"{project} <more>\"");
+        }
+    }
+    Ok(jobs.to_string())
+}
+
 /// One kind of a project's observability: which file anthill.json names, and how it's prepared
 /// for the config every project shares.
 struct Contribution {
@@ -184,6 +213,12 @@ const ALERTS: Contribution = Contribution {
     what: "alerts",
     file: |o| o.alerts.clone(),
     scope: |content, _, project| scope_alerts(content, project),
+};
+
+const METRICS_SCRAPE_JOBS: Contribution = Contribution {
+    what: "scrape jobs",
+    file: |o| o.metrics_scrape_jobs.clone(),
+    scope: |content, _, project| scope_metrics_scrape_jobs(content, project),
 };
 
 /// Puts `revision`'s file of `contribution` at `{prefix}/{role}/{project}` in Consul, or removes
@@ -282,11 +317,32 @@ pub async fn push_alerts_step(
     .await
 }
 
+/// The observability_metrics_scrape_jobs step, see push_step. Prod only, the DAG has no step
+/// elsewhere.
+pub async fn push_metrics_scrape_jobs_step(
+    state: &AntZookeeperState,
+    deployed: &str,
+    revision: Option<&str>,
+    project: &str,
+    environment: &str,
+) -> Result<(), anyhow::Error> {
+    push_step(
+        state,
+        METRICS_SCRAPE_JOBS,
+        METRICS_SCRAPE_JOBS_PREFIX,
+        deployed,
+        revision,
+        project,
+        environment,
+    )
+    .await
+}
+
 #[cfg(test)]
 mod test {
     use serde_json::{json, Value};
 
-    use super::{scope_alerts, scope_log_metrics};
+    use super::{scope_alerts, scope_log_metrics, scope_metrics_scrape_jobs};
 
     /// The transforms as ant-lumberjack's template places them, under its `transforms:`.
     fn rendered(scoped: &str) -> Value {
@@ -449,5 +505,31 @@ groups:
         .unwrap_err();
 
         assert!(format!("{err:#}").contains("rules"), "{err:#}");
+    }
+
+    /// Jobs are named after their project, `{project}` or `{project} <more>`, so two projects'
+    /// can't collide: Prometheus refuses a config naming a job twice.
+    #[test]
+    fn scope_metrics_scrape_jobs_refuses_jobs_not_named_after_the_project() {
+        let jobs = "scrape_configs:\n  - job_name: ant-just-checking-in-probes\n";
+
+        let err = scope_metrics_scrape_jobs(jobs, "ant-just-checking-in").unwrap_err();
+
+        assert!(
+            format!("{err:#}").contains("ant-just-checking-in-probes"),
+            "{err:#}"
+        );
+    }
+
+    /// The rest of Prometheus's config is ant-monitor's, a project only adds scrape jobs.
+    #[test]
+    fn scope_metrics_scrape_jobs_refuses_anything_but_scrape_configs() {
+        let err = scope_metrics_scrape_jobs(
+            "remote_write:\n  - url: http://elsewhere\n",
+            "ant-just-checking-in",
+        )
+        .unwrap_err();
+
+        assert!(format!("{err:#}").contains("remote_write"), "{err:#}");
     }
 }

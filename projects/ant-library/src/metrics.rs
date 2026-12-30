@@ -347,16 +347,7 @@ impl Telemetry {
         listener: tokio::net::TcpListener,
         identity: Option<crate::tls::Files>,
     ) -> tokio::task::JoinHandle<()> {
-        let mtls = identity.map(|files| {
-            crate::tls::Mtls::new(
-                &self.service,
-                files,
-                crate::tls::Callers::new(
-                    vec![format!("service.{}", crate::identity::MONITOR_SERVICE_ID)],
-                    crate::sd::Role::Infra.as_str(),
-                ),
-            )
-        });
+        let mtls = identity.map(|files| crate::tls::Mtls::new(&self.service, files, scrapers()));
         let router = self.metrics_router();
         tokio::spawn(async move {
             if let Err(e) = crate::serve::serve_another(listener, router, mtls).await {
@@ -364,6 +355,15 @@ impl Telemetry {
             }
         })
     }
+}
+
+/// Who may read a metrics port: ant-monitor's Prometheus alone, whichever role the service is.
+/// ant-bouncer admits the same in front of a program that can't serve TLS.
+pub fn scrapers() -> crate::tls::Callers {
+    crate::tls::Callers::new(
+        vec![format!("service.{}", crate::identity::MONITOR_SERVICE_ID)],
+        crate::sd::Role::Infra.as_str(),
+    )
 }
 
 struct PoolCollector(Arc<crate::db::ConnectionPool>);

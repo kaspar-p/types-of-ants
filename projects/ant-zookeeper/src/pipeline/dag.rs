@@ -13,6 +13,8 @@ pub struct ProjectConfig {
     pub has_alerts: bool,
     /// anthill.json `observability.log_metrics`.
     pub has_log_metrics: bool,
+    /// anthill.json `observability.metrics_scrape_jobs`.
+    pub has_metrics_scrape_jobs: bool,
     pub beta_hosts: Vec<String>,
     pub prod_hosts: Vec<String>,
 }
@@ -342,6 +344,29 @@ async fn build_env_dag(
         chain_tip = vec![n];
     }
 
+    // Prod only, like the alerts: one Prometheus scrapes every environment.
+    if config.has_metrics_scrape_jobs && environment == ServiceEnv::Prod {
+        let n = engine
+            .add_node(
+                pipeline_id,
+                node(
+                    DeploymentEvent::ObservabilityMetricsScrapeJobs {
+                        service_id: config.project_id.clone(),
+                        environment: environment.to_string(),
+                    },
+                    Some(DeploymentResource::ObservabilityMetricsScrapeJobs {
+                        service_id: id(&config.project_id),
+                    }),
+                    no_unwind(),
+                ),
+            )
+            .await?;
+        for prev in &chain_tip {
+            engine.add_edge(prev, &n).await?;
+        }
+        chain_tip = vec![n];
+    }
+
     // Last: the gateway only sends traffic to hosts that already serve the new version, and DNS
     // only points at the gateway once it serves the name. Separate steps, separate failures: the
     // gateway and Cloudflare.
@@ -432,6 +457,7 @@ mod tests {
             has_database: false,
             has_routes: false,
             has_alerts: false,
+            has_metrics_scrape_jobs: false,
             has_log_metrics: false,
             beta_hosts: vec!["w2".to_string()],
             prod_hosts: vec!["w1".to_string(), "w3".to_string(), "w4".to_string()],
@@ -507,6 +533,7 @@ mod tests {
             has_database: true,
             has_routes: false,
             has_alerts: false,
+            has_metrics_scrape_jobs: false,
             has_log_metrics: false,
             beta_hosts: vec!["w2".to_string()],
             prod_hosts: vec!["w1".to_string()],
@@ -574,6 +601,7 @@ mod tests {
             has_routes: true,
             has_alerts: true,
             has_log_metrics: true,
+            has_metrics_scrape_jobs: true,
             beta_hosts: vec!["w2".to_string()],
             prod_hosts: vec!["w1".to_string()],
         };
@@ -584,12 +612,13 @@ mod tests {
         let edges = f.engine.edges(&pipeline_id).await.unwrap();
 
         // Per env: host steps → database_migration → analytics_sync_schema
-        //   → observability_log_metrics → observability_alerts (prod only) → route_proxy_update
-        //   → route_dns_update
+        //   → observability_log_metrics → observability_alerts (prod only)
+        //   → observability_metrics_scrape_jobs (prod only) → route_proxy_update → route_dns_update
         // Beta: 4 host + 1 migration + 1 sync + 1 log metrics + 2 route = 9
         // Gate: 1
-        // Prod: 4 host + 1 migration + 1 sync + 1 log metrics + 1 alerts + 2 route = 10
-        assert_eq!(nodes.len(), 20);
+        // Prod: 4 host + 1 migration + 1 sync + 1 log metrics + 1 alerts + 1 scrape jobs + 2 route
+        //   = 11
+        assert_eq!(nodes.len(), 21);
 
         let find = |ty: &str, env: &str| {
             nodes
@@ -632,8 +661,17 @@ mod tests {
             &find("observability_log_metrics", "prod"),
             &alerts[0].node_id
         ));
+
+        // Scrape jobs only in prod: one Prometheus scrapes every environment.
+        let scrape_jobs: Vec<_> = nodes
+            .iter()
+            .filter(|n| n.event.contains("observability_metrics_scrape_jobs"))
+            .collect();
+        assert_eq!(scrape_jobs.len(), 1);
+        assert!(scrape_jobs[0].event.contains("prod"));
+        assert!(edge(&alerts[0].node_id, &scrape_jobs[0].node_id));
         assert!(edge(
-            &alerts[0].node_id,
+            &scrape_jobs[0].node_id,
             &find("route_proxy_update", "prod")
         ));
     }
@@ -649,6 +687,7 @@ mod tests {
             has_database: false,
             has_routes: true,
             has_alerts: false,
+            has_metrics_scrape_jobs: false,
             has_log_metrics: false,
             beta_hosts: vec![],
             prod_hosts: vec!["w1".to_string()],
@@ -689,6 +728,7 @@ mod tests {
             has_database: false,
             has_routes: false,
             has_alerts: false,
+            has_metrics_scrape_jobs: false,
             has_log_metrics: false,
             beta_hosts: vec![],
             prod_hosts: vec!["w1".to_string(), "w2".to_string(), "w3".to_string()],
@@ -743,6 +783,7 @@ mod tests {
             has_database: false,
             has_routes: false,
             has_alerts: false,
+            has_metrics_scrape_jobs: false,
             has_log_metrics: false,
             beta_hosts: vec![],
             prod_hosts: vec!["w1".to_string()],

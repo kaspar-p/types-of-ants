@@ -84,3 +84,5 @@ if grep -q '^namedprocess_namegroup_thread_' <<<"$metrics"; then
 fi
 
 echo "ant-worker-process-exporter: ok" >&2
+
+"$(git -C "$project_dir" rev-parse --show-toplevel)/scripts/exporter-mtls-test.sh" "$project_dir"

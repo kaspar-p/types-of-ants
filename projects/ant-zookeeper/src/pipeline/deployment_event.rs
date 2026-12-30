@@ -46,6 +46,12 @@ pub enum DeploymentEvent {
         service_id: String,
         environment: String,
     },
+    /// Put the project's anthill.json `observability.metrics_scrape_jobs` in Consul, where
+    /// ant-monitor reads it. Prod only.
+    ObservabilityMetricsScrapeJobs {
+        service_id: String,
+        environment: String,
+    },
     DatabaseMigration {
         service_id: String,
         environment: String,

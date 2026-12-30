@@ -138,7 +138,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] `bug` **`service_registration_returns_400_path_traversal_service_id`
       flakes.** In a full `cargo test -p ant-host-agent --test integration`
       its request failed to send (`axum_test_client.rs:127`, the `send`
-      unwrap); alone, and in the next full run, it passed. Seen 2026-12-30 1x.
+      unwrap); alone, and in the next full run, it passed. Seen 2026-12-30 2x.
 - [ ] `knowledge` **`ah tool secret` can't delete a secret.** A retired
       service's secrets were taken out of secrets-db by removing
       `projects/ant-zookeeper/dev-fs/dev-fs/secrets-db/<env>/<name>.secret.age`.
@@ -237,7 +237,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] `env` **`git stash` takes other sessions' uncommitted work along.** I
       stashed to compare a test against HEAD; another session's .gitignore and
       design-doc edits went with it until the pop. Compare with a worktree
-      instead. Seen 2026-12-28 1x.
+      instead. Seen 2026-12-28 1x, 2026-12-30 1x (from a project directory, to
+      check prettier; it also swapped files under a background cargo test).
 - [ ] `env` **A cargo run piped into `| head` before a second command hid a
       compile error.** `cargo clippy ... | grep | head -40; cargo test ... |
       grep` printed only warnings, so I took the test run for finished; the
@@ -331,7 +332,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       --include=*.md` or `*.tsx` fails "no matches found" before grep runs;
       quote it, `--include='*.md'`. Seen 2026-12-26 5x, 2026-12-28 4x
       (`*.rs`, an unquoted `build/tmp.project.build/*/` that matched
-      nothing, and `ls .github/workflows/*` when the directory is absent).
+      nothing, and `ls .github/workflows/*` when the directory is absent),
+      2026-12-30 6x (`*.json`, `*.rs`, `dashboards/*.json`, `tsconfig*.json`).
 - [ ] `knowledge` **macOS sed has no `\b`.** A `s/word\b/.../` silently
       matches nothing there; use Python or perl for word-boundary renames. Seen
       2026-12-26 2x: a `ConsulKv` rename did nothing.
@@ -446,8 +448,13 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       then 255 twice with "child process exited with code -1", and systemd
       restarted it. Each start replays the WAL for 45s, so Prometheus was
       unready about 2 minutes. No OOM in antworker005's logs, and its
-      ant-host-agent was not deploying at 02:55:39. Cause unknown.
-      Seen 2026-12-30 1x.
+      ant-host-agent was not deploying at 02:55:39. Cause unknown. Again at
+      18:39:25 and 18:40:36 during ant-measuring-the-database's deploy:
+      Prometheus logged "Received an OS signal, exiting gracefully...
+      signal=terminated" before consul-template's "child process exited with
+      code -1", so something signals Prometheus itself, not consul-template;
+      ant-host-agent sends no signals. The second start discarded an out of
+      sequence mmapped chunk file. Seen 2026-12-30 3x.
 - [ ] `knowledge` **`ah tool logs ant-monitor` reads `role="prod"`**, but a
       global_infrastructure project's lines are `role="infra"`: it answers
       "No lines". `ant-monitor:infra` works. The mTLS design says `ah` reads
@@ -678,13 +685,6 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Seeing the page
 
-- [ ] `knowledge` **react-tooltip 6 measures a tooltip's first show before it
-      applies the `border` prop,** so the first show sits 2px lower than later
-      ones, and a synthetic mouseover sometimes never opens it while `isOpen` and
-      the DevTools hover do. Measuring only `isOpen` probes hid it. Seen
-      2026-12-26 1x.
-
-- [ ] **No browser an agent can drive.** Only the Chrome CLI
 - [ ] `knowledge` **eslint's `react-hooks/purity` refuses `Date.now()` in a
       Server Component too,** even an async page that renders per request.
       ant-zookeeper-fe's home page reads the clock in `listDeployments` instead,
@@ -693,6 +693,13 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       ant-zookeeper:prod/...` fails.** Its API answers on localhost:3235 in dev.
       Seen 2026-12-30 1x.
 
+- [ ] `knowledge` **react-tooltip 6 measures a tooltip's first show before it
+      applies the `border` prop,** so the first show sits 2px lower than later
+      ones, and a synthetic mouseover sometimes never opens it while `isOpen` and
+      the DevTools hover do. Measuring only `isOpen` probes hid it. Seen
+      2026-12-26 1x.
+
+- [ ] **No browser an agent can drive.** Only the Chrome CLI
       (`--headless --screenshot`, `--dump-dom`): no clicking or navigation, a
       fixed viewport, and cropping with `sips` after guessing pixel offsets from
       a downscaled image.
@@ -1181,7 +1188,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **`cargo fmt -p <crate>` formats every file in the crate**, not the ones
       changed: it rewrapped an `ensure!` in ant-base-db's untouched `health.rs`.
       Run `rustfmt <file>` on the files you edit instead. Seen 2026-12-24 2x,
-      `cargo fmt --all` the second time.
+      `cargo fmt --all` the second time, 2026-12-30 1x (ten files in
+      ant-library and ant-zookeeper).
 - [ ] **`rg` is a zsh function here, not a binary**: Python's
       `subprocess.run(["rg", ...])` fails with FileNotFoundError. Scripts use
       `grep -r`.
@@ -1519,4 +1527,11 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       deploys at 21:20, 21:50 (ant-monitor-fe's image import) and 22:20
       (ant-data-farm) on 2026-12-29, and each other agent logged "Failed
       fallback TCP ping: timeout 1s" to 192.168.1.164:3246 until it settled.
-      Seen 2026-12-29 3x.
+      Seen 2026-12-29 3x, 2026-12-30 2x (ant-monitor-fe at 18:01 and 18:10,
+      with ant-monitor-fe.log.errors and two handshake EOFs on 006's agent).
+- [ ] `knowledge` **`ah deploy` runs on whatever code `ah dev ant-zookeeper` was
+      started with.** I changed `event_loop/routes.rs` and deployed
+      ant-monitor-fe with the ant-zookeeper started hours before: the gateway
+      kept proxying to Grafana's old port and answered 502 until I restarted it
+      and deployed again. Restart it after changing ant-zookeeper.
+      Seen 2026-12-30 1x.

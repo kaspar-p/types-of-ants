@@ -4,6 +4,8 @@
   "build": "makefile",
   "cluster": "global_infrastructure",
   "ports": {
-    "metrics": 3278
-  }
+    "metrics": 3278,
+    "bouncer": 3290
+  },
+  "tls": { "callers": [] }
 }

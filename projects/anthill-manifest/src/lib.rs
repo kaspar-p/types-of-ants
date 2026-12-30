@@ -89,6 +89,14 @@ pub struct AnthillObservability {
     /// environment's series: an alert's `role` label says which one it's about. Alerts are named
     /// `{project}.snake_case.nested`.
     pub alerts: Option<String>,
+
+    /// Prometheus scrape jobs (`scrape_configs:`), scraped by ant-monitor, for targets the
+    /// project's own metrics port doesn't cover, like an exporter's probes. Applied in prod, one
+    /// Prometheus scraping every environment. Jobs are named `{project}` or `{project} <more>`, and
+    /// find their targets in ant-monitor's Consul agent, written `server: "${CONSUL_ADDRESS}"`.
+    /// They reach a target serving mutual TLS as ant-monitor, its identity's directory written
+    /// `${TLS_DIR}`, asking for `service.{project}.${ROLE}`, the project's role.
+    pub metrics_scrape_jobs: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -334,6 +342,13 @@ pub struct Ports {
     /// A database's hand: the container next to it, on its image, that dumps it. ant-backing-it-up
     /// finds it in Consul, as the database's `hand_port`.
     pub hand: Option<u16>,
+
+    /// ant-bouncer's, in front of a program that can't serve mutual TLS, like ebpf_exporter. The
+    /// project then has exactly one other port, primary or metrics or both, which its program
+    /// listens on at 127.0.0.1 only; ant-bouncer serves this one as the project's identity and
+    /// forwards to it, and Consul has this one in the other's place
+    /// (docs/design/2026-12-13-mtls.md, ant-bouncer).
+    pub bouncer: Option<u16>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
@@ -453,6 +468,32 @@ impl AnthillManifest {
         matches!(self.archetype, Some(AnthillArchetype::Webservice))
     }
 
+    /// The port ant-bouncer forwards to, the program's on 127.0.0.1, for a project with a
+    /// `bouncer` port.
+    pub fn behind_bouncer(&self) -> Option<u16> {
+        let ports = self.ports.as_ref()?;
+        ports.bouncer?;
+        ports.primary.or(ports.metrics.as_ref().map(|m| m.port()))
+    }
+
+    /// ant-bouncer's port, when it's in front of `port`.
+    pub fn bouncer_in_front_of(&self, port: u16) -> Option<u16> {
+        match self.behind_bouncer() == Some(port) {
+            true => self.ports.as_ref().and_then(|p| p.bouncer),
+            false => None,
+        }
+    }
+
+    /// Where callers reach the project's primary port, and whether over mutual TLS: ant-bouncer's
+    /// port in front of it, or the port as the project serves it. None without one.
+    pub fn primary_endpoint(&self) -> Option<(u16, bool)> {
+        let primary = self.ports.as_ref()?.primary?;
+        Some(match self.bouncer_in_front_of(primary) {
+            Some(bouncer) => (bouncer, true),
+            None => (primary, self.tls.as_ref().is_some_and(|tls| tls.serves())),
+        })
+    }
+
     /// Every port the project listens on, each once: what its socket unit holds.
     pub fn listen_ports(&self) -> Vec<u16> {
         let mut ports: Vec<u16> = self
@@ -531,6 +572,33 @@ impl AnthillManifest {
             );
         }
 
+        if let Some(bouncer) = self.ports.as_ref().and_then(|p| p.bouncer) {
+            anyhow::ensure!(
+                self.tls.is_some(),
+                "{} has ports.bouncer without tls: ant-bouncer serves as the project's identity",
+                self.project
+            );
+            let ports = self.ports.as_ref().expect("a bouncer port is a port");
+            let mut others: Vec<u16> = [ports.primary, ports.metrics.as_ref().map(|m| m.port())]
+                .into_iter()
+                .flatten()
+                .collect();
+            others.dedup();
+            anyhow::ensure!(
+                others.len() == 1
+                    && ports.config.is_none()
+                    && ports.hand.is_none()
+                    && others[0] != bouncer,
+                "{}'s ports.bouncer fronts exactly one other port, primary or metrics or both",
+                self.project
+            );
+            anyhow::ensure!(
+                !self.is_webservice(),
+                "{} is a webservice with ports.bouncer: it serves mutual TLS itself",
+                self.project
+            );
+        }
+
         if matches!(self.archetype, Some(AnthillArchetype::Postgres { .. })) {
             // Its clients log in by their certificates, and its hand serves mutual TLS as it.
             anyhow::ensure!(
@@ -573,8 +641,8 @@ mod test {
     use std::path::PathBuf;
 
     use crate::{
-        AnthillArchetype, AnthillManifest, AnthillSecret, AnthillSecretFormat,
-        Route, RouteVisibility,
+        AnthillArchetype, AnthillManifest, AnthillSecret, AnthillSecretFormat, Route,
+        RouteVisibility,
     };
 
     fn route(domain: &str) -> Route {
@@ -590,6 +658,87 @@ mod test {
             "tls": tls,
         }))
         .unwrap()
+    }
+
+    /// ebpf_exporter's metrics, behind ant-bouncer: the program listens on the metrics port.
+    #[test]
+    fn bouncer_in_front_of_the_metrics_port_is_valid() {
+        let manifest = with_tls(
+            serde_json::json!({ "callers": [] }),
+            serde_json::json!({ "metrics": 3278, "bouncer": 3290 }),
+        );
+
+        manifest.validate().unwrap();
+        assert_eq!(manifest.behind_bouncer(), Some(3278));
+    }
+
+    /// Grafana's one port, its pages and its metrics, behind ant-bouncer.
+    #[test]
+    fn bouncer_in_front_of_one_port_both_primary_and_metrics_is_valid() {
+        let manifest = with_tls(
+            serde_json::json!({ "callers": ["service.ant-gateway"] }),
+            serde_json::json!({ "primary": 3243, "metrics": 3243, "bouncer": 3292 }),
+        );
+
+        manifest.validate().unwrap();
+        assert_eq!(manifest.behind_bouncer(), Some(3243));
+    }
+
+    #[test]
+    fn primary_endpoint_is_the_primary_port_as_it_serves_it() {
+        let plain: AnthillManifest = serde_json::from_value(serde_json::json!({
+            "project": "ant-on-the-web",
+            "build": "makefile",
+            "ports": { "primary": 3231 },
+        }))
+        .unwrap();
+        let tls = with_tls(
+            serde_json::json!({ "callers": ["user.*"] }),
+            serde_json::json!({ "primary": 3245 }),
+        );
+        let none = with_tls(
+            serde_json::json!({ "callers": [] }),
+            serde_json::json!({ "metrics": 3266 }),
+        );
+
+        assert_eq!(plain.primary_endpoint(), Some((3231, false)));
+        assert_eq!(tls.primary_endpoint(), Some((3245, true)));
+        assert_eq!(none.primary_endpoint(), None);
+    }
+
+    /// Callers reach ant-bouncer, over mutual TLS, never the program behind it.
+    #[test]
+    fn primary_endpoint_is_the_bouncer_in_front_of_the_primary_port() {
+        let manifest = with_tls(
+            serde_json::json!({ "callers": ["service.ant-gateway"] }),
+            serde_json::json!({ "primary": 3243, "metrics": 3243, "bouncer": 3292 }),
+        );
+
+        assert_eq!(manifest.primary_endpoint(), Some((3292, true)));
+    }
+
+    /// ant-bouncer forwards to one program port; another would be on the network without it.
+    #[test]
+    fn bouncer_beside_two_other_ports_is_invalid() {
+        let manifest = with_tls(
+            serde_json::json!({ "callers": [] }),
+            serde_json::json!({ "primary": 3285, "metrics": 3286, "bouncer": 3292 }),
+        );
+
+        assert!(manifest.validate().is_err());
+    }
+
+    /// ant-bouncer serves as the project's identity, which a project without `tls` has none of.
+    #[test]
+    fn bouncer_without_tls_is_invalid() {
+        let manifest: AnthillManifest = serde_json::from_value(serde_json::json!({
+            "project": "ant-worker-ebpf-exporter",
+            "build": "makefile",
+            "ports": { "metrics": 3278, "bouncer": 3290 },
+        }))
+        .unwrap();
+
+        assert!(manifest.validate().is_err());
     }
 
     #[test]
