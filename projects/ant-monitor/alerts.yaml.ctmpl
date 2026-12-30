@@ -8,7 +8,9 @@
        server error it answers, from its request counter, unless it's a database. Any one error
        alerts. A counter that wasn't there 10 minutes ago, like a route's first 500 or a service's
        first error line, starts at 1, which increase() can't see, so it counts from 0; `* 1` drops
-       the metric name for `or`. Prometheus's templates are written out as they are. */ -}}
+       the metric name for `or`. Each keeps firing an hour after its last error, so errors minutes
+       apart are one alert rather than a firing and a resolved email each. Prometheus's templates
+       are written out as they are. */ -}}
 groups:
 {{- range tree "typesofants/observability/alerts" }}
   # {{ .Key }}
@@ -33,6 +35,7 @@ groups:
             ) * 1
             or increase(ant_lumberjack_log_errors_total{service="{{ $name }}"}[10m])
           ) > 0
+        keep_firing_for: 1h
         labels:
           severity: critical
           project: {{ $name }}
@@ -50,6 +53,7 @@ groups:
             or increase({__name__=~".*http_requests_total", job="{{ $name }}", {{ $status }}=~"5.."}[10m])
 {{- end }}
           ) > 0
+        keep_firing_for: 1h
         labels:
           severity: critical
           project: {{ $name }}

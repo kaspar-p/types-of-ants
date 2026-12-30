@@ -154,13 +154,24 @@ tests:
           - exp_labels: {severity: critical, instance: antworker005, service: logrotate}
             exp_annotations: {summary: "antworker005 logged 1 errors from logrotate in 10 minutes, see ah tool logs logrotate:host --host antworker005 --level error"}
 
-  - name: a host's error line stops alerting 10 minutes later
+  # One email for errors 20 minutes apart, not a firing and a resolved one for each.
+  - name: a host's error lines 20 minutes apart are one alert, until an hour after the last
     interval: 1m
     input_series:
       - series: 'ant_lumberjack_log_errors_total{job="ant-lumberjack", instance="antworker005", service="kernel", role="host"}'
-        values: "0 1x30"
+        values: "0 1x19 2x19 3x80"
     alert_rule_test:
-      - eval_time: 25m
+      - eval_time: 38m
+        alertname: host.log.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: antworker005, service: kernel}
+            exp_annotations: {summary: "antworker005 logged 1 errors from kernel in 10 minutes, see ah tool logs kernel:host --host antworker005 --level error"}
+      - eval_time: 105m
+        alertname: host.log.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: antworker005, service: kernel}
+            exp_annotations: {summary: "antworker005 logged 1 errors from kernel in 10 minutes, see ah tool logs kernel:host --host antworker005 --level error"}
+      - eval_time: 115m
         alertname: host.log.errors
         exp_alerts: []
 

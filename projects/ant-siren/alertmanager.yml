@@ -11,8 +11,9 @@ global:
 
 route:
   receiver: email
-  group_by: ["alertname", "job", "instance"]
-  # Related alerts that fire together arrive as one email.
+  # One email per cause, listing every instance it's on: a restart of ant-sawmill that 7 hosts'
+  # ant-lumberjack log errors about is one email, not 7.
+  group_by: ["alertname"]
   group_wait: 30s
   group_interval: 5m
   repeat_interval: 4h

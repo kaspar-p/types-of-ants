@@ -105,8 +105,9 @@ In the `hosts` group of `projects/ant-monitor/alerts.yaml`:
   counters on disk, across reboots, so only new errors alert: a disk with old
   ones doesn't alert forever.
 - **`host.log.errors`** (critical): any line at `error` with `role="host"` in
-  the last 10 minutes, per host and `service`, a counter's first one included.
-  It covers what has no counter of its own: SD card timeouts, I/O errors on
+  the last 10 minutes, per host and `service`, a counter's first one included,
+  firing until an hour after the last one so errors minutes apart are one
+  alert. It covers what has no counter of its own: SD card timeouts, I/O errors on
   other filesystems, the OOM killer, and the host's units' errors.
 - **`host.ssh.unknown_key`** (critical): an SSH login in the last 10 minutes by
   any key but the laptop's, or by none, per host, user, method and key, the

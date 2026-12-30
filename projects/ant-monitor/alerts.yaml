@@ -75,6 +75,7 @@ groups:
       # and its units', which ant-lumberjack counts under the kernel or the unit's name. A
       # service's own are its built-in {service}.log.errors, see alerts.yaml.ctmpl. A counter that
       # wasn't there 10 minutes ago starts at 1, which increase() can't see, so it counts from 0.
+      # Like a service's, it keeps firing an hour after the last error.
       - alert: host.log.errors
         expr: >
           sum by (instance, service) (
@@ -84,6 +85,7 @@ groups:
             ) * 1
             or increase(ant_lumberjack_log_errors_total{role="host"}[10m])
           ) > 0
+        keep_firing_for: 1h
         labels:
           severity: critical
         annotations:

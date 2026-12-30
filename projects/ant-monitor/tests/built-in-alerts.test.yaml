@@ -42,13 +42,24 @@ tests:
         alertname: ant-archive-storage.log.errors
         exp_alerts: []
 
-  - name: a logged error stops alerting 10 minutes later
+  # One email for errors 20 minutes apart, not a firing and a resolved one for each.
+  - name: logged errors 20 minutes apart are one alert, until an hour after the last
     interval: 1m
     input_series:
       - series: 'ant_lumberjack_log_errors_total{job="ant-lumberjack", instance="antworker003", service="ant-archive-storage", role="prod"}'
-        values: "0 1x30"
+        values: "0 1x19 2x19 3x80"
     alert_rule_test:
-      - eval_time: 25m
+      - eval_time: 38m
+        alertname: ant-archive-storage.log.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, project: ant-archive-storage, instance: antworker003, role: prod}
+            exp_annotations: {summary: "ant-archive-storage logged 1 errors in 10 minutes on antworker003 in prod, see ah tool logs ant-archive-storage:prod --level error"}
+      - eval_time: 105m
+        alertname: ant-archive-storage.log.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, project: ant-archive-storage, instance: antworker003, role: prod}
+            exp_annotations: {summary: "ant-archive-storage logged 1 errors in 10 minutes on antworker003 in prod, see ah tool logs ant-archive-storage:prod --level error"}
+      - eval_time: 115m
         alertname: ant-archive-storage.log.errors
         exp_alerts: []
 
@@ -63,6 +74,26 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, project: ant-archive-storage, role: prod}
             exp_annotations: {summary: "ant-archive-storage answered 1 server errors in 10 minutes in prod"}
+
+  - name: server errors 20 minutes apart are one alert, until an hour after the last
+    interval: 1m
+    input_series:
+      - series: 'ant_archive_storage_http_requests_total{job="ant-archive-storage", instance="antworker003", role="prod", method="PUT", route="/{*key}", status="500"}'
+        values: "0 1x19 2x19 3x80"
+    alert_rule_test:
+      - eval_time: 38m
+        alertname: ant-archive-storage.http.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, project: ant-archive-storage, role: prod}
+            exp_annotations: {summary: "ant-archive-storage answered 1 server errors in 10 minutes in prod"}
+      - eval_time: 105m
+        alertname: ant-archive-storage.http.errors
+        exp_alerts:
+          - exp_labels: {severity: critical, project: ant-archive-storage, role: prod}
+            exp_annotations: {summary: "ant-archive-storage answered 1 server errors in 10 minutes in prod"}
+      - eval_time: 115m
+        alertname: ant-archive-storage.http.errors
+        exp_alerts: []
 
   # Each status a route answers starts its own counter at 1.
   - name: a route's first server error alerts
