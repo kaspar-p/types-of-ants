@@ -1,5 +1,6 @@
 use crate::fixture::{FixtureOptions, TestFixture};
 use ant_library::secret::{format::Text, load_secret};
+use ant_on_the_web::ants::{DeclineAntRequest, SuggestionRequest, SuggestionResponse};
 use http::StatusCode;
 use serde_json::json;
 
@@ -532,4 +533,192 @@ async fn twilio_webhook_returns_400_signed_for_another_host() {
         saved_twilio_webhooks(&fixture).await,
         Vec::<serde_json::Value>::new()
     );
+}
+
+/// Texts the number as `from`, signed as Twilio signs, and returns the TwiML Twilio is answered.
+async fn text(fixture: &TestFixture, message_sid: &str, from: &str, body: &str) -> String {
+    let params = [
+        ("MessageSid", message_sid),
+        ("AccountSid", "AC00000000000000000000000000000001"),
+        ("MessagingServiceSid", "MG00000000000000000000000000000001"),
+        ("From", from),
+        ("To", "+15555550100"),
+        ("Body", body),
+    ];
+    let token = load_secret("twilio_auth_token")
+        .unwrap()
+        .parse::<Text>()
+        .unwrap()
+        .0;
+    let sig = make_twilio_signature(TWILIO_URL, &params, &token);
+
+    let res = fixture
+        .client
+        .post("/api/webhooks/twilio")
+        .header("host", TWILIO_HOST)
+        .header("x-twilio-signature", &sig)
+        .form(&params)
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["content-type"], "text/xml");
+    res.text().await
+}
+
+/// The TwiML that texts `message` back to whoever texted.
+fn reply(message: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><Response><Message>{message}</Message></Response>"#
+    )
+}
+
+const NO_REPLY: &str = r#"<?xml version="1.0" encoding="UTF-8"?><Response></Response>"#;
+
+/// The unreleased ants with this content, each by who suggested it.
+async fn suggested_by(fixture: &TestFixture, content: &str) -> Vec<String> {
+    fixture
+        .state
+        .dao
+        .ants
+        .get_unreleased(10_000, 0)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|ant| ant.ant_name == content)
+        .map(|ant| ant.created_by_username)
+        .collect()
+}
+
+#[tokio::test]
+async fn twilio_webhook_returns_200_submits_ant_from_unknown_number() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+
+    let twiml = text(&fixture, "SM1", "+15555550123", "an ant who texts").await;
+
+    assert_eq!(twiml, reply("typesofants.org: ant submitted"));
+    assert_eq!(
+        suggested_by(&fixture, "an ant who texts").await,
+        vec!["nobody".to_string()]
+    );
+}
+
+/// "ant" anywhere, in any case, even inside another word.
+#[tokio::test]
+async fn twilio_webhook_returns_200_submits_ant_in_any_case() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+
+    let twiml = text(&fixture, "SM1", "+15555550123", "GIANT Elephant").await;
+
+    assert_eq!(twiml, reply("typesofants.org: ant submitted"));
+    assert_eq!(
+        suggested_by(&fixture, "GIANT Elephant").await,
+        vec!["nobody".to_string()]
+    );
+}
+
+#[tokio::test]
+async fn twilio_webhook_returns_200_ignores_text_without_ant() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+
+    let twiml = text(&fixture, "SM1", "+15555550123", "hello there").await;
+
+    assert_eq!(twiml, NO_REPLY);
+    assert_eq!(
+        suggested_by(&fixture, "hello there").await,
+        Vec::<String>::new()
+    );
+}
+
+/// A text from a user's number is their suggestion, numbered among every ant they ever
+/// suggested, from the site too, declined ones included.
+#[tokio::test]
+async fn twilio_webhook_returns_200_numbers_ant_from_users_number() {
+    let (fixture, cookie) = TestFixture::with_admin_auth(FixtureOptions::new()).await;
+    let suggested: SuggestionResponse = fixture
+        .client
+        .post("/api/ants/suggest")
+        .header("Cookie", &cookie)
+        .json(&SuggestionRequest {
+            suggestion_content: "an ant from the site".to_string(),
+        })
+        .send()
+        .await
+        .json()
+        .await;
+    let res = fixture
+        .client
+        .post("/api/ants/decline")
+        .header("Cookie", &cookie)
+        .json(&DeclineAntRequest {
+            ant_id: suggested.ant.ant_id,
+        })
+        .send()
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let twiml = text(&fixture, "SM1", "+11112223333", "an ant from a phone").await;
+
+    assert_eq!(twiml, reply("typesofants.org: ant #2 submitted"));
+    assert_eq!(
+        suggested_by(&fixture, "an ant from a phone").await,
+        vec!["user".to_string()]
+    );
+}
+
+#[tokio::test]
+async fn twilio_webhook_returns_200_refuses_ant_too_long() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+    let long = format!("ant{}", "s".repeat(98));
+
+    let twiml = text(&fixture, "SM1", "+15555550123", &long).await;
+
+    assert_eq!(twiml, reply("typesofants.org: ant too long!"));
+    assert_eq!(suggested_by(&fixture, &long).await, Vec::<String>::new());
+}
+
+/// Twilio may deliver one text more than once: it's one ant, and each delivery gets its reply.
+#[tokio::test]
+async fn twilio_webhook_returns_200_one_ant_per_message() {
+    let (fixture, _) = TestFixture::with_auth(FixtureOptions::new()).await;
+
+    let first = text(&fixture, "SM1", "+11112223333", "an ant sent twice").await;
+    let second = text(&fixture, "SM1", "+11112223333", "an ant sent twice").await;
+
+    assert_eq!(first, reply("typesofants.org: ant #1 submitted"));
+    assert_eq!(second, reply("typesofants.org: ant #1 submitted"));
+    assert_eq!(
+        suggested_by(&fixture, "an ant sent twice").await,
+        vec!["user".to_string()]
+    );
+}
+
+/// One text every two seconds from a number: one sooner is saved, not submitted, not answered.
+/// The test clock moves one second each time the server reads it.
+#[tokio::test]
+async fn twilio_webhook_returns_200_ignores_texts_within_two_seconds() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+
+    let first = text(&fixture, "SM1", "+15555550123", "the first ant").await;
+    let second = text(&fixture, "SM2", "+15555550123", "the second ant").await;
+    let third = text(&fixture, "SM3", "+15555550123", "the third ant").await;
+
+    assert_eq!(first, reply("typesofants.org: ant submitted"));
+    assert_eq!(second, NO_REPLY);
+    assert_eq!(third, reply("typesofants.org: ant submitted"));
+    assert_eq!(
+        suggested_by(&fixture, "the second ant").await,
+        Vec::<String>::new()
+    );
+    assert_eq!(saved_twilio_webhooks(&fixture).await.len(), 3);
+}
+
+#[tokio::test]
+async fn twilio_webhook_returns_200_throttles_each_number_alone() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+
+    let first = text(&fixture, "SM1", "+15555550123", "an ant from one").await;
+    let second = text(&fixture, "SM2", "+15555550124", "an ant from another").await;
+
+    assert_eq!(first, reply("typesofants.org: ant submitted"));
+    assert_eq!(second, reply("typesofants.org: ant submitted"));
 }

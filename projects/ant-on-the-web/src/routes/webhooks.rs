@@ -1,3 +1,4 @@
+use ant_data_farm::{ant_texts::AntText, AntDataFarmClient};
 use ant_library::routes::Routes;
 use ant_library::secret::{format::Text, load_secret};
 use axum::{
@@ -12,13 +13,14 @@ use axum::{
     Json,
 };
 use base64::Engine;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::Deserialize;
 use serde_json::json;
 use tracing::debug;
 
 use crate::{
+    ants::{check_suggested_content, SuggestedContentLength},
     err::AntOnTheWebError,
     state::{ApiRoutes, ApiState, InnerApiState},
 };
@@ -127,9 +129,9 @@ fn stripe_signature_valid(secret: &str, header: &str, payload: &[u8], now: i64) 
 const EMPTY_TWIML: &str = r#"<?xml version="1.0" encoding="UTF-8"?><Response></Response>"#;
 
 /// Every webhook Twilio sends, a text someone sent us or what became of one we sent, saved whole
-/// once its signature proves Twilio sent it.
+/// once its signature proves Twilio sent it, before anything else is done with it.
 async fn twilio_webhook(
-    State(InnerApiState { dao, .. }): ApiState,
+    State(InnerApiState { dao, clock, .. }): ApiState,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
     body: Bytes,
@@ -156,13 +158,69 @@ async fn twilio_webhook(
 
     let payload = serde_json::Value::Object(
         fields
-            .into_iter()
-            .map(|(name, value)| (name, serde_json::Value::String(value)))
+            .iter()
+            .map(|(name, value)| (name.clone(), serde_json::Value::String(value.clone())))
             .collect(),
     );
     dao.twilio_webhooks.save(&payload).await?;
 
-    Ok(([(CONTENT_TYPE, "text/xml")], EMPTY_TWIML).into_response())
+    let twiml = match answer_text(&dao, clock.now(), &fields).await? {
+        None => EMPTY_TWIML.to_string(),
+        // Every answer is ours, nothing the texter wrote, so none needs escaping.
+        Some(message) => format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><Response><Message>{message}</Message></Response>"#
+        ),
+    };
+    Ok(([(CONTENT_TYPE, "text/xml")], twiml).into_response())
+}
+
+/// What to text back to a text received at `at`, from its webhook's fields. A text with "ant"
+/// anywhere in it, in any case, is an ant suggestion: from a user's number theirs, from any other
+/// number nobody's. One that's only a delivery status has no body and gets no answer.
+async fn answer_text(
+    dao: &AntDataFarmClient,
+    at: DateTime<Utc>,
+    fields: &[(String, String)],
+) -> Result<Option<String>, AntOnTheWebError> {
+    let field = |name: &str| {
+        fields
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|(_, value)| value.as_str())
+    };
+    let (Some(message_sid), Some(from), Some(body)) =
+        (field("MessageSid"), field("From"), field("Body"))
+    else {
+        return Ok(None);
+    };
+    if !body.to_lowercase().contains("ant") {
+        return Ok(None);
+    }
+
+    let user = dao.users.get_one_by_phone_number(from).await?;
+    let suggester = match &user {
+        Some(user) => user.clone(),
+        None => dao.users.get_nobody().await?,
+    };
+    let checked = check_suggested_content(body);
+    let suggestion = checked.is_ok().then_some((body, &suggester.user_id));
+
+    let received = dao
+        .ant_texts
+        .receive(message_sid, from, at, suggestion)
+        .await?;
+
+    let message = match (received, checked) {
+        (AntText::Throttled, _) => return Ok(None),
+        (_, Err(SuggestedContentLength::TooShort)) => "typesofants.org: ant too short!".to_string(),
+        (_, Err(SuggestedContentLength::TooLong)) => "typesofants.org: ant too long!".to_string(),
+        (AntText::Received(Some(ant_id)), Ok(())) if user.is_some() => {
+            let number = dao.ants.get_suggestion_number(&ant_id).await?;
+            format!("typesofants.org: ant #{number} submitted")
+        }
+        (AntText::Received(_), Ok(())) => "typesofants.org: ant submitted".to_string(),
+    };
+    Ok(Some(message))
 }
 
 /// Whether `signature` is Twilio's for this request: HMAC-SHA1, keyed with the account's auth

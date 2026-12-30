@@ -114,6 +114,12 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       test typing the fixture's number as `(111) 222-3333`, without `+1`, got
       400; the fixture's fake area code is the trap.
 
+- [ ] `bug` **`AntId` and `UserId` can't be bound to a `uuid` parameter.**
+      `lib::Id` derives `ToSql`/`FromSql` without `#[postgres(transparent)]`,
+      so binding `&Some(ant_id)` fails at run time with "cannot convert between
+      ... Id and the Postgres type uuid"; every query binds `.0` instead. Seen
+      2026-12-30 1x.
+
 ## Commands
 
 - [ ] `env` **`ah dev ant-siren` stayed in the foreground and wrote no
@@ -362,7 +368,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       skipped the CPU test and missed it.
 - [ ] **`ssh antworker001` doesn't resolve.** Hosts are
       `antworker001.hosts.typesofants.org`; the short name works only in `ah`.
-      Seen 2026-12-27 1x.
+      Seen 2026-12-27 1x, 2026-12-30 1x.
 - [ ] **Next's standalone server drops idle connections after 5s.** Node's
       default `keepAliveTimeout`, unless `KEEP_ALIVE_TIMEOUT` is set, while the
       gateway's upstream pool kept them for nginx's default 60s.
@@ -440,6 +446,12 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       longer theirs (ANT-ERR-071, 072). ant-host-agent's eviction then removed
       `.1` and the docker image tag `.2` runs, so the unit couldn't start; that
       eviction is fixed, the duplicate runs aren't. Seen 2026-12-26 1x.
+
+- [ ] `knowledge` **A new ant-data-farm migration reaches prod only with
+      `ah deploy ant-data-farm`.** `connect_discovered` takes migration dirs,
+      but ant-on-the-web passes none; the `database_migration` step of the
+      postgres archetype's pipeline applies them. I told the user deploying
+      ant-on-the-web would migrate. Seen 2026-12-30 1x.
 
 ## Running the stack safely
 
@@ -683,6 +695,11 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       migration its code needed (2026-12-26 06:45 vs 06:55 UTC). Seen 2026-12-26
       1x.
 
+- [ ] `knowledge` **An ant-on-the-web integration test that gets a 500 shows no
+      server error.** The log only reaches the output with
+      `#[tracing_test::traced_test]` on the test, added and removed again to
+      read one `ANT-ERR-056`. Seen 2026-12-30 2x.
+
 ## Seeing the page
 
 - [ ] `knowledge` **eslint's `react-hooks/purity` refuses `Date.now()` in a
@@ -814,6 +831,14 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       in their own directory.
 
 ## Noise
+
+- [ ] `knowledge` **ant-siren's emails can arrive hours after it sent them.**
+      Alert emails kept arriving at 8pm EST on 2026-12-30 while ant-siren held 0
+      alerts and its `alertmanager_notifications_total` for email hadn't grown
+      since 22:22 UTC. They were grouped per instance, a config replaced at
+      19:50 UTC, so they were sent before that and held back, most likely by
+      Mailjet's daily limit. No `ah` tool reads Mailjet, so what it's holding
+      isn't visible. Seen 2026-12-30 1x.
 
 - [ ] `bug` **ant-lumberjack's counters vanish 5 minutes after their last
       increment.** Vector's prometheus_exporter stamps each sample with the
@@ -1188,8 +1213,8 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **`cargo fmt -p <crate>` formats every file in the crate**, not the ones
       changed: it rewrapped an `ensure!` in ant-base-db's untouched `health.rs`.
       Run `rustfmt <file>` on the files you edit instead. Seen 2026-12-24 2x,
-      `cargo fmt --all` the second time, 2026-12-30 1x (ten files in
-      ant-library and ant-zookeeper).
+      `cargo fmt --all` the second time, 2026-12-30 2x (ten files in
+      ant-library and ant-zookeeper; three in ant-on-the-web).
 - [ ] **`rg` is a zsh function here, not a binary**: Python's
       `subprocess.run(["rg", ...])` fails with FileNotFoundError. Scripts use
       `grep -r`.

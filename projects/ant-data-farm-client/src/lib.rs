@@ -1,6 +1,7 @@
 mod dao;
 
 pub use crate::dao::dao_trait::DaoTrait;
+pub use crate::dao::daos::ant_texts;
 pub use crate::dao::daos::ants;
 use crate::dao::daos::api_tokens::ApiTokensDao;
 use crate::dao::daos::github_stats::GitHubStatsDao;
@@ -14,8 +15,8 @@ pub use crate::dao::daos::verifications;
 pub use crate::dao::daos::web_actions;
 
 use crate::dao::daos::{
-    ants::AntsDao, hosts::HostsDao, newsletter::NewsletterDao, releases::ReleasesDao,
-    tweets::TweetsDao, twilio_webhooks::TwilioWebhooksDao, users::UsersDao,
+    ant_texts::AntTextsDao, ants::AntsDao, hosts::HostsDao, newsletter::NewsletterDao,
+    releases::ReleasesDao, tweets::TweetsDao, twilio_webhooks::TwilioWebhooksDao, users::UsersDao,
     verifications::VerificationsDao, web_actions::WebActionsDao,
 };
 use ant_library::db::{
@@ -31,6 +32,7 @@ pub struct AntDataFarmClient {
     /// The pool every DAO queries through, for its metrics, see Telemetry::register_pool.
     pub pool: Arc<ConnectionPool>,
     pub ants: AntsDao,
+    pub ant_texts: AntTextsDao,
     pub releases: ReleasesDao,
     pub users: UsersDao,
     pub api_tokens: ApiTokensDao,
@@ -72,6 +74,7 @@ impl AntDataFarmClient {
         Ok(AntDataFarmClient {
             pool: pool.clone(),
             ants: AntsDao::new(pool.clone()).await?,
+            ant_texts: AntTextsDao::new(pool.clone()).await?,
             api_tokens: ApiTokensDao::new(pool.clone()).await?,
             releases: ReleasesDao::new(pool.clone()).await,
             tweets: TweetsDao::new(pool.clone()),

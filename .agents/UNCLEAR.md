@@ -174,9 +174,6 @@ system. Facts go in `DESIGN.md` instead.
 - [ ] Do alex01's, hisbaan01's and greg01's TLS fronts terminate TLS themselves,
       and can their owners verify a client certificate against our roots there,
       or pass the connection through to the container?
-- [ ] When will Twilio approve the 10DLC campaign? `ah tool twilio campaign`
-      said `IN_PROGRESS` on 2026-12-23. Until then, adding a phone number from
-      the profile sends a code that never arrives.
 - [ ] Why did `page_returns_200_reusing_backend_connections_seconds_later` take
       66 s and open a new backend connection once, on 2026-12-23, with the
       frontend calling ant-on-the-web over node:http? Not seen again in 11 runs

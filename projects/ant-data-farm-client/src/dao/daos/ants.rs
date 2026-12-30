@@ -6,7 +6,7 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::{fmt::Display, sync::Arc};
-use tokio_postgres::Row;
+use tokio_postgres::{GenericClient, Row};
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -622,20 +622,57 @@ impl AntsDao {
             favorited_at: None,
         };
 
-        self.pool
-            .get()
-            .await?
-            .execute(
-                "
-            insert into ant
-                (ant_id, suggested_content, ant_user_id)
-            values
-                ($1::uuid, $2, $3::uuid)
-            limit 1",
-                &[&ant.ant_id.0, &ant.ant_name, &ant.created_by.0],
-            )
-            .await?;
+        insert_unreleased_ant(
+            &**self.pool.get().await?,
+            &ant.ant_id,
+            &ant.ant_name,
+            &ant.created_by,
+        )
+        .await?;
 
         Ok(ant)
     }
+
+    /// Which of its suggester's ants this one is, counting from 1, every one they suggested by then
+    /// whatever became of it.
+    pub async fn get_suggestion_number(&self, ant: &AntId) -> Result<i64> {
+        let row = self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "
+            select count(*) as number
+            from ant this, ant earlier
+            where
+                this.ant_id = $1 and
+                earlier.ant_user_id = this.ant_user_id and
+                earlier.created_at <= this.created_at",
+                &[&ant.0],
+            )
+            .await?;
+
+        Ok(row.get("number"))
+    }
+}
+
+/// Adds a suggestion, on a connection or in a transaction it's part of.
+pub(crate) async fn insert_unreleased_ant(
+    client: &impl GenericClient,
+    ant_id: &AntId,
+    content: &str,
+    user_id: &UserId,
+) -> Result<()> {
+    client
+        .execute(
+            "
+        insert into ant
+            (ant_id, suggested_content, ant_user_id)
+        values
+            ($1::uuid, $2, $3::uuid)",
+            &[&ant_id.0, &content, &user_id.0],
+        )
+        .await?;
+
+    Ok(())
 }

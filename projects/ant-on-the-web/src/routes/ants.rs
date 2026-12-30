@@ -351,15 +351,37 @@ pub struct SuggestionResponse {
     pub ant: Ant,
 }
 
-fn validate_suggested_content(content: &str) -> Option<ValidationMessage> {
-    if content.len() < 3 || content.len() > 100 {
-        return Some(ValidationMessage::new(
-            "content",
-            "Ant content must be between 3 and 100 characters.",
-        ));
-    }
+/// Why an ant's content can't be suggested.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SuggestedContentLength {
+    TooShort,
+    TooLong,
+}
 
-    None
+const MIN_SUGGESTED_CONTENT_LENGTH: usize = 3;
+const MAX_SUGGESTED_CONTENT_LENGTH: usize = 100;
+
+/// Whether `content` is long enough to be an ant, and short enough.
+pub fn check_suggested_content(content: &str) -> Result<(), SuggestedContentLength> {
+    if content.len() < MIN_SUGGESTED_CONTENT_LENGTH {
+        Err(SuggestedContentLength::TooShort)
+    } else if content.len() > MAX_SUGGESTED_CONTENT_LENGTH {
+        Err(SuggestedContentLength::TooLong)
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_suggested_content(content: &str) -> Option<ValidationMessage> {
+    check_suggested_content(content).err().map(|_| {
+        ValidationMessage::new(
+            "content",
+            format!(
+                "Ant content must be between {MIN_SUGGESTED_CONTENT_LENGTH} and \
+                 {MAX_SUGGESTED_CONTENT_LENGTH} characters."
+            ),
+        )
+    })
 }
 
 async fn make_suggestion(
