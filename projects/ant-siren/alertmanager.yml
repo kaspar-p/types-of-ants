@@ -1,6 +1,7 @@
-# Alertmanager groups what ant-monitor (Prometheus) alerts on and emails it through Mailjet.
-# run.sh fills in the Mailjet username and where the secrets are: Alertmanager reads a password from
-# a file, but the username only inline.
+# Alertmanager groups what ant-monitor (Prometheus) alerts on, emails it through Mailjet and posts it
+# to Discord, whose messages aren't limited to Mailjet's few hundred a day. run.sh fills in the
+# Mailjet username and where the secrets are: Alertmanager reads a password and the webhook's URL,
+# which lets anyone holding it post, from files, but the username only inline.
 global:
   smtp_smarthost: "in-v3.mailjet.com:587"
   smtp_from: "ant-siren <alerts@typesofants.org>"
@@ -10,7 +11,7 @@ global:
   resolve_timeout: 5m
 
 route:
-  receiver: email
+  receiver: kaspar
   # One email per cause, listing every instance it's on: a restart of ant-sawmill that 7 hosts'
   # ant-lumberjack log errors about is one email, not 7.
   group_by: ["alertname"]
@@ -19,13 +20,16 @@ route:
   repeat_interval: 4h
   routes:
     - matchers: ['severity="critical"']
-      receiver: email
+      receiver: kaspar
       repeat_interval: 1h
 
 receivers:
-  - name: email
+  - name: kaspar
     email_configs:
       - to: "kaspar+alerts@typesofants.org"
+        send_resolved: true
+    discord_configs:
+      - webhook_url_file: "{{SECRETS_DIR}}/ant_siren_discord_webhook_url.secret"
         send_resolved: true
 
 inhibit_rules:

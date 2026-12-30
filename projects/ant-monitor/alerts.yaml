@@ -137,7 +137,8 @@ groups:
         annotations:
           summary: "Prometheus can't scrape {{ $labels.job }} on {{ $labels.instance }}"
 
-      # Email can't say email is broken: this shows in ant-siren and Grafana.
+      # Each of ant-siren's integrations says when the other is broken, and when both are, this
+      # shows in ant-siren and Grafana.
       - alert: alerts.not_delivered
         expr: sum by (integration) (increase(alertmanager_notifications_failed_total[10m])) > 0
         for: 5m

@@ -12,7 +12,8 @@
   },
   "secrets": [
     { "name": "mailjet_api_key", "format": "text" },
-    { "name": "mailjet_secret_key", "format": "text" }
+    { "name": "mailjet_secret_key", "format": "text" },
+    { "name": "ant_siren_discord_webhook_url", "format": "text" }
   ],
   "tls": {
     "callers": [
