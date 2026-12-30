@@ -90,10 +90,11 @@ async function get<T>(path: string): Promise<T | undefined> {
   return res.json();
 }
 
-export async function listDeployments(): Promise<ListDeploymentsResponse> {
+/** Every service's deployments, and readAt: when they were read, the moment their ages count to. */
+export async function listDeployments(): Promise<ListDeploymentsResponse & { readAt: number }> {
   const body = await get<ListDeploymentsResponse>("/deployment/deployments");
   if (!body) throw new Error("GET /deployment/deployments returned 404");
-  return body;
+  return { ...body, readAt: Date.now() };
 }
 
 export async function getDeployment(

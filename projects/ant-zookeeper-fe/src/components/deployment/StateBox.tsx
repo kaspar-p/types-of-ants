@@ -1,8 +1,13 @@
 import { humanize, stateColor } from "./state";
 
 /** A state label in the shape of the old UI's RevisionBox. */
-export function StateBox({ state }: { state: string }) {
-  const c = stateColor(state);
+export function StateBox({
+  state,
+  color: c = stateColor(state),
+}: {
+  state: string;
+  color?: { text: string; bg: string };
+}) {
 
   return (
     <span

@@ -1,12 +1,14 @@
 import { Deployment, listDeployments } from "@/api/zookeeper";
 import { DateTime } from "@/components/DateTime";
 import { RefreshCounter } from "@/components/RefreshCounter";
+import { byRecentDeploy } from "@/components/deployment/model";
 import { StateBox } from "@/components/deployment/StateBox";
+import { deployAgeColor } from "@/components/deployment/state";
 import { Version } from "@/components/deployment/Version";
 import Link from "next/link";
 
 /** State and version, then when it deployed or started underneath, so every card has one shape. */
-function DeploymentLink({ deployment }: { deployment: Deployment }) {
+function DeploymentLink({ deployment, now }: { deployment: Deployment; now: number }) {
   const deployed = deployment.state === "finished" && deployment.finishedAt;
 
   return (
@@ -15,7 +17,10 @@ function DeploymentLink({ deployment }: { deployment: Deployment }) {
       className="flex flex-col gap-1 border rounded-md p-1 text-black no-underline hover:bg-gray-100"
     >
       <div className="flex flex-row gap-2 items-center">
-        <StateBox state={deployment.state} />
+        <StateBox
+          state={deployment.state}
+          color={deployed ? deployAgeColor(now - new Date(deployed).getTime()) : undefined}
+        />
         <Version version={deployment.version} />
       </div>
       <div className="flex flex-row gap-1 items-center text-sm">
@@ -27,7 +32,8 @@ function DeploymentLink({ deployment }: { deployment: Deployment }) {
 }
 
 export default async function Home() {
-  const { services } = await listDeployments();
+  // The RefreshCounter reads them again every 10 seconds, so readAt stays close to now.
+  const { services, readAt: now } = await listDeployments();
 
   return (
     <div className="flex flex-col space-y-4 p-2">
@@ -43,7 +49,7 @@ export default async function Home() {
             <b>this attempt</b>
           </div>
 
-          {services.map((service) => (
+          {byRecentDeploy(services).map((service) => (
             <div
               key={service.serviceId}
               className="col-span-4 grid grid-cols-subgrid items-center min-h-11 py-1 border-t border-gray-200"
@@ -52,7 +58,7 @@ export default async function Home() {
 
               <div className="flex">
                 {service.latestFinished ? (
-                  <DeploymentLink deployment={service.latestFinished} />
+                  <DeploymentLink deployment={service.latestFinished} now={now} />
                 ) : (
                   <i className="text-gray-500">never deployed</i>
                 )}
@@ -60,7 +66,7 @@ export default async function Home() {
 
               <div className="flex">
                 {service.lastAttempt && (
-                  <DeploymentLink deployment={service.lastAttempt} />
+                  <DeploymentLink deployment={service.lastAttempt} now={now} />
                 )}
               </div>
 
@@ -69,6 +75,7 @@ export default async function Home() {
                   <DeploymentLink
                     key={deployment.deploymentId}
                     deployment={deployment}
+                    now={now}
                   />
                 ))}
               </div>

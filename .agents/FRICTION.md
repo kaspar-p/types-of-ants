@@ -679,6 +679,14 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       2026-12-26 1x.
 
 - [ ] **No browser an agent can drive.** Only the Chrome CLI
+- [ ] `knowledge` **eslint's `react-hooks/purity` refuses `Date.now()` in a
+      Server Component too,** even an async page that renders per request.
+      ant-zookeeper-fe's home page reads the clock in `listDeployments` instead,
+      as the moment the data was read. Seen 2026-12-30 1x.
+- [ ] `knowledge` **ant-zookeeper isn't in prod's Consul, so `ah curl
+      ant-zookeeper:prod/...` fails.** Its API answers on localhost:3235 in dev.
+      Seen 2026-12-30 1x.
+
       (`--headless --screenshot`, `--dump-dom`): no clicking or navigation, a
       fixed viewport, and cropping with `sips` after guessing pixel offsets from
       a downscaled image.

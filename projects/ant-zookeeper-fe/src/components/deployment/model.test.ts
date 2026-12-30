@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Node, Pipeline } from "../../api/zookeeper.ts";
-import { byEnvironment, items } from "./model.ts";
+import type { Node, Pipeline, ServiceDeployments } from "../../api/zookeeper.ts";
+import { byEnvironment, byRecentDeploy, items } from "./model.ts";
 
 let ids = 0;
 function node(type: string, fields: Record<string, string>): Node {
@@ -90,4 +90,35 @@ test("changes are grouped by environment, in the order the deployment reaches th
     ["beta", ["antworker002", "beta"]],
     ["prod", ["antworker001", "antworker004", "ant-on-the-web", "prod"]],
   ]);
+});
+
+function service(serviceId: string, finishedAt: string | null): ServiceDeployments {
+  const latestFinished = finishedAt
+    ? {
+        deploymentId: `pipe-${serviceId}`,
+        revisionId: `rev-${serviceId}`,
+        version: "973-2026-12-30-15-59-f06b10e8",
+        state: "finished",
+        startedAt: finishedAt,
+        finishedAt,
+      }
+    : null;
+  return { serviceId, latestFinished, lastAttempt: null, active: [] };
+}
+
+test("services are listed newest deploy first, never deployed ones on top, ties by name", () => {
+  const sorted = byRecentDeploy([
+    service("ant-host-agent", "2026-12-30T17:51:10Z"),
+    service("ant-tunneler", "2026-12-24T19:50:34Z"),
+    service("ant-zebra", null),
+    service("ant-monitor-fe", "2026-12-30T18:02:36Z"),
+    service("ant-data-silo", "2026-12-30T03:19:02Z"),
+    service("ant-data-farm", "2026-12-30T03:19:02Z"),
+    service("ant-aardvark", null),
+  ]);
+
+  assert.deepEqual(
+    sorted.map((s) => s.serviceId),
+    ["ant-aardvark", "ant-zebra", "ant-monitor-fe", "ant-host-agent", "ant-data-farm", "ant-data-silo", "ant-tunneler"],
+  );
 });

@@ -1,4 +1,4 @@
-import type { Node, Pipeline } from "@/api/zookeeper";
+import type { Node, Pipeline, ServiceDeployments } from "@/api/zookeeper";
 import { humanize } from "./state.ts";
 
 type Fields = Record<string, string>;
@@ -138,3 +138,13 @@ export function span(nodes: Node[]): string | undefined {
 }
 
 export const steps = (count: number) => `${count} ${count === 1 ? "step" : "steps"}`;
+
+const lastDeployed = (s: ServiceDeployments) =>
+  s.latestFinished?.finishedAt ? new Date(s.latestFinished.finishedAt).getTime() : Infinity;
+
+/** Newest deploy first. A service that never deployed is newer than any, so it sits on top. */
+export function byRecentDeploy(services: ServiceDeployments[]): ServiceDeployments[] {
+  return services.toSorted(
+    (a, b) => lastDeployed(b) - lastDeployed(a) || a.serviceId.localeCompare(b.serviceId),
+  );
+}
