@@ -627,13 +627,15 @@ name = "ant-printing-press"
 version = "0.1.0"
 dependencies = [
  "ant-library",
+ "ant-library-test",
  "anyhow",
  "axum",
+ "base64ct",
  "chrono",
  "dotenv",
  "escpos",
  "serde",
- "strum 0.28.0",
+ "tempfile",
  "tokio",
  "tower",
  "tower-http 0.7.1",
@@ -741,6 +743,7 @@ dependencies = [
 name = "anthill"
 version = "0.1.0"
 dependencies = [
+ "age",
  "ant-archive-db",
  "ant-backing-it-up",
  "ant-base-db",
@@ -748,6 +751,7 @@ dependencies = [
  "ant-library",
  "ant-library-process",
  "ant-library-test",
+ "ant-printing-press",
  "ant-zookeeper",
  "anthill-manifest",
  "anyhow",

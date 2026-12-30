@@ -103,6 +103,11 @@ system. Facts go in `DESIGN.md` instead.
       `*.key.age`)? ant-zookeeper now reads only `acme-account.json.age`, so
       they're unused and can go.
 
+- [ ] What does antworker005's receipt printer (USB 0483:070b) do when it's out
+      of paper: refuse, report it in `RollPaperSensor` status, or take the job
+      and print it when a roll goes in?
+      docs/design/2026-12-29-printed-secrets.md depends on it.
+
 ## Stored data
 
 - [ ] What's currently in the `b-typesofants` bucket under

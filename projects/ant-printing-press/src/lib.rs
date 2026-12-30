@@ -7,6 +7,7 @@ use tracing::debug;
 use crate::state::AntPrintingPressState;
 
 mod err;
+pub mod roll;
 pub mod routes;
 pub mod state;
 

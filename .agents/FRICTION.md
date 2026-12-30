@@ -124,15 +124,19 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       `DEFAULT_REPLICATION_FACTOR`" for a constant that was there. Touching
       the changed files rebuilds them; a worktree builds into its own target.
       Seen 2026-12-29 1x.
+- [ ] `knowledge` **ESC/POS feeds a line with `ESC d 1`, not `\n`.** escpos's
+      `writeln` sends text then `ESC d 1`, and status requests are 4 bytes
+      (`DLE EOT n 0`), so a receipt's raw bytes don't read as lines.
+      ant-printing-press's `ReceiptFile` writes the text it would print.
+      Seen 2026-12-29 1x.
+
 - [ ] `env` **Another session's half-finished edit breaks every `ah` build.**
       `ah` rebuilds anthill from the main working tree, and an uncommitted
       `StorageNodes::new` signature change left
       `anthill/src/cmd/tool/ant_archive.rs` calling it with 4 of 5 arguments,
       so `cargo build -p anthill` failed for every session. Building from a
-      clean worktree at HEAD works around it, unless HEAD is broken too:
-      d50780c1 changed ant-zookeeper's `entries` and `Entry`
-      without `anthill/src/cmd/tool/notary.rs`, so HEAD's `ah` doesn't
-      build. Seen 2026-12-29 2x.
+      clean worktree at HEAD works around it, building into its own target
+      (see above). Seen 2026-12-29 2x.
 - [ ] `knowledge` **`security import` takes no PKCS#8 PEM key.** `-f openssl`
       and `-f pkcs8` both answer "Unknown format in import" for a `BEGIN
       PRIVATE KEY` file; a PKCS#12 of the key and its certificates imports.

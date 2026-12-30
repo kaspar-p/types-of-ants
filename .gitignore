@@ -26,6 +26,7 @@ gradlew.bat
 # Machine Images
 images/*.img
 !images/.gitkeep
+images/bootstrap/artifacts/
 
 # secrets
 *.env*

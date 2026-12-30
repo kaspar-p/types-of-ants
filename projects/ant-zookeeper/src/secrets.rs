@@ -180,24 +180,44 @@ impl SecretStore {
     /// The directory holding the secret, each part of its id checked to be a single path
     /// component, so an id can't point anywhere else in the filesystem.
     fn dir(&self, id: SecretId) -> Result<PathBuf, anyhow::Error> {
-        let parts = [
-            ("environment", Some(id.environment)),
-            ("name", Some(id.name)),
-            ("host", id.host),
-        ];
-        for (field, value) in parts {
-            if let Some(value) = value {
-                anyhow::ensure!(
-                    is_path_component(value),
-                    "invalid secret {field} [{value}], must only contain [A-Za-z0-9._-] and not '..'"
-                );
+        check_component("name", id.name)?;
+        self.environment_dir(id.environment, id.host)
+    }
+
+    /// The directory holding `environment`'s secrets, or `host`'s own there, checked the same.
+    fn environment_dir(
+        &self,
+        environment: &str,
+        host: Option<&str>,
+    ) -> Result<PathBuf, anyhow::Error> {
+        check_component("environment", environment)?;
+        let dir = self.secrets_dir().join(environment);
+        Ok(match host {
+            Some(host) => {
+                check_component("host", host)?;
+                dir.join("hosts").join(host)
             }
-        }
-        let dir = self.secrets_dir().join(id.environment);
-        Ok(match id.host {
-            Some(host) => dir.join("hosts").join(host),
             None => dir,
         })
+    }
+
+    /// The names of `environment`'s secrets, or of `host`'s own there, sorted.
+    pub fn list(&self, environment: &str, host: Option<&str>) -> Result<Vec<String>, anyhow::Error> {
+        let dir = self.environment_dir(environment, host)?;
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
+            Err(e) => return Err(e).with_context(|| format!("list {}", dir.display())),
+        };
+        let mut names = vec![];
+        for entry in entries {
+            let file_name = entry?.file_name();
+            if let Some(name) = file_name.to_str().and_then(|f| f.strip_suffix(ENCRYPTED_SUFFIX)) {
+                names.push(name.to_string());
+            }
+        }
+        names.sort();
+        Ok(names)
     }
 
     /// The secret's file.
@@ -205,7 +225,8 @@ impl SecretStore {
         Ok(self.dir(id)?.join(encrypted_file_name(id.name)))
     }
 
-    fn identity(&self) -> Result<Identity, anyhow::Error> {
+    /// The identity every secret is encrypted to, which decrypts them all.
+    pub fn identity(&self) -> Result<Identity, anyhow::Error> {
         self.identities.get()?.context(
             "no age identity for secrets-db in the Keychain: secrets are encrypted to the \
              identity on the machine that encrypted them",
@@ -331,8 +352,21 @@ pub fn write_private(path: &Path, content: &[u8]) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+/// How an encrypted secret's file name ends, after its name.
+const ENCRYPTED_SUFFIX: &str = ".secret.age";
+
 fn encrypted_file_name(name: &str) -> String {
     format!("{}.age", file_name(name))
+}
+
+/// A part of a secret's path, checked to be one path component, so an id can't point anywhere
+/// else in the filesystem.
+fn check_component(field: &str, value: &str) -> Result<(), anyhow::Error> {
+    anyhow::ensure!(
+        is_path_component(value),
+        "invalid secret {field} [{value}], must only contain [A-Za-z0-9._-] and not '..'"
+    );
+    Ok(())
 }
 
 /// Every encrypted secret under `dir`.
@@ -348,16 +382,15 @@ fn encrypted_files(dir: &Path) -> Result<Vec<PathBuf>, anyhow::Error> {
         let path = entry.path();
         if entry.file_type()?.is_dir() {
             found.extend(encrypted_files(&path)?);
-        } else if path.to_string_lossy().ends_with(".secret.age") {
+        } else if path.to_string_lossy().ends_with(ENCRYPTED_SUFFIX) {
             found.push(path);
         }
     }
     Ok(found)
 }
 
-/// An identity store in memory, for the crate's tests.
-#[cfg(test)]
-pub(crate) mod memory {
+/// An identity store in memory, for tests.
+pub mod memory {
     use std::{path::Path, sync::Arc, sync::Mutex};
 
     use age::pq::Identity;
@@ -365,7 +398,7 @@ pub(crate) mod memory {
     use super::{IdentityStore, SecretStore};
 
     #[derive(Default)]
-    pub(crate) struct MemoryIdentities(Mutex<Option<Identity>>);
+    pub struct MemoryIdentities(Mutex<Option<Identity>>);
 
     impl IdentityStore for MemoryIdentities {
         fn get(&self) -> Result<Option<Identity>, anyhow::Error> {
@@ -381,7 +414,7 @@ pub(crate) mod memory {
     }
 
     /// The secrets-db under `root`, with an identity.
-    pub(crate) fn store_with_identity(root: &Path) -> SecretStore {
+    pub fn store_with_identity(root: &Path) -> SecretStore {
         let identities = MemoryIdentities::default();
         identities.put(&Identity::generate()).unwrap();
         SecretStore::new(root.to_path_buf(), Arc::new(identities))
@@ -410,6 +443,32 @@ mod tests {
         name: "jwt",
         host: None,
     };
+
+    #[test]
+    fn list_names_an_environments_secrets() {
+        let root = TempDir::new().unwrap();
+        let store = store_with_identity(&root);
+        store.write(SecretId::new("beta", "twilio", None), b"a").unwrap();
+        store.write(JWT, b"b").unwrap();
+        store
+            .write(SecretId::new("beta", "tls_key", Some("antworker002")), b"c")
+            .unwrap();
+        store.write(SecretId::new("prod", "mailjet", None), b"d").unwrap();
+
+        assert_eq!(store.list("beta", None).unwrap(), vec!["jwt", "twilio"]);
+        assert_eq!(
+            store.list("beta", Some("antworker002")).unwrap(),
+            vec!["tls_key"]
+        );
+    }
+
+    #[test]
+    fn list_names_none_in_an_environment_without_secrets() {
+        let root = TempDir::new().unwrap();
+        let store = store_with_identity(&root);
+
+        assert!(store.list("beta", None).unwrap().is_empty());
+    }
 
     #[test]
     fn write_is_read_back() {

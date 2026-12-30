@@ -1,4 +1,7 @@
+use std::{path::PathBuf, sync::Arc};
+
 use ant_library::get_mode;
+use ant_printing_press::roll::{ReceiptFile, Roll, UsbPrinter};
 use tracing::debug;
 
 #[tokio::main]
@@ -6,7 +9,12 @@ async fn main() {
     ant_library::set_global_logs("ant-printing-press");
 
     debug!("Setting up state...");
-    let state = ant_printing_press::state::AntPrintingPressState {};
+    // Only antworker005 has a printer; dev.sh names a file for receipts elsewhere.
+    let roll: Arc<dyn Roll> = match dotenv::var("ANT_PRINTING_PRESS_RECEIPTS") {
+        Ok(path) => Arc::new(ReceiptFile::new(PathBuf::from(path))),
+        Err(_) => Arc::new(UsbPrinter),
+    };
+    let state = ant_printing_press::state::AntPrintingPressState { roll };
 
     let app = ant_printing_press::make_routes(&state).expect("api init");
 

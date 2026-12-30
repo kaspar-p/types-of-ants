@@ -22,6 +22,10 @@ pub struct ConsulFixture {
     _identity: Option<TempDir>,
 }
 
+fn unused_port() -> u16 {
+    portpicker::pick_unused_port().expect("No ports free: http")
+}
+
 impl Drop for ConsulFixture {
     fn drop(&mut self) {
         // The agent itself stops as `_consul` drops: it's spawned kill_on_drop.
@@ -34,7 +38,7 @@ impl Drop for ConsulFixture {
 
 impl ConsulFixture {
     pub async fn new() -> Self {
-        Self::start(None).await
+        Self::start(unused_port(), None).await
     }
 
     /// An agent that also serves its API over mutual TLS, as ant-matchmaker does with its
@@ -42,10 +46,11 @@ impl ConsulFixture {
     /// `ca`, on `https_port`.
     pub async fn with_tls(ca: &Ca) -> Self {
         let name = identity::service_name("ant-matchmaker", "infra");
-        Self::start(Some(ca.issue(&name))).await
+        Self::start(unused_port(), Some(ca.issue(&name))).await
     }
 
-    async fn start(identity: Option<TempDir>) -> Self {
+    /// An agent on `http_port`, or on another when that's taken.
+    async fn start(http_port: u16, identity: Option<TempDir>) -> Self {
         // Verify the consul binary is present before trying to start the agent,
         // so the error is actionable rather than a bare NotFound from spawn().
         match std::process::Command::new("consul")
@@ -66,14 +71,14 @@ impl ConsulFixture {
         // A port picked as unused can be taken by another test's agent before this one binds it:
         // then this agent exits, and is started again on other ports.
         const MAX_STARTS: usize = 5;
-        let mut http_port = portpicker::pick_unused_port().expect("No ports free: http");
+        let mut http_port = http_port;
         for _ in 0..MAX_STARTS {
             let tls = identity.as_ref().map(|dir| dir.path());
             if let Some(mut fixture) = Self::launch(http_port, tls).await {
                 fixture._identity = identity;
                 return fixture;
             }
-            http_port = portpicker::pick_unused_port().expect("No ports free: http");
+            http_port = unused_port();
         }
         panic!("Consul didn't start in {MAX_STARTS} tries, each lost its ports to other agents.")
     }
@@ -219,7 +224,7 @@ mod test {
     async fn consul_fixture_runs_its_own_agent_when_its_port_is_taken() {
         let first = ConsulFixture::new().await;
 
-        let second = ConsulFixture::start(first.port()).await;
+        let second = ConsulFixture::start(first.port(), None).await;
 
         assert_ne!(second.port(), first.port());
     }

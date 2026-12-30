@@ -16,6 +16,8 @@ pub enum AntPrintingPressError {
         err: Option<anyhow::Error>,
     },
     ValidationMessage(String),
+    /// The printer reports its paper ran out, so nothing printed.
+    NoPaper,
 }
 
 impl IntoResponse for AntPrintingPressError {
@@ -36,6 +38,12 @@ impl IntoResponse for AntPrintingPressError {
             AntPrintingPressError::ValidationMessage(msg) => (
                 StatusCode::BAD_REQUEST,
                 Json(AntPrintingPressError::ValidationMessage(msg)),
+            )
+                .into_response(),
+
+            AntPrintingPressError::NoPaper => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(AntPrintingPressError::NoPaper),
             )
                 .into_response(),
         }
