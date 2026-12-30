@@ -4,6 +4,10 @@
 
 Commit and push only to `main`. No branches.
 
+A commit's first line is `component: description`, one sentence of at most 72
+characters, like `ant-sawmill: run on antworker005`. The detail goes in the
+body, after a blank line. `pre-commit install` sets up the hook that checks it.
+
 Fix a bug everywhere it occurs, or move it into one shared utility. Avoid
 abandoned software.
 
