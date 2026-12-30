@@ -17,7 +17,7 @@ use ant_host_agent::{
 };
 use ant_library::{
     db::TypesOfAntsDatabase,
-    sd::writer::ServiceDiscoveryWriter,
+    sd::{writer::ServiceDiscoveryWriter, Role},
     serve::serve_mtls,
     services::{host_address, Services},
     tls::{Callers, Files, Mtls},
@@ -223,46 +223,66 @@ impl Nginx for AcceptingNginx {
 
 /// Every host's ant-gateway-config is the one local server, answering only at the hosts' full
 /// names, as DNS does off the LAN. A bare host ID resolves only on the LAN, so a client asked for
-/// one gets a port nothing listens on.
+/// one gets a port nothing listens on. It serves mutual TLS to the callers its anthill.json names,
+/// as it does on a host, with a certificate from the test CA.
 struct TestAntGatewayConfigService {
-    endpoint: String,
+    port: u16,
     addresses: HashSet<String>,
-    unreachable: String,
+    unreachable: u16,
+    /// ant-zookeeper's identity, which the clients present.
+    identity: Files,
+    _certificate: tempfile::TempDir,
     _handle: JoinHandle<()>,
 }
 
 impl TestAntGatewayConfigService {
-    async fn new(state: AntGatewayConfigState, services: &Services) -> Self {
+    async fn new(
+        state: AntGatewayConfigState,
+        services: &Services,
+        ca: &Ca,
+        identity: Files,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let port = listener.local_addr().unwrap().port();
+        let certificate = ca.issue(&ant_library::identity::service_name(
+            "ant-gateway-config",
+            Role::Infra.as_str(),
+        ));
+        let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ant-gateway-config");
+        let mtls = ant_library::tls::serving_in(&project, Some(Files::new(certificate.path())))
+            .unwrap()
+            .expect("ant-gateway-config serves mutual TLS");
         let app = ant_gateway_config::make_routes(state);
         let handle = tokio::spawn(async move {
-            axum::serve(listener, app).await.expect("server error");
+            serve_mtls(listener, app, mtls).await.expect("server error");
         });
 
         let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let unreachable = format!("http://{}", closed.local_addr().unwrap());
+        let unreachable = closed.local_addr().unwrap().port();
         drop(closed);
 
         Self {
-            endpoint,
+            port,
             addresses: services
                 .hosts()
                 .map(|(host, _)| host_address(host))
                 .collect(),
             unreachable,
+            identity,
+            _certificate: certificate,
             _handle: handle,
         }
     }
 }
 
 impl AntGatewayConfigClientFactory for TestAntGatewayConfigService {
-    fn new_client(&self, address: &str) -> AntGatewayConfigClient {
-        if self.addresses.contains(address) {
-            AntGatewayConfigClient::new(self.endpoint.clone())
+    fn new_client(&self, address: &str) -> Result<AntGatewayConfigClient, anyhow::Error> {
+        let port = if self.addresses.contains(address) {
+            self.port
         } else {
-            AntGatewayConfigClient::new(self.unreachable.clone())
-        }
+            self.unreachable
+        };
+        AntGatewayConfigClient::new(&self.identity, "127.0.0.1", port)
     }
 }
 
@@ -546,8 +566,13 @@ impl Fixture {
         )
         .unwrap();
 
-        let ant_gateway_config_factory =
-            TestAntGatewayConfigService::new(ant_gateway_config_state.clone(), &services).await;
+        let ant_gateway_config_factory = TestAntGatewayConfigService::new(
+            ant_gateway_config_state.clone(),
+            &services,
+            &ca,
+            identity.clone(),
+        )
+        .await;
 
         let registrar = Arc::new(RecordingRegistrar::default());
         let state = AntZookeeperState {

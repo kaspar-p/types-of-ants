@@ -1,3 +1,5 @@
+use ant_library::{identity::service_name, sd::Role, tls::Files};
+
 use crate::{api::DeleteRouteRequest, route::Route};
 
 /// ant-gateway-config's API, as ant-zookeeper calls it.
@@ -8,12 +10,16 @@ pub struct AntGatewayConfigClient {
 }
 
 impl AntGatewayConfigClient {
-    /// `endpoint` is like http://antworker001:3261.
-    pub fn new(endpoint: String) -> Self {
-        Self {
-            client: reqwest::Client::new(),
-            endpoint,
-        }
+    /// As `identity`, to the ant-gateway-config at `address` and `port`, which serves only mutual
+    /// TLS, as `service.ant-gateway-config.infra`.
+    pub fn new(identity: &Files, address: &str, port: u16) -> Result<Self, anyhow::Error> {
+        Ok(Self {
+            client: ant_library::tls::client(identity, address)?,
+            endpoint: format!(
+                "https://{}:{port}",
+                service_name(PROJECT, Role::Infra.as_str())
+            ),
+        })
     }
 
     pub async fn list_routes(&self) -> Result<Vec<Route>, anyhow::Error> {
@@ -62,16 +68,21 @@ impl AntGatewayConfigClient {
 pub trait AntGatewayConfigClientFactory: Send + Sync {
     /// `address` is the host's full name, like antworker002.hosts.typesofants.org: a bare host ID
     /// resolves only on the LAN.
-    fn new_client(&self, address: &str) -> AntGatewayConfigClient;
+    fn new_client(&self, address: &str) -> Result<AntGatewayConfigClient, anyhow::Error>;
 }
+
+const PROJECT: &str = "ant-gateway-config";
 
 /// Its port, from its anthill.json.
 pub const PORT: u16 = 3261;
 
-pub struct RemoteAntGatewayConfigClientFactory;
+/// Clients presenting ant-zookeeper's identity.
+pub struct RemoteAntGatewayConfigClientFactory {
+    pub identity: Files,
+}
 
 impl AntGatewayConfigClientFactory for RemoteAntGatewayConfigClientFactory {
-    fn new_client(&self, address: &str) -> AntGatewayConfigClient {
-        AntGatewayConfigClient::new(format!("http://{address}:{PORT}"))
+    fn new_client(&self, address: &str) -> Result<AntGatewayConfigClient, anyhow::Error> {
+        AntGatewayConfigClient::new(&self.identity, address, PORT)
     }
 }

@@ -98,7 +98,9 @@ async fn main() -> Result<(), anyhow::Error> {
 
         ant_host_agent_factory: Arc::new(Mutex::new(RemoteAntHostAgentClientFactory)),
         ant_gateway_config_factory: Arc::new(
-            ant_gateway_config::client::RemoteAntGatewayConfigClientFactory,
+            ant_gateway_config::client::RemoteAntGatewayConfigClientFactory {
+                identity: identity_files.clone(),
+            },
         ),
         consul: Arc::new(consul),
         identity: identity_files.clone(),

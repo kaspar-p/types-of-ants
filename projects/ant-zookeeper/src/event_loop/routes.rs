@@ -165,7 +165,7 @@ pub async fn push_routes_step(
     for (gateway, _) in gateways {
         let client = state
             .ant_gateway_config_factory
-            .new_client(&host_address(gateway));
+            .new_client(&host_address(gateway))?;
 
         for stale in client.list_routes().await? {
             let ours = stale.project == project && stale.env == environment;

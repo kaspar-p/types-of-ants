@@ -8,5 +8,8 @@
   "ports": {
     "primary": 3261,
     "metrics": 3265
+  },
+  "tls": {
+    "callers": ["service.ant-zookeeper", "user.kasparpoland"]
   }
 }
