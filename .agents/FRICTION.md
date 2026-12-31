@@ -122,6 +122,14 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Commands
 
+- [ ] `knowledge` **`ah tool logs --to` takes no fractional seconds.**
+      `--to "2026-12-31 11:45:53.4"` is refused; RFC 3339 like
+      `2026-12-31T11:45:53.4Z` works. Seen 2026-12-31 1x.
+- [ ] `knowledge` **`ah tool logs` reads one environment per call.**
+      `ant-data-farm:prod ant-data-farm:beta` is refused, and leaving the
+      environment off means prod: run one call per environment.
+      Seen 2026-12-31 1x.
+
 - [ ] `env` **`ah dev ant-siren` stayed in the foreground and wrote no
       `dev-fs/processes/ant-siren.log`.** CLAUDE.md says it logs there and
       prints a `kill` command; run as `ah dev ant-siren | tail -5` it never
@@ -955,7 +963,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] **`ah tool metrics names '.*'` is refused.** Prometheus says "match[]
       must contain at least one non-empty matcher": `.*` matches the empty
       name. Use `'.+'`. Its regex matches the whole name too: `'node'` and
-      `'loki|go_gc'` match nothing, `'node_.*'` works. Seen 2026-12-29 1x.
+      `'loki|go_gc'` match nothing, `'node_.*'` works. Seen 2026-12-31 2x.
 - [ ] **zsh doesn't split `$M` either**, with `M="ah tool metrics query"`.
       Write a function, `q(){ ah tool metrics query "$1"; }`.
 - [ ] **"Worktrees blow up space" is really `target/` blowing up.** A

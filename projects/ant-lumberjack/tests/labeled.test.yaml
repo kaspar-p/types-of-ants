@@ -515,6 +515,16 @@ tests:
     no_outputs_from:
       - metrics_log_errors
 
+  - name: a client's broken TLS handshake doesn't count as an error, site.down alerts on the gateway's own
+    inputs:
+      - insert_at: labeled
+        type: log
+        log_fields:
+          message: "2026/12/31 11:31:23 [crit] 711#711: *41878 SSL_do_handshake() failed (SSL: error:0A0000E8:SSL routines::ssl3 ext invalid max fragment length) while SSL handshaking, client: 164.90.166.252, server: 0.0.0.0:443"
+          container_name: ant-archive
+    no_outputs_from:
+      - metrics_log_errors
+
   - name: a query timing out still counts as an error, it isn't the caller hanging up
     inputs:
       - insert_at: labeled

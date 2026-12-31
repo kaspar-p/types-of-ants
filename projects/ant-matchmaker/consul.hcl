@@ -19,7 +19,3 @@ ports {
 telemetry {
   prometheus_retention_time = "60s"
 }
-
-performance {
-  raft_multiplier = 1
-}

@@ -96,10 +96,13 @@ transforms:
       # EOF. apt's daily runs timing out on the network, which their units ignore
       # (ExecStartPre=-) before running apt anyway. sshd's errors before anyone logs in, from the
       # internet's scanners on the router's 13xxx forwards (docs/libre-notes.md): a login it lets
-      # in counts in ant_lumberjack_ssh_logins_total, which host.ssh.unknown_key alerts on.
+      # in counts in ant_lumberjack_ssh_logins_total, which host.ssh.unknown_key alerts on. nginx
+      # failing a client's TLS handshake, which it logs at crit for the reasons it doesn't know,
+      # like a scanner's malformed hello: site.down's probes alert on the gateway's own TLS.
       if .level == "error" {
         message = to_string(.message) ?? ""
         if match(message, r'\] FATAL:  (terminating connection due to administrator command|the database system is (shutting down|starting up)|terminating logical replication worker due to administrator command)$') ||
+          match(message, r'^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d \[crit\] \d+#\d+: \*\d+ SSL_do_handshake\(\) failed \(.*\) while SSL handshaking, client: ') ||
           match(message, r'\] ERROR:  (apply worker for subscription "[^"]+" could not connect to the publisher: |could not send end-of-streaming message to primary: )') ||
           contains(message, "context canceled") ||
           contains(message, "msg=\"error notifying scheduler about finished query\" err=EOF") ||
