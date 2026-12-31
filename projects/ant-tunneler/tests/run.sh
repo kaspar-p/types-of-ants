@@ -202,11 +202,7 @@ echo "ok: a restarted host logs back in with its key used, at $address_after" >&
 # down all the way, taking its routes with it, before the service ends. tailscaled's last line
 # says it got there.
 docker kill --signal TERM "$run_id-host" >/dev/null
-for _ in $(seq 1 50); do
-  [[ "$(docker inspect -f '{{.State.Running}}' "$run_id-host")" == false ]] && break
-  sleep 0.1
-done
-[[ "$(docker inspect -f '{{.State.Running}}' "$run_id-host")" == false ]] ||
+timeout 5 docker wait "$run_id-host" >/dev/null ||
   fail "host kept running 5 seconds after its program was told to stop"
 [[ "$(docker logs --tail 1 "$run_id-host" 2>&1)" == *"logger closing down" ]] ||
   fail "tailscaled didn't finish shutting down: $(docker logs --tail 3 "$run_id-host" 2>&1)"

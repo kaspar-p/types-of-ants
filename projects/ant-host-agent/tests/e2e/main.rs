@@ -4,3 +4,4 @@
 mod fixture;
 mod reload;
 mod self_deploy;
+mod stop;

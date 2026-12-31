@@ -124,6 +124,8 @@ fn run(cmd: &mut Command) -> String {
 /// A project with an identity whose program reads its certificate only when told to: its
 /// anthill.json's tls.reload, like ant-gateway's nginx.
 pub const RELOADING: &str = "e2e-reloading";
+/// A program with a child, like ant-lumberjack's consul-template and Vector.
+pub const SUPERVISING: &str = "e2e-supervising";
 
 /// A version of a project, the agent or another, as `ah build` packages it.
 pub struct Artifact {
@@ -176,6 +178,48 @@ impl Artifact {
                      "tls": {{ "callers": [], "reload": "reload.sh" }} }}"#
             )
             .into_bytes(),
+        }
+    }
+
+    /// SUPERVISING, a program with a child it stops itself when it's told to stop, like
+    /// ant-lumberjack's consul-template and its Vector. The child writes in PERSIST_DIR's
+    /// `stops.log` each SIGTERM it gets from anyone, and that its parent stopped it. The parent
+    /// stops it with SIGWINCH, numbered after SIGTERM: sh runs pending traps in order, so a SIGTERM
+    /// that reached the child too is written before the parent's signal ends it. Each idles on a
+    /// process that never exits, not on a timer.
+    pub fn supervising(version: &str) -> Self {
+        let script = |body: &str| (0o755, format!("#!/bin/sh\n{body}\n").into_bytes());
+        Artifact {
+            service: SUPERVISING.to_string(),
+            version: version.to_string(),
+            files: BTreeMap::from([
+                (
+                    "run.sh".to_string(),
+                    script(
+                        r#"mkdir -p "$PERSIST_DIR"
+./child.sh &
+child=$!
+trap 'kill -WINCH "$child"; wait "$child"; exit 0' TERM
+wait "$child""#,
+                    ),
+                ),
+                (
+                    "child.sh".to_string(),
+                    script(
+                        r#"log="$PERSIST_DIR/stops.log"
+trap 'echo "$VERSION got SIGTERM" >>"$log"' TERM
+trap 'echo "$VERSION stopped by its parent" >>"$log"; kill "$idle"; exit 0' WINCH
+echo "$VERSION ready" >>"$log"
+while :; do
+  tail -f /dev/null &
+  idle=$!
+  wait "$idle"
+done"#,
+                    ),
+                ),
+            ]),
+            manifest: format!(r#"{{ "project": "{SUPERVISING}", "build": "makefile" }}"#)
+                .into_bytes(),
         }
     }
 
@@ -342,6 +386,23 @@ impl Host {
             }
         })
         .await;
+    }
+
+    /// Returns once the file at `path` has the line `line`, as it's written, failing with the file
+    /// and the journal if a minute goes by first.
+    pub async fn until_line(&self, path: &str, line: &str) {
+        let found = self
+            .sh(&format!(
+                "timeout 60 sh -c 'tail -n +1 -F {path} 2>/dev/null | grep -qxm1 \"{line}\"' && echo found"
+            ))
+            .await;
+        if found != "found" {
+            panic!(
+                "never: {path} has {line:?}\n{}\n\n{}",
+                self.sh(&format!("cat {path}")).await,
+                self.sh("journalctl --no-pager -n 100").await
+            );
+        }
     }
 
     /// Polls until `check` holds, failing with the agent's journal after a minute.
