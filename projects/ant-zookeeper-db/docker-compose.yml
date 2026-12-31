@@ -1,6 +1,6 @@
 services:
   ant-zookeeper-db:
-    image: ant-zookeeper-db:{{VERSION}}
+    image: "{{IMAGE}}"
     container_name: ant-zookeeper-db
     build:
       context: ./projects/ant-zookeeper-db

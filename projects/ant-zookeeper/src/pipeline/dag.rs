@@ -246,8 +246,9 @@ async fn build_env_dag(
     }
 
     // Once per environment, after its host runs the new version: a migration may need what that
-    // version brings, and a new database's container applies every migration itself on first start,
-    // leaving none pending. Forward only, an unwind leaves applied migrations in place.
+    // version brings. ant-data-farm's image has no migrations, so this applies every one to a new
+    // database; the other databases' images still apply theirs on first start, leaving none
+    // pending. Forward only, an unwind leaves applied migrations in place.
     if config.has_database {
         let n = engine
             .add_node(

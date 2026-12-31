@@ -10,6 +10,7 @@ use ant_library_test::db::TestDatabase;
 use ant_zookeeper::event_loop::{
     analytics::OWN_SCHEMAS,
     migrate::{apply_pending, connect, MigrationTarget},
+    replicate::IMAGE_VARIABLE,
 };
 use anyhow::Context;
 use async_tempfile::TempFile;
@@ -277,6 +278,9 @@ async fn build_artifact<'a>(
 
     let anthill = AnthillManifest::from_file(&project_src.join("anthill.json"))
         .context("read anthill.json")?;
+    if matches!(anthill.archetype, Some(AnthillArchetype::Postgres { .. })) {
+        refuse_database_without_hand(&build_output_dir)?;
+    }
 
     // docker-image.tar: Copy image if the project is a Docker one.
     if matches!(anthill.build, AnthillBuild::Docker) {
@@ -371,13 +375,47 @@ async fn build_artifact<'a>(
             }
         }
 
+        // Named by its contents, which docker-compose.yml then names: Compose recreates a container
+        // whose image name changed, so a name per version would recreate every one each version.
+        let built = {
+            let id = docker
+                .inspect_image(&image_name, None::<bollard::query_parameters::InspectImageOptions>)
+                .await
+                .context("inspect the built image")?
+                .id
+                .context("the built image has no id")?;
+            let tag: String = id.trim_start_matches("sha256:").chars().take(12).collect();
+            docker
+                .tag_image(
+                    &image_name,
+                    Some(
+                        bollard::query_parameters::TagImageOptionsBuilder::new()
+                            .repo(&cmd.project)
+                            .tag(&tag)
+                            .build(),
+                    ),
+                )
+                .await
+                .context("tag the built image")?;
+            format!("{}:{tag}", cmd.project)
+        };
+        {
+            let compose_path = tmp_packaging_dir.path().join("docker-compose.yml");
+            let compose = tokio::fs::read_to_string(&compose_path).await?;
+            tokio::fs::write(
+                &compose_path,
+                compose.replace(&format!("{{{{{IMAGE_VARIABLE}}}}}"), &built),
+            )
+            .await?;
+        }
+
         // Save docker image
         {
-            info!("... exporting docker image");
+            info!("... exporting docker image {built}");
             let image_path = tmp_packaging_dir.path().join("docker-image.tar");
 
             let mut stream = docker.export_image(
-                &image_name,
+                &built,
                 None::<bollard::query_parameters::ExportImageOptions>,
             );
             let mut file = tokio::fs::File::create_new(image_path)
@@ -656,6 +694,18 @@ async fn refuse_tables_without_primary_key(
     Ok(())
 }
 
+/// Refuses a database's build without the hand its hand container runs, `ant-db-hand` beside its
+/// docker-compose.yml, as ant-base-db's `make hand` puts it.
+fn refuse_database_without_hand(build_output_dir: &Path) -> Result<(), anyhow::Error> {
+    anyhow::ensure!(
+        build_output_dir.join("ant-db-hand").is_file(),
+        "a database ships its hand, but {} has no ant-db-hand: its Makefile's release runs \
+         `make -C ../ant-base-db hand HAND_OUTPUT_DIR=...`",
+        build_output_dir.display()
+    );
+    Ok(())
+}
+
 /// The glibc of Ubuntu 22.04, which every host runs. A binary linked against a newer one fails to
 /// start there, and the deploy only finds out when the service doesn't come up.
 const HOSTS_GLIBC: (u32, u32) = (2, 35);
@@ -726,7 +776,10 @@ mod test {
 
     use anthill_manifest::AnthillObservability;
 
-    use super::{package_observability, refuse_newer_glibc, refuse_tables_without_primary_key};
+    use super::{
+        package_observability, refuse_database_without_hand, refuse_newer_glibc,
+        refuse_tables_without_primary_key,
+    };
 
     fn repository_root() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -881,6 +934,25 @@ mod test {
             elf.push(0);
         }
         elf
+    }
+
+    /// A database's hand container runs the ant-db-hand its installation ships: without one, the
+    /// hand never starts and the database is never backed up.
+    #[test]
+    fn refuse_database_without_hand_refuses_an_output_without_ant_db_hand() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let err = refuse_database_without_hand(dir.path()).unwrap_err();
+
+        assert!(format!("{err:#}").contains("ant-db-hand"), "{err:#}");
+    }
+
+    #[test]
+    fn refuse_database_without_hand_accepts_an_output_with_ant_db_hand() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("ant-db-hand"), elf_needing(&["GLIBC_2.17"])).unwrap();
+
+        refuse_database_without_hand(dir.path()).unwrap();
     }
 
     /// The hosts run Ubuntu 22.04, a binary needing a newer glibc doesn't start there.

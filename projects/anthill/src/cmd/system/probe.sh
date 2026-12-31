@@ -588,7 +588,8 @@ function probe_docker() {
 function probe_docker_features() {
   local docker_bin="$1"
   local f=docker.features
-  local names=(bind_mount_run_dir bind_mount_credential compose_secret_baseline compose_secret_credential)
+  local names=(bind_mount_run_dir bind_mount_credential compose_secret_baseline compose_secret_credential
+    compose_config_hash compose_recreates_only_changed)
   local name
 
   # A local image that has `cat`, never pulled.
@@ -665,6 +666,84 @@ YAML
   from_credential="$(compose_project credential "$(printf "$credential" compose-secret-credential)")"
   unit_probe "$f.compose_secret_credential" compose_secret_credential \
     "$(check "cd $from_credential && ${compose[*]} run --rm -T probe")" "LoadCredential=probe:$probe_dir/plain"
+
+  probe_compose_convergence "$docker_bin" "$image" "$compose_dir"
+}
+
+# What ant-host-agent relies on to leave a database running through a deploy that changes only
+# its hand: a version's `compose up -d`, from its own installation, recreates only the containers
+# whose config or image changed, and the unit's attached `compose up`, from the version before,
+# keeps running. `config --hash` is how Compose decides, from each container's config-hash label.
+function probe_compose_convergence() {
+  local docker_bin="$1"
+  local image="$2"
+  local compose_dir="$3"
+  local f=docker.features
+  local project="probe-host-converge-$RANDOM$RANDOM"
+  local before="$compose_dir/converge-before"
+  local after="$compose_dir/converge-after"
+  local version
+  for version in before after; do
+    mkdir -p "$compose_dir/converge-$version"
+    # Both versions are one project, as each installation's is, which cleanup takes down.
+    cat > "$compose_dir/converge-$version/docker-compose.yml" << YAML
+name: $project
+
+services:
+  unchanged:
+    image: "$image"
+    entrypoint: ["sleep", "infinity"]
+    network_mode: none
+  changed:
+    image: "$image"
+    entrypoint: ["sleep", "infinity"]
+    network_mode: none
+    environment:
+      PROBE_VERSION: "$version"
+YAML
+  done
+  compose_projects+=("$before")
+
+  (cd "$before" && "${compose[@]}" up > /dev/null 2>&1) &
+  local attached=$!
+  id_of() { "$docker_bin" ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$1"; }
+  local waited=0
+  until [[ -n "$(id_of unchanged)" && -n "$(id_of changed)" ]] || ((waited >= 60)); do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if [[ -z "$(id_of unchanged)" || -z "$(id_of changed)" ]]; then
+    feature "$f.compose_config_hash" fail "the project's containers didn't start in 60s"
+    feature "$f.compose_recreates_only_changed" fail "the project's containers didn't start in 60s"
+    kill "$attached" 2> /dev/null
+    return
+  fi
+
+  local label hash
+  label="$("$docker_bin" inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "$(id_of changed)")"
+  hash="$(cd "$before" && "${compose[@]}" config --hash changed 2>&1 | awk '{ print $2 }')"
+  if [[ -n "$label" && "$hash" == "$label" ]]; then
+    feature "$f.compose_config_hash" pass
+  else
+    feature "$f.compose_config_hash" fail "config --hash gave '$hash', the container's label is '$label'"
+  fi
+
+  local unchanged_before changed_before output
+  unchanged_before="$(id_of unchanged)"
+  changed_before="$(id_of changed)"
+  if ! output="$(cd "$after" && "${compose[@]}" up -d 2>&1)"; then
+    feature "$f.compose_recreates_only_changed" fail "$(tail -n 3 <<< "$output")"
+  elif [[ "$(id_of unchanged)" != "$unchanged_before" ]]; then
+    feature "$f.compose_recreates_only_changed" fail "the unchanged container was recreated"
+  elif [[ "$(id_of changed)" == "$changed_before" ]]; then
+    feature "$f.compose_recreates_only_changed" fail "the changed container wasn't recreated"
+  elif ! kill -0 "$attached" 2> /dev/null; then
+    feature "$f.compose_recreates_only_changed" fail "the attached compose up exited"
+  else
+    feature "$f.compose_recreates_only_changed" pass
+  fi
+  kill "$attached" 2> /dev/null
+  wait "$attached" 2> /dev/null
 }
 
 function probe_journald() {

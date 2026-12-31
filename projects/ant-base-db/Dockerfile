@@ -3,9 +3,8 @@
 # pins the release: pgautoupgrade rebuilds its tags in place.
 FROM pgautoupgrade/pgautoupgrade:18.7-trixie@sha256:ec7c71e15fc161ea3a5dadce4408aeb6361b5d4b2cbfd1565e1b3b009d4838ef
 
-# Set by buildx for the platform: arm64, where every database runs.
-ARG TARGETARCH
-COPY build/${TARGETARCH}/ant-db-hand /usr/local/bin/ant-db-hand
+# No hand: each database's installation ships it, and its hand container mounts it at
+# /usr/local/bin/ant-db-hand, so a new hand changes no database's image.
 
 # The hand's working directory, its Compose service's working_dir: ant_library's logs want a .env
 # there, empty since Compose sets its environment, and write their files under it. Postgres's own

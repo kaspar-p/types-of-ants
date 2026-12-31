@@ -5,14 +5,13 @@ use ant_library::db::{DatabaseConfig, TypesOfAntsDatabase};
 use chrono::Duration;
 
 use fixture::{logging, test_fixture};
-use testcontainers::runners::AsyncRunner;
 use tracing::debug;
 
 #[rstest::rstest]
 #[tokio::test(flavor = "multi_thread")]
 async fn more_than_500_ants() {
     let fixture = test_fixture("more_than_500_ants", None).await;
-    let container = fixture.image.start().await.unwrap();
+    let container = fixture.start().await;
 
     let port = container.get_host_port_ipv4(5432).await.unwrap();
     let dao = AntDataFarmClient::connect(&DatabaseConfig {
@@ -34,7 +33,7 @@ async fn more_than_500_ants() {
 #[tokio::test(flavor = "multi_thread")]
 async fn user_gets_created() {
     let fixture = test_fixture("user_gets_created", None).await;
-    let container = fixture.image.start().await.unwrap();
+    let container = fixture.start().await;
 
     let port = container.get_host_port_ipv4(5432).await.unwrap();
     let dao = AntDataFarmClient::connect(&DatabaseConfig {
@@ -70,7 +69,7 @@ async fn user_gets_created() {
 #[tokio::test(flavor = "multi_thread")]
 async fn see_scheduled_tweets(_logging: &()) {
     let fixture = test_fixture("see_scheduled_tweets", None).await;
-    let container = fixture.image.start().await.unwrap();
+    let container = fixture.start().await;
 
     let port = container.get_host_port_ipv4(5432).await.unwrap();
     debug!("Ran fixture!");
@@ -94,7 +93,7 @@ async fn see_scheduled_tweets(_logging: &()) {
 #[tokio::test(flavor = "multi_thread")]
 async fn add_tweeted(_logging: &()) {
     let fixture = test_fixture("add_tweeted", None).await;
-    let container = fixture.image.start().await.unwrap();
+    let container = fixture.start().await;
 
     let port = container.get_host_port_ipv4(5432).await.unwrap();
     debug!("Ran fixture!");
@@ -143,7 +142,7 @@ async fn get_one_by_id_reads_the_ant_once_without_its_creators_favorites() {
         None,
     )
     .await;
-    let container = fixture.image.start().await.unwrap();
+    let container = fixture.start().await;
 
     let port = container.get_host_port_ipv4(5432).await.unwrap();
     let dao = AntDataFarmClient::connect(&DatabaseConfig {

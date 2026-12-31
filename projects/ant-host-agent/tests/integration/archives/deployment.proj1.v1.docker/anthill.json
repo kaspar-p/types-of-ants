@@ -1,0 +1,4 @@
+{
+  "project": "proj1",
+  "build": "docker"
+}

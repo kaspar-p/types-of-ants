@@ -1,5 +1,6 @@
 pub mod certificates;
 pub mod client;
+pub mod compose;
 mod consul;
 mod err;
 pub mod eviction;

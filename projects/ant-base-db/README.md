@@ -5,8 +5,7 @@ The image every typesofants database is built from, and its hand.
 ## The image
 
 `ant-base-db:<postgres version>`, like `ant-base-db:18.7`: pgautoupgrade, pinned
-to that release by digest, with `ant-db-hand` on its `PATH`. A database's
-Dockerfile is `FROM` it plus its migrations.
+to that release by digest. A database's Dockerfile is `FROM` it.
 
 Its entrypoint, `ant-db-entrypoint.sh`, copies `/run/secrets` to
 `/dev/shm/secrets`, in memory, readable by Postgres's own user, then runs
@@ -15,17 +14,26 @@ readable only by the ant user, and the first start runs the migrations as
 Postgres's user: they read a database's secrets from `/dev/shm/secrets`.
 
 It's a local image, never pushed or pulled. `make -C projects/ant-base-db image`
-builds the hand natively in an arm64 Rust container, since every database runs
-on an arm64 host, then the image, tagged from the Dockerfile's `FROM` line. Each
-database's `make release` runs it, so `ah build` and `ah deploy` of a database
-build it too, incrementally, and `docker save` of the database's image carries
-its layers to the hosts. ant-data-farm's `.anthill/dev.sh` and its client's
+builds it, tagged from the Dockerfile's `FROM` line. Each database's
+`make release` runs it, so `ah build` and `ah deploy` of a database build it
+too, incrementally, and `docker save` of the database's image carries its layers
+to the hosts. Each database's `.anthill/dev.sh` and ant-data-farm's client's
 tests build it the same way.
+
+`make -C projects/ant-base-db hand HAND_OUTPUT_DIR=<dir>` builds the hand with
+cross for arm64, where every database runs, against a glibc older than the
+image's, and puts it in `<dir>`. Each database's `make release` puts it in its
+build output, so every installation ships `ant-db-hand` beside its
+docker-compose.yml, and `ah build` refuses a database without one.
 
 ## The hand
 
 A database's hand is a second container in its Compose project, on the
-database's own image, so its `pg_dump` is the server's. ant-data-farm's is
+database's own image, so its `pg_dump` is the server's. It runs the
+installation's `./ant-db-hand`, mounted at `/usr/local/bin/ant-db-hand`, so a
+version with a new hand recreates only the hand's container. Dev's, from
+`.anthill/dev.sh`, is the build in the database's `build/dev`, as
+`ANT_DB_HAND`. ant-data-farm's is
 `ant-data-farm-hand`, in `projects/ant-data-farm/docker-compose.yml`, started by
 ant-data-farm's `.anthill/run.sh`.
 

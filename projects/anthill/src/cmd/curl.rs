@@ -121,15 +121,7 @@ pub(crate) async fn service_discovery(env: &str) -> Result<ServiceDiscovery, any
     Ok(ServiceDiscovery::new(consul_port, env.parse()?))
 }
 
-pub(crate) async fn resolve(
-    service: &str,
-    env: &str,
-    host: Option<&str>,
-) -> Result<ServiceEndpoint, anyhow::Error> {
-    find(&service_discovery(env).await?, service, env, host).await
-}
-
-/// `service`'s instance in `env` through `sd`, as `resolve` finds it.
+/// `service`'s instance in `env` through `sd`.
 async fn find(
     sd: &ServiceDiscovery,
     service: &str,

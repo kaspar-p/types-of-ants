@@ -128,7 +128,10 @@ rest, and leaves out only ant-matchmaker.
 
 - Docker services (ant-gateway's nginx, the databases) and third-party binaries
   (Consul, Prometheus, Loki, Vector) can't take a systemd socket. They keep a
-  short gap at restart.
+  short gap at restart. A Docker project restarts only when its units change:
+  otherwise Compose recreates only the containers whose config or image
+  changed, and a database's hand is a container of its own, so a version that
+  changes only the hand or the migrations leaves the database running.
 - ant-matchmaker's restart takes Consul away from a host's deployments.
 - ant-zookeeper listens on 127.0.0.1 only, and a socket unit with a bare port
   listens on every address, so it keeps binding itself. It already drains on

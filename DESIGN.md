@@ -94,7 +94,13 @@ flowchart LR
   each activation, and on startup also every file no artifact row names.
 - **Deploy** calls `enable_service` on the host's ant-host-agent (port 3232),
   which installs to `~/service/<service_id>/<version>/` and restarts the systemd
-  unit.
+  unit. A Docker project whose units didn't change keeps its unit running:
+  the agent runs `docker-compose up --detach --wait` from the new installation,
+  which recreates only the containers whose config or image changed, and
+  brings the version before's up again if they don't come up healthy.
+  `ah build` names a Docker project's image by its contents, `{{IMAGE}}` in
+  its docker-compose.yml, so a version that builds the same image leaves its
+  containers running.
 - Each project has its own pipeline, so ant-archive and ant-archive-storage
   deploy independently, in no fixed order.
 - Friend-run hosts (`hisbaan01`, `alex01`, `greg01`) are
@@ -104,10 +110,12 @@ flowchart LR
   `database_migration` step per environment, after that environment's host
   deployment (`event_loop/migrate.rs`). `anthill build` packs the project's
   `migration_dir` into the artifact, and the step applies every file numbered
-  above the highest `migration_seq`: `.sql` files directly, `.sh` files with
-  the user, database and monitoring password secret files, host and port. A
-  new database's container applies every migration itself on first start,
-  through `docker-entrypoint-initdb.d`. Unwinding leaves migrations applied.
+  above the highest `migration_seq`, each a `.sql` file, holding a Postgres
+  advisory lock so two at once apply each migration once. ant-data-farm's
+  image has no migrations: the step applies every one to a new database, and
+  `ah dev` applies them to a dev one. The other databases' images still apply
+  theirs on first start, through `docker-entrypoint-initdb.d`. Unwinding
+  leaves migrations applied.
 - A project's anthill.json `observability.log_metrics` (Vector transforms) gets
   an `observability_log_metrics` step per environment, after the hosts
   (`event_loop/observability.rs`). It puts the transforms in Consul KV at

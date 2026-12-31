@@ -22,6 +22,10 @@ async fn main() {
                 .expect("ANT_MATCHMAKER_HTTP_PORT was not u16"),
         )),
         systemd: Arc::new(ant_host_agent::systemd::DbusSystemd),
+        // Every Docker project's run.sh runs the snap's.
+        compose: Arc::new(ant_host_agent::compose::DockerCompose {
+            bin: PathBuf::from("/snap/bin/docker-compose"),
+        }),
         archive_root_dir: PathBuf::from(
             dotenv::var("PERSIST_DIR").expect("No PERSIST_DIR variable."),
         )

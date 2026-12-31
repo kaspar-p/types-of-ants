@@ -6,6 +6,7 @@ repository_root="$(git rev-parse --show-toplevel)"
 
 export SECRETS_DIR="$repository_root/secrets/dev"
 export VERSION="dev"
+export IMAGE="ant-zookeeper-db:dev"
 export PERSIST_DIR="$repository_root/projects/ant-zookeeper-db/database-files"
 
 reset=false

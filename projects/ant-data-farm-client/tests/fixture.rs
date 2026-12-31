@@ -1,9 +1,11 @@
+use ant_library::db::{database_connection, DatabaseConfig};
 use anyhow::Context;
 use rstest::fixture;
 use std::{path::PathBuf, process::Command};
 use testcontainers::{
     core::{client::docker_client_instance, Mount},
-    ContainerRequest, GenericImage, ImageExt,
+    runners::AsyncRunner,
+    ContainerAsync, ContainerRequest, GenericImage, ImageExt,
 };
 use tracing::debug;
 
@@ -17,7 +19,29 @@ pub fn logging() -> () {
 }
 
 pub struct TestFixture {
-    pub image: ContainerRequest<GenericImage>,
+    image: ContainerRequest<GenericImage>,
+}
+
+impl TestFixture {
+    /// The database, migrated as a deploy migrates it: its image has no migrations.
+    pub async fn start(self) -> ContainerAsync<GenericImage> {
+        let container = self.image.start().await.unwrap();
+        let port = container.get_host_port_ipv4(5432).await.unwrap();
+        database_connection(&DatabaseConfig {
+            port,
+            host: "localhost".to_string(),
+            database_name: "typesofants".to_string(),
+            database_user: "test".to_string(),
+            database_password: "test".to_string(),
+            migration_dirs: vec![PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("ant-data-farm")
+                .join("migrations")],
+        })
+        .await
+        .expect("migrated the database");
+        container
+    }
 }
 
 #[must_use]

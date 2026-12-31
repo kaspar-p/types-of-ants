@@ -1,0 +1,5 @@
+{
+  "project": "proj1",
+  "build": "docker",
+  "secrets": [{ "name": "proj1_key", "format": "text" }]
+}

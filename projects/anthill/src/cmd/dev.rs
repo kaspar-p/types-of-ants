@@ -1,9 +1,10 @@
-use anthill_manifest::AnthillManifest;
+use anthill_manifest::{AnthillArchetype, AnthillManifest};
 use anyhow::Context;
 use clap_complete::engine::ArgValueCompleter;
 
 use std::{path::Path, path::PathBuf, time::Duration};
 
+use crate::cmd::tool::scenario::migrate_dev;
 use crate::complete::complete_projects;
 use crate::dev_processes::{DevProcess, DevProcesses};
 use crate::git::GitState;
@@ -80,7 +81,43 @@ pub async fn dev(cmd: DevCmd) -> Result<(), anyhow::Error> {
             log: cmd.log,
         },
     )?;
-    procs::spawn_and_wait(&project_dir, &manifest, &env, &cmd.args).await
+    let migrating = is_database(&manifest).then(|| {
+        let project_dir = project_dir.clone();
+        tokio::spawn(async move {
+            if let Err(e) = migrate_when_listening(&project_dir).await {
+                eprintln!("ANT-ERR-233: {}'s migrations: {e:#}", project_dir.display());
+            }
+        })
+    });
+    let ran = procs::spawn_and_wait(&project_dir, &manifest, &env, &cmd.args).await;
+    if let Some(migrating) = migrating {
+        migrating.abort();
+    }
+    ran
+}
+
+/// A database's image has no migrations: its dev database is migrated as it would be deployed.
+fn is_database(manifest: &AnthillManifest) -> bool {
+    matches!(manifest.archetype, Some(AnthillArchetype::Postgres { .. }))
+}
+
+/// Applies the database at `project_dir`'s pending migrations once it listens on its primary port.
+async fn migrate_when_listening(project_dir: &Path) -> Result<(), anyhow::Error> {
+    let manifest = AnthillManifest::from_file(&project_dir.join("anthill.json"))?;
+    let port = manifest
+        .ports
+        .and_then(|p| p.primary)
+        .context("a database has a primary port")?;
+    let started = std::time::Instant::now();
+    while !listening(port).await {
+        anyhow::ensure!(
+            started.elapsed() < DEPENDENCY_START_TIMEOUT,
+            "didn't listen on port {port} within {} minutes",
+            DEPENDENCY_START_TIMEOUT.as_secs() / 60
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    migrate_dev(project_dir).await
 }
 
 /// The environment `ah dev` runs `project`'s dev.sh in: secrets/dev/build.cfg, and the project's
@@ -172,6 +209,7 @@ async fn start_dependencies(
             continue;
         };
         eprintln!("waiting for {dependency} to listen on port {port}...");
+        let dependency_dir = projects_dir.join(&dependency);
         let started = std::time::Instant::now();
         while !listening(port).await {
             if let Some(status) = child.try_wait()? {
@@ -188,6 +226,11 @@ async fn start_dependencies(
                 );
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        // Its own `ah dev` migrates it too: whichever is second waits for the first.
+        if is_database(&manifest_of(&dependency)?) {
+            eprintln!("waiting for {dependency}'s migrations...");
+            migrate_dev(&dependency_dir).await?;
         }
     }
 
@@ -388,7 +431,7 @@ mod tests {
 
     /// Each Docker project's dev.sh renders its own docker-compose.yml with `mo --fail-not-set`,
     /// from what `ah dev` gives it and what dev.sh itself sets: where it keeps its data, its
-    /// secrets and its version.
+    /// secrets, its version and its image.
     #[test]
     fn dev_defines_every_variable_each_docker_projects_compose_names() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -417,7 +460,7 @@ mod tests {
                 .split("{{")
                 .skip(1)
                 .filter_map(|rest| rest.split_once("}}").map(|(name, _)| name.trim()))
-                .filter(|name| !["PERSIST_DIR", "SECRETS_DIR", "VERSION"].contains(name))
+                .filter(|name| !["PERSIST_DIR", "SECRETS_DIR", "VERSION", "IMAGE"].contains(name))
                 .filter(|name| !env.contains_key(*name))
                 .collect();
 

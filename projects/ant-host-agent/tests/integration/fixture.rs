@@ -5,7 +5,10 @@ use std::{
 };
 
 pub use ant_host_agent::systemd::memory::Unit;
-use ant_host_agent::{make_routes, state::AntHostAgentState, systemd::memory::MemorySystemd};
+use ant_host_agent::{
+    compose::memory::MemoryCompose, make_routes, state::AntHostAgentState,
+    systemd::memory::MemorySystemd,
+};
 use ant_library::sd::writer::ServiceDiscoveryWriter;
 use ant_library_test::{axum_test_client::TestClient, consul_fixture::ConsulFixture};
 use flate2::{write::GzEncoder, Compression};
@@ -26,6 +29,7 @@ pub struct TestFixture {
     /// Where unit files go, /etc/systemd/system on a host.
     pub unit_dir: PathBuf,
     pub systemd: Arc<MemorySystemd>,
+    pub compose: Arc<MemoryCompose>,
     pub client: TestClient,
 }
 
@@ -54,10 +58,12 @@ impl TestFixture {
 
         let consul = ConsulFixture::new().await;
         let systemd = Arc::new(MemorySystemd::new(install_root_dir.clone()));
+        let compose = Arc::new(MemoryCompose::default());
 
         let state = AntHostAgentState {
             sd: Arc::new(ServiceDiscoveryWriter::new(consul.port())),
             systemd: systemd.clone(),
+            compose: compose.clone(),
             archive_root_dir: archive_root_dir.clone(),
             install_root_dir: install_root_dir.clone(),
             credstore_dir: credstore_dir.clone(),
@@ -70,6 +76,7 @@ impl TestFixture {
         TestFixture {
             client,
             systemd,
+            compose,
             consul,
             state,
             test_root_dir,

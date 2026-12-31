@@ -8,6 +8,11 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Names and terms
 
+- [ ] `knowledge` **Compose's config hash includes the image's tag.** The same
+      image under `ant-data-farm:one` and `ant-data-farm:two` hashes
+      differently, so a tag carrying `{{VERSION}}` recreates the container on
+      every version even when the image is identical. Seen 2026-12-31 1x.
+
 - [ ] **`ant-data-farm-client`'s crate is `ant-data-farm`.** `cargo -p
       ant-data-farm-client` fails with "did not match any packages", and
       `projects/ant-data-farm` is the database itself, not the crate. Seen
@@ -121,6 +126,17 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       2026-12-30 1x.
 
 ## Commands
+
+- [ ] `bug` **`bin/ah` says it rebuilds anthill when it changed, and doesn't.**
+      It only execs `target/debug/anthill`. A deploy from a tree whose
+      docker-compose.yml already named `{{IMAGE}}` ran an `ah` built before
+      `ah build` filled it in, and ant-monitor-fe's prod replication failed:
+      "names variables nothing defines in prod: IMAGE". Seen 2026-12-31 1x.
+
+- [ ] `bug` **anthill's tailnet tests fail in a full `cargo test`.**
+      `remove_deletes_the_node_by_name` and both `rotate_api_key_*` panic at
+      `tailnet.rs:635` reading the throwaway headscale's first line, and pass
+      with `cargo test tailnet` alone. Seen 2026-12-31 1x.
 
 - [ ] `env` **The laptop's launchd tailscaled can't read the repository.**
       tailscaled reads its config's `AuthKey` file at every start, logged in
@@ -478,6 +494,12 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       ant-on-the-web would migrate. Seen 2026-12-30 1x.
 
 ## Running the stack safely
+
+- [ ] `knowledge` **`kill -INT <pid>` of `ah dev` leaves the database
+      running.** dev.sh's `docker-compose up` outlives it. `kill -INT -<pid>`,
+      as `ah dev` prints it, works only when `ah dev` leads its process group,
+      as from a terminal; started from another shell, signal the compose
+      process too. Seen 2026-12-31 2x.
 
 - [ ] `bug` **ant-monitor restarted three times during ant-host-agent's
       deploy** on 2026-12-30 from 02:55:39: consul-template exited 0 once,

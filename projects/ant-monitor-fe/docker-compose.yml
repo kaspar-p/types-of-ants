@@ -1,6 +1,6 @@
 services:
   ant-monitor-fe:
-    image: ant-monitor-fe:{{VERSION}}
+    image: "{{IMAGE}}"
     container_name: ant-monitor-fe
     build:
       context: ./projects/ant-monitor-fe

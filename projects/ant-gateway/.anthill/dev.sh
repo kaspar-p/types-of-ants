@@ -6,6 +6,7 @@ repository_root="$(git rev-parse --show-toplevel)"
 
 export SECRETS_DIR="$repository_root/secrets/dev"
 export VERSION="dev"
+export IMAGE="ant-gateway:dev"
 export PERSIST_DIR="$repository_root/projects/ant-gateway/dev-fs"
 # Without an identity locally, no route proxies over TLS or asks for a certificate: its directory
 # is empty.

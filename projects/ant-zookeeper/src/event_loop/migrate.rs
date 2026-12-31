@@ -230,6 +230,10 @@ fn number(name: &str) -> Option<i64> {
     name.split(['_', '-']).next()?.parse().ok()
 }
 
+/// Held by whoever is migrating a database, so another migrating it at once waits and then finds
+/// those migrations applied: `ah dev` of a database and of a project waiting on it both migrate.
+const MIGRATING_LOCK: i64 = 0x6d69_6772_6174_65;
+
 /// Apply `migrations`' files numbered above the N applied, in order, and return their names. They
 /// must be numbered N + 1 on without a gap, and leave the database recorded 1..M, M the last one's
 /// number. The first that fails stops the rest.
@@ -238,6 +242,11 @@ pub async fn apply_pending(
     migrations: &Path,
 ) -> Result<Vec<String>, anyhow::Error> {
     let client = connect(target).await?;
+    // Released with the session, which ends with this function.
+    client
+        .execute("select pg_advisory_lock($1)", &[&MIGRATING_LOCK])
+        .await
+        .context("wait for anyone else migrating")?;
     let applied_before = applied(&client)
         .await
         .with_context(|| format!("{}'s migrations", target.database))?;

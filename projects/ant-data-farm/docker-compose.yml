@@ -1,6 +1,6 @@
 services:
   ant-data-farm:
-    image: ant-data-farm:{{VERSION}}
+    image: "{{IMAGE}}"
     container_name: ant-data-farm
     build:
       context: ./projects/ant-data-farm
@@ -9,7 +9,6 @@ services:
     ports:
       - "{{PRIMARY_PORT}}:5432"
     environment:
-      VERSION: "{{VERSION}}"
       # Every database's name, ant_library::db's DATABASE; its owner is the image's postgres. No
       # password: the image asks for one unless told to trust, which reaches only the pg_hba.conf in
       # PGDATA, and hba_file names the image's own (projects/ant-base-db/pg_hba.conf).
@@ -31,7 +30,7 @@ services:
   # ant-data-farm's hand: its own image, so its pg_dump is the server's. It reaches the database
   # through its unix socket, and serves ant-data-farm's metrics port.
   ant-data-farm-hand:
-    image: ant-data-farm:{{VERSION}}
+    image: "{{IMAGE}}"
     container_name: ant-data-farm-hand
     entrypoint: ["ant-db-hand"]
     working_dir: /var/lib/ant-db-hand
@@ -44,7 +43,6 @@ services:
       - "{{HAND_PORT}}:{{HAND_PORT}}"
       - "{{METRICS_PORT}}:{{METRICS_PORT}}"
     environment:
-      VERSION: "{{VERSION}}"
       HAND_PORT: "{{HAND_PORT}}"
       METRICS_PORT: "{{METRICS_PORT}}"
       DATABASE_HOST: /var/run/postgresql
@@ -52,6 +50,9 @@ services:
       TYPESOFANTS_TLS_DIR: /run/typesofants/tls
       ANT_DB_TLS_COPIES: /run/ant-db-tls
     volumes:
+      # Its program, shipped beside this file in each installation rather than in the image, so
+      # a new hand recreates only this container. Dev's is ant-base-db's build of it.
+      - "${ANT_DB_HAND:-./ant-db-hand}:/usr/local/bin/ant-db-hand:ro"
       - "${TYPESOFANTS_TLS_DIR:?its identity, ant-host-agent's unit names it}:/run/typesofants/tls:ro"
       - "ant-data-farm-tls:/run/ant-db-tls"
       - "{{PERSIST_DIR}}/socket:/var/run/postgresql"

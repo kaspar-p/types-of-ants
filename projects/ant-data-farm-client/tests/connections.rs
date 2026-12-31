@@ -4,14 +4,13 @@ use ant_data_farm::AntDataFarmClient;
 
 use ant_library::db::{DatabaseConfig, TypesOfAntsDatabase};
 use fixture::test_fixture;
-use testcontainers::runners::AsyncRunner;
 
 #[rstest::rstest]
 #[tokio::test(flavor = "multi_thread")]
 async fn connection_resetting_works_fine() {
     let dao = {
         let fixture = test_fixture("connection_resetting_works_fine_1", Some(13654)).await;
-        let container = fixture.image.start().await.unwrap();
+        let container = fixture.start().await;
 
         let host = container.get_host().await.unwrap().to_string();
         assert_eq!(host, "localhost");
@@ -40,7 +39,7 @@ async fn connection_resetting_works_fine() {
     {
         // Query again to make sure that new container works
         let fixture = test_fixture("connection_resetting_works_fine_2", Some(13654)).await;
-        let container = fixture.image.start().await.unwrap();
+        let container = fixture.start().await;
 
         // The connection parameters have to still be the same!
         let host = container.get_host().await.unwrap().to_string();

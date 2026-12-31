@@ -2,7 +2,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use ant_library::sd::writer::ServiceDiscoveryWriter;
 
-use crate::systemd::Systemd;
+use crate::{compose::Compose, systemd::Systemd};
 
 #[derive(Debug, Clone)]
 pub struct AntHostAgentState {
@@ -10,6 +10,9 @@ pub struct AntHostAgentState {
 
     /// The host's systemd, `DbusSystemd`, or a stand-in in tests.
     pub systemd: Arc<dyn Systemd>,
+
+    /// The host's docker-compose, `DockerCompose`, or a stand-in in tests.
+    pub compose: Arc<dyn Compose>,
 
     /// Where to save temporary files or find deployment archive files, as the input.
     ///

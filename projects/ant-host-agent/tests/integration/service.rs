@@ -674,6 +674,66 @@ async fn enable_service_returns_200_switches_current() {
     assert_eq!(fixture.systemd.unit("proj1.service"), running("v2.1"));
 }
 
+/// proj1 as a Docker project, its containers in its Compose project.
+async fn install_docker(fixture: &TestFixture, version: &str) {
+    install_archive(fixture, "deployment.proj1.v1.docker", version).await
+}
+
+/// A database whose version changes only its hand or its migrations keeps running: its units are
+/// the same, so Compose recreates only the containers that changed, and the unit's process, the
+/// version before's `compose up`, is left alone.
+#[test]
+#[traced_test]
+async fn enable_service_returns_200_leaves_a_docker_projects_unit_running_when_its_units_are_the_same(
+) {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_docker(&fixture, "v1").await;
+    install_docker(&fixture, "v2").await;
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    assert_eq!(enable(&fixture, "v2").await, StatusCode::OK);
+
+    assert_eq!(linked(&fixture, "current").as_deref(), Some("v2.1"));
+    assert_eq!(fixture.systemd.unit("proj1.service"), running("v1.1"));
+    assert_eq!(fixture.compose.brought_up("proj1").as_deref(), Some("v2.1"));
+}
+
+/// A version whose containers don't come up healthy goes back to the version before's containers,
+/// and `current` to its installation.
+#[test]
+#[traced_test]
+async fn enable_service_returns_422_brings_the_version_before_up_when_a_docker_version_fails() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_docker(&fixture, "v1").await;
+    install_docker(&fixture, "v2").await;
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+    fixture.compose.fail("v2.1");
+
+    assert_eq!(
+        enable(&fixture, "v2").await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    assert_eq!(linked(&fixture, "current").as_deref(), Some("v1.1"));
+    assert_eq!(fixture.systemd.unit("proj1.service"), running("v1.1"));
+    assert_eq!(fixture.compose.brought_up("proj1").as_deref(), Some("v1.1"));
+}
+
+/// A version that changes the unit, like a new secret, restarts it: the unit's process starts
+/// with what the unit says.
+#[test]
+#[traced_test]
+async fn enable_service_returns_200_restarts_a_docker_projects_unit_when_it_changed() {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_docker(&fixture, "v1").await;
+    install_archive(&fixture, "deployment.proj1.v1.docker.secret", "v2").await;
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+
+    assert_eq!(enable(&fixture, "v2").await, StatusCode::OK);
+
+    assert_eq!(fixture.systemd.unit("proj1.service"), running("v2.1"));
+}
+
 /// Like ant-lumberjack's 718 deploy: the new version crashed on start, which stopped the old one
 /// too. The version before runs again, and `current` says so, or a restart or a reboot would pick
 /// up the one that never ran.

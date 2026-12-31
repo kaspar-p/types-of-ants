@@ -1,6 +1,6 @@
 services:
   ant-gateway:
-    image: ant-gateway:{{VERSION}}
+    image: "{{IMAGE}}"
     container_name: ant-gateway
     build:
       context: ./projects/ant-gateway

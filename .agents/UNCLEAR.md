@@ -126,6 +126,12 @@ system. Facts go in `DESIGN.md` instead.
 
 ## Open questions about the system
 
+- [ ] Does building an unchanged Docker project twice on the machine that builds
+      deploys give the same image ID? Compose recreates a container only when
+      its image ID or config changes, so a database whose image ID changes on
+      every build is restarted on every deploy. The classic builder stamps
+      `created` and COPY keeps file mtimes, so only a cache hit keeps it.
+
 - [ ] Was the root replaced after ant-host-agent switched to mutual TLS
       (docs/design/2026-12-13-mtls.md, Rollout)? Its first key reached
       antworker004 over plaintext. `ant_tls_roots{fingerprint}` and the issue

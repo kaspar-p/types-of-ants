@@ -12,6 +12,7 @@ use ant_gateway_config::{
 };
 use ant_host_agent::{
     client::{AntHostAgentClient, AntHostAgentClientConfig, AntHostAgentClientFactory, ClientTls},
+    compose::memory::MemoryCompose,
     state::AntHostAgentState,
     systemd::memory::MemorySystemd,
 };
@@ -423,6 +424,7 @@ impl Fixture {
         let ant_host_agent_state = AntHostAgentState {
             sd: Arc::new(ServiceDiscoveryWriter::new(consul.port())),
             systemd: Arc::new(MemorySystemd::new(root_dir.join("hostagent-install"))),
+            compose: Arc::new(MemoryCompose::default()),
             archive_root_dir: root_dir.join("hostagent-archive"),
             install_root_dir: root_dir.join("hostagent-install"),
             credstore_dir: root_dir.join("hostagent-credstore"),

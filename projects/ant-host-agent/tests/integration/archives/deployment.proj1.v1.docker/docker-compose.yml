@@ -1,0 +1,3 @@
+services:
+  proj1:
+    image: proj1:built

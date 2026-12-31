@@ -17,10 +17,9 @@ pub async fn apply_scenario(project: &str, name: &str) -> Result<(), anyhow::Err
     let root = GitState::new().context("failed to find git root")?.root;
     let dir = root.join("projects").join(project);
     let scenario = scenario_path(&dir.join("scenarios"), name)?;
-    let target = dev_target(project).await?;
+    let target = dev_target(&dir)?;
 
-    let applied = apply_pending(&target, &migration_dir(&dir)?).await?;
-    info!("Applied dev's pending migrations: {applied:?}");
+    migrate_dev(&dir).await?;
     apply_one(&target, &scenario).await?;
     info!("Applied scenario {name}, see {}", scenario.display());
     Ok(())
@@ -55,10 +54,26 @@ pub(crate) fn migration_dir(project: &Path) -> Result<PathBuf, anyhow::Error> {
     Ok(project.join(migration_dir))
 }
 
-/// `project`'s dev database, where dev's Consul has it as `ah dev` registers it.
-async fn dev_target(project: &str) -> Result<MigrationTarget, anyhow::Error> {
-    let endpoint = crate::cmd::curl::resolve(project, "dev", None).await?;
-    Ok(MigrationTarget::local(&endpoint.address, endpoint.port))
+/// The project at `project`'s dev database, the one `ah dev` runs on its primary port. Its image
+/// has no migrations: a new one is empty until they're applied.
+fn dev_target(project: &Path) -> Result<MigrationTarget, anyhow::Error> {
+    let manifest = AnthillManifest::from_file(&project.join("anthill.json"))?;
+    let port = manifest
+        .ports
+        .and_then(|p| p.primary)
+        .with_context(|| format!("{} has no primary port", project.display()))?;
+    Ok(MigrationTarget::local("localhost", port))
+}
+
+/// Applies the project at `project`'s pending migrations to its dev database, waiting for anyone
+/// else applying them, and returns once it has every one.
+pub(crate) async fn migrate_dev(project: &Path) -> Result<(), anyhow::Error> {
+    let applied = apply_pending(&dev_target(project)?, &migration_dir(project)?).await?;
+    info!(
+        "Applied {}'s pending migrations: {applied:?}",
+        project.display()
+    );
+    Ok(())
 }
 
 #[cfg(test)]

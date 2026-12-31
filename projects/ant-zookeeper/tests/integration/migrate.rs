@@ -102,6 +102,44 @@ async fn migrate_applies_nothing_when_up_to_date() {
     assert!(applied.is_empty());
 }
 
+/// Two at once, like `ah dev` of a database and of a project waiting on it, apply each migration
+/// once between them, and both return once the database has every one.
+#[tokio::test]
+#[traced_test]
+async fn migrate_applies_each_migration_once_when_two_run_at_once() {
+    let db = TestDatabase::new("ant-data-farm").await;
+    let migrations = TempDir::new().unwrap();
+    migration(migrations.path(), "001_bootstrap.sql", FIRST);
+    for (n, table) in (2..).zip(["ant", "release", "tweet", "host", "favorite"]) {
+        migration(
+            migrations.path(),
+            &format!("{n:03}_{table}.sql"),
+            &table_migration(table),
+        );
+    }
+    let target = target(&db);
+
+    let (first, second) = tokio::join!(
+        apply_pending(&target, migrations.path()),
+        apply_pending(&target, migrations.path())
+    );
+
+    let mut applied = first.unwrap();
+    applied.extend(second.unwrap());
+    applied.sort();
+    assert_eq!(
+        applied,
+        vec![
+            "001_bootstrap.sql",
+            "002_ant.sql",
+            "003_release.sql",
+            "004_tweet.sql",
+            "005_host.sql",
+            "006_favorite.sql"
+        ]
+    );
+}
+
 /// A failed migration stops the step: the ones after it would build on it.
 #[tokio::test]
 #[traced_test]

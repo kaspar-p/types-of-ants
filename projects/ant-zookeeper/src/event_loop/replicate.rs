@@ -124,6 +124,11 @@ fn source_env_variables(
     Ok(variables)
 }
 
+/// A Docker project's image, named by its contents, like ant-data-farm:3d808b37d9bc: `ah build`
+/// names it in docker-compose.yml before ant-zookeeper renders the rest, so a version that builds
+/// the same image leaves its containers running.
+pub const IMAGE_VARIABLE: &str = "IMAGE";
+
 /// The variables every instance of `project` gets in `environment`, before its services.json
 /// entry's own.
 fn env_variables(
@@ -446,7 +451,7 @@ mod test {
 
     use anthill_manifest::{AnthillBuild, AnthillManifest};
 
-    use super::{env_variables, undefined_variables};
+    use super::{env_variables, undefined_variables, IMAGE_VARIABLE};
 
     /// Each Docker project ships its own docker-compose.yml, rendered with the variables its deploy
     /// gets: its own ports from its anthill.json, the rest from beta's and prod's build.cfg.
@@ -470,8 +475,10 @@ mod test {
 
         for manifest in &docker_projects {
             let compose_path = projects.join(&manifest.project).join("docker-compose.yml");
+            // As `ah build` packs it, naming the image it built.
             let compose = std::fs::read_to_string(&compose_path)
-                .unwrap_or_else(|e| panic!("{}: {e}", compose_path.display()));
+                .unwrap_or_else(|e| panic!("{}: {e}", compose_path.display()))
+                .replace(&format!("{{{{{IMAGE_VARIABLE}}}}}"), "proj:built");
 
             for environment in ["beta", "prod"] {
                 let variables =

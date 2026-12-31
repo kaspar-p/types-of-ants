@@ -1,5 +1,5 @@
 use ant_library::headers::{XAntServiceIdHeader, XAntVersionHeader};
-use anthill_manifest::AnthillManifest;
+use anthill_manifest::{AnthillBuild, AnthillManifest};
 use anyhow::Context;
 use flate2::read::GzDecoder;
 use handlebars::{no_escape, Handlebars};
@@ -138,24 +138,18 @@ fn systemd_unit_file_content(
         ("simple", String::new())
     };
 
-    let mut tls = String::new();
-    let mut reload = String::new();
-    if let Some(identity) = identity {
-        tls = format!(
-            "Environment={TLS_DIR_VAR}={}\n",
-            tls_dir(credstore_dir, service_id).display()
-        );
-        if !identity.callers.is_empty() {
-            tls += &format!(
-                "Environment={TLS_CALLERS_VAR}={}\n",
-                identity.callers.join(",")
-            );
-        }
-        if let Some(script) = &identity.reload {
-            reload = format!("ExecReload=/home/ant/service/{service_id}/current/{script}\n");
-        }
-    }
+    let environment: String = unit_environment(service_id, identity, credstore_dir)
+        .iter()
+        .map(|(name, value)| format!("Environment={name}={value}\n"))
+        .collect();
+    let reload = match identity.and_then(|i| i.reload.as_ref()) {
+        Some(script) => format!("ExecReload=/home/ant/service/{service_id}/current/{script}\n"),
+        None => String::new(),
+    };
 
+    // Stopping signals the program alone, run.sh having exec'd it: a program with children, like
+    // ant-lumberjack's consul-template and Vector, stops them in its own order. systemd kills
+    // whatever it leaves.
     format!(
         "[Unit]
 Description={service_id}
@@ -163,16 +157,38 @@ Description={service_id}
 [Service]
 Type={service_type}
 {sockets}EnvironmentFile=/home/ant/service/{service_id}/current/.env
-{credentials}Environment=TYPESOFANTS_SECRET_DIR=/run/credentials/%n
-{tls}ExecStart=/home/ant/service/{service_id}/current/run.sh
+{credentials}{environment}ExecStart=/home/ant/service/{service_id}/current/run.sh
 {reload}WorkingDirectory=/home/ant/service/{service_id}/current
 Slice={SLICE_NAME}
 Restart=always
+KillMode=mixed
 
 [Install]
 WantedBy=multi-user.target
 "
     )
+}
+
+/// The `Environment=` a service's unit sets, in order, `%n` being the unit's name.
+fn unit_environment(
+    service_id: &str,
+    identity: Option<&UnitIdentity>,
+    credstore_dir: &Path,
+) -> Vec<(String, String)> {
+    let mut environment = vec![(
+        "TYPESOFANTS_SECRET_DIR".to_string(),
+        "/run/credentials/%n".to_string(),
+    )];
+    if let Some(identity) = identity {
+        environment.push((
+            TLS_DIR_VAR.to_string(),
+            tls_dir(credstore_dir, service_id).display().to_string(),
+        ));
+        if !identity.callers.is_empty() {
+            environment.push((TLS_CALLERS_VAR.to_string(), identity.callers.join(",")));
+        }
+    }
+    environment
 }
 
 /// What a service's unit says about its identity, from its anthill.json's `tls`.
@@ -511,6 +527,13 @@ fn write_unit_file(unit_path: &Path, content: &str) -> Result<bool, anyhow::Erro
     Ok(true)
 }
 
+/// What `ensure_systemd` left: whether any of the service's units changed, and the environment
+/// its unit's process gets, as Compose must get it to see the containers the same way.
+struct Ensured {
+    changed: bool,
+    environment: Vec<(String, String)>,
+}
+
 /// Creates a global systemd unit file for this service, the ExecStart of which points to
 /// the symlinked "current" directory, which can switch per version.
 #[instrument(skip(manifest))]
@@ -522,7 +545,7 @@ async fn ensure_systemd(
     credstore_dir: &Path,
     install_root_dir: &Path,
     unit_dir: &Path,
-) -> Result<(), anyhow::Error> {
+) -> Result<Ensured, anyhow::Error> {
     // The identity unit starts before the service does, to write the files it starts with.
     let identity = manifest.tls.is_some();
     let (mut changed, start_identity) = if identity {
@@ -667,7 +690,20 @@ async fn ensure_systemd(
         }
     }
 
-    return Ok(());
+    let unit = unit_name(service_id);
+    let mut environment: Vec<(String, String)> =
+        ant_library::env::env_vars_to_map(&install_dir.join(".env"))?
+            .into_iter()
+            .collect();
+    environment.extend(
+        unit_environment(service_id, unit_identity.as_ref(), credstore_dir)
+            .into_iter()
+            .map(|(name, value)| (name, value.replace("%n", &unit))),
+    );
+    Ok(Ensured {
+        changed,
+        environment,
+    })
 }
 
 /// A route to enable a systemd service. This is _fast_, and can be used to switch between versions quickly.
@@ -730,7 +766,7 @@ async fn enable_service(
     {
         // A project with an identity starts only once it has its certificate, which it serves
         // and dials with. Without it, it's a version that didn't start.
-        Ok(())
+        Ok(_)
             if manifest.tls.is_some()
                 && !identity_written(
                     &state.credstore_dir,
@@ -743,22 +779,40 @@ async fn enable_service(
                 "ANT-ERR-217: {}'s identity unit wrote no certificate in {:?}",
                 req.service_id, state.identity_wait
             );
-            Ok(false)
+            Ok(None)
         }
-        other => other.map(|()| true),
+        other => other.map(Some),
     };
+    // A Docker project whose units are the same keeps its unit's process, the version before's
+    // `compose up`: Compose recreates only the containers this version changed, so a database
+    // whose version changes only its hand or its migrations keeps running.
+    let mut brought_up = false;
     let started = match ensured {
-        Ok(true) if req.service_id == AGENT_SERVICE_ID => {
+        Ok(Some(_)) if req.service_id == AGENT_SERVICE_ID => {
             // Waiting on its own restart would wait on the process systemd stops: this one. Its
             // drain answers this request first, and the new agent reports what runs.
             state.systemd.queue_restart_unit(&unit_name).await?;
             return Ok((StatusCode::ACCEPTED, "Agent restarting."));
         }
-        Ok(true) => {
+        Ok(Some(ensured))
+            if matches!(manifest.build, AnthillBuild::Docker)
+                && !ensured.changed
+                && state.systemd.is_active(&unit_name).await? =>
+        {
+            brought_up = true;
+            Ok(bring_up(
+                state.compose.as_ref(),
+                &req.service_id,
+                &incoming_version_dir,
+                &ensured.environment,
+            )
+            .await)
+        }
+        Ok(Some(_)) => {
             info!("Starting service...");
             bounce(state.systemd.as_ref(), &unit_name).await
         }
-        Ok(false) => Ok(false),
+        Ok(None) => Ok(false),
         Err(e) => Err(e.into()),
     };
     if !matches!(started, Ok(true)) {
@@ -770,9 +824,10 @@ async fn enable_service(
         restore_symlink(&previous_dir, previous_version_dir.as_deref())?;
         // The units were written for the new version, which may take a socket or report ready
         // where the version before doesn't.
+        let mut active_environment = None;
         if let Some(active) = &active_version_dir {
             let manifest = AnthillManifest::from_file(&active.join("anthill.json"))?;
-            ensure_systemd(
+            let ensured = ensure_systemd(
                 state.systemd.as_ref(),
                 &req.service_id,
                 &manifest,
@@ -783,6 +838,7 @@ async fn enable_service(
             )
             .await
             .context("restore the version before's units")?;
+            active_environment = Some(ensured.environment);
         }
         match &active_version_dir {
             // A version that crashed on start stopped the one before it. One systemd refused to
@@ -796,7 +852,23 @@ async fn enable_service(
                     );
                 }
             }
-            active => restore_symlink(&current_dir, active.as_deref())?,
+            active => {
+                restore_symlink(&current_dir, active.as_deref())?;
+                // Its containers are this version's, unhealthy: back to the version before's.
+                if let (true, Some(active), Some(environment)) =
+                    (brought_up, active, &active_environment)
+                {
+                    info!("Bringing the version before's containers up again...");
+                    if !bring_up(state.compose.as_ref(), &req.service_id, active, environment).await
+                    {
+                        error!(
+                            "ANT-ERR-235: {}'s containers didn't come up, and neither did the \
+                             version before's",
+                            req.service_id
+                        );
+                    }
+                }
+            }
         }
     }
     if !started? {
@@ -821,6 +893,22 @@ async fn enable_service(
     }
 
     Ok((StatusCode::OK, "Service enabled."))
+}
+
+/// Brings a Docker project's containers up to `installation`, false when they didn't come up.
+async fn bring_up(
+    compose: &dyn crate::compose::Compose,
+    service_id: &str,
+    installation: &Path,
+    environment: &[(String, String)],
+) -> bool {
+    match compose.up(service_id, installation, environment).await {
+        Ok(()) => true,
+        Err(e) => {
+            warn!("ANT-ERR-234: {service_id}'s containers didn't come up: {e:#}");
+            false
+        }
+    }
 }
 
 /// Restart a unit and wait until it's running, false when it failed to start. Enable bounces after

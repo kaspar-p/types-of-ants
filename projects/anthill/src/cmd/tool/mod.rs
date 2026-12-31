@@ -11,7 +11,7 @@ pub mod deployments;
 pub mod logs;
 pub mod metrics;
 pub mod notary;
-mod scenario;
+pub(crate) mod scenario;
 pub mod secret;
 mod series;
 pub mod tailnet;

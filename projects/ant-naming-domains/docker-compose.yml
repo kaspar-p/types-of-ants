@@ -1,6 +1,6 @@
 services:
   ant-naming-domains:
-    image: ant-naming-domains:{{VERSION}}
+    image: "{{IMAGE}}"
     platform: linux/arm64
     container_name: ant-naming-domains
     build:

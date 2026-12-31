@@ -11,6 +11,7 @@ set +o allexport
 
 export SECRETS_DIR="$repository_root/secrets/dev"
 export VERSION=dev
+export IMAGE="ant-monitor-fe:dev"
 export PERSIST_DIR="$repository_root/projects/ant-monitor-fe/dev-persist"
 # The datasources read an identity's files, which dev's plain HTTP never presents: a throwaway one.
 export TYPESOFANTS_TLS_DIR="$repository_root/dev-fs/tls/ant-monitor-fe"
