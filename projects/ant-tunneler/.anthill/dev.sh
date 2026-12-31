@@ -26,7 +26,16 @@ url="$(sed -n 's/^ANT_SWITCHBOARD_URL="\(.*\)"$/\1/p' \
 [[ -n "$url" ]] || { echo "no ANT_SWITCHBOARD_URL in prod.build.cfg" >&2; exit 1; }
 
 key="$TYPESOFANTS_SECRET_DIR/headscale_preauth_key.secret"
-config="${TAILSCALE_DIR:-/Library/Tailscale}/typesofants.json"
+tailscale_dir="${TAILSCALE_DIR:-/Library/Tailscale}"
+config="$tailscale_dir/typesofants.json"
+# tailscaled reads the key at every start, and macOS keeps a root daemon out of the repository
+# under ~/Desktop: it reads a copy in its own directory, readable by root alone. Without a key the
+# config names none, as a missing file stops tailscaled.
+copy="$tailscale_dir/headscale_preauth_key.secret"
+auth_key=""
+if [[ -s "$key" ]]; then
+  auth_key="\"AuthKey\": \"file:$copy\","
+fi
 
 rendered="$(mktemp -d)"
 trap 'rm -rf "$rendered"' EXIT
@@ -38,7 +47,7 @@ cat >"$rendered/config" <<CONFIG
 {
   "Version": "alpha0",
   "ServerURL": "$url",
-  "AuthKey": "file:$key",
+  $auth_key
   "acceptRoutes": true,
   "AutoUpdate": {"Check": false, "Apply": false}
 }
@@ -47,9 +56,13 @@ CONFIG
 load() { sudo launchctl bootstrap system "$plist"; }
 unload() { sudo launchctl bootout "system/$label" 2>/dev/null || true; }
 
-if ! cmp -s "$rendered/plist" "$plist" || ! cmp -s "$rendered/config" "$config"; then
+if ! cmp -s "$rendered/plist" "$plist" || ! cmp -s "$rendered/config" "$config" ||
+  { [[ -s "$key" ]] && ! sudo cmp -s "$key" "$copy"; }; then
   echo "installing $plist and $config" >&2
-  sudo install -d "$(dirname "$config")"
+  sudo install -d "$tailscale_dir"
+  if [[ -s "$key" ]]; then
+    sudo install -m 600 "$key" "$copy"
+  fi
   sudo install -m 644 "$rendered/config" "$config"
   sudo install -m 644 "$rendered/plist" "$plist"
   unload

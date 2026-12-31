@@ -37,8 +37,8 @@ case "\$1" in
   bootstrap)
     touch "$work/state/loaded"
     # tailscaled starting logs in with its config's key, when the key file has one.
-    key="\$(jq -r .AuthKey "$work/tailscale/typesofants.json" | sed 's/^file://')"
-    [[ -s "\$key" ]] && echo Running >"$work/state/backend"
+    key="\$(jq -r '.AuthKey // ""' "$work/tailscale/typesofants.json" | sed 's/^file://')"
+    if [[ -s "\$key" ]]; then echo Running >"$work/state/backend"; fi
     ;;
   bootout) rm -f "$work/state/loaded" ;;
 esac
@@ -82,9 +82,14 @@ plutil -lint "$plist" >/dev/null || fail "the installed plist isn't valid"
 grep -q "<string>$work/prefix/bin/tailscaled</string>" "$plist" || fail "the daemon doesn't run Homebrew's tailscaled"
 grep -q "<string>--no-logs-no-support</string>" "$plist" || fail "the daemon runs tailscaled with logs to Tailscale on"
 grep -q "<string>--config=$config</string>" "$plist" || fail "the daemon doesn't run tailscaled from its config"
+# launchd's tailscaled reads the key at every start, and macOS keeps a root daemon out of the
+# repository under ~/Desktop: the key is a copy in tailscaled's own directory, readable by root alone.
+copy="$work/tailscale/headscale_preauth_key.secret"
 [[ "$(jq -c '{ServerURL, AuthKey, acceptRoutes, AutoUpdate}' "$config")" == \
-  "{\"ServerURL\":\"$url\",\"AuthKey\":\"file:$key\",\"acceptRoutes\":true,\"AutoUpdate\":{\"Check\":false,\"Apply\":false}}" ]] ||
-  fail "the config isn't headscale, the laptop's key, its routes and no update checks: $(cat "$config")"
+  "{\"ServerURL\":\"$url\",\"AuthKey\":\"file:$copy\",\"acceptRoutes\":true,\"AutoUpdate\":{\"Check\":false,\"Apply\":false}}" ]] ||
+  fail "the config isn't headscale, the key's copy, its routes and no update checks: $(cat "$config")"
+cmp -s "$copy" "$key" || fail "the key's copy isn't the laptop's key"
+[[ "$(stat -f %Lp "$copy")" == 600 ]] || fail "the key's copy is mode $(stat -f %Lp "$copy"), not 600"
 called "launchctl bootstrap system $plist" || fail "the daemon wasn't loaded"
 [[ "$(cat "$work/state/backend")" == Running ]] || fail "tailscaled didn't log in"
 echo "ok: a first run installs the daemon and its config, and tailscaled logs in with the laptop's key" >&2

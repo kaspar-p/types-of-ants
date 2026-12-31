@@ -122,6 +122,11 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Commands
 
+- [ ] `env` **The laptop's launchd tailscaled can't read the repository.**
+      tailscaled reads its config's `AuthKey` file at every start, logged in
+      or not, and macOS refuses a root daemon files under `~/Desktop`
+      ("operation not permitted"), so it exited at start and the laptop left
+      the tailnet. The Linux container tests can't see it. Seen 2026-12-31 1x.
 - [ ] `knowledge` **A leaving Consul agent can register its services
       again.** On SIGTERM with `leave_on_terminate`, the server deregisters
       the node, then the leaving agent's last anti-entropy sync puts the node

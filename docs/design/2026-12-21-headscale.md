@@ -173,10 +173,12 @@ IP through NAT loopback.
   secret `secrets/dev/headscale_preauth_key.secret`, and `ah dev ant-tunneler`
   installs and loads tailscaled's launchd daemon with its config,
   `/Library/Tailscale/typesofants.json`: `ServerURL` `ANT_SWITCHBOARD_URL` from
-  `prod.build.cfg`, `AuthKey` `file:<secret>` and `acceptRoutes: true`. It
-  reinstalls both when the repository's plist or the config changes, and
-  starts tailscaled again when it's logged out, which reads the key only as it
-  starts. `join` refuses a user the policy
+  `prod.build.cfg`, `AuthKey` a copy of the secret beside it, readable by root
+  alone, and `acceptRoutes: true`. tailscaled reads the key file at every
+  start, even logged in, and macOS keeps a root daemon out of `~/Desktop`,
+  where the repository is, so it reads the copy. `dev.sh` reinstalls them when
+  the plist, the config or the key changes, and starts tailscaled again when
+  it's logged out, which uses the key only as it starts. `join` refuses a user the policy
   doesn't name.
 
 ### Policy
