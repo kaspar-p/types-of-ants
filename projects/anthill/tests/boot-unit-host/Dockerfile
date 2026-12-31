@@ -1,6 +1,6 @@
 # A host as `ah system apply-boot-unit` sees it: the hosts' Ubuntu release and systemd, booted as
 # PID 1, for apply_boot_unit.rs's tests.
-FROM ubuntu:22.04
+FROM ubuntu:22.10
 
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus \
