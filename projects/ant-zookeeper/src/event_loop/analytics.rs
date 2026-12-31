@@ -1,12 +1,12 @@
 //! The analytics_sync_schema step: every postgres database streams to ant-data-silo, its schema
 //! following the database's migrations, see docs/design/2026-12-24-data-silo.md.
 //!
-//! On the source, a publication names every table, in any of its schemas, minus each column a
-//! migration commented as `sensitive`, kept so by an event trigger after every DDL statement, which
-//! refuses a table without a primary key. In the silo, a database named after the source holds its
-//! mirror, which a subscription keeps, and its changelog, which a trigger on the mirror writes. The
-//! silo's own database reads both through postgres_fdw, as the schemas `<source>` and
-//! `<source>_changes`.
+//! On the source, a publication names every table with a primary key, in any of its schemas, minus
+//! each column a
+//! migration commented as `sensitive`, kept so by an event trigger after every DDL statement. In
+//! the silo, a database named after the source holds its mirror, which a subscription keeps, and
+//! its changelog, which a trigger on the mirror writes. The silo's own database reads both through
+//! postgres_fdw, as the schemas `<source>` and `<source>_changes`.
 //!
 //! The step runs only DDL. Every row reaches the silo through replication: a new table's copy, then
 //! each change.
@@ -44,15 +44,15 @@ const SENSITIVE: &str = "sensitive";
 
 /// The schemas of a database's own tables, as a condition on `n`, a pg_namespace row: every one
 /// but Postgres's. ant-data-farm's tables are in typesofants, ant-archive-db's in public.
-const OWN_SCHEMAS: &str = r"n.nspname <> 'information_schema' and n.nspname not like 'pg\_%'";
+pub const OWN_SCHEMAS: &str = r"n.nspname <> 'information_schema' and n.nspname not like 'pg\_%'";
 
 /// The silo's schemas for each source's changelog, which a source's own schema can't share.
 const CHANGELOG_SCHEMAS: [&str; 2] = ["changes", "changelog"];
 
-/// The source's publication: every table in its own schemas, each with its columns but those
-/// marked sensitive. The silo names a row by its table's primary key, so a table without one is
-/// refused, as is a key marked sensitive. Naming rows by all their values instead would compare
-/// whole rows on every update.
+/// The source's publication: every table in its own schemas with a primary key, each with its columns but
+/// those marked sensitive. A table without a primary key has no way to name a row's update, and
+/// publishing one would fail every update to it on the source, so it isn't published. A key
+/// marked sensitive is refused: the silo names rows by it.
 ///
 /// `ant_data_silo_publish` runs it after every DDL statement that can add a table or column or
 /// mark one, inside the migration's transaction, so a row is never streamed with a column marked
@@ -76,15 +76,6 @@ begin
     raise exception 'ANT-ERR-201: %.%''s primary key is marked {SENSITIVE}, but a key is how ant-data-silo names a row', t.nspname, t.relname;
   end loop;
 
-  for t in
-    select n.nspname, c.relname from pg_class c
-    join pg_namespace n on n.oid = c.relnamespace
-    where {OWN_SCHEMAS} and c.relkind in ('r', 'p')
-      and not exists (select 1 from pg_index i where i.indrelid = c.oid and i.indisprimary)
-  loop
-    raise exception 'ANT-ERR-232: %.% has no primary key, but a key is how ant-data-silo names a row', t.nspname, t.relname;
-  end loop;
-
   select string_agg(entry, ', ' order by entry) into spec from (
     select format('%I.%I', n.nspname, c.relname) || case when exists (
       select 1 from pg_attribute a
@@ -98,6 +89,7 @@ begin
     from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
     where {OWN_SCHEMAS} and c.relkind in ('r', 'p')
+      and exists (select 1 from pg_index i where i.indrelid = c.oid and i.indisprimary)
   ) published;
 
   if spec is null then

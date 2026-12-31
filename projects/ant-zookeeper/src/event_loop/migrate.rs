@@ -74,7 +74,7 @@ pub(crate) async fn address(host: &str, port: u16) -> Result<std::net::IpAddr, a
 const CONNECT_ATTEMPTS: u32 = 30;
 const CONNECT_DELAY: Duration = Duration::from_secs(2);
 
-pub(crate) async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::Error> {
+pub async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::Error> {
     let mut config = tokio_postgres::Config::new();
     config.port(target.port).dbname(&target.database);
     match &target.tls {

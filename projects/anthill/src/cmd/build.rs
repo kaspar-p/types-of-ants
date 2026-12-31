@@ -6,6 +6,11 @@ use ant_library::{
 use anthill_manifest::{
     AnthillArchetype, AnthillBuild, AnthillBuildParallelism, AnthillManifest, AnthillObservability,
 };
+use ant_library_test::db::TestDatabase;
+use ant_zookeeper::event_loop::{
+    analytics::OWN_SCHEMAS,
+    migrate::{apply_pending, connect, MigrationTarget},
+};
 use anyhow::Context;
 use async_tempfile::TempFile;
 use bollard::body_full;
@@ -93,6 +98,12 @@ pub async fn build(cmd: BuildCmd) -> Vec<DeploymentFile> {
         "Project {} had no anthill.json in its root.",
         cmd.project
     ));
+
+    if let Some(AnthillArchetype::Postgres { migration_dir, .. }) = &manifest.archetype {
+        refuse_tables_without_primary_key(&cmd.project, &project_src.join(migration_dir))
+            .await
+            .expect("ANT-ERR-232: refused to build the database");
+    }
 
     let files = match manifest.build_parallelism {
         AnthillBuildParallelism::Serial => {
@@ -603,6 +614,48 @@ async fn package_observability(
     Ok(())
 }
 
+/// Refuses a database whose migrations leave a table without a primary key: ant-data-silo names
+/// each row by its table's key. They're applied to an empty Postgres as ant-zookeeper applies
+/// them to a fleet's, so what's checked is the tables they end with.
+async fn refuse_tables_without_primary_key(
+    project: &str,
+    migrations: &Path,
+) -> Result<(), anyhow::Error> {
+    let db = TestDatabase::new(project).await;
+    let target = MigrationTarget::local(&db.config.host, db.config.port);
+    apply_pending(&target, migrations)
+        .await
+        .with_context(|| format!("apply {}", migrations.display()))?;
+
+    let keyless: Vec<String> = connect(&target)
+        .await?
+        .query(
+            &format!(
+                "select format('%I.%I', n.nspname, c.relname) from pg_class c
+                 join pg_namespace n on n.oid = c.relnamespace
+                 where {OWN_SCHEMAS} and c.relkind in ('r', 'p')
+                   and not exists (
+                     select 1 from pg_index i where i.indrelid = c.oid and i.indisprimary
+                   )
+                 order by 1"
+            ),
+            &[],
+        )
+        .await
+        .context("read the tables without a primary key")?
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    if !keyless.is_empty() {
+        anyhow::bail!(
+            "{project}'s migrations leave {} without a primary key, which ant-data-silo names \
+             each row by",
+            keyless.join(", ")
+        );
+    }
+    Ok(())
+}
+
 /// The glibc of Ubuntu 22.04, which every host runs. A binary linked against a newer one fails to
 /// start there, and the deploy only finds out when the service doesn't come up.
 const HOSTS_GLIBC: (u32, u32) = (2, 35);
@@ -673,7 +726,7 @@ mod test {
 
     use anthill_manifest::AnthillObservability;
 
-    use super::{package_observability, refuse_newer_glibc};
+    use super::{package_observability, refuse_newer_glibc, refuse_tables_without_primary_key};
 
     fn repository_root() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -859,5 +912,70 @@ mod test {
         std::fs::write(dir.path().join("Dockerfile"), "# needs GLIBC_2.39\n").unwrap();
 
         refuse_newer_glibc(dir.path()).unwrap();
+    }
+
+    /// Migrations in a directory of their own, each recording itself as a database's do.
+    fn migrations(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, sql) in files {
+            std::fs::write(dir.path().join(name), sql).unwrap();
+        }
+        dir
+    }
+
+    const MIGRATION_TABLE: &str = "BEGIN;
+         create table migration (
+           migration_seq serial primary key,
+           migration_label text not null
+         );
+         insert into migration (migration_label) values ('bootstrap');
+         COMMIT;";
+
+    /// ant-data-silo names a row by its table's primary key, so a database leaving a table
+    /// without one isn't built.
+    #[tokio::test]
+    async fn refuse_tables_without_primary_key_refuses_a_table_without_one() {
+        let dir = migrations(&[
+            ("001_bootstrap.sql", MIGRATION_TABLE),
+            (
+                "002_visit.sql",
+                "BEGIN;
+                 create table visit (path text);
+                 insert into migration (migration_label) values ('visit');
+                 COMMIT;",
+            ),
+        ]);
+
+        let err = refuse_tables_without_primary_key("ant-data-farm", dir.path())
+            .await
+            .unwrap_err();
+
+        assert!(format!("{err:#}").contains("visit"), "{err:#}");
+    }
+
+    /// What's built is where the migrations end: a table a later migration gives a key has one.
+    #[tokio::test]
+    async fn refuse_tables_without_primary_key_accepts_a_key_a_later_migration_adds() {
+        let dir = migrations(&[
+            ("001_bootstrap.sql", MIGRATION_TABLE),
+            (
+                "002_visit.sql",
+                "BEGIN;
+                 create table visit (path text);
+                 insert into migration (migration_label) values ('visit');
+                 COMMIT;",
+            ),
+            (
+                "003_visit_id.sql",
+                "BEGIN;
+                 alter table visit add column visit_id uuid primary key default gen_random_uuid();
+                 insert into migration (migration_label) values ('visit-id');
+                 COMMIT;",
+            ),
+        ]);
+
+        refuse_tables_without_primary_key("ant-data-farm", dir.path())
+            .await
+            .unwrap();
     }
 }
