@@ -451,33 +451,34 @@ async fn sync_never_streams_a_sensitive_column_a_migration_adds() {
     );
 }
 
-/// A table with no primary key has no way to name a row's update, so it isn't streamed, and its
-/// writes go on working on the source.
+/// A key is how the silo names a row, so every table has one: a migration making a table
+/// without one fails, and the source keeps no such table.
 #[tokio::test]
 #[traced_test]
-async fn a_table_without_a_primary_key_stays_writable_and_unstreamed() {
+async fn making_a_table_without_a_primary_key_fails_its_migration() {
     let ((_s, source), (_silo, silo)) = (source().await, silo().await);
-    migrate(
-        &source,
-        "002_visit.sql",
+    sync("ant-data-farm", &source, Some(&silo)).await.unwrap();
+
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("002_visit.sql"),
         "BEGIN;
          create table visit (path text);
-         insert into visit values ('/');
          insert into migration (migration_label) values ('visit');
          COMMIT;",
     )
-    .await;
+    .unwrap();
 
-    sync("ant-data-farm", &source, Some(&silo)).await.unwrap();
-
-    connect(&source)
-        .await
-        .batch_execute("update visit set path = '/ants'; delete from visit;")
-        .await
-        .unwrap();
+    let error = apply_pending(&source, dir.path()).await.unwrap_err();
+    assert!(format!("{error:#}").contains("visit"), "{error:#}");
     assert_eq!(
-        columns(&reader(&silo).await, "ant_data_farm", "visit").await,
-        Vec::<String>::new()
+        rows(
+            &connect(&source).await,
+            "select count(*) from pg_class where relname = 'visit'"
+        )
+        .await
+        .unwrap(),
+        vec![vec!["0".to_string()]]
     );
 }
 
