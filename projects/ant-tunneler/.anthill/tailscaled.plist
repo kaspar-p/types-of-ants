@@ -1,14 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- The laptop's tailscaled, as root so it can make its network interface, installed by `ah dev
-     ant-tunneler` with Homebrew's tailscaled filled in. Nothing at runtime depends on Tailscale the
-     company: the flag and the environment variable each turn off log uploads to Tailscale. -->
+     ant-tunneler` with Homebrew's tailscaled and its config filled in, as a host's ant-tunneler
+     runs it. Nothing at runtime depends on Tailscale the company: the flag and the environment
+     variable each turn off log uploads to Tailscale. -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>org.typesofants.tailscaled</string>
   <key>ProgramArguments</key>
   <array>
     <string>@TAILSCALED@</string>
+    <string>--config=@CONFIG@</string>
     <string>--no-logs-no-support</string>
   </array>
   <key>EnvironmentVariables</key>

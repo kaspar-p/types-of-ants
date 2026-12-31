@@ -122,6 +122,12 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Commands
 
+- [ ] `knowledge` **A leaving Consul agent can register its services
+      again.** On SIGTERM with `leave_on_terminate`, the server deregisters
+      the node, then the leaving agent's last anti-entropy sync puts the node
+      back with its services and no serfHealth. One look at the catalog after
+      a stop says the services stayed; only watching it throughout shows the
+      gap (`ant-matchmaker/tests/restart.sh`). Seen 2026-12-31 1x.
 - [ ] `knowledge` **`ah tool logs --to` takes no fractional seconds.**
       `--to "2026-12-31 11:45:53.4"` is refused; RFC 3339 like
       `2026-12-31T11:45:53.4Z` works. Seen 2026-12-31 1x.

@@ -1,9 +1,10 @@
-{{- /* One ant-sawmill serves every environment, the role run.sh picks. Until one is found the
-       logs wait in the buffer, and are sent once it is. It's reached by its scheme: https once
-       it serves mutual TLS. */ -}}
+{{- /* One ant-sawmill serves every environment, the role run.sh picks. The logs go to it
+       whatever its health, as while its host's Consul restarts or it deploys: the disk buffer
+       holds them until it answers. Before any is registered, as on a new cluster, they wait in
+       the buffer for one. It's reached by its scheme: https once it serves mutual TLS. */ -}}
 {{- $endpoint := "http://127.0.0.1:1" -}}
 {{- $role := "" -}}
-{{- range service "ant-sawmill|passing" -}}
+{{- range service "ant-sawmill|any" -}}
 {{- if eq .ServiceMeta.role (env "SAWMILL_ROLE") -}}
 {{- $scheme := "http" -}}
 {{- if eq .ServiceMeta.scheme "https" -}}{{- $scheme = "https" -}}{{- $role = .ServiceMeta.role -}}{{- end -}}

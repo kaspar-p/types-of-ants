@@ -1,10 +1,11 @@
 {{- /* spire-agent's config. consul-template fills in where ant-notary is, and starts the agent
-       again when it moves. docs/design/2026-12-13-mtls.md says why each value is what it is.
+       again when it moves, whatever its health: one whose host's Consul restarts is still where
+       it is. docs/design/2026-12-13-mtls.md says why each value is what it is.
        An ant-notary registered on loopback is on this host, reached at LOOPBACK_HOST, like the
        laptop's from dev's container. */ -}}
 {{- $address := "127.0.0.1" -}}
 {{- $port := 1 -}}
-{{- range service "ant-notary|passing" -}}
+{{- range service "ant-notary|any" -}}
 {{- if eq .ServiceMeta.role "infra" -}}
 {{- $address = .Address -}}
 {{- if eq .Address "127.0.0.1" -}}{{- $address = or (env "LOOPBACK_HOST") "127.0.0.1" -}}{{- end -}}

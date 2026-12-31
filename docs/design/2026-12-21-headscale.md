@@ -76,6 +76,13 @@ built for that machine, and copies it with its config into the build output.
   ant-lumberjack, in `services.json`. On antworker007 it also advertises the
   subnet route, from its `additional_vars`:
   `ANT_TUNNELER_ADVERTISE_ROUTES="192.168.1.0/24"`, with IP forwarding on.
+- tailscaled takes every setting from a config file it reads as it starts
+  (`--config`, format `alpha0`, `ipn/conf.go`): `run.sh` writes
+  `$PERSIST_DIR/tailscaled.json` and execs tailscaled, so tailscaled is the
+  unit's program and shuts down all the way when systemd stops it.
+  tailscaled refuses a key or version it doesn't know, so a typo or a
+  Tailscale upgrade that changes the format stops it, and the tests, rather
+  than dropping a setting.
 
 ### Names and ports
 
@@ -93,7 +100,7 @@ built for that machine, and copies it with its config into the build output.
   through the relay.
 - Hosts keep using `<host>.hosts.typesofants.org`. With the subnet route those
   names work on the tailnet, so no code changes its URLs. MagicDNS is off
-  (`dns.magic_dns: false`), and hosts run `--accept-dns=false`, so tailscaled
+  (`dns.magic_dns: false`), and hosts' configs have `acceptDNS: false`, so tailscaled
   leaves every resolver alone.
 
 ### No Tailscale at runtime
@@ -107,7 +114,7 @@ Nothing at runtime depends on Tailscale the company or its servers.
   Tailscale, even with our own coordination server. headscale also tells every
   client not to (`logtail.enabled: false`), for clients started without the
   flag.
-- ant-tunneler runs `tailscale set --update-check=false --auto-update=false`, so
+- ant-tunneler's config has `AutoUpdate: {Check: false, Apply: false}`, so
   tailscaled never asks Tailscale for a newer version. A host runs the version
   ant-tunneler deploys; a new one is a bump of `TAILSCALE_VERSION` in its
   Makefile, and headscale's of `HEADSCALE_VERSION`. headscale refuses clients
@@ -115,7 +122,8 @@ Nothing at runtime depends on Tailscale the company or its servers.
 - The laptop runs Homebrew's `tailscale`, the open-source tailscaled, under a
   launchd daemon `ah dev ant-tunneler` installs from
   `ant-tunneler/.anthill/tailscaled.plist`: `--no-logs-no-support` and
-  `TS_NO_LOGS_NO_SUPPORT`, each enough alone, with updates off the same way.
+  `TS_NO_LOGS_NO_SUPPORT`, each enough alone, and a config like a host's, with
+  updates off the same way.
   Homebrew's own `brew services` starts tailscaled with neither, so it isn't
   used. Tailscale's own Mac app is closed source; the Homebrew one has no menu
   bar.
@@ -158,15 +166,17 @@ IP through NAT loopback.
 - **antworker007** gets `tag:router` too: `ah tool tailnet join` adds it for a
   host whose ant-tunneler sets `ANT_TUNNELER_ADVERTISE_ROUTES` in
   `services.json`. The policy auto-approves its `192.168.1.0/24` route for
-  `tag:router`, so it needs no manual approval. Every host runs
-  `--accept-routes=false`, so its LAN traffic stays on the LAN.
+  `tag:router`, so it needs no manual approval. Every host's config has
+  `acceptRoutes: false`, so its LAN traffic stays on the LAN.
 - **The laptop** joins like a host, as the headscale user `kasparlaptop`.
   `ah tool tailnet join kasparlaptop` writes its single-use key as the dev
   secret `secrets/dev/headscale_preauth_key.secret`, and `ah dev ant-tunneler`
-  installs and loads tailscaled's launchd daemon, reinstalling it when the
-  repository's plist changes, and, when tailscaled is logged out, runs
-  `tailscale up --login-server=$ANT_SWITCHBOARD_URL --auth-key=file:<secret> --accept-routes`,
-  `ANT_SWITCHBOARD_URL` from `prod.build.cfg`. `join` refuses a user the policy
+  installs and loads tailscaled's launchd daemon with its config,
+  `/Library/Tailscale/typesofants.json`: `ServerURL` `ANT_SWITCHBOARD_URL` from
+  `prod.build.cfg`, `AuthKey` `file:<secret>` and `acceptRoutes: true`. It
+  reinstalls both when the repository's plist or the config changes, and
+  starts tailscaled again when it's logged out, which reads the key only as it
+  starts. `join` refuses a user the policy
   doesn't name.
 
 ### Policy

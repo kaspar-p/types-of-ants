@@ -46,7 +46,14 @@ take, or why it can't be, and what it costs.
 - Through Consul (ant-matchmaker): Rust services with
   `ant_library::sd::reader::ServiceDiscovery`, ant-looking-pretty with
   `src/server/discovery.ts`, consul-template in ant-lumberjack and ant-monitor.
-  Lookups ask for `passing` instances of the caller's role or `infra`.
+  Lookups ask for `passing` instances of the caller's role or `infra`, except
+  consul-template's in ant-lumberjack and ant-notary-agent, which take
+  ant-sawmill and ant-notary whatever their health (`sink.yaml.ctmpl`,
+  `agent.conf.ctmpl`): Vector buffers on disk and spire-agent retries.
+- **A restarting agent keeps its host's registrations** (`consul.hcl`,
+  `leave_on_terminate = false`). The host is failed until it's back, its
+  services critical; only ant-host-agent removes a service, by deregistering
+  it (`ant-matchmaker/tests/restart.sh`).
 - **A registration has no check of its own** (`sd/writer.rs`, `Checks: vec![]`).
   "Passing" means the node's agent is alive, not that the process answers. A
   crashed ant-on-the-web on a live host stays discoverable.

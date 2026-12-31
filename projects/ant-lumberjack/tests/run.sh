@@ -50,6 +50,17 @@ grep -q 'server_name: "service.ant-sawmill.prod"' "$rendered/sink.yaml" ||
 vector validate --no-environment "$rendered/vector.yaml" "$tests_dir/../docker.yaml" \
   "$rendered/roles.yaml" "$rendered/sink.yaml" >>/dev/stderr
 
+# An ant-sawmill that isn't passing, like one whose host's Consul is restarting, is still where
+# the logs go: the disk buffer holds them until it answers.
+echo "ant-lumberjack: sink.yaml.ctmpl to an ant-sawmill that isn't passing" >>/dev/stderr
+curl -sf -X PUT "http://$CONSUL_HTTP_ADDR/v1/agent/service/register" -d '{
+  "Name": "ant-sawmill", "Port": 3270, "Meta": {"role": "prod", "scheme": "https"},
+  "Check": {"CheckID": "ant-sawmill-down", "TTL": "1h", "Status": "critical"}}'
+SAWMILL_ROLE=prod TYPESOFANTS_TLS_DIR="$rendered/tls" consul-template -once \
+  -template "$tests_dir/../sink.yaml.ctmpl:$rendered/sink.yaml" >>/dev/stderr
+grep -q 'endpoint: "https://127.0.0.1:3270"' "$rendered/sink.yaml" ||
+  { echo "sink.yaml doesn't reach an ant-sawmill that isn't passing" >>/dev/stderr; exit 1; }
+
 "$tests_dir/metrics.sh" "$rendered"
 "$tests_dir/metrics_tls.sh" "$rendered"
 

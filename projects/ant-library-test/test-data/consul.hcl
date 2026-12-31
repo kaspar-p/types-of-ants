@@ -4,8 +4,7 @@ log_level  = "INFO"
 # servers, like TestDatabase's, listen on localhost.
 bind_addr  = "127.0.0.1"
 
-leave_on_terminate = true
-rejoin_after_leave = true
+leave_on_terminate = false
 
 encrypt = "DH3SvNpT/0lleg3qsV9Zu5+HUdLRiJCIguC8WRtE5n4="
 

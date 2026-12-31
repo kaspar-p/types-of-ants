@@ -151,8 +151,10 @@ system. Facts go in `DESIGN.md` instead.
       integration test required?
 - [ ] What backs up headscale's state (ant-switchboard's `db.sqlite` and its
       Noise and DERP keys)? ant-backing-it-up only dumps Postgres, through a
-      database's hand. Lost, every node registers again: hosts with
-      `tailscale up --force-reauth` and a new key, the laptop by logging in.
+      database's hand. Lost, every node registers again with a new key: a
+      host's `tailscaled.state` removed from ant-tunneler's `PERSIST_DIR`, so
+      tailscaled logs in with its config's key as it starts, and the laptop
+      the same way under `/Library/Tailscale`.
 - [ ] Do the hosts keep time across a power loss (a battery-backed RTC), or boot
       at a wrong time until systemd-timesyncd syncs? `ah system probe` records
       the sync service, not this. It decides how long a host refuses handshakes

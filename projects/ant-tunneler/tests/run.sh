@@ -4,10 +4,10 @@
 # each through its own run.sh and Makefile, in Ubuntu 22.04 containers like the hosts. A test CA
 # signs the switchboard's certificate. Checks each node's tags, that the router's LAN route is
 # approved without anyone approving it, that the policy keeps hosts apart and lets the laptop reach
-# them, and that a restarted host logs back in with its pre-auth key used. Nothing at runtime may
-# depend on Tailscale the company: the containers' network has no internet, they trust only the test
-# CA, clients relay only through our DERP, never check for updates, and no log names Tailscale's
-# servers.
+# them, that a restarted host logs back in with its pre-auth key used, and that stopping a host's
+# program shuts tailscaled down all the way. Nothing at runtime may depend on Tailscale the
+# company: the containers' network has no internet, they trust only the test CA, clients relay
+# only through our DERP, never check for updates, and no log names Tailscale's servers.
 
 set -euo pipefail
 
@@ -142,8 +142,14 @@ for name in host router laptop; do
   prefs="$(docker exec "$run_id-$name" /app/tailscale --socket=/persist/tailscaled.sock debug prefs)"
   [[ "$(jq -c .AutoUpdate <<<"$prefs")" == '{"Check":false,"Apply":false}' ]] ||
     fail "$name checks for updates: $(jq -c .AutoUpdate <<<"$prefs")"
+  if [[ "$name" != laptop ]]; then
+    [[ "$(jq -c '{CorpDNS, RouteAll}' <<<"$prefs")" == '{"CorpDNS":false,"RouteAll":false}' ]] ||
+      fail "$name takes the tailnet's DNS or routes: $(jq -c '{CorpDNS, RouteAll}' <<<"$prefs")"
+  fi
 done
-echo "ok: clients relay only through our DERP and never check for updates" >&2
+[[ "$(docker exec "$run_id-router" /app/tailscale --socket=/persist/tailscaled.sock debug prefs |
+  jq -c .AdvertiseRoutes)" == '["192.168.1.0/24"]' ]] || fail "the router doesn't advertise its LAN"
+echo "ok: clients relay only through our DERP, never check for updates, and hosts keep their DNS and routes" >&2
 
 # Each node's peers are the nodes the policy lets it talk to, either way.
 peers() {
@@ -191,6 +197,20 @@ docker exec "$run_id-host" /app/tailscale --socket=/persist/tailscaled.sock stat
 address_after="$(nodes | jq -r '.[] | select(.given_name == "host") | .ip_addresses[0]')"
 [[ "$address_before" == "$address_after" ]] || fail "host moved from $address_before to $address_after"
 echo "ok: a restarted host logs back in with its key used, at $address_after" >&2
+
+# Stopping the service signals its program alone, as systemd stops every unit: tailscaled shuts
+# down all the way, taking its routes with it, before the service ends. tailscaled's last line
+# says it got there.
+docker kill --signal TERM "$run_id-host" >/dev/null
+for _ in $(seq 1 50); do
+  [[ "$(docker inspect -f '{{.State.Running}}' "$run_id-host")" == false ]] && break
+  sleep 0.1
+done
+[[ "$(docker inspect -f '{{.State.Running}}' "$run_id-host")" == false ]] ||
+  fail "host kept running 5 seconds after its program was told to stop"
+[[ "$(docker logs --tail 1 "$run_id-host" 2>&1)" == *"logger closing down" ]] ||
+  fail "tailscaled didn't finish shutting down: $(docker logs --tail 3 "$run_id-host" 2>&1)"
+echo "ok: a host's tailscaled shuts down all the way when its program is told to stop" >&2
 
 # With no internet every attempt fails at its name's lookup, and is logged with it. A bare mention is
 # a link in a warning, like tailscaled's https://tailscale.com/s/ip-forwarding.
