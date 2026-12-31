@@ -171,14 +171,14 @@ async fn twilio_webhook(
     Ok(([(CONTENT_TYPE, "text/xml")], twiml).into_response())
 }
 
-/// What a number's first text is answered with first, whatever it says. Twilio's own answer to
-/// HELP is this too, set in its console.
+/// What a number not yet welcomed is answered with first, whatever it texted. Twilio's own
+/// answer to HELP is this too, set in its console.
 const WELCOME: &str = "typesofants.org: welcome! suggest an ant with texts containing \"ant\", \
                        STOP to stop, or HELP to repeat this. contact: ants@typesofants.org";
 
 /// The texts to send back to a text received at `at`, in order, from its webhook's fields. One
-/// that's only a delivery status has no body and gets none. A number's first text is welcomed,
-/// unless it's a keyword like STOP or HELP, which Twilio answers itself.
+/// that's only a delivery status has no body and gets none. A number not yet welcomed is, unless
+/// its text is a keyword like STOP or HELP, which Twilio answers itself.
 async fn answer_text(
     dao: &AntDataFarmClient,
     at: DateTime<Utc>,
@@ -197,8 +197,7 @@ async fn answer_text(
     };
 
     let mut messages = vec![];
-    if field("OptOutType").is_none() && dao.twilio_webhooks.is_first_text(from, message_sid).await?
-    {
+    if field("OptOutType").is_none() && dao.phone_number_campaigns.welcome(from, at).await? {
         messages.push(WELCOME.to_string());
     }
     messages.extend(answer_ant(dao, at, message_sid, from, body).await?);

@@ -24,32 +24,4 @@ impl TwilioWebhooksDao {
 
         Ok(())
     }
-
-    /// Whether text `message_sid` is the first `phone_number` sent us: no other saved webhook is a
-    /// text from it. Delivery statuses have no body, and the same message delivered again is
-    /// still the first.
-    pub async fn is_first_text(
-        &self,
-        phone_number: &str,
-        message_sid: &str,
-    ) -> Result<bool, anyhow::Error> {
-        let row = self
-            .database
-            .get()
-            .await?
-            .query_one(
-                "
-            select not exists (
-                select 1 from twilio_webhook
-                where
-                    payload->>'From' = $1 and
-                    payload ? 'Body' and
-                    payload->>'MessageSid' <> $2
-            ) as first",
-                &[&phone_number, &message_sid],
-            )
-            .await?;
-
-        Ok(row.get("first"))
-    }
 }

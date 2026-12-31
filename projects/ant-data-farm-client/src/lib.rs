@@ -7,6 +7,7 @@ use crate::dao::daos::api_tokens::ApiTokensDao;
 use crate::dao::daos::github_stats::GitHubStatsDao;
 pub use crate::dao::daos::hosts;
 pub use crate::dao::daos::newsletter;
+pub use crate::dao::daos::phone_number_campaigns;
 pub use crate::dao::daos::releases;
 pub use crate::dao::daos::tweets;
 pub use crate::dao::daos::twilio_webhooks;
@@ -16,8 +17,9 @@ pub use crate::dao::daos::web_actions;
 
 use crate::dao::daos::{
     ant_texts::AntTextsDao, ants::AntsDao, hosts::HostsDao, newsletter::NewsletterDao,
-    releases::ReleasesDao, tweets::TweetsDao, twilio_webhooks::TwilioWebhooksDao, users::UsersDao,
-    verifications::VerificationsDao, web_actions::WebActionsDao,
+    phone_number_campaigns::PhoneNumberCampaignsDao, releases::ReleasesDao, tweets::TweetsDao,
+    twilio_webhooks::TwilioWebhooksDao, users::UsersDao, verifications::VerificationsDao,
+    web_actions::WebActionsDao,
 };
 use ant_library::db::{
     database_connection, database_connection_discovered, ConnectionPool, DatabaseConfig,
@@ -42,6 +44,7 @@ pub struct AntDataFarmClient {
     pub web_actions: WebActionsDao,
     pub twilio_webhooks: TwilioWebhooksDao,
     pub newsletter: NewsletterDao,
+    pub phone_number_campaigns: PhoneNumberCampaignsDao,
     pub github_stats: GitHubStatsDao,
     // pub deployments: DeploymentsDao,
     // pub metrics: MetricsDao,
@@ -84,6 +87,7 @@ impl AntDataFarmClient {
             web_actions: WebActionsDao::new(pool.clone()).await?,
             twilio_webhooks: TwilioWebhooksDao::new(pool.clone()).await?,
             newsletter: NewsletterDao::new(pool.clone()).await?,
+            phone_number_campaigns: PhoneNumberCampaignsDao::new(pool.clone()).await?,
             github_stats: GitHubStatsDao::new(pool.clone()).await?,
         })
     }

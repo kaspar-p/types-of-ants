@@ -5,6 +5,7 @@ pub mod github_stats;
 pub mod hosts;
 pub mod lib;
 pub mod newsletter;
+pub mod phone_number_campaigns;
 pub mod releases;
 pub mod tweets;
 pub mod twilio_webhooks;

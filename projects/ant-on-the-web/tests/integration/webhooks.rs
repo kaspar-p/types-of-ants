@@ -623,6 +623,31 @@ async fn twilio_webhook_returns_200_welcomes_first_text() {
     assert_eq!(twiml, reply(&[WELCOME]));
 }
 
+/// A number's welcome, cleared, goes again on its next text, whatever it sent before.
+#[tokio::test]
+async fn twilio_webhook_returns_200_welcomes_again_once_cleared() {
+    let fixture = TestFixture::new(FixtureOptions::new()).await;
+    text(&fixture, "SM1", "+15555550123", "hi").await;
+    fixture
+        .state
+        .dao
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .execute(
+            "update phone_number_campaign set welcome_message_received_at = null
+             where phone_number = '+15555550123'",
+            &[],
+        )
+        .await
+        .unwrap();
+
+    let twiml = text(&fixture, "SM2", "+15555550123", "hello again").await;
+
+    assert_eq!(twiml, reply(&[WELCOME]));
+}
+
 /// Twilio answers STOP, HELP and the other keywords itself, HELP with this welcome.
 #[tokio::test]
 async fn twilio_webhook_returns_200_leaves_first_keyword_to_twilio() {
@@ -741,8 +766,8 @@ async fn twilio_webhook_returns_200_refuses_ant_too_long() {
     assert_eq!(suggested_by(&fixture, &long).await, Vec::<String>::new());
 }
 
-/// Twilio may deliver one text more than once: it's one ant, and each delivery gets its reply,
-/// the welcome too when it was the number's first.
+/// Twilio may deliver one text more than once: it's one ant, and each delivery gets its reply.
+/// The welcome goes once.
 #[tokio::test]
 async fn twilio_webhook_returns_200_one_ant_per_message() {
     let (fixture, _) = TestFixture::with_auth(FixtureOptions::new()).await;
@@ -754,10 +779,7 @@ async fn twilio_webhook_returns_200_one_ant_per_message() {
         first,
         reply(&[WELCOME, "typesofants.org: ant #1 submitted"])
     );
-    assert_eq!(
-        second,
-        reply(&[WELCOME, "typesofants.org: ant #1 submitted"])
-    );
+    assert_eq!(second, reply(&["typesofants.org: ant #1 submitted"]));
     assert_eq!(
         suggested_by(&fixture, "an ant sent twice").await,
         vec!["user".to_string()]
