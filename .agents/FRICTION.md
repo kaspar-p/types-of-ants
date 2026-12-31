@@ -8,6 +8,12 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Names and terms
 
+- [ ] `knowledge` **consul-template renders once before a file has been read.**
+      `file` returns "" on that first pass, so a path built from one file's
+      contents, like ant-lumberjack's `generations/<name>/cert.pem`, names a
+      file that doesn't exist and logs `[ERR] watcher reported error` (`-once`
+      exits on it). Guard with `{{ if $name }}`: a render missing data is never
+      written. Seen 2026-12-31 1x.
 - [ ] `knowledge` **Loki "reads its certificate on every handshake" only with
       SNI.** dskit sets exporter-toolkit's reloading `GetCertificate`, then
       calls `ServeTLS(l, certPath, keyPath)`, which loads `Certificates` once;

@@ -49,28 +49,24 @@ async fn startup_registers_the_agent_with_its_tls_scheme() {
 }
 
 /// A host's first agent, installed by hand beside ant-notary-agent, has no identity unit yet: it
-/// writes its own, like a deploy writes every service's, and serves once spiffe-helper wrote its
-/// certificate.
+/// writes its own, like a deploy writes every service's, and serves once ant-identity published
+/// its certificate.
 #[tokio::test]
 async fn startup_runs_the_agents_identity_unit_and_waits_for_its_certificate() {
     let fixture =
         TestFixture::new("startup_runs_the_agents_identity_unit_and_waits_for_its_certificate")
             .await;
     let tls_dir = fixture.credstore_dir.join("ant-host-agent").join("tls");
-    let writer = {
-        let tls_dir = tls_dir.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-            fs::create_dir_all(&tls_dir).unwrap();
-            for file in ["cert.pem", "key.pem", "roots.pem"] {
-                fs::write(tls_dir.join(file), "PEM").unwrap();
-            }
-        })
-    };
+    let state = fixture.state.clone();
+    let starting = tokio::spawn(async move { own_identity(&state).await });
 
-    let files = own_identity(&fixture.state).await.unwrap();
+    let issued = tempfile::TempDir::new().unwrap();
+    for file in ["cert.pem", "key.pem", "roots.pem"] {
+        fs::write(issued.path().join(file), "PEM").unwrap();
+    }
+    ant_library::tls::publish(issued.path(), &tls_dir).unwrap();
+    let files = starting.await.unwrap().unwrap();
 
-    writer.await.unwrap();
     assert_eq!(files.dir(), tls_dir);
     assert_eq!(
         fixture

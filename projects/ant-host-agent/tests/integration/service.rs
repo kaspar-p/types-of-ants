@@ -954,13 +954,22 @@ fn tls_dir(fixture: &TestFixture) -> std::path::PathBuf {
     fixture.credstore_dir.join("proj1").join("tls")
 }
 
-/// What spiffe-helper writes once the agent issues the identity unit its certificate.
-fn issue(fixture: &TestFixture) {
+/// The three files written straight into `tls/`, as spiffe-helper wrote them before ant-identity.
+fn write_in_place(fixture: &TestFixture) {
     let dir = tls_dir(fixture);
     std::fs::create_dir_all(&dir).unwrap();
     for file in ["cert.pem", "key.pem", "roots.pem"] {
         std::fs::write(dir.join(file), "PEM").unwrap();
     }
+}
+
+/// What ant-identity publishes once the agent issues the identity unit its certificate.
+fn issue(fixture: &TestFixture) {
+    let issued = tempfile::TempDir::new().unwrap();
+    for file in ["cert.pem", "key.pem", "roots.pem"] {
+        std::fs::write(issued.path().join(file), "PEM").unwrap();
+    }
+    ant_library::tls::publish(issued.path(), &tls_dir(fixture)).unwrap();
 }
 
 #[test]
@@ -990,12 +999,31 @@ async fn enable_service_returns_200_runs_a_tls_projects_identity_unit() {
     let identity =
         std::fs::read_to_string(fixture.unit_dir.join("proj1-identity.service")).unwrap();
     assert_contains!(identity, "ant-notary-agent/current/spiffe-helper -config ");
+    // spiffe-helper writes the files one at a time, so not where proj1 reads them: ant-identity
+    // publishes them there together, run once they're written and signalled at each renewal.
     let config =
         std::fs::read_to_string(fixture.credstore_dir.join("proj1").join("identity.conf")).unwrap();
+    let issued = fixture.credstore_dir.join("proj1").join("issued");
+    assert_contains!(config, &format!("cert_dir = \"{}\"\n", issued.display()));
     assert_contains!(
         config,
-        &format!("cert_dir = \"{}\"", tls_dir(&fixture).display())
+        &format!(
+            "cmd = \"{}\"\n",
+            fixture
+                .install_root_dir
+                .join("ant-host-agent/current/ant-identity")
+                .display()
+        )
     );
+    assert_contains!(
+        config,
+        &format!(
+            "cmd_args = \"{} {}\"\n",
+            issued.display(),
+            tls_dir(&fixture).display()
+        )
+    );
+    assert_contains!(config, "renew_signal = \"SIGUSR1\"\n");
     assert_eq!(fixture.systemd.unit("proj1.service"), running("v1.1"));
 }
 
@@ -1020,6 +1048,27 @@ async fn enable_service_returns_422_keeps_the_version_before_when_a_tls_project_
     assert_eq!(fixture.systemd.unit("proj1-identity.service"), None);
     let unit = std::fs::read_to_string(fixture.unit_dir.join("proj1.service")).unwrap();
     assert!(!unit.contains("TYPESOFANTS_TLS_DIR"), "{unit}");
+}
+
+/// A host's first deploy of a service since ant-identity has its files from before, written in
+/// place: the service starts once they're published, as a reader of `generation` like
+/// ant-lumberjack's consul-template waits for them.
+#[test]
+#[traced_test]
+async fn enable_service_returns_422_keeps_the_version_before_until_a_tls_projects_certificate_is_published(
+) {
+    let fixture = TestFixture::new(function_name!()).await;
+    install_webservice(&fixture, "v1").await;
+    install_with_identity(&fixture, "v2").await;
+    assert_eq!(enable(&fixture, "v1").await, StatusCode::OK);
+    write_in_place(&fixture);
+
+    assert_eq!(
+        enable(&fixture, "v2").await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    assert_eq!(fixture.systemd.unit("proj1.service"), running("v1.1"));
 }
 
 /// A service gone from the host takes its identity with it: its unit, and the files a copy of
@@ -1155,7 +1204,8 @@ async fn install_with_reload(fixture: &TestFixture, version: &str) {
     install_archive(fixture, "deployment.proj1.v1.reload", version).await
 }
 
-/// A replaced certificate or root reaches the program through its reload script.
+/// A new certificate or root reaches the program through its reload script, once all of it is
+/// published.
 #[test]
 #[traced_test]
 async fn enable_service_returns_200_reloads_a_tls_project_when_its_certificate_changes() {
@@ -1170,13 +1220,16 @@ async fn enable_service_returns_200_reloads_a_tls_project_when_its_certificate_c
         unit,
         "ExecReload=/home/ant/service/proj1/current/reload.sh\n"
     );
+    // ant-identity names a new generation there once all three files are in place.
     let path = std::fs::read_to_string(fixture.unit_dir.join("proj1-reload.path")).unwrap();
-    for file in ["cert.pem", "roots.pem"] {
-        assert_contains!(
-            path,
-            &format!("PathChanged={}\n", tls_dir(&fixture).join(file).display())
-        );
-    }
+    assert_contains!(
+        path,
+        &format!(
+            "PathChanged={}\n",
+            tls_dir(&fixture).join("generation").display()
+        )
+    );
+    assert!(!path.contains("cert.pem"), "{path}");
     assert_contains!(path, "Unit=proj1-reload.service\n");
     let reload = std::fs::read_to_string(fixture.unit_dir.join("proj1-reload.service")).unwrap();
     assert_contains!(

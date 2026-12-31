@@ -21,10 +21,12 @@ run: $(BUILD_OUTPUT_DIR)/$(PROJECT)
 
 $(BUILD_OUTPUT_DIR)/$(PROJECT): | $(BUILD_OUTPUT_DIR)
 	@echo "BUILDING BINARY" >> /dev/stderr
-	@cross build --target=$(RUST_TARGET) $(RUST_FLAGS) -p $(PROJECT) -p ant-bouncer
+	@cross build --target=$(RUST_TARGET) $(RUST_FLAGS) -p $(PROJECT) -p ant-bouncer -p ant-identity
 	@cp ../../target/$(RUST_TARGET)/$(BUILD_MODE)/$(PROJECT) $(BUILD_OUTPUT_DIR)/$(PROJECT)
 	@cp ../../target/$(RUST_TARGET)/$(BUILD_MODE)/$(PROJECT)-rollback $(BUILD_OUTPUT_DIR)/$(PROJECT)-rollback
 	@# The units the agent writes for a project's `bouncer` port run it from here.
 	@cp ../../target/$(RUST_TARGET)/$(BUILD_MODE)/ant-bouncer $(BUILD_OUTPUT_DIR)/ant-bouncer
+	@# Each identity unit's spiffe-helper runs it to publish the files it writes.
+	@cp ../../target/$(RUST_TARGET)/$(BUILD_MODE)/ant-identity $(BUILD_OUTPUT_DIR)/ant-identity
 
 .PHONY: all clean debug release

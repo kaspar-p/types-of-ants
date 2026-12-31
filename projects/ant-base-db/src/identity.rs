@@ -1,8 +1,8 @@
 //! The database's identity, which its Postgres serves TLS with. Postgres reads its certificate files
 //! only when it starts and when it reloads, and refuses a key anyone but its own user can read,
-//! while spiffe-helper writes the identity's files on the host as root, renewed every 2 days. So the
-//! hand copies them into a directory in memory its Postgres reads them from, as Postgres's user,
-//! and has Postgres reload each time spiffe-helper writes new ones.
+//! while ant-identity publishes the identity's files on the host as root, renewed every 2 days. So
+//! the hand copies them into a directory in memory its Postgres reads them from, as Postgres's
+//! user, and has Postgres reload each time new ones are published.
 
 use std::{
     io::Write,
@@ -37,11 +37,12 @@ impl Copies {
         Copies { source, dir, owner }
     }
 
-    /// Copies the three files, each written beside its old copy and renamed over it, readable
-    /// only by their owner.
+    /// Copies the three files, from one generation, each written beside its old copy and renamed
+    /// over it, readable only by their owner.
     pub fn copy(&self) -> Result<(), anyhow::Error> {
+        let source = self.source.resolved()?;
         for file in [CERTIFICATE_FILE, ROOTS_FILE, KEY_FILE] {
-            let from = self.source.dir().join(file);
+            let from = source.dir().join(file);
             let content =
                 std::fs::read(&from).with_context(|| format!("reading {}", from.display()))?;
             let to = self.dir.join(file);
@@ -90,8 +91,8 @@ pub async fn reload(database: &Database) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
-/// Keeps `copies` current, and the database serving them: copied whenever spiffe-helper writes
-/// new files, and reloaded until the database has read them.
+/// Keeps `copies` current, and the database serving them: copied whenever new files are
+/// published, and reloaded until the database has read them.
 pub async fn keep_forever(copies: Copies, database: Database) {
     let mut copied: Option<Stamp> = None;
     let mut unread = false;

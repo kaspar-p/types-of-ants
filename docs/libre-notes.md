@@ -426,8 +426,8 @@ ssh $HOST 'sudo systemctl restart ant-notary-agent'   # within the token's 10 mi
 
 ant-notary-agent joins with the token at its next start, the restart.
 ant-host-agent has written its own identity unit,
-`ant-host-agent-identity.service`, and starts serving once spiffe-helper writes
-its certificate; until then it logs ANT-ERR-220 each minute. Check it answers:
+`ant-host-agent-identity.service`, and starts serving once ant-identity
+publishes its certificate; until then it logs ANT-ERR-220 each minute. Check it answers:
 
 ```bash
 ah curl ant-host-agent:infra/ping --host $ANTWORKER

@@ -9,7 +9,7 @@ use ant_base_db::{
 };
 use ant_library::{
     identity,
-    tls::{Files, PostgresClient},
+    tls::{self, Files, PostgresClient},
 };
 use ant_library_test::{db::TestDatabase, tls_fixture::Ca};
 use tempfile::TempDir;
@@ -105,11 +105,15 @@ async fn postgres_logs_in_a_client_as_the_role_its_certificate_names() {
 #[tokio::test]
 async fn postgres_serves_a_renewed_identity_once_the_hand_copies_it_and_reloads() {
     let (old, new) = (Ca::new("old root"), Ca::new("new root"));
-    let source = old.issue(SERVER);
+    // As on a host: spiffe-helper writes the files, ant-identity publishes them.
+    let issued = old.issue(SERVER);
+    let source = TempDir::new().unwrap();
+    tls::publish(issued.path(), source.path()).unwrap();
     let (copies, dir) = copied(source.path());
     let db = serving(dir.path()).await;
     db.admit(CLIENT).await;
-    new.issue_into(SERVER, source.path());
+    new.issue_into(SERVER, issued.path());
+    tls::publish(issued.path(), source.path()).unwrap();
     let client = new.issue(CLIENT);
     assert!(connect_tls(&db, client.path()).await.is_err());
 

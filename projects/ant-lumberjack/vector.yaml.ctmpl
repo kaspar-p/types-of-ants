@@ -143,18 +143,25 @@ sinks:
     inputs: ["vector_metrics", "metrics_*"]
     address: "0.0.0.0:{{ env "METRICS_PORT" }}"
 {{- with env "TYPESOFANTS_TLS_DIR" }}
+{{- /* Empty until consul-template has read it: a render without it is never written. */ -}}
+{{- $name := file (printf "%s/generation" .) | trimSpace }}
+{{- if $name }}
+{{- $generation := printf "%s/generations/%s" . $name }}
     # As this host's ant-lumberjack, to a certificate from the roots: Vector names no callers, so
     # any of ours may scrape it, not only ant-monitor. Inline, like sink.yaml's, so a renewed
-    # certificate changes this file and consul-template has Vector rebuild the sink.
+    # certificate changes this file and consul-template has Vector rebuild the sink. From the
+    # generation `generation` names, whose files never change: consul-template watches each file
+    # on its own, and would render a new certificate with the key it read before.
     tls:
       enabled: true
       verify_certificate: true
       crt_file: |
-{{ file (printf "%s/cert.pem" .) | indent 8 }}
+{{ file (printf "%s/cert.pem" $generation) | indent 8 }}
       key_file: |
-{{ file (printf "%s/key.pem" .) | indent 8 }}
+{{ file (printf "%s/key.pem" $generation) | indent 8 }}
       ca_file: |
-{{ file (printf "%s/roots.pem" .) | indent 8 }}
+{{ file (printf "%s/roots.pem" $generation) | indent 8 }}
+{{- end }}
 {{- end }}
     # A metric not updated for this long is dropped. The default minute would drop a quiet app's
     # counters between its requests, and break rate().

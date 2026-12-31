@@ -1,0 +1,13 @@
+[package]
+name = "ant-identity"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ant-library = { version = "1.0.0", path = "../ant-library" }
+tokio = { version = "1.52.3", features = ["macros", "rt", "signal"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+ant-library-test = { version = "1.0.0", path = "../ant-library-test" }
+tempfile = "3.27.0"

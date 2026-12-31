@@ -76,6 +76,11 @@ fn reload_unit_name(service_id: &str) -> String {
 /// Where a program that lists each caller it admits, like Prometheus, finds their names.
 const TLS_CALLERS_VAR: &str = "TYPESOFANTS_TLS_CALLERS";
 
+/// Where spiffe-helper writes a service's files, one at a time, for ant-identity to publish.
+fn issued_dir(credstore_dir: &Path, service_id: &str) -> PathBuf {
+    service_credstore_dir(credstore_dir, service_id).join("issued")
+}
+
 /// spiffe-helper's config for a service's identity.
 fn identity_config_path(credstore_dir: &Path, service_id: &str) -> PathBuf {
     service_credstore_dir(credstore_dir, service_id).join("identity.conf")
@@ -219,8 +224,8 @@ impl UnitIdentity {
     }
 }
 
-/// Watches the service's certificate and roots, which spiffe-helper renames new files over, and
-/// reloads the service when either changes.
+/// Watches the generation ant-identity names, renamed over once a new certificate's files are
+/// all published, and reloads the service when it changes.
 fn reload_path_file_content(service_id: &str, tls_dir: &Path) -> String {
     format!(
         "[Unit]
@@ -228,14 +233,12 @@ Description={service_id}'s certificate, read again when it changes
 
 [Path]
 PathChanged={}
-PathChanged={}
 Unit={}
 
 [Install]
 WantedBy=paths.target
 ",
-        tls_dir.join(CERTIFICATE_FILE).display(),
-        tls_dir.join(ROOTS_FILE).display(),
+        tls_dir.join(ant_library::tls::GENERATION_FILE).display(),
         reload_unit_name(service_id)
     )
 }
@@ -270,9 +273,10 @@ async fn remove_reload_units(
 }
 
 /// spiffe-helper's config: it asks the host's agent for the identity unit's certificate, and
-/// writes it, its key and the roots into the service's `tls/` directory, again before each
-/// expires, renaming new files over the old.
-fn identity_config_content(tls_dir: &Path) -> String {
+/// writes it, its key and the roots into `issued`, again before each expires, one file at a
+/// time. Then it runs ant-identity, which publishes them into the service's `tls/` directory
+/// together, or signals it if it's still running.
+fn identity_config_content(issued: &Path, tls_dir: &Path, publisher: &Path) -> String {
     format!(
         r#"agent_address = "{AGENT_SOCKET}"
 cert_dir = "{}"
@@ -280,7 +284,13 @@ svid_file_name = "{CERTIFICATE_FILE}"
 svid_key_file_name = "{KEY_FILE}"
 svid_bundle_file_name = "{ROOTS_FILE}"
 daemon_mode = true
+cmd = "{}"
+cmd_args = "{} {}"
+renew_signal = "SIGUSR1"
 "#,
+        issued.display(),
+        publisher.display(),
+        issued.display(),
         tls_dir.display()
     )
 }
@@ -332,9 +342,20 @@ async fn write_identity(
     unit_dir: &Path,
 ) -> Result<(bool, bool), anyhow::Error> {
     let tls_dir = tls_dir(credstore_dir, service_id);
-    std::fs::create_dir_all(&tls_dir).with_context(|| format!("create {}", tls_dir.display()))?;
+    let issued = issued_dir(credstore_dir, service_id);
+    for dir in [&tls_dir, &issued] {
+        std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    }
+    // Shipped with the agent, which writes the config naming it, like ant-bouncer.
+    let publisher = install_root_dir
+        .join(AGENT_SERVICE_ID)
+        .join("current")
+        .join("ant-identity");
     let config = identity_config_path(credstore_dir, service_id);
-    let config_changed = write_unit_file(&config, &identity_config_content(&tls_dir))?;
+    let config_changed = write_unit_file(
+        &config,
+        &identity_config_content(&issued, &tls_dir, &publisher),
+    )?;
     let helper = install_root_dir
         .join(NOTARY_AGENT_SERVICE_ID)
         .join("current")
@@ -396,11 +417,11 @@ pub async fn own_identity(
     )))
 }
 
-/// Waits for spiffe-helper to write the identity's files, false when they didn't come in `wait`.
+/// Waits for ant-identity to publish the identity's files, false when they didn't come in `wait`.
 async fn identity_written(credstore_dir: &Path, service_id: &str, wait: Duration) -> bool {
     let files = ant_library::tls::Files::new(tls_dir(credstore_dir, service_id));
     let deadline = tokio::time::Instant::now() + wait;
-    while !files.written() {
+    while !files.published() {
         if tokio::time::Instant::now() >= deadline {
             return false;
         }

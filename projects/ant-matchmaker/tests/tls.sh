@@ -2,8 +2,8 @@
 
 # ant-matchmaker with its certificate (TYPESOFANTS_TLS_DIR, as ant-host-agent starts it) serves its
 # API over mutual TLS on the host's private address, to callers with a certificate from the roots,
-# and plain HTTP on 127.0.0.1 alone, both on its one port. It serves a certificate spiffe-helper
-# renames over the old one without restarting. Without a certificate, as installed by hand on a new
+# and plain HTTP on 127.0.0.1 alone, both on its one port. It serves a certificate ant-identity
+# publishes without restarting. Without a certificate, as installed by hand on a new
 # host before its ant-notary-agent has one, it serves 127.0.0.1 alone. Runs the Consul the fleet
 # runs, a server of its own, with certificates made here.
 
@@ -94,10 +94,15 @@ served_serial() {
     openssl x509 -noout -serial
 }
 
-mkdir "$work/tls"
-cp "$work/roots.pem" "$work/tls/roots.pem"
-cp "$work/server.pem" "$work/tls/cert.pem"
-cp "$work/server.key" "$work/tls/key.pem"
+# Issued as spiffe-helper writes them, then published as ant-identity does on a host.
+publish() {
+  mkdir -p "$work/issued"
+  cp "$work/roots.pem" "$work/issued/roots.pem"
+  cp "$1.pem" "$work/issued/cert.pem"
+  cp "$1.key" "$work/issued/key.pem"
+  "$project_dir/../../scripts/ant-identity.sh" "$work/issued" "$work/tls"
+}
+publish "$work/server"
 start "$work/tls"
 address="$(private_address)"
 
@@ -117,16 +122,15 @@ echo "ok: plain HTTP isn't answered on $address" >&2
   fail "plain HTTP on 127.0.0.1 wasn't answered"
 echo "ok: plain HTTP is answered on 127.0.0.1" >&2
 
-# spiffe-helper writes each file beside the old one and renames it over it.
+# A renewal: the files link to a new generation.
 certificate "$server" "$work/renewed"
-cp "$work/renewed.key" "$work/tls/.key.pem" && mv "$work/tls/.key.pem" "$work/tls/key.pem"
-cp "$work/renewed.pem" "$work/tls/.cert.pem" && mv "$work/tls/.cert.pem" "$work/tls/cert.pem"
+publish "$work/renewed"
 renewed="$(openssl x509 -in "$work/renewed.pem" -noout -serial)"
 for _ in $(seq 50); do
   [[ "$(served_serial)" == "$renewed" ]] && break
   sleep 0.2
 done
-[[ "$(served_serial)" == "$renewed" ]] || fail "still serving the old certificate after it was renamed over"
+[[ "$(served_serial)" == "$renewed" ]] || fail "still serving the old certificate after a new one was published"
 echo "ok: a renewed certificate is served without a restart" >&2
 stop
 

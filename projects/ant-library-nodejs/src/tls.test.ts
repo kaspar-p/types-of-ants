@@ -180,6 +180,36 @@ test("createServer serves the certificate written last", async () => {
   assert.notEqual(renewed.serial, before.serial);
 });
 
+/** Publishes the files in `issued` into `tls` with the ant-identity a host runs, built here. */
+function publish(issued: string, tls: string) {
+  const repo = join(import.meta.dirname, "..", "..", "..");
+  execFileSync("cargo", ["build", "-q", "-p", "ant-identity"], {
+    cwd: repo,
+    stdio: "ignore",
+  });
+  execFileSync(join(repo, "target", "debug", "ant-identity"), [issued, tls], {
+    stdio: "ignore",
+  });
+}
+
+test("createServer serves the certificate published last", async () => {
+  const published = join(root, "published");
+  publish(issue("service.callee.test"), published);
+  const own = process.env.TYPESOFANTS_TLS_DIR;
+  process.env.TYPESOFANTS_TLS_DIR = published;
+  process.env.TYPESOFANTS_TLS_CALLERS = "service.caller.test";
+  const port = await listen(createServer((_, res) => res.end("served")));
+  process.env.TYPESOFANTS_TLS_DIR = own;
+  const caller = join(root, "service.caller.test");
+  const before = await call(port, caller);
+
+  publish(issue("service.callee.test"), published);
+  const renewed = await call(port, caller);
+
+  assert.equal(renewed.status, 200);
+  assert.notEqual(renewed.serial, before.serial);
+});
+
 test("createServer serves plain HTTP without callers", async () => {
   const port = await serving("");
 

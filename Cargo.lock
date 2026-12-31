@@ -469,6 +469,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant-identity"
+version = "0.1.0"
+dependencies = [
+ "ant-library",
+ "ant-library-test",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "ant-library"
 version = "1.0.0"
 dependencies = [

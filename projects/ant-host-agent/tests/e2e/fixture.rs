@@ -33,16 +33,18 @@ const BOOTSTRAP_PORT: u16 = 3299;
 /// The host's name in its certificate, machine.e2e.
 const HOST: &str = "e2e";
 /// Where the fake spiffe-helper copies the host's identity from.
-const ISSUED: &str = "/opt/identity";
+pub const ISSUED: &str = "/opt/identity";
 
 /// spiffe-helper as an identity unit runs it, `-config <file>`: it writes the identity the test's
-/// CA issued into the config's cert_dir, then stays, as spiffe-helper does in daemon mode. The
-/// host has no spire-agent to ask.
+/// CA issued into the config's cert_dir, runs its cmd with its cmd_args, then stays, as
+/// spiffe-helper does in daemon mode. The host has no spire-agent to ask.
 const FAKE_SPIFFE_HELPER: &str = r#"#!/bin/sh
 set -eu
-dir=$(sed -n 's/^cert_dir = "\(.*\)"$/\1/p' "$2")
+setting() { sed -n "s/^$1 = \"\(.*\)\"$/\1/p" "$2"; }
+dir=$(setting cert_dir "$2")
 mkdir -p "$dir"
 cp /opt/identity/cert.pem /opt/identity/roots.pem /opt/identity/key.pem "$dir/"
+$(setting cmd "$2") $(setting cmd_args "$2")
 exec sleep infinity
 "#;
 
@@ -94,6 +96,8 @@ fn build() -> &'static Build {
             SERVICE,
             "-p",
             "ant-bouncer",
+            "-p",
+            "ant-identity",
         ]));
         run(Command::new("docker").args([
             "build",
@@ -122,7 +126,8 @@ fn run(cmd: &mut Command) -> String {
 }
 
 /// A project with an identity whose program reads its certificate only when told to: its
-/// anthill.json's tls.reload, like ant-gateway's nginx.
+/// anthill.json's tls.reload, like ant-gateway's nginx. Each reload writes the certificate's last
+/// line in PERSIST_DIR's `reloads.log`.
 pub const RELOADING: &str = "e2e-reloading";
 /// A program with a child, like ant-lumberjack's consul-template and Vector.
 pub const SUPERVISING: &str = "e2e-supervising";
@@ -140,14 +145,18 @@ impl Artifact {
     /// The agent as it's built from this commit.
     pub fn good(version: &str) -> Self {
         // What the Makefile puts in the build's output directory.
-        let mut files: BTreeMap<String, (u32, Vec<u8>)> =
-            [SERVICE, "ant-host-agent-rollback", "ant-bouncer"]
-                .into_iter()
-                .map(|name| {
-                    let bytes = std::fs::read(build().out_dir.join(name)).unwrap();
-                    (name.to_string(), (0o755, bytes))
-                })
-                .collect();
+        let mut files: BTreeMap<String, (u32, Vec<u8>)> = [
+            SERVICE,
+            "ant-host-agent-rollback",
+            "ant-bouncer",
+            "ant-identity",
+        ]
+        .into_iter()
+        .map(|name| {
+            let bytes = std::fs::read(build().out_dir.join(name)).unwrap();
+            (name.to_string(), (0o755, bytes))
+        })
+        .collect();
         files.insert(
             "run.sh".to_string(),
             (
@@ -171,7 +180,14 @@ impl Artifact {
             version: version.to_string(),
             files: BTreeMap::from([
                 ("run.sh".to_string(), script("exec sleep infinity")),
-                ("reload.sh".to_string(), script("true")),
+                // Writes the last line of the certificate it was told to read again.
+                (
+                    "reload.sh".to_string(),
+                    script(
+                        r#"mkdir -p "$PERSIST_DIR"
+tail -n 1 "$TYPESOFANTS_TLS_DIR/cert.pem" >>"$PERSIST_DIR/reloads.log""#,
+                    ),
+                ),
             ]),
             manifest: format!(
                 r#"{{ "project": "{RELOADING}", "build": "makefile",
@@ -317,12 +333,15 @@ impl Host {
             .await;
         host.sh(&format!("chmod 755 {helper}")).await;
 
-        // The temporary agent runs from a copy of the first version, outside any unit of its own.
-        let bootstrap = "/opt/bootstrap";
+        // The temporary agent runs from a copy of the first version, outside any unit of its own,
+        // installed as docs/libre-notes.md installs a host's first: `current` names it, so the
+        // identity unit it writes finds ant-identity there.
+        let bootstrap = format!("{INSTALL_ROOT}/{SERVICE}/bootstrap");
         host.copy(&format!("{bootstrap}/artifact.tar.gz"), first.tarball())
             .await;
         host.sh(&format!(
-            "cd {bootstrap} && tar -xzf artifact.tar.gz && set -a && . ./.env && \
+            "ln -sfn {bootstrap} {INSTALL_ROOT}/{SERVICE}/current && \
+             cd {bootstrap} && tar -xzf artifact.tar.gz && set -a && . ./.env && \
              systemd-run --unit=bootstrap --working-directory={bootstrap} \
                --setenv=PRIMARY_PORT={BOOTSTRAP_PORT} --setenv=METRICS_PORT=3298 \
                --setenv=PERSIST_DIR=$PERSIST_DIR \

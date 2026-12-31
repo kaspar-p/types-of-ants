@@ -36,11 +36,13 @@ vector test "$rendered/vector.yaml" "$rendered/roles.yaml" "$tests_dir/labeled.t
 # requiring ant-sawmill's name, and Vector loads it.
 echo "ant-lumberjack: sink.yaml.ctmpl over mutual TLS" >>/dev/stderr
 consul services register -name ant-sawmill -port 3270 -meta role=prod -meta scheme=https >/dev/null
-mkdir "$rendered/tls"
+# Issued as spiffe-helper writes them, then published as ant-identity does on a host.
+mkdir "$rendered/issued"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
-  -subj /CN=service.ant-lumberjack.infra -keyout "$rendered/tls/key.pem" \
-  -out "$rendered/tls/cert.pem" 2>/dev/null
-cp "$rendered/tls/cert.pem" "$rendered/tls/roots.pem"
+  -subj /CN=service.ant-lumberjack.infra -keyout "$rendered/issued/key.pem" \
+  -out "$rendered/issued/cert.pem" 2>/dev/null
+cp "$rendered/issued/cert.pem" "$rendered/issued/roots.pem"
+"$projects_dir/../scripts/ant-identity.sh" "$rendered/issued" "$rendered/tls"
 SAWMILL_ROLE=prod TYPESOFANTS_TLS_DIR="$rendered/tls" consul-template -once \
   -template "$tests_dir/../sink.yaml.ctmpl:$rendered/sink.yaml" >>/dev/stderr
 grep -q 'endpoint: "https://127.0.0.1:3270"' "$rendered/sink.yaml" ||

@@ -6,7 +6,7 @@ set -euo pipefail
 # address, on the same port as plain HTTP on 127.0.0.1: Prometheus and the laptop call it from
 # other hosts, the host's own services here. Consul checks only that a caller's certificate is from
 # the roots, there's no allowlist of names without ACLs. auto_reload_config serves the certificate
-# spiffe-helper renames over the old one every 2 days, without a restart. Without one, as installed
+# ant-identity publishes every 2 days, without a restart. Without one, as installed
 # by hand on a new host before its ant-notary-agent has a certificate, it serves 127.0.0.1 alone.
 tls_flags=()
 if [[ -n "${TYPESOFANTS_TLS_DIR:-}" ]]; then

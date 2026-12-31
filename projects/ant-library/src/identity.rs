@@ -62,8 +62,8 @@ pub fn spiffe_id(name: &str) -> String {
     format!("spiffe://{TRUST_DOMAIN}/{}", name.replace('.', "/"))
 }
 
-/// The unit ant-host-agent writes beside a service's, running spiffe-helper, which keeps the
-/// service's certificate files current. ant-notary issues the service's identity only to it.
+/// The unit ant-host-agent writes beside a service's, running spiffe-helper and the ant-identity
+/// it runs, which keep the service's certificate files current. ant-notary issues the service's identity only to it.
 pub fn identity_unit(service_id: &str) -> String {
     format!("{service_id}-identity.service")
 }

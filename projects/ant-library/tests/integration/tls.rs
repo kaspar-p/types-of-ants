@@ -187,8 +187,8 @@ async fn tls_client_refuses_a_server_naming_another_identity() {
     assert!(res.is_err(), "{res:?}");
 }
 
-/// spiffe-helper renames new files over the old ones every 2 days; the next handshake presents
-/// them, with no restart.
+/// `ah` and ant-zookeeper write their own files in place when they mint again; the next
+/// handshake presents them, with no restart.
 #[tokio::test]
 async fn serve_mtls_presents_a_replaced_certificate_without_restarting() {
     let ca = Ca::new("test root");
@@ -210,6 +210,139 @@ async fn serve_mtls_presents_a_replaced_certificate_without_restarting() {
     assert!(call(&client, "machine.antworker004", address)
         .await
         .is_err());
+}
+
+/// ant-identity publishes each renewal as a new generation; the next handshake presents it, with
+/// no restart.
+#[tokio::test]
+async fn serve_mtls_presents_a_published_certificate_without_restarting() {
+    let ca = Ca::new("test root");
+    let issued = ca.issue("machine.antworker004");
+    let published = TempDir::new().unwrap();
+    tls::publish(issued.path(), published.path()).unwrap();
+    let address = server(&published, &["user.*"], "infra").await;
+    let client = ca.issue("user.kaspar");
+    assert_eq!(
+        call(&client, "machine.antworker004", address)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+
+    ca.issue_into("machine.renewed", issued.path());
+    tls::publish(issued.path(), published.path()).unwrap();
+
+    let res = call(&client, "machine.renewed", address).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(call(&client, "machine.antworker004", address)
+        .await
+        .is_err());
+}
+
+fn read(dir: &std::path::Path, file: &str) -> Vec<u8> {
+    std::fs::read(dir.join(file)).unwrap()
+}
+
+const FILES: [&str; 3] = [
+    identity::CERTIFICATE_FILE,
+    identity::KEY_FILE,
+    identity::ROOTS_FILE,
+];
+
+/// The directory `generation` names, which holds the files it was published with.
+fn generation(published: &std::path::Path) -> std::path::PathBuf {
+    let name = std::fs::read_to_string(published.join(tls::GENERATION_FILE)).unwrap();
+    published.join(tls::GENERATIONS_DIR).join(name.trim())
+}
+
+/// Readers find the files where they always were, and those `generation` names, all from one
+/// issuance.
+#[test]
+fn publish_writes_the_files_where_readers_read_them() {
+    let ca = Ca::new("test root");
+    let issued = ca.issue("service.ant-sawmill.infra");
+    let published = TempDir::new().unwrap();
+
+    assert!(tls::publish(issued.path(), published.path()).unwrap());
+
+    for file in FILES {
+        assert_eq!(
+            read(published.path(), file),
+            read(issued.path(), file),
+            "{file}"
+        );
+        assert_eq!(
+            read(&generation(published.path()), file),
+            read(issued.path(), file),
+            "{file}"
+        );
+    }
+}
+
+/// spiffe-helper writes the files again each time its unit starts, as in a deploy: readers
+/// reload only for a new certificate.
+#[test]
+fn publish_of_the_same_files_publishes_nothing() {
+    let ca = Ca::new("test root");
+    let issued = ca.issue("service.ant-sawmill.infra");
+    let published = TempDir::new().unwrap();
+    tls::publish(issued.path(), published.path()).unwrap();
+    let before = std::fs::metadata(published.path().join(tls::GENERATION_FILE)).unwrap();
+
+    assert!(!tls::publish(issued.path(), published.path()).unwrap());
+
+    let after = std::fs::metadata(published.path().join(tls::GENERATION_FILE)).unwrap();
+    assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+}
+
+/// A reader that resolved the generation before keeps reading it whole, and older ones go.
+#[test]
+fn publish_keeps_the_generation_before_and_removes_older_ones() {
+    let ca = Ca::new("test root");
+    let issued = ca.issue("first.example");
+    let published = TempDir::new().unwrap();
+    tls::publish(issued.path(), published.path()).unwrap();
+    ca.issue_into("second.example", issued.path());
+    tls::publish(issued.path(), published.path()).unwrap();
+    let second = Files::new(published.path()).resolved().unwrap();
+
+    ca.issue_into("third.example", issued.path());
+    tls::publish(issued.path(), published.path()).unwrap();
+
+    assert_eq!(second.name().unwrap(), "second.example");
+    assert_eq!(
+        Files::new(published.path()).name().unwrap(),
+        "third.example"
+    );
+    let mut generations: Vec<_> = std::fs::read_dir(published.path().join(tls::GENERATIONS_DIR))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    generations.sort();
+    let mut kept = vec![second.dir().to_path_buf(), generation(published.path())];
+    kept.sort();
+    assert_eq!(
+        generations
+            .iter()
+            .map(|dir| dir.canonicalize().unwrap())
+            .collect::<Vec<_>>(),
+        kept.iter()
+            .map(|dir| dir.canonicalize().unwrap())
+            .collect::<Vec<_>>()
+    );
+}
+
+/// A host's directory from before generations, the files spiffe-helper wrote straight into it.
+#[test]
+fn publish_replaces_files_written_in_place() {
+    let ca = Ca::new("test root");
+    let published = ca.issue("old.example");
+    let issued = ca.issue("new.example");
+
+    tls::publish(issued.path(), published.path()).unwrap();
+
+    assert_eq!(Files::new(published.path()).name().unwrap(), "new.example");
 }
 
 #[test]

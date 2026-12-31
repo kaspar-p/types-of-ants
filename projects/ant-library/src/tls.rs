@@ -1,12 +1,14 @@
 //! Mutual TLS with an identity's files: `cert.pem` (the certificate and the chain to a root),
-//! `key.pem` and `roots.pem`, which spiffe-helper keeps current in a service's `tls/` directory
-//! and `ah` and ant-zookeeper keep in `secrets/dev/tls/<name>/`. A server presents its certificate
+//! `key.pem` and `roots.pem`, which ant-identity publishes in a service's `tls/` directory as
+//! spiffe-helper renews them, and `ah` and ant-zookeeper keep in `secrets/dev/tls/<name>/`. A server presents its certificate
 //! and admits only callers its anthill.json's `tls.callers` names; a client presents its own and
 //! requires the server's to name who it dialed. Both read the files again once they change.
 //! docs/design/2026-12-13-mtls.md, What Rust code does and Authorization.
 
 use std::{
+    io::Write,
     net::SocketAddr,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
     time::SystemTime,
@@ -25,6 +27,19 @@ use crate::metrics::{Counter, Family};
 
 use crate::identity::{CERTIFICATE_FILE, KEY_FILE, ROOTS_FILE, TLS_DIR_VAR};
 
+const FILES: [&str; 3] = [CERTIFICATE_FILE, KEY_FILE, ROOTS_FILE];
+
+/// Names the generation published last, written once its files are all there: what a reader
+/// waits on, like consul-template rendering ant-lumberjack's sink.
+pub const GENERATION_FILE: &str = "generation";
+
+/// Holds each generation's files, in a directory named for them, never changed once there.
+pub const GENERATIONS_DIR: &str = "generations";
+
+/// Links to the generation published last. Each file links through it, so a program that reads
+/// them by their old paths reads the new three at once.
+const CURRENT_LINK: &str = "current";
+
 /// Who called, the dotted name its certificate carries, in each admitted request's extensions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller(pub String);
@@ -41,8 +56,9 @@ pub struct Files {
     dir: PathBuf,
 }
 
-/// When each file last changed, and its size: a rename over a file changes both.
-pub type Stamp = Vec<(SystemTime, u64)>;
+/// The directory the files resolve into, a generation's, and when each file last changed and its
+/// size: a rename over a file changes both, in a directory like `ah`'s that has none.
+pub type Stamp = (PathBuf, Vec<(SystemTime, u64)>);
 
 impl Files {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
@@ -62,29 +78,48 @@ impl Files {
         &self.dir
     }
 
-    /// Whether all three files are there, as spiffe-helper writes them once the agent issued the
-    /// identity its certificate.
+    /// Whether all three files are there, as ant-identity publishes them once the agent issued
+    /// the identity its certificate.
     pub fn written(&self) -> bool {
-        [CERTIFICATE_FILE, KEY_FILE, ROOTS_FILE]
+        FILES
             .iter()
             .all(|file| std::fs::metadata(self.path(file)).is_ok_and(|m| m.len() > 0))
+    }
+
+    /// Whether ant-identity published them: `generation` names them. Files written in place,
+    /// like a host's from before ant-identity, are written but not published.
+    pub fn published(&self) -> bool {
+        self.path(GENERATION_FILE).exists() && self.written()
+    }
+
+    /// The files as they are now, in the directory `cert.pem` resolves into: a generation, which
+    /// never changes, so they're read from one issuance even while the next is published.
+    pub fn resolved(&self) -> Result<Files, anyhow::Error> {
+        let path = self.path(CERTIFICATE_FILE);
+        let real = std::fs::canonicalize(&path).with_context(|| format!("{}", path.display()))?;
+        let dir = real
+            .parent()
+            .with_context(|| format!("{} has no directory", real.display()))?;
+        Ok(Files::new(dir))
     }
 
     fn path(&self, file: &str) -> PathBuf {
         self.dir.join(file)
     }
 
-    /// Changes whenever spiffe-helper writes new files.
+    /// Changes whenever new files are published.
     pub fn stamp(&self) -> Result<Stamp, anyhow::Error> {
-        [CERTIFICATE_FILE, KEY_FILE, ROOTS_FILE]
+        let files = self.resolved()?;
+        let changes = FILES
             .iter()
             .map(|file| {
-                let path = self.path(file);
+                let path = files.path(file);
                 let metadata =
                     std::fs::metadata(&path).with_context(|| format!("{}", path.display()))?;
                 Ok((metadata.modified()?, metadata.len()))
             })
-            .collect()
+            .collect::<Result<_, anyhow::Error>>()?;
+        Ok((files.dir, changes))
     }
 
     fn chain(&self) -> Result<Vec<CertificateDer<'static>>, anyhow::Error> {
@@ -122,6 +157,132 @@ impl Files {
         name_of(&chain[0])
             .with_context(|| format!("{} names no one", self.path(CERTIFICATE_FILE).display()))
     }
+}
+
+/// Publishes the identity's files in `from`, as spiffe-helper writes them one at a time, into
+/// `to` all at once: copied into a new generation, then linked from the files' paths, then named
+/// in `generation`. A reader of either never mixes two issuances' files. Keeps the generation
+/// before, which a reader may still be reading, and removes older ones. False when `to` already
+/// has these files, as when spiffe-helper starts again with the same certificate.
+pub fn publish(from: &Path, to: &Path) -> Result<bool, anyhow::Error> {
+    let mut hash = <sha2::Sha256 as sha2::Digest>::new();
+    let mut files = Vec::new();
+    for file in FILES {
+        let path = from.join(file);
+        let content =
+            std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+        anyhow::ensure!(!content.is_empty(), "{} is empty", path.display());
+        let mode = std::fs::metadata(&path)?.permissions().mode();
+        sha2::Digest::update(&mut hash, (content.len() as u64).to_be_bytes());
+        sha2::Digest::update(&mut hash, &content);
+        files.push((file, content, mode));
+    }
+    let name: String = sha2::Digest::finalize(hash)[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+
+    let generations = to.join(GENERATIONS_DIR);
+    std::fs::create_dir_all(&generations)
+        .with_context(|| format!("creating {}", generations.display()))?;
+    let generation = generations.join(&name);
+    if !generation.exists() {
+        let new = generations.join(format!(".{name}.new"));
+        remove_dir(&new)?;
+        std::fs::create_dir(&new).with_context(|| format!("creating {}", new.display()))?;
+        for (file, content, mode) in &files {
+            let path = new.join(file);
+            let mut out = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .with_context(|| format!("creating {}", path.display()))?;
+            out.set_permissions(std::fs::Permissions::from_mode(*mode))?;
+            out.write_all(content)
+                .and_then(|()| out.sync_all())
+                .with_context(|| format!("writing {}", path.display()))?;
+        }
+        rename(&new, &generation)?;
+        sync_dir(&generations)?;
+    }
+
+    let current = Path::new(GENERATIONS_DIR).join(&name);
+    link(to, CURRENT_LINK, &current)?;
+    for file in FILES {
+        link(to, file, &Path::new(CURRENT_LINK).join(file))?;
+    }
+    let marker = to.join(GENERATION_FILE);
+    let published = std::fs::read_to_string(&marker).ok();
+    let changed = published.as_deref().map(str::trim) != Some(name.as_str());
+    if changed {
+        let new = to.join(format!(".{GENERATION_FILE}.new"));
+        std::fs::write(&new, format!("{name}\n"))
+            .and_then(|()| std::fs::File::open(&new)?.sync_all())
+            .with_context(|| format!("writing {}", new.display()))?;
+        rename(&new, &marker)?;
+    }
+    sync_dir(to)?;
+
+    // The newest other generation is the one before; any older, or half-written, goes.
+    let mut others = Vec::new();
+    for entry in std::fs::read_dir(&generations)? {
+        let entry = entry?;
+        if entry.file_name() != name.as_str() {
+            others.push((entry.metadata()?.modified()?, entry.path()));
+        }
+    }
+    others.sort();
+    let before = others
+        .iter()
+        .rev()
+        .find(|(_, path)| {
+            !path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+        })
+        .map(|(_, path)| path.clone());
+    for (_, path) in others {
+        if Some(&path) != before.as_ref() {
+            remove_dir(&path)?;
+        }
+    }
+    Ok(changed)
+}
+
+/// Points `name` in `dir` at `target`, relative to `dir`, so it resolves the same in a container
+/// that mounts `dir` elsewhere. A new link renamed over the old, or over a file.
+fn link(dir: &Path, name: &str, target: &Path) -> Result<(), anyhow::Error> {
+    let path = dir.join(name);
+    if std::fs::read_link(&path).is_ok_and(|now| now == target) {
+        return Ok(());
+    }
+    let new = dir.join(format!(".{name}.new"));
+    let _ = std::fs::remove_file(&new);
+    std::os::unix::fs::symlink(target, &new)
+        .with_context(|| format!("linking {} to {}", new.display(), target.display()))?;
+    rename(&new, &path)
+}
+
+fn rename(from: &Path, to: &Path) -> Result<(), anyhow::Error> {
+    std::fs::rename(from, to)
+        .with_context(|| format!("renaming {} to {}", from.display(), to.display()))
+}
+
+/// Removes a directory and what's in it. Already gone is fine.
+fn remove_dir(path: &Path) -> Result<(), anyhow::Error> {
+    match std::fs::remove_dir_all(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("removing {}", path.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Makes the renames in `dir` survive a power cut.
+fn sync_dir(dir: &Path) -> Result<(), anyhow::Error> {
+    std::fs::File::open(dir)
+        .and_then(|dir| dir.sync_all())
+        .with_context(|| format!("syncing {}", dir.display()))
 }
 
 /// The dotted name a certificate carries, its first DNS name.
@@ -409,6 +570,7 @@ pub fn reason(e: &std::io::Error) -> &'static str {
 
 /// Refuses a handshake without a client certificate from the roots.
 fn server_config(files: &Files) -> Result<Arc<ServerConfig>, anyhow::Error> {
+    let files = files.resolved()?;
     let verifier =
         WebPkiClientVerifier::builder_with_provider(Arc::new(files.roots()?), provider())
             .build()
@@ -444,6 +606,7 @@ impl PostgresClient {
 }
 
 fn postgres_config(files: &Files) -> Result<ClientConfig, anyhow::Error> {
+    let files = files.resolved()?;
     ClientConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()?
         .with_root_certificates(files.roots()?)
@@ -456,6 +619,7 @@ fn postgres_config(files: &Files) -> Result<ClientConfig, anyhow::Error> {
 /// requires the server's certificate to name `<name>`, like machine.antworker001: an address can
 /// lie, a certificate can't.
 pub fn client(files: &Files, address: &str) -> Result<reqwest::Client, anyhow::Error> {
+    let files = files.resolved()?;
     let config = ClientConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()?
         .with_root_certificates(files.roots()?)
@@ -473,6 +637,7 @@ pub fn client(files: &Files, address: &str) -> Result<reqwest::Client, anyhow::E
 /// A client presenting the identity's certificate to servers with public certificates, like
 /// ant-gateway's internal routes, which ask for one and check its name.
 pub fn public_client(files: &Files) -> Result<reqwest::Client, anyhow::Error> {
+    let files = files.resolved()?;
     let mut pem = std::fs::read(files.dir().join(CERTIFICATE_FILE))?;
     pem.extend(std::fs::read(files.dir().join(KEY_FILE))?);
     reqwest::Client::builder()
@@ -488,6 +653,7 @@ pub async fn served(
     files: &Files,
     address: SocketAddr,
 ) -> Result<CertificateDer<'static>, anyhow::Error> {
+    let files = files.resolved()?;
     let config = ClientConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()?
         .dangerous()

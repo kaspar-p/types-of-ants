@@ -1,16 +1,16 @@
 /**
  * Mutual TLS for a Node.js service, like ant_library's tls and serve modules for the Rust ones
  * (docs/design/2026-12-13-mtls.md). A service's identity is the certificate, key and roots
- * spiffe-helper writes into TYPESOFANTS_TLS_DIR, read again whenever it rewrites them.
+ * ant-identity publishes into TYPESOFANTS_TLS_DIR, read again whenever it publishes new ones.
  */
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import {
   createServer as createHttpServer,
   type RequestListener,
   type Server,
 } from "node:http";
 import { Agent, createServer as createHttpsServer } from "node:https";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { PeerCertificate, TLSSocket } from "node:tls";
 
 type Identity = { cert: Buffer; key: Buffer; ca: Buffer };
@@ -43,19 +43,26 @@ function identityDir(): string {
 
 /**
  * `build` of the identity in `dir`, built again once one of its files changed. Each call stats
- * them, which costs microseconds next to a handshake.
+ * them, which costs microseconds next to a handshake. They're read from the directory cert.pem
+ * resolves into, a generation, which never changes: never a new certificate with an old key.
  */
 function reloading<T>(dir: string, build: (identity: Identity) => T): () => T {
   let built: { stamp: string; value: T } | undefined;
   return () => {
     // turbopackIgnore: the files are outside the project, the build has none of them to trace.
-    const stamp = FILES.map((file) => {
-      const s = statSync(/*turbopackIgnore: true*/ join(dir, file));
-      return `${s.mtimeMs}:${s.size}`;
-    }).join(",");
+    const generation = dirname(
+      realpathSync(/*turbopackIgnore: true*/ join(dir, "cert.pem")),
+    );
+    const stamp = [
+      generation,
+      ...FILES.map((file) => {
+        const s = statSync(/*turbopackIgnore: true*/ join(generation, file));
+        return `${s.mtimeMs}:${s.size}`;
+      }),
+    ].join(",");
     if (built?.stamp !== stamp) {
       const [cert, key, ca] = FILES.map((file) =>
-        readFileSync(/*turbopackIgnore: true*/ join(dir, file)),
+        readFileSync(/*turbopackIgnore: true*/ join(generation, file)),
       );
       built = { stamp, value: build({ cert, key, ca }) };
     }
