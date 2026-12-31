@@ -7,7 +7,7 @@
   },
   "ports": {
     "primary": 3232,
-    "bouncer": 3290
+    "bouncer": { "port": 3290, "bounces": "primary" }
   },
   "tls": { "callers": ["service.ant-gateway", "user.kasparpoland"] },
   "secrets": [{ "name": "jwt", "format": "text" }]

@@ -173,7 +173,7 @@ async fn certificates_are_what_each_bouncer_serves() {
                 "project": "ant-on-the-web",
                 "build": "makefile",
                 "tls": {{ "callers": [] }},
-                "ports": {{ "metrics": 1, "bouncer": {port} }}
+                "ports": {{ "metrics": 1, "bouncer": {{ "port": {port}, "bounces": "metrics" }} }}
             }}"#
         )
     })

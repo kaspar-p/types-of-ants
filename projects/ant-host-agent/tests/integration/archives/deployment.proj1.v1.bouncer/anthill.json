@@ -3,7 +3,7 @@
   "build": "makefile",
   "ports": {
     "metrics": 4001,
-    "bouncer": 4002
+    "bouncer": { "port": 4002, "bounces": "metrics" }
   },
   "tls": {
     "callers": []

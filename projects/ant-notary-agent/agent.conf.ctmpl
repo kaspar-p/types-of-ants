@@ -45,9 +45,11 @@ plugins {
   }
 }
 
+# Plain HTTP, so on loopback alone: ant-bouncer serves it to ant-monitor over mutual TLS. Dev's
+# container sets METRICS_HOST to listen where Docker publishes from.
 telemetry {
   Prometheus {
-    host = "0.0.0.0"
+    host = "{{ or (env "METRICS_HOST") "127.0.0.1" }}"
     port = {{ env "METRICS_PORT" }}
   }
 }

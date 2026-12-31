@@ -4,8 +4,10 @@
   "build": "makefile",
   "ports": {
     "primary": 3267,
-    "metrics": 3276
+    "metrics": 3276,
+    "bouncer": { "port": 3295, "bounces": "metrics" }
   },
+  "tls": { "callers": [] },
   "secrets": [
     { "name": "tls_cert", "format": "pem_certificate" },
     { "name": "tls_key", "format": "pem_private_key" }

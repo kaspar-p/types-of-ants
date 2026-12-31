@@ -343,12 +343,39 @@ pub struct Ports {
     /// finds it in Consul, as the database's `hand_port`.
     pub hand: Option<u16>,
 
-    /// ant-bouncer's, in front of a program that can't serve mutual TLS, like ebpf_exporter. The
-    /// project then has exactly one other port, primary or metrics or both, which its program
-    /// listens on at 127.0.0.1 only; ant-bouncer serves this one as the project's identity and
-    /// forwards to it, and Consul has this one in the other's place
+    /// ant-bouncer, in front of a port whose program can't serve mutual TLS, like ebpf_exporter's
     /// (docs/design/2026-12-13-mtls.md, ant-bouncer).
-    pub bouncer: Option<u16>,
+    pub bouncer: Option<Bouncer>,
+}
+
+/// ant-bouncer's port, and the port it's in front of. The program listens on that one at
+/// 127.0.0.1 only, and so on any other port declared with the same number; ant-bouncer serves
+/// `port` as the project's identity and forwards to it, and Consul has `port` in its place.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Bouncer {
+    pub port: u16,
+    pub bounces: Bounced,
+}
+
+/// A port ant-bouncer can be in front of, by its key in `ports`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum Bounced {
+    #[serde(rename = "primary")]
+    Primary,
+
+    #[serde(rename = "metrics")]
+    Metrics,
+}
+
+impl Ports {
+    /// The port declared under `key`.
+    pub fn port(&self, key: Bounced) -> Option<u16> {
+        match key {
+            Bounced::Primary => self.primary,
+            Bounced::Metrics => self.metrics.as_ref().map(|m| m.port()),
+        }
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
@@ -472,14 +499,13 @@ impl AnthillManifest {
     /// `bouncer` port.
     pub fn behind_bouncer(&self) -> Option<u16> {
         let ports = self.ports.as_ref()?;
-        ports.bouncer?;
-        ports.primary.or(ports.metrics.as_ref().map(|m| m.port()))
+        ports.port(ports.bouncer.as_ref()?.bounces)
     }
 
     /// ant-bouncer's port, when it's in front of `port`.
     pub fn bouncer_in_front_of(&self, port: u16) -> Option<u16> {
         match self.behind_bouncer() == Some(port) {
-            true => self.ports.as_ref().and_then(|p| p.bouncer),
+            true => self.ports.as_ref()?.bouncer.as_ref().map(|b| b.port),
             false => None,
         }
     }
@@ -572,25 +598,25 @@ impl AnthillManifest {
             );
         }
 
-        if let Some(bouncer) = self.ports.as_ref().and_then(|p| p.bouncer) {
+        if let Some(ports) = self.ports.as_ref()
+            && let Some(bouncer) = ports.bouncer.as_ref()
+        {
             anyhow::ensure!(
                 self.tls.is_some(),
                 "{} has ports.bouncer without tls: ant-bouncer serves as the project's identity",
                 self.project
             );
-            let ports = self.ports.as_ref().expect("a bouncer port is a port");
-            let mut others: Vec<u16> = [ports.primary, ports.metrics.as_ref().map(|m| m.port())]
-                .into_iter()
-                .flatten()
-                .collect();
-            others.dedup();
             anyhow::ensure!(
-                others.len() == 1
-                    && ports.config.is_none()
-                    && ports.hand.is_none()
-                    && others[0] != bouncer,
-                "{}'s ports.bouncer fronts exactly one other port, primary or metrics or both",
-                self.project
+                ports.port(bouncer.bounces).is_some(),
+                "{}'s ports.bouncer bounces {:?}, a port it doesn't declare",
+                self.project,
+                bouncer.bounces
+            );
+            anyhow::ensure!(
+                !self.listen_ports().contains(&bouncer.port) && ports.hand != Some(bouncer.port),
+                "{}'s ports.bouncer.port {} is another of its ports too",
+                self.project,
+                bouncer.port
             );
             anyhow::ensure!(
                 !self.is_webservice(),
@@ -665,7 +691,7 @@ mod test {
     fn bouncer_in_front_of_the_metrics_port_is_valid() {
         let manifest = with_tls(
             serde_json::json!({ "callers": [] }),
-            serde_json::json!({ "metrics": 3278, "bouncer": 3290 }),
+            serde_json::json!({ "metrics": 3278, "bouncer": { "port": 3290, "bounces": "metrics" } }),
         );
 
         manifest.validate().unwrap();
@@ -677,11 +703,26 @@ mod test {
     fn bouncer_in_front_of_one_port_both_primary_and_metrics_is_valid() {
         let manifest = with_tls(
             serde_json::json!({ "callers": ["service.ant-gateway"] }),
-            serde_json::json!({ "primary": 3243, "metrics": 3243, "bouncer": 3292 }),
+            serde_json::json!({ "primary": 3243, "metrics": 3243, "bouncer": { "port": 3292, "bounces": "primary" } }),
         );
 
         manifest.validate().unwrap();
         assert_eq!(manifest.behind_bouncer(), Some(3243));
+        assert_eq!(manifest.bouncer_in_front_of(3243), Some(3292));
+    }
+
+    /// spire-server's metrics, behind ant-bouncer, beside its API, which serves SPIRE's own TLS.
+    #[test]
+    fn bouncer_in_front_of_the_metrics_port_beside_a_primary_port_is_valid() {
+        let manifest = with_tls(
+            serde_json::json!({ "callers": [] }),
+            serde_json::json!({ "primary": 3285, "metrics": 3286, "bouncer": { "port": 3293, "bounces": "metrics" } }),
+        );
+
+        manifest.validate().unwrap();
+        assert_eq!(manifest.behind_bouncer(), Some(3286));
+        assert_eq!(manifest.bouncer_in_front_of(3286), Some(3293));
+        assert_eq!(manifest.primary_endpoint(), Some((3285, false)));
     }
 
     #[test]
@@ -711,18 +752,29 @@ mod test {
     fn primary_endpoint_is_the_bouncer_in_front_of_the_primary_port() {
         let manifest = with_tls(
             serde_json::json!({ "callers": ["service.ant-gateway"] }),
-            serde_json::json!({ "primary": 3243, "metrics": 3243, "bouncer": 3292 }),
+            serde_json::json!({ "primary": 3243, "metrics": 3243, "bouncer": { "port": 3292, "bounces": "primary" } }),
         );
 
         assert_eq!(manifest.primary_endpoint(), Some((3292, true)));
     }
 
-    /// ant-bouncer forwards to one program port; another would be on the network without it.
+    /// ant-bouncer forwards to a port the project declares; without it, there's nothing to forward to.
     #[test]
-    fn bouncer_beside_two_other_ports_is_invalid() {
+    fn bouncer_bouncing_an_undeclared_port_is_invalid() {
         let manifest = with_tls(
             serde_json::json!({ "callers": [] }),
-            serde_json::json!({ "primary": 3285, "metrics": 3286, "bouncer": 3292 }),
+            serde_json::json!({ "metrics": 3278, "bouncer": { "port": 3290, "bounces": "primary" } }),
+        );
+
+        assert!(manifest.validate().is_err());
+    }
+
+    /// ant-bouncer and the program can't both listen on one port.
+    #[test]
+    fn bouncer_on_another_declared_port_is_invalid() {
+        let manifest = with_tls(
+            serde_json::json!({ "callers": [] }),
+            serde_json::json!({ "primary": 3285, "metrics": 3286, "bouncer": { "port": 3285, "bounces": "metrics" } }),
         );
 
         assert!(manifest.validate().is_err());
@@ -734,7 +786,7 @@ mod test {
         let manifest: AnthillManifest = serde_json::from_value(serde_json::json!({
             "project": "ant-worker-ebpf-exporter",
             "build": "makefile",
-            "ports": { "metrics": 3278, "bouncer": 3290 },
+            "ports": { "metrics": 3278, "bouncer": { "port": 3290, "bounces": "metrics" } },
         }))
         .unwrap();
 

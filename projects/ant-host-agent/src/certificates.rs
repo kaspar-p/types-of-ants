@@ -153,8 +153,8 @@ fn agent_certificate(agent_data: &Path) -> Option<CertificateDer<'static>> {
 /// Where a service serves mutual TLS as its identity: ant-bouncer's port, or its primary port when
 /// it serves that itself.
 fn serving_port(manifest: &AnthillManifest) -> Option<u16> {
-    match manifest.ports.as_ref()?.bouncer {
-        Some(bouncer) => Some(bouncer),
+    match manifest.ports.as_ref()?.bouncer.as_ref() {
+        Some(bouncer) => Some(bouncer.port),
         None => manifest
             .primary_endpoint()
             .and_then(|(port, tls)| tls.then_some(port)),

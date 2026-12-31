@@ -27,5 +27,9 @@ export ANT_NOTARY_DATASTORE_LOGIN
 printf -v ANT_NOTARY_DATASTORE_LOGIN \
   "host='%s' port=5432 dbname=typesofants user=postgres sslmode=disable" "$socket"
 
+# Where server.conf's metrics listen: loopback, behind ant-bouncer. Dev's container sets it to listen
+# where Docker publishes from.
+export METRICS_HOST="${METRICS_HOST:-127.0.0.1}"
+
 echo "Starting service..."
 exec "${SPIRE_SERVER_BIN:-./spire-server}" run -config "$config_dir/server.conf" -expandEnv

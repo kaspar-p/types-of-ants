@@ -7,8 +7,8 @@ mkdir -p "$PERSIST_DIR"
 # headscale reads HEADSCALE_ variables over config.yaml.
 export HEADSCALE_SERVER_URL="$ANT_SWITCHBOARD_URL"
 export HEADSCALE_LISTEN_ADDR="0.0.0.0:$PRIMARY_PORT"
-# On the LAN, so Prometheus on another host scrapes it.
-export HEADSCALE_METRICS_LISTEN_ADDR="0.0.0.0:$METRICS_PORT"
+# Plain HTTP, so on loopback alone: ant-bouncer serves it to ant-monitor over mutual TLS.
+export HEADSCALE_METRICS_LISTEN_ADDR="127.0.0.1:$METRICS_PORT"
 export HEADSCALE_TLS_CERT_PATH="$TYPESOFANTS_SECRET_DIR/tls_cert.secret"
 export HEADSCALE_TLS_KEY_PATH="$TYPESOFANTS_SECRET_DIR/tls_key.secret"
 # Made on first start, and every node's identity hangs on them: they stay across deploys.

@@ -35,7 +35,8 @@ if [[ ! -f "$PERSIST_DIR/persist/data/agent-data.json" ]]; then
 fi
 
 docker rm -f ant-notary-agent-dev >/dev/null 2>&1 || true
-exec docker run --rm --name ant-notary-agent-dev -p "$METRICS_PORT:$METRICS_PORT" \
+exec docker run --rm --name ant-notary-agent-dev \
+  -p "127.0.0.1:$METRICS_PORT:$METRICS_PORT" -e METRICS_HOST=0.0.0.0 \
   -v "$build:/service:ro" -v "$TYPESOFANTS_SECRET_DIR:/secrets:ro" -v "$PERSIST_DIR/persist:/persist" \
   -w /service \
   -e METRICS_PORT -e PERSIST_DIR=/persist -e TYPESOFANTS_SECRET_DIR=/secrets \

@@ -14,7 +14,8 @@ async fn main() -> Result<(), anyhow::Error> {
     let port = manifest
         .ports
         .as_ref()
-        .and_then(|ports| ports.bouncer)
+        .and_then(|ports| ports.bouncer.as_ref())
+        .map(|bouncer| bouncer.port)
         .with_context(|| format!("{} has no bouncer port", manifest.project))?;
     let role = ant_library::tls::role_of(&manifest)?;
     let files = ant_library::tls::Files::from_env()

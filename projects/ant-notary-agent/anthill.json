@@ -5,7 +5,9 @@
   "build": "makefile",
   "cluster": "global_infrastructure",
   "ports": {
-    "metrics": 3287
+    "metrics": 3287,
+    "bouncer": { "port": 3294, "bounces": "metrics" }
   },
+  "tls": { "callers": [] },
   "secrets": [{ "name": "notary_roots", "format": "pem_certificate" }]
 }

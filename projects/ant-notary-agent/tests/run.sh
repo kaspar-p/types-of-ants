@@ -63,6 +63,7 @@ consul services register -id ant-notary -name ant-notary -address 127.0.0.1 -por
 grep -q 'trust_bundle_path = "/secrets/notary_roots.secret"' "$work/agent.conf" ||
   fail "the trust bundle isn't the notary_roots secret"
 grep -q 'port = 3287' "$work/agent.conf" || fail "metrics aren't on METRICS_PORT"
+grep -q 'host = "127.0.0.1"' "$work/agent.conf" || fail "metrics aren't on loopback alone"
 
 case "$(docker info --format '{{.Architecture}}')" in
   aarch64 | arm64) arch=arm64 ;;

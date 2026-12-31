@@ -5,7 +5,7 @@
   "cluster": "global_infrastructure",
   "ports": {
     "metrics": 3278,
-    "bouncer": 3290
+    "bouncer": { "port": 3290, "bounces": "metrics" }
   },
   "tls": { "callers": [] }
 }

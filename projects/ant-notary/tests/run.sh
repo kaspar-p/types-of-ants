@@ -3,7 +3,7 @@
 # Runs spire-server as it deploys, through its own Makefile, run.sh and server.conf, as root in an
 # Ubuntu 22.04 container like the hosts, with a test root as its three secrets and a Postgres
 # beside it as its datastore, reached through its unix socket in a volume, as ant-notary-db's is on
-# its host. Checks it answers its health check and serves its metrics, signs its intermediate with
+# its host. Checks it answers its health check and serves its metrics on loopback alone, signs its intermediate with
 # the root, and hands out only the root as the bundle; and that it refuses to start without a root.
 
 set -euo pipefail
@@ -58,8 +58,10 @@ docker run -d --name "$run_id-db" -e POSTGRES_DB=typesofants -e POSTGRES_HOST_AU
   -v "$socket:/var/run/postgresql" \
   -v "$project_dir/../ant-base-db/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro" \
   postgres:18 -c hba_file=/etc/postgresql/pg_hba.conf >/dev/null
+# Over TCP: the image's first-run server, which stops once it has made the database, listens on the
+# socket alone.
 for _ in $(seq 1 150); do
-  docker exec "$run_id-db" pg_isready -q 2>/dev/null && break
+  docker exec "$run_id-db" pg_isready -q -h 127.0.0.1 2>/dev/null && break
   sleep 0.2
 done
 
@@ -84,6 +86,9 @@ server healthcheck >/dev/null || fail "spire-server isn't healthy: $(docker logs
 grep -q '^spire_server_' <<<"$(docker exec "$run_id-db" bash -c "exec 3<>/dev/tcp/127.0.0.1/$metrics_port \
   && printf 'GET /metrics HTTP/1.0\r\n\r\n' >&3 && cat <&3")" ||
   fail "spire-server serves no spire_server_ metrics on $metrics_port"
+# Its metrics are plain HTTP: on the network, it's ant-bouncer that serves them.
+docker exec "$run_id-db" bash -c "exec 3<>/dev/tcp/\$(hostname -i)/$metrics_port" 2>/dev/null &&
+  fail "spire-server serves its metrics beyond loopback"
 
 root_ski="$(openssl x509 -in "$secrets/notary_roots.secret" -noout -ext subjectKeyIdentifier |
   tail -1 | tr -d ' :' | tr 'A-F' 'a-f')"
@@ -98,7 +103,6 @@ server bundle show >"$work/bundle.pem"
 
 no_root="$work/no-root"
 mkdir -p "$no_root"
-cp "$secrets"/ant_notary_db_*.secret "$no_root/"
 chmod -R a+rX "$no_root"
 start "$no_root"
 for _ in $(seq 1 50); do

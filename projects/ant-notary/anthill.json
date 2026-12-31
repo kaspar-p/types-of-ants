@@ -6,8 +6,10 @@
   "cluster": "global_infrastructure",
   "ports": {
     "primary": 3285,
-    "metrics": 3286
+    "metrics": 3286,
+    "bouncer": { "port": 3293, "bounces": "metrics" }
   },
+  "tls": { "callers": [] },
   "secrets": [
     { "name": "notary_root_key", "format": "pem_private_key" },
     { "name": "notary_root_certificate", "format": "pem_certificate" },

@@ -16,6 +16,7 @@ use tempfile::TempDir;
 
 const EXPORTER: &str = "service.ant-worker-ebpf-exporter.infra";
 const SITE: &str = "service.ant-monitor-fe.prod";
+const CA: &str = "service.ant-notary.infra";
 
 /// A program behind the bouncer, answering with the method, path and query it got, and the body.
 async fn program() -> u16 {
@@ -38,7 +39,7 @@ fn exporter(to: u16) -> AnthillManifest {
         "project": "ant-worker-ebpf-exporter",
         "build": "makefile",
         "cluster": "global_infrastructure",
-        "ports": { "metrics": to, "bouncer": 1 },
+        "ports": { "metrics": to, "bouncer": { "port": 1, "bounces": "metrics" } },
         "tls": { "callers": [] }
     }))
     .unwrap()
@@ -47,7 +48,8 @@ fn exporter(to: u16) -> AnthillManifest {
 /// A site's anthill.json, ant-bouncer in front of its primary port `to`, which serves its metrics
 /// too when `metrics`.
 fn site(to: u16, metrics: bool) -> AnthillManifest {
-    let mut ports = serde_json::json!({ "primary": to, "bouncer": 1 });
+    let mut ports =
+        serde_json::json!({ "primary": to, "bouncer": { "port": 1, "bounces": "primary" } });
     if metrics {
         ports["metrics"] = to.into();
     }
@@ -56,6 +58,19 @@ fn site(to: u16, metrics: bool) -> AnthillManifest {
         "build": "docker",
         "ports": ports,
         "tls": { "callers": ["service.ant-gateway"] }
+    }))
+    .unwrap()
+}
+
+/// A CA's anthill.json, ant-bouncer in front of its metrics port `to`, beside its primary port
+/// `primary`, which serves TLS of its own.
+fn ca_server(primary: u16, to: u16) -> AnthillManifest {
+    serde_json::from_value(serde_json::json!({
+        "project": "ant-notary",
+        "build": "makefile",
+        "cluster": "global_infrastructure",
+        "ports": { "primary": primary, "metrics": to, "bouncer": { "port": 1, "bounces": "metrics" } },
+        "tls": { "callers": [] }
     }))
     .unwrap()
 }
@@ -182,6 +197,32 @@ async fn bouncer_returns_200_forwarding_to_ant_monitor_on_a_primary_metrics_port
     assert_eq!(gateway.status(), StatusCode::OK);
 }
 
+/// In front of the metrics port alone, the bouncer forwards to it, never to the primary port beside
+/// it, and admits ant-monitor.
+#[tokio::test]
+async fn bouncer_returns_200_forwarding_to_the_metrics_port_beside_a_primary_port() {
+    let ca = Ca::new("test root");
+    let files = ca.issue(CA);
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let address = bouncer(&files, ca_server(closed, program().await), Role::Infra).await;
+
+    let res = call(
+        &ca.issue("service.ant-monitor.infra"),
+        CA,
+        address,
+        "/metrics",
+    )
+    .await;
+
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.text().await.unwrap(), "POST /metrics sent");
+}
+
 /// The program not answering is the bouncer's caller's to see, not a hang or a reset.
 #[tokio::test]
 async fn bouncer_returns_502_program_not_listening() {
@@ -226,5 +267,8 @@ async fn bouncer_returns_200_forwarding_the_callers_host() {
     let res = call(&ca.issue("service.ant-gateway.prod"), SITE, address, "/").await;
 
     assert_eq!(res.status(), StatusCode::OK);
-    assert_eq!(res.text().await.unwrap(), format!("{SITE}:{}", address.port()));
+    assert_eq!(
+        res.text().await.unwrap(),
+        format!("{SITE}:{}", address.port())
+    );
 }

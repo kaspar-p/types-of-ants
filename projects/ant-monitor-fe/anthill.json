@@ -10,7 +10,7 @@
   "ports": {
     "primary": 3243,
     "metrics": 3243,
-    "bouncer": 3292
+    "bouncer": { "port": 3292, "bounces": "primary" }
   },
   "tls": {
     "callers": ["service.ant-gateway", "user.kasparpoland"],

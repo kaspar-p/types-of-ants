@@ -23,7 +23,7 @@ docker rm -f ant-notary-dev >/dev/null 2>&1 || true
 # socket on a macOS directory mounted into the container, and stops serving without saying why.
 # ant-notary-db's socket is in its database-files, where `ah dev ant-notary-db` made it.
 exec docker run --rm --name ant-notary-dev \
-  -p "$PORT:$PORT" -p "$METRICS_PORT:$METRICS_PORT" \
+  -p "$PORT:$PORT" -p "127.0.0.1:$METRICS_PORT:$METRICS_PORT" -e METRICS_HOST=0.0.0.0 \
   -v "$build:/service:ro" -v "$TYPESOFANTS_SECRET_DIR:/secrets:ro" -v ant-notary-dev:/persist \
   -v "$repository_root/projects/ant-notary-db/database-files/socket:/ant-notary-db-socket" -w /service \
   -e PORT -e METRICS_PORT -e PERSIST_DIR=/persist -e TYPESOFANTS_SECRET_DIR=/secrets \

@@ -208,7 +208,7 @@ mod test {
     #[test]
     fn metrics_endpoint_is_the_bouncer_in_front_of_the_metrics_port() {
         let (_dir, manifest) = installation(
-            r#"{ "project": "ant-worker-ebpf-exporter", "build": "makefile", "cluster": "global_infrastructure", "ports": { "metrics": 3278, "bouncer": 3290 }, "tls": { "callers": [] } }"#,
+            r#"{ "project": "ant-worker-ebpf-exporter", "build": "makefile", "cluster": "global_infrastructure", "ports": { "metrics": 3278, "bouncer": { "port": 3290, "bounces": "metrics" } }, "tls": { "callers": [] } }"#,
             "",
         );
 
@@ -226,7 +226,7 @@ mod test {
     #[test]
     fn metrics_endpoint_is_the_bouncer_in_front_of_a_primary_metrics_port() {
         let (_dir, manifest) = installation(
-            r#"{ "project": "ant-monitor-fe", "build": "docker", "ports": { "primary": 3243, "metrics": 3243, "bouncer": 3292 }, "tls": { "callers": ["service.ant-gateway"] } }"#,
+            r#"{ "project": "ant-monitor-fe", "build": "docker", "ports": { "primary": 3243, "metrics": 3243, "bouncer": { "port": 3292, "bounces": "primary" } }, "tls": { "callers": ["service.ant-gateway"] } }"#,
             "",
         );
 

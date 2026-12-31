@@ -3,7 +3,8 @@
 # api-key.sh as it runs on a host: from the release, through the install's `current` symlink, as
 # root with no environment, next to a running ant-switchboard started by its run.sh. Checks that the
 # key it prints works on the REST API, that it expires every other key, that it expires nothing
-# when it can't print the key, and that it says so when ant-switchboard isn't running.
+# when it can't print the key, and that it says so when ant-switchboard isn't running. Checks too
+# that headscale's metrics are on loopback alone.
 
 set -euo pipefail
 
@@ -67,6 +68,11 @@ api_status() {
     -s -o /dev/null -w '%{http_code}' --cacert /ca.pem -H "Authorization: Bearer $1" \
     "https://$switchboard:$port/api/v1/node"
 }
+
+# Its metrics are plain HTTP: on the network, it's ant-bouncer that serves them.
+docker run --rm --network "$run_id" curlimages/curl -s -o /dev/null \
+  "http://$switchboard:$metrics_port/metrics" && fail "headscale serves its metrics beyond loopback"
+echo "ok: its metrics are on loopback alone" >&2
 
 first="$(api_key_sh)"
 [[ "$first" == hskey-api-* ]] || fail "api-key.sh printed '$first', not a key"

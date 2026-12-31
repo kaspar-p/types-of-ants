@@ -191,6 +191,11 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       ant-printing-press's `ReceiptFile` writes the text it would print.
       Seen 2026-12-29 1x.
 
+- [ ] `bug` **ant-host-agent's bouncer tests flake with enable answering
+      400.** `cargo test -p ant-host-agent --test integration -- bouncer`
+      failed a different test in 2 of 7 runs, each at its first `enable`
+      (400 for 200), while each fixture's Consul logged ANT-ERR-046 and was
+      still electing a leader. Seen 2026-12-31 1x.
 - [ ] `env` **Another session's half-finished edit breaks every `ah` build.**
       `ah` rebuilds anthill from the main working tree, and an uncommitted
       `StorageNodes::new` signature change left
