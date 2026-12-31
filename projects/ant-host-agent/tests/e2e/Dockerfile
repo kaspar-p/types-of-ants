@@ -1,5 +1,5 @@
 # A host as the agent sees it: the hosts' Ubuntu release and systemd, booted as PID 1.
-FROM ubuntu:22.04
+FROM ubuntu:22.10
 
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
