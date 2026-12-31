@@ -42,7 +42,7 @@ tests:
         alertname: ant-archive-storage.log.errors
         exp_alerts: []
 
-  # One email for errors 20 minutes apart, not a firing and a resolved one for each.
+  # One message for errors 20 minutes apart, not a firing and a resolved one for each.
   - name: logged errors 20 minutes apart are one alert, until an hour after the last
     interval: 1m
     input_series:

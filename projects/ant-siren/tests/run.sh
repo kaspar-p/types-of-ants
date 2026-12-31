@@ -1,15 +1,14 @@
 #!/bin/bash
 
-# Runs ant-siren as run.sh starts it, its email to a throwaway Mailpit and its Discord messages to a
-# fake webhook, and checks what arrives at each: one per cause, listing every instance it's on.
+# Runs ant-siren as run.sh starts it, with only the secrets it declares, its Discord messages to a
+# fake webhook, and checks what arrives: one per cause, listing every instance it's on.
 
 set -euo pipefail
 
 tests_dir="$(cd "$(dirname "$0")" && pwd)"
 project="$(cd "$tests_dir/.." && pwd)"
 work="$(mktemp -d)"
-mailpit="ant-siren-test-mailpit-$$"
-trap 'kill "${alertmanager_pid:-}" "${discord_pid:-}" 2>/dev/null; docker rm --force "$mailpit" >/dev/null 2>&1; rm -rf "$work"' EXIT
+trap 'kill "${alertmanager_pid:-}" "${discord_pid:-}" 2>/dev/null; rm -rf "$work"' EXIT
 
 os="$(uname -s | tr '[:upper:]' '[:lower:]')"
 arch="$(uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')"
@@ -17,21 +16,11 @@ make -C "$project" release PROMETHEUS_OS="$os" PROMETHEUS_ARCH="$arch" \
   BUILD_OUTPUT_DIR="$project/dev-fs/bin" >&2
 
 free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("", 0)); print(s.getsockname()[1])'; }
-smtp_port="$(free_port)"
-mailpit_port="$(free_port)"
-docker run --detach --name "$mailpit" -p "$smtp_port:1025" -p "$mailpit_port:8025" \
-  axllent/mailpit:v1.27 >/dev/null
-mailpit_api="http://127.0.0.1:$mailpit_port/api/v1"
-until curl -sf "$mailpit_api/info" >/dev/null; do sleep 0.2; done
 
-# The config as deployed, to Mailpit, grouping in a second rather than half a minute.
+# The config as deployed, grouping in a second rather than half a minute.
 mkdir "$work/template" "$work/secrets"
-sed -e "s|smtp_smarthost: .*|smtp_smarthost: \"127.0.0.1:$smtp_port\"|" \
-  -e 's|smtp_require_tls: .*|smtp_require_tls: false|' \
-  -e '/smtp_auth_/d' \
-  -e 's|group_wait: .*|group_wait: 1s|' \
+sed -e 's|group_wait: .*|group_wait: 1s|' \
   "$project/alertmanager.yml" >"$work/template/alertmanager.yml"
-echo test >"$work/secrets/mailjet_api_key.secret"
 
 # Discord's webhook, keeping each message it's sent as a file.
 mkdir "$work/discord"
@@ -65,44 +54,35 @@ fire() {
     "http://127.0.0.1:$port/api/v2/alerts" >/dev/null
 }
 
-# Each email's subject and text, once Mailpit has held the same number for a few seconds.
-emails() {
-  local count=-1 now
-  while true; do
-    sleep 3
-    now="$(curl -sf "$mailpit_api/messages" | jq .total)"
-    [[ "$now" == "$count" ]] && break
-    count="$now"
-  done
-  curl -sf "$mailpit_api/messages" | jq -r '.messages[].ID' | while read -r id; do
-    curl -sf "$mailpit_api/message/$id" | jq '{subject: .Subject, text: .Text}'
-  done | jq -s .
-}
-
-# Each Discord message, as its JSON, which emails() has already waited for.
+# Each Discord message, as its JSON, once Alertmanager has heard back from Discord once for every
+# group it holds: the groups are what's under test, so a wrong grouping still gets its messages
+# counted. The dispatcher groups alerts a moment after they're received.
 discord_messages() {
+  local api="http://127.0.0.1:$port" groups
+  until [[ "$(curl -sf "$api/api/v2/alerts/groups" | jq '[.[].alerts | length] | add // 0')" == \
+    "$(curl -sf "$api/api/v2/alerts" | jq length)" ]]; do
+    sleep 0.2
+  done
+  groups="$(curl -sf "$api/api/v2/alerts/groups" | jq length)"
+  until [[ "$(curl -sf "$api/metrics" |
+    awk '/^alertmanager_notification_latency_seconds_count\{.*integration="discord"/ { print $2 }')" == "$groups" ]]; do
+    sleep 0.2
+  done
   find "$work/discord" -name '*.json' -exec cat {} + | jq -s .
 }
 
-# Clears both, for the next case.
+# Clears them, for the next case.
 forget() {
-  curl -sf -X DELETE "$mailpit_api/messages" >/dev/null
   rm -f "$work/discord"/*.json
 }
 
-echo "ant-siren: one cause on two hosts is one email listing both" >&2
+echo "ant-siren: one cause on two hosts is one message listing both" >&2
 fire '[
   {"labels": {"alertname": "host.log.errors", "severity": "critical", "instance": "antworker004", "service": "ssh"},
    "annotations": {"summary": "antworker004 logged 3 errors from ssh in 10 minutes"}},
   {"labels": {"alertname": "host.log.errors", "severity": "critical", "instance": "antworker006", "service": "ssh"},
    "annotations": {"summary": "antworker006 logged 2 errors from ssh in 10 minutes"}}
 ]'
-sent="$(emails)"
-if [[ "$(jq length <<<"$sent")" != 1 ]] ||
-  ! jq -e '.[0].text | contains("antworker004") and contains("antworker006")' <<<"$sent" >/dev/null; then
-  jq -r '.[].subject' <<<"$sent" >&2
-  failed+=("one email per cause")
-fi
 posted="$(discord_messages)"
 if [[ "$(jq length <<<"$posted")" != 1 ]] ||
   ! jq -e 'tostring | contains("antworker004") and contains("antworker006")' <<<"$posted" >/dev/null; then
@@ -111,20 +91,20 @@ if [[ "$(jq length <<<"$posted")" != 1 ]] ||
 fi
 forget
 
-echo "ant-siren: two causes are two emails" >&2
+echo "ant-siren: two causes are two messages" >&2
 fire '[
   {"labels": {"alertname": "ant-gateway.log.errors", "severity": "critical", "instance": "antworker004", "role": "prod"},
    "annotations": {"summary": "ant-gateway logged 1 errors"}},
   {"labels": {"alertname": "ant-sawmill.log.errors", "severity": "critical", "instance": "antworker004", "role": "prod"},
    "annotations": {"summary": "ant-sawmill logged 1 errors"}}
 ]'
-sent="$(emails)"
-if [[ "$(jq length <<<"$sent")" != 2 ]]; then
-  jq -r '.[].subject' <<<"$sent" >&2
-  failed+=("an email per cause")
-fi
 if [[ "$(discord_messages | jq length)" != 2 ]]; then
   failed+=("a Discord message per cause")
+fi
+
+echo "ant-siren: with only the secrets it declares, it logs no errors" >&2
+if grep -i error "$work/alertmanager.log" >&2; then
+  failed+=("no errors")
 fi
 
 if ((${#failed[@]})); then

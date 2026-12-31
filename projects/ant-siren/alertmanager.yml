@@ -1,19 +1,13 @@
-# Alertmanager groups what ant-monitor (Prometheus) alerts on, emails it through Mailjet and posts it
-# to Discord, whose messages aren't limited to Mailjet's few hundred a day. run.sh fills in the
-# Mailjet username and where the secrets are: Alertmanager reads a password and the webhook's URL,
-# which lets anyone holding it post, from files, but the username only inline.
+# Alertmanager groups what ant-monitor (Prometheus) alerts on and posts it to Discord. It sends no
+# email: Mailjet's few hundred a day are for users' two-factor codes. run.sh fills in where the
+# secrets are: Alertmanager reads the webhook's URL, which lets anyone holding it post, from a file.
 global:
-  smtp_smarthost: "in-v3.mailjet.com:587"
-  smtp_from: "ant-siren <alerts@typesofants.org>"
-  smtp_auth_username: "{{MAILJET_API_KEY}}"
-  smtp_auth_password_file: "{{SECRETS_DIR}}/mailjet_secret_key.secret"
-  smtp_require_tls: true
   resolve_timeout: 5m
 
 route:
   receiver: kaspar
-  # One email per cause, listing every instance it's on: a restart of ant-sawmill that 7 hosts'
-  # ant-lumberjack log errors about is one email, not 7.
+  # One message per cause, listing every instance it's on: a restart of ant-sawmill that 7 hosts'
+  # ant-lumberjack log errors about is one message, not 7.
   group_by: ["alertname"]
   group_wait: 30s
   group_interval: 5m
@@ -25,9 +19,6 @@ route:
 
 receivers:
   - name: kaspar
-    email_configs:
-      - to: "kaspar+alerts@typesofants.org"
-        send_resolved: true
     discord_configs:
       - webhook_url_file: "{{SECRETS_DIR}}/ant_siren_discord_webhook_url.secret"
         send_resolved: true

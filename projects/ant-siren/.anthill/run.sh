@@ -2,12 +2,11 @@
 
 set -euo pipefail
 
-# The config with the Mailjet username filled in, readable only by the service.
+# The config with where the secrets are filled in, readable only by the service.
 umask 077
 mkdir -p "$PERSIST_DIR"
 config="$PERSIST_DIR/alertmanager.yml"
-sed -e "s|{{MAILJET_API_KEY}}|$(cat "$TYPESOFANTS_SECRET_DIR/mailjet_api_key.secret")|" \
-  -e "s|{{SECRETS_DIR}}|$TYPESOFANTS_SECRET_DIR|" \
+sed -e "s|{{SECRETS_DIR}}|$TYPESOFANTS_SECRET_DIR|" \
   "${CONFIG_DIR:-.}/alertmanager.yml" >"$config"
 
 # Mutual TLS once it has callers, each by name. exporter-toolkit reads this file, the certificate

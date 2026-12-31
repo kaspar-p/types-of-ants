@@ -1,6 +1,6 @@
 {
   "project": "ant-siren",
-  "description": "the typesofants alert notifier, Alertmanager emailing what Prometheus alerts on",
+  "description": "the typesofants alert notifier, Alertmanager posting what Prometheus alerts on to Discord",
   "build": "makefile",
   "routing": {
     "domain": "ant-siren.typesofants.org",
@@ -11,8 +11,6 @@
     "metrics": 3272
   },
   "secrets": [
-    { "name": "mailjet_api_key", "format": "text" },
-    { "name": "mailjet_secret_key", "format": "text" },
     { "name": "ant_siren_discord_webhook_url", "format": "text" }
   ],
   "tls": {

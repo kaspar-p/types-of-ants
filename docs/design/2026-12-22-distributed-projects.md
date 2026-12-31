@@ -127,7 +127,7 @@ the repository.
 4. **Independent copies, deduplicated after.** Two instances each do all the
    work without talking, and whatever reads them deals with there being two: two
    Prometheus scraping the same targets, two Lokis written to by the same
-   Vector, Alertmanagers gossiping so only one emails. Fits third-party systems
+   Vector, Alertmanagers gossiping so only one posts. Fits third-party systems
    that assume one host and have no clustering short of object storage.
 5. **A floating address.** Something that can only point at one address, like
    the router's port forward, points at an address that moves between hosts
@@ -296,8 +296,8 @@ None of these is on the site's path. Each one down loses sight, not the site.
   cards. Mimir, and long-term storage past the 30 days, need an S3-compatible
   object store, which ant-archive's API isn't. Design: #3272.
 - **ant-siren (Alertmanager): a cluster.** Alertmanager gossips with its peers
-  (`--cluster.peer`) so only one emails each alert, and silences reach both. Two
-  instances without it send every email twice. Peers come from Consul, as
+  (`--cluster.peer`) so only one posts each alert, and silences reach both. Two
+  instances without it send every message twice. Peers come from Consul, as
   consul-template does elsewhere. The gossip port, bound by Alertmanager itself,
   is a typed `ports.gossip` in anthill.json, which ant-matchmaker's gossip port
   moves to from build.cfg. Gossip is mTLS (`--cluster.tls-config`,
@@ -390,7 +390,7 @@ Named as `CLAUDE.md` says.
   keep being answered.
 - Patroni: Consul and two ant-data-farm members in containers; stopping the
   primary, a client using `ServiceDiscovery`'s pool writes to the new one.
-- ant-siren: two Alertmanagers clustered, one alert, one email at a fake SMTP
-  server.
+- ant-siren: two Alertmanagers clustered, one alert, one message at a fake
+  Discord webhook.
 - ant-lumberjack's `tests/run.sh`: two ant-sawmill registrations, both get every
   line; one stopped and restarted gets the lines it missed.

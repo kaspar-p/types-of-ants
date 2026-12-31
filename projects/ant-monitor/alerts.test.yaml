@@ -100,17 +100,17 @@ tests:
           - exp_labels: {severity: warning, job: ant-archive, instance: antworker003, role: prod}
             exp_annotations: {summary: "Prometheus can't scrape ant-archive on antworker003"}
 
-  - name: emails ant-siren fails to send alert
+  - name: Discord messages ant-siren fails to send alert
     interval: 1m
     input_series:
-      - series: 'alertmanager_notifications_failed_total{job="ant-siren", instance="antworker005", integration="email", reason="other"}'
+      - series: 'alertmanager_notifications_failed_total{job="ant-siren", instance="antworker005", integration="discord", reason="other"}'
         values: "0 1 2 3 4 5 6 7 8 9 10 11 12"
     alert_rule_test:
       - eval_time: 10m
         alertname: alerts.not_delivered
         exp_alerts:
-          - exp_labels: {severity: critical, integration: email}
-            exp_annotations: {summary: "ant-siren can't send email notifications"}
+          - exp_labels: {severity: critical, integration: discord}
+            exp_annotations: {summary: "ant-siren can't send discord notifications"}
 
   # A service counts a route's status from its first request with it: the counter starts at 1.
   - name: a disk whose btrfs errors grow has disk errors

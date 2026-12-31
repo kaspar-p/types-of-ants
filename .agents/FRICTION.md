@@ -192,7 +192,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 - [ ] `env` **`ah dev ant-siren` stayed in the foreground and wrote no
       `dev-fs/processes/ant-siren.log`.** CLAUDE.md says it logs there and
       prints a `kill` command; run as `ah dev ant-siren | tail -5` it never
-      returned and printed nothing, though ant-siren and Mailpit came up.
+      returned and printed nothing, though ant-siren came up.
       Seen 2026-12-30 1x.
 
 - [ ] `bug` **`bin/ah` says it rebuilds anthill, and doesn't.** Its comment
@@ -909,14 +909,6 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       in their own directory.
 
 ## Noise
-
-- [ ] `knowledge` **ant-siren's emails can arrive hours after it sent them.**
-      Alert emails kept arriving at 8pm EST on 2026-12-30 while ant-siren held 0
-      alerts and its `alertmanager_notifications_total` for email hadn't grown
-      since 22:22 UTC. They were grouped per instance, a config replaced at
-      19:50 UTC, so they were sent before that and held back, most likely by
-      Mailjet's daily limit. No `ah` tool reads Mailjet, so what it's holding
-      isn't visible. Seen 2026-12-30 1x.
 
 - [ ] `bug` **ant-lumberjack's counters vanish 5 minutes after their last
       increment.** Vector's prometheus_exporter stamps each sample with the

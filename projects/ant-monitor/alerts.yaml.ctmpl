@@ -9,7 +9,7 @@
        alerts. A counter that wasn't there 10 minutes ago, like a route's first 500 or a service's
        first error line, starts at 1, which increase() can't see, so it counts from 0; `* 1` drops
        the metric name for `or`. Each keeps firing an hour after its last error, so errors minutes
-       apart are one alert rather than a firing and a resolved email each. Prometheus's templates
+       apart are one alert rather than a firing and a resolved message each. Prometheus's templates
        are written out as they are. */ -}}
 groups:
 {{- range tree "typesofants/observability/alerts" }}
