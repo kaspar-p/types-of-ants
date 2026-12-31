@@ -96,7 +96,7 @@ https://www.typesofants.org/api/webhooks/twilio
 - On that page, click the dropdown to select "phone", and read the terms of
   service.
 - Enter a valid phone number here. Press submit.
-- You will receive a text like "[typesofants.org] your one-time code is:
+- You will receive a text like "typesofants.org: your one-time code is:
   ant-zawcr". Enter the code ("ant-zawcr") into the box, and login.
 
 You can text that number STOP to opt-out at any time.

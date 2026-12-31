@@ -196,7 +196,7 @@ async fn users_password_reset_code_returns_200_sends_text_to_verified_phone_numb
     assert_eq!(
         msg.content,
         format!(
-            "[typesofants.org] your password reset code is: {}",
+            "typesofants.org: your password reset code is: {}",
             texts(&fixture).last_otp().await
         )
     );

@@ -656,7 +656,7 @@ async fn users_phone_number_returns_200_after_only_signup_no_login() {
         assert_eq!(msg.to_phone, "+11112223333");
         assert_eq!(
             msg.content,
-            format!("[typesofants.org] your one-time code is: {}", first_otp())
+            format!("typesofants.org: your one-time code is: {}", first_otp())
         );
     }
 
@@ -717,7 +717,7 @@ async fn users_phone_number_returns_200_and_sends_new_code() {
         assert_eq!(msg.to_phone, "+11112223333");
         assert_eq!(
             msg.content,
-            format!("[typesofants.org] your one-time code is: {}", first_otp())
+            format!("typesofants.org: your one-time code is: {}", first_otp())
         );
     }
 }

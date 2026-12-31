@@ -21,6 +21,7 @@ use tracing::debug;
 
 use crate::{
     ants::{check_suggested_content, SuggestedContentLength},
+    clients::sms,
     err::AntOnTheWebError,
     state::{ApiRoutes, ApiState, InnerApiState},
 };
@@ -165,7 +166,7 @@ async fn twilio_webhook(
         .await?
         .iter()
         // Every answer is ours, nothing the texter wrote, so none needs escaping.
-        .map(|message| format!("<Message>{message}</Message>"))
+        .map(|message| format!("<Message>{}</Message>", sms::text(message)))
         .collect();
     let twiml = format!(r#"<?xml version="1.0" encoding="UTF-8"?><Response>{messages}</Response>"#);
     Ok(([(CONTENT_TYPE, "text/xml")], twiml).into_response())
@@ -173,7 +174,7 @@ async fn twilio_webhook(
 
 /// What a number not yet welcomed is answered with first, whatever it texted. Twilio's own
 /// answer to HELP is this too, set in its console.
-const WELCOME: &str = "typesofants.org: welcome! suggest an ant with texts containing \"ant\", \
+const WELCOME: &str = "welcome! suggest an ant with texts containing \"ant\", \
                        STOP to stop, or HELP to repeat this. contact: ants@typesofants.org";
 
 /// The texts to send back to a text received at `at`, in order, from its webhook's fields. One
@@ -231,13 +232,13 @@ async fn answer_ant(
 
     let message = match (received, checked) {
         (AntText::Throttled, _) => return Ok(None),
-        (_, Err(SuggestedContentLength::TooShort)) => "typesofants.org: ant too short!".to_string(),
-        (_, Err(SuggestedContentLength::TooLong)) => "typesofants.org: ant too long!".to_string(),
+        (_, Err(SuggestedContentLength::TooShort)) => "ant too short!".to_string(),
+        (_, Err(SuggestedContentLength::TooLong)) => "ant too long!".to_string(),
         (AntText::Received(Some(ant_id)), Ok(())) if user.is_some() => {
             let number = dao.ants.get_suggestion_number(&ant_id).await?;
-            format!("typesofants.org: ant #{number} submitted")
+            format!("ant #{number} submitted, check it out at typesofants.org/feed")
         }
-        (AntText::Received(_), Ok(())) => "typesofants.org: ant submitted".to_string(),
+        (AntText::Received(_), Ok(())) => "ant submitted".to_string(),
     };
     Ok(Some(message))
 }

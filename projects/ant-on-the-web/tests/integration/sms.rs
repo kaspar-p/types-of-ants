@@ -85,7 +85,7 @@ async fn twilio_messages_returns_201_sends_to_and_body() {
     let sid = match sms(&url)
         .send_msg(
             "+11112223333",
-            "[typesofants.org] your one-time code is: ant-abcde",
+            "typesofants.org: your one-time code is: ant-abcde",
         )
         .await
     {
@@ -112,7 +112,7 @@ async fn twilio_messages_returns_201_sends_to_and_body() {
     assert_eq!(msg.form.get("From").unwrap(), "+15550000000");
     assert_eq!(
         msg.form.get("Body").unwrap(),
-        "[typesofants.org] your one-time code is: ant-abcde"
+        "typesofants.org: your one-time code is: ant-abcde"
     );
 }
 

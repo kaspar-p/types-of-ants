@@ -33,9 +33,9 @@ number.
 ## Samples
 
 ```txt
-[typesofants.org] your one-time code is: ant-1nd97
-[typesofants.org] your one-time code is: ant-n2i10
-[typesofants.org] your one-time code is: ant-n218s
-[typesofants.org] your one-time code is: ant-k0hsa
-[typesofants.org] your one-time code is: ant-i4psi
+typesofants.org: your one-time code is: ant-1nd97
+typesofants.org: your one-time code is: ant-n2i10
+typesofants.org: your one-time code is: ant-n218s
+typesofants.org: your one-time code is: ant-k0hsa
+typesofants.org: your one-time code is: ant-i4psi
 ```

@@ -4,6 +4,12 @@ use ant_library::secret::{format::Text, load_secret};
 use serde::Deserialize;
 use tracing::{debug, error, info};
 
+/// The body of a text typesofants sends, from `message`. Every text starts with the site's name,
+/// so whoever reads it knows who it's from, as carriers ask.
+pub fn text(message: &str) -> String {
+    format!("typesofants.org: {message}")
+}
+
 #[async_trait::async_trait]
 pub trait SmsSender: Any + Send + Sync {
     /// Send an SMS message to `to_phone` with the `content` as body. Return a unique identifier

@@ -747,7 +747,10 @@ async fn twilio_webhook_returns_200_numbers_ant_from_users_number() {
 
     let twiml = text(&fixture, "SM2", "+11112223333", "an ant from a phone").await;
 
-    assert_eq!(twiml, reply(&["typesofants.org: ant #2 submitted"]));
+    assert_eq!(
+        twiml,
+        reply(&["typesofants.org: ant #2 submitted, check it out at typesofants.org/feed"])
+    );
     assert_eq!(
         suggested_by(&fixture, "an ant from a phone").await,
         vec!["user".to_string()]
@@ -777,9 +780,15 @@ async fn twilio_webhook_returns_200_one_ant_per_message() {
 
     assert_eq!(
         first,
-        reply(&[WELCOME, "typesofants.org: ant #1 submitted"])
+        reply(&[
+            WELCOME,
+            "typesofants.org: ant #1 submitted, check it out at typesofants.org/feed"
+        ])
     );
-    assert_eq!(second, reply(&["typesofants.org: ant #1 submitted"]));
+    assert_eq!(
+        second,
+        reply(&["typesofants.org: ant #1 submitted, check it out at typesofants.org/feed"])
+    );
     assert_eq!(
         suggested_by(&fixture, "an ant sent twice").await,
         vec!["user".to_string()]

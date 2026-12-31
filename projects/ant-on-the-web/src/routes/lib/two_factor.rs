@@ -1,7 +1,7 @@
 use crate::{
     email::{EmailError, EmailSender},
     err::{ValidationError, ValidationMessage},
-    sms::{SmsError, SmsSender},
+    sms::{self, SmsError, SmsSender},
 };
 
 use super::err::AntOnTheWebError;
@@ -157,15 +157,13 @@ with love,
     }
 
     fn text(&self, otp: &str) -> String {
-        match self {
-            CodePurpose::TwoFactor => format!("[typesofants.org] your one-time code is: {otp}"),
+        sms::text(&match self {
+            CodePurpose::TwoFactor => format!("your one-time code is: {otp}"),
             CodePurpose::AddContact => {
-                format!("[typesofants.org] your code to add this phone number to your account is: {otp}")
+                format!("your code to add this phone number to your account is: {otp}")
             }
-            CodePurpose::PasswordReset => {
-                format!("[typesofants.org] your password reset code is: {otp}")
-            }
-        }
+            CodePurpose::PasswordReset => format!("your password reset code is: {otp}"),
+        })
     }
 }
 
