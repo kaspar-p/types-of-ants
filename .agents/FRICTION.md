@@ -8,6 +8,32 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Names and terms
 
+- [ ] `knowledge` **Loki "reads its certificate on every handshake" only with
+      SNI.** dskit sets exporter-toolkit's reloading `GetCertificate`, then
+      calls `ServeTLS(l, certPath, keyPath)`, which loads `Certificates` once;
+      `crypto/tls` uses `GetCertificate` only when `Certificates` is empty or
+      the hello names a server. Dials by IP, like ant-host-agent's probe of
+      127.0.0.1, get the start-time certificate. `tls.not_reloaded` fired for
+      ant-sawmill on antworker005. Seen 2026-12-31 1x.
+- [ ] `knowledge` **node_exporter's `pressure` collector is enabled and fails
+      on every host.** The kernel (6.1.54-10001) has `CONFIG_PSI=y` with
+      `CONFIG_PSI_DEFAULT_DISABLED=y` and the boot line lacks `psi=1`, so
+      `/proc/pressure` doesn't exist. `node_scrape_collector_success{collector=
+      "pressure"}` is 0 everywhere and nothing alerts on it; `count by` over it
+      reads 1 and looks healthy. Seen 2026-12-31 1x.
+- [ ] `knowledge` **`cp -p` into a worktree hid a change from cargo.** The
+      copied script kept an mtime older than the last build, so `include_str!`
+      wasn't rebuilt and the test ran the old script. `touch` it. Seen
+      2026-12-31 1x.
+- [ ] `bug` **`ah tool metrics names` anchors its regex.** Its help's example
+      `"probe_|ant_gateway"` reads as a substring match, but `node_scrape`
+      matches nothing; `.*success.*` is needed. Seen 2026-12-31 1x.
+- [ ] `knowledge` **Consul's gauges are under the host's name.** Without
+      `telemetry { disable_hostname = true }` they're
+      `consul_antworker001_autopilot_healthy` (1), and the unprefixed
+      `consul_autopilot_healthy` sits at its registered default, 0, on every
+      server. It reads like an unhealthy cluster. Seen 2026-12-31 1x.
+
 - [ ] `knowledge` **Compose's config hash includes the image's tag.** The same
       image under `ant-data-farm:one` and `ant-data-farm:two` hashes
       differently, so a tag carrying `{{VERSION}}` recreates the container on
@@ -408,7 +434,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       skipped the CPU test and missed it.
 - [ ] **`ssh antworker001` doesn't resolve.** Hosts are
       `antworker001.hosts.typesofants.org`; the short name works only in `ah`.
-      Seen 2026-12-27 1x, 2026-12-30 1x.
+      Seen 2026-12-27 1x, 2026-12-30 1x, 2026-12-31 1x.
 - [ ] **Next's standalone server drops idle connections after 5s.** Node's
       default `keepAliveTimeout`, unless `KEEP_ALIVE_TIMEOUT` is set, while the
       gateway's upstream pool kept them for nginx's default 60s.

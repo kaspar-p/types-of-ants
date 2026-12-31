@@ -40,6 +40,11 @@ autoinstall:
   # Skip the "hit enter to reboot" prompt so it's genuinely hands-off
   late-commands:
     - echo 'Autoinstall complete' > /target/var/log/autoinstall-done.log
+    # Pressure stall information on the kernel's command line, images/grub.d/90-typesofants-psi.cfg,
+    # see docs/libre-notes.md, "Pressure stall information".
+    - mkdir -p /target/etc/default/grub.d
+    - echo 'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX psi=1"' > /target/etc/default/grub.d/90-typesofants-psi.cfg
+    - curtin in-target --target=/target -- update-grub
 
   # Prevents subiquity from waiting on network config prompts if DHCP
   # doesn't come up instantly

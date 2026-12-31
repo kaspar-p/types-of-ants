@@ -285,6 +285,41 @@ it, or starts it again when it was already there. Without hosts it applies to
 every host `ant-host-agent` deploys to, and it asks once for the `ant` user's
 sudo password.
 
+## Pressure stall information
+
+The hosts' kernel builds pressure stall information, how long tasks waited on
+CPU, memory and IO, but leaves it off (`CONFIG_PSI_DEFAULT_DISABLED=y`) until
+the kernel's command line says `psi=1`. Without it there is no `/proc/pressure`,
+and node_exporter's `pressure` collector fails, so
+`node_scrape_collector_success{collector="pressure"}` is 0. It can't be turned
+on while the host runs, so it isn't a boot unit:
+`images/grub.d/90-typesofants-psi.cfg` adds it to grub's command line. From the
+repository's root, for every host, or for a new one like antworker010:
+
+```bash
+ah system apply-grub-file 90-typesofants-psi
+ah system apply-grub-file 90-typesofants-psi 010
+```
+
+Each host's line ends with the command line it will boot with, `psi=1` in it.
+Nothing running changes; the host takes it at its next boot, whenever that is.
+After a reboot, one host at a time, waiting for its services to come back:
+
+```bash
+ssh antworker010.hosts.typesofants.org 'cat /proc/pressure/cpu'
+```
+
+has its `some` and `full` lines, and the host's
+`node_scrape_collector_success{collector="pressure"}` is 1. A host installed
+from the amd64 image gets the same line from `images/cloud-init/user-data`.
+
+`ah system apply-grub-file` applies any of `images/grub.d/*.cfg`: it installs
+the file in `/etc/default/grub.d/` as `images/grub.d/` has it now and runs
+`update-grub`. When `update-grub` refuses the file, the host is left as it was,
+since a broken file would fail every `update-grub` after it, a kernel upgrade's
+too. Without hosts it applies to every host `ant-host-agent` deploys to, and it
+asks once for the `ant` user's sudo password.
+
 ## PipeWire
 
 Ubuntu's image turns on PipeWire, a desktop's audio, for every user, so each SSH

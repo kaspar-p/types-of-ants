@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use ant_library::services::Services;
 use clap_complete::engine::CompletionCandidate;
 
-use crate::cmd::system::apply_boot_unit::{boot_units, UNITS_DIR};
+use crate::cmd::system::images::{Kind, BOOT_UNITS, GRUB_FILES};
 
 /// The repository's root, from the shell's directory, which a completer can't fail from: without
 /// one there's nothing to offer.
@@ -30,16 +30,24 @@ pub fn complete_projects(_current: &std::ffi::OsStr) -> Vec<CompletionCandidate>
         .collect()
 }
 
-/// images/' boot units, without `.service`, which they're named by as well.
-pub fn complete_boot_units() -> Vec<CompletionCandidate> {
+/// images/' files of `kind`, without their extension, which they're named by as well.
+fn complete_host_files(kind: &Kind) -> Vec<CompletionCandidate> {
     let Some(root) = root() else {
         return vec![];
     };
-    boot_units(&root.join(UNITS_DIR))
+    kind.names(&root.join(kind.dir))
         .unwrap_or_default()
         .iter()
-        .map(|name| CompletionCandidate::new(name.trim_end_matches(".service")))
+        .map(|name| CompletionCandidate::new(name.trim_end_matches(kind.extension)))
         .collect()
+}
+
+pub fn complete_boot_units() -> Vec<CompletionCandidate> {
+    complete_host_files(&BOOT_UNITS)
+}
+
+pub fn complete_grub_files() -> Vec<CompletionCandidate> {
+    complete_host_files(&GRUB_FILES)
 }
 
 /// Every host that takes deployments, by its ID.
@@ -88,6 +96,14 @@ mod tests {
         assert_eq!(
             completions(&["ah", "system", "apply-boot-unit", "typesofants-"]),
             vec!["typesofants-cpu-performance", "typesofants-zswap-zsmalloc"]
+        );
+    }
+
+    #[test]
+    fn system_apply_grub_file_completes_images_grub_files() {
+        assert_eq!(
+            completions(&["ah", "system", "apply-grub-file", "90-"]),
+            vec!["90-typesofants-psi"]
         );
     }
 

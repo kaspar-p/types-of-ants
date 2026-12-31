@@ -1,0 +1,30 @@
+#!/bin/sh
+#
+# Answers grub-mkconfig as the real grub-probe would on a host whose root is /dev/vda1: in a
+# container the root is an overlay, which grub-probe can't name, and update-grub fails before
+# reading anything else.
+#
+
+target=device
+for arg in "$@"; do
+  case "$arg" in
+  --target=*) target="${arg#--target=}" ;;
+  esac
+done
+
+case "$target" in
+device) echo /dev/vda1 ;;
+fs) echo ext2 ;;
+fs_uuid) echo 29d512f7-4728-44f2-9070-cc9e4c3592bd ;;
+partuuid) echo 0c4e5b6a-01 ;;
+disk) echo /dev/vda ;;
+partmap) echo gpt ;;
+abstraction) ;;
+drive) echo "(hd0,gpt1)" ;;
+compatibility_hint) echo hd0,gpt1 ;;
+hints_string) echo "--hint=hd0,gpt1" ;;
+*)
+  echo "grub-probe: no answer for --target=$target" >&2
+  exit 1
+  ;;
+esac
