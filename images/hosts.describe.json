@@ -57,6 +57,12 @@
           "bind_mount_run_dir": {
             "result": "pass"
           },
+          "compose_config_hash": {
+            "result": "pass"
+          },
+          "compose_recreates_only_changed": {
+            "result": "pass"
+          },
           "compose_secret_baseline": {
             "result": "pass"
           },
@@ -92,7 +98,7 @@
         "socket": {
           "group": "docker"
         },
-        "test_image": "ant-gateway:752-2026-12-22-14-22-b3f82290"
+        "test_image": "ant-gateway:931-2026-12-29-20-23-3d8f3c7e"
       },
       "ebpf": {
         "features": {
@@ -267,7 +273,7 @@
         ],
         "ipv6_global": "true"
       },
-      "observed_at": "2026-12-23",
+      "observed_at": "2026-12-31",
       "os": {
         "bash": "5.1.16(1)-release",
         "boot_cmdline": "BOOT_IMAGE=/boot/vmlinuz-6.1.54-10001-gd517e36a604d root=UUID=29d512f7-4728-44f2-9070-cc9e4c3592bd ro noquiet splash vt.handoff=7",
@@ -432,9 +438,9 @@
       "docker": {
         "cgroup_driver": "systemd",
         "cgroup_version": "2",
-        "client_version": "29.8.0",
+        "client_version": "29.10.0",
         "compose_bin": "/snap/bin/docker-compose",
-        "compose_version": "5.5.1",
+        "compose_version": "5.7.2",
         "container_cgroup": "0::/system.slice/docker-<id>.scope",
         "docker_bin": "/snap/bin/docker",
         "docker_group_members": [
@@ -446,13 +452,19 @@
           "--exec-root=/run/snap.docker",
           "--data-root=/var/snap/docker/common/var-lib-docker",
           "--pidfile=/run/snap.docker/docker.pid",
-          "--config-file=/var/snap/docker/3619/config/daemon.json"
+          "--config-file=/var/snap/docker/3678/config/daemon.json"
         ],
         "features": {
           "bind_mount_credential": {
             "result": "pass"
           },
           "bind_mount_run_dir": {
+            "result": "pass"
+          },
+          "compose_config_hash": {
+            "result": "pass"
+          },
+          "compose_recreates_only_changed": {
             "result": "pass"
           },
           "compose_secret_baseline": {
@@ -480,17 +492,17 @@
           "name=seccomp,profile=builtin",
           "name=cgroupns"
         ],
-        "server_version": "29.8.0",
+        "server_version": "29.10.0",
         "snap": {
           "channel": "latest/stable",
           "publisher": "canonical",
-          "revision": "3619",
-          "version": "29.8.0"
+          "revision": "3678",
+          "version": "29.10.0"
         },
         "socket": {
           "group": "docker"
         },
-        "test_image": "ant-gateway:752-2026-12-22-14-22-b3f82290"
+        "test_image": "ant-data-farm:983-2026-12-30-21-14-00d9a6e0"
       },
       "ebpf": {
         "features": {
@@ -665,7 +677,7 @@
         ],
         "ipv6_global": "true"
       },
-      "observed_at": "2026-12-23",
+      "observed_at": "2026-12-31",
       "os": {
         "bash": "5.1.16(1)-release",
         "boot_cmdline": "BOOT_IMAGE=/boot/vmlinuz-6.1.54-10001-gd517e36a604d root=UUID=29d512f7-4728-44f2-9070-cc9e4c3592bd ro noquiet splash vt.handoff=7",
@@ -853,6 +865,12 @@
           "bind_mount_run_dir": {
             "result": "pass"
           },
+          "compose_config_hash": {
+            "result": "pass"
+          },
+          "compose_recreates_only_changed": {
+            "result": "pass"
+          },
           "compose_secret_baseline": {
             "result": "pass"
           },
@@ -888,7 +906,7 @@
         "socket": {
           "group": "docker"
         },
-        "test_image": "ant-backing-it-up-db:664-2026-11-26-15-53-1e330501"
+        "test_image": "ant-data-silo:970-2026-12-30-2-51-cc6e67b7"
       },
       "ebpf": {
         "features": {
@@ -1063,7 +1081,7 @@
         ],
         "ipv6_global": "true"
       },
-      "observed_at": "2026-12-23",
+      "observed_at": "2026-12-31",
       "os": {
         "bash": "5.1.16(1)-release",
         "boot_cmdline": "BOOT_IMAGE=/boot/vmlinuz-6.1.54-10001-gd517e36a604d root=UUID=29d512f7-4728-44f2-9070-cc9e4c3592bd ro noquiet splash vt.handoff=7",
@@ -1231,6 +1249,7 @@
         "client_version": "29.10.0",
         "compose_bin": "/snap/bin/docker-compose",
         "compose_version": "5.7.2",
+        "container_cgroup": "0::/system.slice/docker-<id>.scope",
         "docker_bin": "/snap/bin/docker",
         "docker_group_members": [
           "ant"
@@ -1245,26 +1264,31 @@
         ],
         "features": {
           "bind_mount_credential": {
-            "detail": "no local image with cat among the first 10",
-            "result": "skipped"
+            "result": "pass"
           },
           "bind_mount_run_dir": {
-            "detail": "no local image with cat among the first 10",
-            "result": "skipped"
+            "result": "pass"
+          },
+          "compose_config_hash": {
+            "result": "pass"
+          },
+          "compose_recreates_only_changed": {
+            "result": "pass"
           },
           "compose_secret_baseline": {
-            "detail": "no local image with cat among the first 10",
-            "result": "skipped"
+            "result": "pass"
           },
           "compose_secret_credential": {
-            "detail": "no local image with cat among the first 10",
-            "result": "skipped"
+            "result": "pass"
           }
         },
         "install": "snap",
         "installed": "true",
         "process_users": {
           "containerd": [
+            "root"
+          ],
+          "docker-proxy": [
             "root"
           ],
           "dockerd": [
@@ -1285,7 +1309,8 @@
         },
         "socket": {
           "group": "docker"
-        }
+        },
+        "test_image": "ant-notary-db:970-2026-12-30-2-51-cc6e67b7"
       },
       "ebpf": {
         "features": {
@@ -1459,7 +1484,7 @@
         ],
         "ipv6_global": "true"
       },
-      "observed_at": "2026-12-23",
+      "observed_at": "2026-12-31",
       "os": {
         "bash": "5.1.16(1)-release",
         "boot_cmdline": "BOOT_IMAGE=/boot/vmlinuz-6.1.54-10001-gd517e36a604d root=UUID=29d512f7-4728-44f2-9070-cc9e4c3592bd ro noquiet splash vt.handoff=7",
@@ -1645,6 +1670,14 @@
             "result": "skipped"
           },
           "bind_mount_run_dir": {
+            "detail": "no local image with cat among the first 10",
+            "result": "skipped"
+          },
+          "compose_config_hash": {
+            "detail": "no local image with cat among the first 10",
+            "result": "skipped"
+          },
+          "compose_recreates_only_changed": {
             "detail": "no local image with cat among the first 10",
             "result": "skipped"
           },
@@ -1855,7 +1888,7 @@
         ],
         "ipv6_global": "true"
       },
-      "observed_at": "2026-12-23",
+      "observed_at": "2026-12-31",
       "os": {
         "bash": "5.1.16(1)-release",
         "boot_cmdline": "BOOT_IMAGE=/boot/vmlinuz-6.1.54-10001-gd517e36a604d root=UUID=29d512f7-4728-44f2-9070-cc9e4c3592bd ro noquiet splash vt.handoff=7",
@@ -2043,6 +2076,12 @@
           "bind_mount_run_dir": {
             "result": "pass"
           },
+          "compose_config_hash": {
+            "result": "pass"
+          },
+          "compose_recreates_only_changed": {
+            "result": "pass"
+          },
           "compose_secret_baseline": {
             "result": "pass"
           },
@@ -2078,7 +2117,7 @@
         "socket": {
           "group": "docker"
         },
-        "test_image": "ant-data-farm:745-2026-12-14-13-10-f22a1493"
+        "test_image": "ant-data-farm:983-2026-12-30-21-14-00d9a6e0"
       },
       "ebpf": {
         "features": {
@@ -2253,7 +2292,7 @@
         ],
         "ipv6_global": "true"
       },
-      "observed_at": "2026-12-23",
+      "observed_at": "2026-12-31",
       "os": {
         "bash": "5.1.16(1)-release",
         "boot_cmdline": "BOOT_IMAGE=/boot/vmlinuz-6.1.54-10001-gd517e36a604d root=UUID=29d512f7-4728-44f2-9070-cc9e4c3592bd ro noquiet splash vt.handoff=7",
@@ -2437,6 +2476,12 @@
             "result": "pass"
           },
           "bind_mount_run_dir": {
+            "result": "pass"
+          },
+          "compose_config_hash": {
+            "result": "pass"
+          },
+          "compose_recreates_only_changed": {
             "result": "pass"
           },
           "compose_secret_baseline": {
@@ -2645,7 +2690,7 @@
         ],
         "ipv6_global": "true"
       },
-      "observed_at": "2026-12-23",
+      "observed_at": "2026-12-31",
       "os": {
         "bash": "5.1.16(1)-release",
         "boot_cmdline": "BOOT_IMAGE=/boot/vmlinuz-6.1.54-10001-gd517e36a604d root=UUID=29d512f7-4728-44f2-9070-cc9e4c3592bd ro noquiet splash vt.handoff=7",

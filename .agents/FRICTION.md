@@ -165,11 +165,6 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       `ah build` filled it in, and ant-monitor-fe's prod replication failed:
       "names variables nothing defines in prod: IMAGE". Seen 2026-12-31 1x.
 
-- [ ] `bug` **anthill's tailnet tests fail in a full `cargo test`.**
-      `remove_deletes_the_node_by_name` and both `rotate_api_key_*` panic at
-      `tailnet.rs:635` reading the throwaway headscale's first line, and pass
-      with `cargo test tailnet` alone. Seen 2026-12-31 1x.
-
 - [ ] `env` **The laptop's launchd tailscaled can't read the repository.**
       tailscaled reads its config's `AuthKey` file at every start, logged in
       or not, and macOS refuses a root daemon files under `~/Desktop`
@@ -181,6 +176,11 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       back with its services and no serfHealth. One look at the catalog after
       a stop says the services stayed; only watching it throughout shows the
       gap (`ant-matchmaker/tests/restart.sh`). Seen 2026-12-31 1x.
+- [ ] `bug` **anthill's tailnet tests fail in a full `cargo test`.**
+      `remove_deletes_the_node_by_name` and both `rotate_api_key_*` panic at
+      `tailnet.rs:635` reading the throwaway headscale's first line, and pass
+      with `cargo test tailnet` alone. Seen 2026-12-31 1x.
+
 - [ ] `knowledge` **`ah tool logs --to` takes no fractional seconds.**
       `--to "2026-12-31 11:45:53.4"` is refused; RFC 3339 like
       `2026-12-31T11:45:53.4Z` works. Seen 2026-12-31 1x.
@@ -212,6 +212,11 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       flakes.** In a full `cargo test -p ant-host-agent --test integration`
       its request failed to send (`axum_test_client.rs:127`, the `send`
       unwrap); alone, and in the next full run, it passed. Seen 2026-12-30 2x.
+- [ ] `bug` **ant-host-agent's bouncer tests flake with enable answering
+      400.** `cargo test -p ant-host-agent --test integration -- bouncer`
+      failed a different test in 2 of 7 runs, each at its first `enable`
+      (400 for 200), while each fixture's Consul logged ANT-ERR-046 and was
+      still electing a leader. Seen 2026-12-31 1x.
 - [ ] `knowledge` **`ah tool secret` can't delete a secret.** A retired
       service's secrets were taken out of secrets-db by removing
       `projects/ant-zookeeper/dev-fs/dev-fs/secrets-db/<env>/<name>.secret.age`.
@@ -244,11 +249,6 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       ant-printing-press's `ReceiptFile` writes the text it would print.
       Seen 2026-12-29 1x.
 
-- [ ] `bug` **ant-host-agent's bouncer tests flake with enable answering
-      400.** `cargo test -p ant-host-agent --test integration -- bouncer`
-      failed a different test in 2 of 7 runs, each at its first `enable`
-      (400 for 200), while each fixture's Consul logged ANT-ERR-046 and was
-      still electing a leader. Seen 2026-12-31 1x.
 - [ ] `env` **Another session's half-finished edit breaks every `ah` build.**
       `ah` rebuilds anthill from the main working tree, and an uncommitted
       `StorageNodes::new` signature change left
