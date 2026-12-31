@@ -51,7 +51,7 @@ async fn subscribe_email(
     let canonical_email = match canonicalize_email(&unsafe_email) {
         Ok(e) => e,
         Err(e) => {
-            info!("email invalid {e}");
+            info!("email invalid {e:#}");
             return Err(AntOnTheWebError::ValidationError(ValidationError::one(
                 ValidationMessage::invalid("email"),
             )));
@@ -225,14 +225,14 @@ async fn login(
     let user: Result<Option<User>, ValidationMessage> = match login_request.method {
         LoginMethod::Email(email) => match canonicalize_email(email.as_str()) {
             Err(e) => {
-                info!("Field method.email invalid: {}", e);
+                info!("Field method.email invalid: {e:#}");
                 Err(ValidationMessage::invalid("method.email"))
             }
             Ok(email) => Ok(dao.users.get_one_by_email(&email).await?),
         },
         LoginMethod::Phone(phone) => match canonicalize_phone_number(&phone) {
             Err(e) => {
-                info!("Field method.phone invalid: {}", e);
+                info!("Field method.phone invalid: {e:#}");
                 Err(ValidationMessage::invalid("method.phone"))
             }
             Ok(phone) => Ok(dao.users.get_one_by_phone_number(&phone).await?),
@@ -485,7 +485,7 @@ async fn add_phone_number(
             {
                 Ok(phone) => Ok(phone),
                 Err(e) => {
-                    info!("phone number {} was invalid: {}", req.phone_number, e);
+                    info!("phone number {} was invalid: {e:#}", req.phone_number);
                     validations.push(ValidationMessage::invalid("phoneNumber"));
                     Err(())
                 }
@@ -586,7 +586,7 @@ async fn add_email(
             let canonical_email = match canonicalize_email(&req.email) {
                 Ok(phone) => Ok(phone),
                 Err(e) => {
-                    info!("email {} was invalid: {}", req.email, e);
+                    info!("email {} was invalid: {e:#}", req.email);
                     validations.push(ValidationMessage::invalid("email"));
                     Err(())
                 }

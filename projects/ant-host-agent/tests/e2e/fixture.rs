@@ -114,9 +114,12 @@ fn build() -> &'static Build {
 }
 
 fn run(cmd: &mut Command) -> String {
-    let out = cmd
-        .output()
-        .unwrap_or_else(|e| panic!("{cmd:?} didn't run, is it installed? {e}"));
+    let out = cmd.output().unwrap_or_else(|e| {
+        panic!(
+            "{cmd:?} didn't run, is it installed? {}",
+            ant_library::errors::chain(&e)
+        )
+    });
     assert!(
         out.status.success(),
         "{cmd:?} failed: {}",
@@ -381,7 +384,7 @@ impl Host {
             .container
             .exec(ExecCommand::new(["sh", "-c", cmd]))
             .await
-            .unwrap_or_else(|e| panic!("exec {cmd}: {e}"));
+            .unwrap_or_else(|e| panic!("exec {cmd}: {}", ant_library::errors::chain(&e)));
         let out = String::from_utf8(result.stdout_to_vec().await.unwrap()).unwrap();
         out.trim().to_string()
     }

@@ -112,7 +112,10 @@ pub async fn find_active_services(state: AntHostAgentState) -> Result<(), anyhow
         let service_proxy = match ServiceProxy::builder(&conn).path(&unit_path).build().await {
             Ok(proxy) => proxy,
             Err(e) => {
-                debug!("Skipping {unit_name} due to failing to build service proxy: {e}");
+                debug!(
+                    "Skipping {unit_name} due to failing to build service proxy: {}",
+                    ant_library::errors::chain(&e)
+                );
                 continue;
             }
         };

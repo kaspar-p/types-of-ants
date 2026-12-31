@@ -64,7 +64,10 @@ impl ConsulFixture {
                     "consul binary not found in PATH — install it to run tests that use ConsulFixture: https://developer.hashicorp.com/consul/install"
                 );
             }
-            Err(e) => panic!("consul binary check failed: {e}"),
+            Err(e) => panic!(
+                "consul binary check failed: {}",
+                ant_library::errors::chain(&e)
+            ),
             Ok(_) => {}
         }
 
@@ -88,8 +91,7 @@ impl ConsulFixture {
     async fn launch(http_port: u16, tls: Option<&Path>) -> Option<Self> {
         let gossip_port = portpicker::pick_unused_port().expect("No ports free: gossip");
         let server_port = portpicker::pick_unused_port().expect("No ports free: server");
-        let https_port =
-            tls.map(|_| portpicker::pick_unused_port().expect("No ports free: https"));
+        let https_port = tls.map(|_| portpicker::pick_unused_port().expect("No ports free: https"));
 
         let data_dir = tempfile::tempdir().unwrap();
         // Tests share the node name, the ID tells this agent from another test's on the same port.
@@ -196,7 +198,10 @@ impl ConsulFixture {
         {
             Ok(res) => res.json().await.ok()?,
             Err(e) => {
-                error!("ANT-ERR-046: Failed to get Consul's health: {e}");
+                error!(
+                    "ANT-ERR-046: Failed to get Consul's health: {}",
+                    ant_library::errors::chain(&e)
+                );
                 return None;
             }
         };

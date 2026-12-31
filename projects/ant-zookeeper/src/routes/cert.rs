@@ -198,7 +198,10 @@ pub async fn renew_gateway_certificate_if_due(
             return;
         }
         Err(e) => {
-            warn!("ANT-ERR-160: Can't read {environment}'s {CERTIFICATE_SECRET}: {e:#}");
+            warn!(
+                "ANT-ERR-160: Can't read {environment}'s {CERTIFICATE_SECRET}: {}",
+                ant_library::errors::chain(&e)
+            );
             return;
         }
     };
@@ -228,7 +231,10 @@ pub async fn renew_gateway_certificate_if_due(
             res.status(),
             res.text().await.unwrap_or_default()
         ),
-        Err(e) => warn!("ANT-ERR-161: Failed to request the gateway certificate: {e:#}"),
+        Err(e) => warn!(
+            "ANT-ERR-161: Failed to request the gateway certificate: {}",
+            ant_library::errors::chain(&e)
+        ),
     }
 }
 
@@ -351,7 +357,12 @@ async fn provision_certificate(
         let proof = challenge.key_authorization().dns_value();
 
         info!("Putting DNS record...");
-        state.dns.lock().await.put_txt_record(&name, proof.clone()).await?;
+        state
+            .dns
+            .lock()
+            .await
+            .put_txt_record(&name, proof.clone())
+            .await?;
 
         loop {
             info!("Polling dns for presence of record...");

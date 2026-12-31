@@ -455,7 +455,7 @@ mod test {
 
         let err = external_registration(dir.path(), "antworker003").unwrap_err();
 
-        assert!(err.to_string().contains("alex01"), "{err}");
+        assert!(format!("{err:#}").contains("alex01"), "{err:#}");
     }
 
     #[test]
@@ -469,7 +469,7 @@ mod test {
 
         let err = external_registration(dir.path(), "alex01").unwrap_err();
 
-        assert!(err.to_string().contains("hisbaan01"), "{err}");
+        assert!(format!("{err:#}").contains("hisbaan01"), "{err:#}");
     }
 
     #[test]
@@ -483,7 +483,7 @@ mod test {
 
         let err = external_registration(dir.path(), "alex01").unwrap_err();
 
-        assert!(err.to_string().contains("scheme"), "{err}");
+        assert!(format!("{err:#}").contains("scheme"), "{err:#}");
     }
 
     fn client(name: &str, namespaces: &[&str]) -> Client {
@@ -544,8 +544,8 @@ mod test {
         let err = derive_node_auth("alex01", &[(&archive, &archive_logins)]).unwrap_err();
 
         assert!(
-            err.to_string().contains("ant-archive_storage_client_auths"),
-            "{err}"
+            format!("{err:#}").contains("ant-archive_storage_client_auths"),
+            "{err:#}"
         );
     }
 

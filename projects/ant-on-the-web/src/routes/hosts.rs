@@ -74,7 +74,11 @@ impl IntoResponse for HostsError {
     fn into_response(self) -> Response {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Something went wrong: {}", self.0),
+            // Visitors see the outermost message alone, not the internals its causes name.
+            format!(
+                "Something went wrong: {}",
+                &self.0 as &dyn std::fmt::Display
+            ),
         )
             .into_response()
     }

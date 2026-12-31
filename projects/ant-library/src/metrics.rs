@@ -517,7 +517,7 @@ async fn render(State((registry, shared)): State<Registries>) -> Response {
             text,
         )
             .into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, crate::errors::chain(&e)).into_response(),
     }
 }
 

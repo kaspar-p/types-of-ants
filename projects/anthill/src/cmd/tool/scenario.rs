@@ -90,7 +90,7 @@ mod test {
 
         let err = scenario_path(dir.path(), "c").unwrap_err();
 
-        assert_eq!(err.to_string(), "no scenario c, there are: a, b");
+        assert_eq!(format!("{err:#}"), "no scenario c, there are: a, b");
     }
 
     #[test]

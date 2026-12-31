@@ -1031,7 +1031,7 @@ mod test {
 
         let err = manifest.validate().unwrap_err();
 
-        assert!(err.to_string().contains("tls"), "{err}");
+        assert!(format!("{err:#}").contains("tls"), "{err:#}");
     }
 
     /// Every database has a hand, at its hand port, its metrics at the metrics port.
@@ -1044,7 +1044,7 @@ mod test {
 
         let err = manifest.validate().unwrap_err();
 
-        assert!(err.to_string().contains("hand"), "{err}");
+        assert!(format!("{err:#}").contains("hand"), "{err:#}");
     }
 
     #[test]
@@ -1056,7 +1056,7 @@ mod test {
 
         let err = manifest.validate().unwrap_err();
 
-        assert!(err.to_string().contains("metrics"), "{err}");
+        assert!(format!("{err:#}").contains("metrics"), "{err:#}");
     }
 
     /// Every database's Compose project runs its hand beside it, on its image.

@@ -1,0 +1,5 @@
+[build]
+rustflags = ["-Zcrate-attr=feature(default_field_values)"]
+
+[target.'cfg(all())']
+linker = "dylint-link"

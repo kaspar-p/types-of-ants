@@ -42,7 +42,11 @@ impl Fixture {
         match std::fs::read(&self.receipts) {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => panic!("read {}: {e}", self.receipts.display()),
+            Err(e) => panic!(
+                "read {}: {}",
+                self.receipts.display(),
+                ant_library::errors::chain(&e)
+            ),
         }
     }
 }

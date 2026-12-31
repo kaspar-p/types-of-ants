@@ -379,7 +379,7 @@ async fn dispatch_deployment_verification_fails_when_the_host_runs_another_versi
     .await
     .unwrap_err();
 
-    assert_contains!(err.to_string(), "v0");
+    assert_contains!(format!("{err:#}"), "v0");
 }
 
 /// Writes the "jwt" secret that ant-host-agent-and-proj1-v1/anthill.json requires, then uploads

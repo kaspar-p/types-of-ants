@@ -51,7 +51,11 @@ mod test {
     #[test]
     fn grub_files_are_images_grub_d_cfgs_in_order() {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["90-typesofants-psi.cfg", "50-typesofants-a.cfg", "README.md"] {
+        for name in [
+            "90-typesofants-psi.cfg",
+            "50-typesofants-a.cfg",
+            "README.md",
+        ] {
             std::fs::write(dir.path().join(name), "").unwrap();
         }
 
@@ -67,7 +71,7 @@ mod test {
         std::fs::write(dir.path().join("90-typesofants-psi.cfg"), "").unwrap();
 
         for asked in ["90-nothing", "../90-typesofants-psi", "/etc/default/grub"] {
-            let error = GRUB_FILES.file(dir.path(), asked).unwrap_err().to_string();
+            let error = format!("{:#}", GRUB_FILES.file(dir.path(), asked).unwrap_err());
             assert!(
                 error.ends_with("the grub files are 90-typesofants-psi.cfg"),
                 "{asked}: {error}"

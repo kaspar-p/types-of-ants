@@ -1,0 +1,83 @@
+error: this prints the error without its causes
+  --> $DIR/error_without_causes.rs:40:16
+   |
+LL |     println!("{io}");
+   |                ^^
+   |
+   = help: print it with `ant_library::errors::chain(&e)`, which prints its causes
+   = note: `#[deny(error_without_causes)]` on by default
+
+error: this prints the error without its causes
+  --> $DIR/error_without_causes.rs:41:20
+   |
+LL |     println!("{}", wrapped);
+   |                    ^^^^^^^
+   |
+   = help: print it with `ant_library::errors::chain(&e)`, which prints its causes
+
+error: this prints the error without its causes
+  --> $DIR/error_without_causes.rs:42:16
+   |
+LL |     println!("{io:#}");
+   |                ^^
+   |
+   = help: print it with `ant_library::errors::chain(&e)`, which prints its causes
+
+error: this prints the error without its causes
+  --> $DIR/error_without_causes.rs:43:20
+   |
+LL |     println!("{}", &&wrapped);
+   |                    ^^^^^^^^^
+   |
+   = help: print it with `ant_library::errors::chain(&e)`, which prints its causes
+
+error: this prints the error without its causes
+  --> $DIR/error_without_causes.rs:44:16
+   |
+LL |     println!("{boxed}");
+   |                ^^^^^
+   |
+   = help: print it with `ant_library::errors::chain(&e)`, which prints its causes
+
+error: this prints the error without its causes
+  --> $DIR/error_without_causes.rs:45:16
+   |
+LL |     println!("{any}");
+   |                ^^^
+   |
+   = help: print it with `{:#}`, which prints its causes
+
+error: this prints the error without its causes
+  --> $DIR/error_without_causes.rs:46:30
+   |
+LL |     let _ = format!("outer: {any}");
+   |                              ^^^
+   |
+   = help: print it with `{:#}`, which prints its causes
+
+error: this prints the error without its causes
+  --> $DIR/error_without_causes.rs:47:38
+   |
+LL |     let _ = anyhow::anyhow!("outer: {io}");
+   |                                      ^^
+   |
+   = help: print it with `ant_library::errors::chain(&e)`, which prints its causes
+
+error: this prints the error without its causes
+  --> $DIR/error_without_causes.rs:48:13
+   |
+LL |     let _ = io.to_string();
+   |             ^^^^^^^^^^^^^^
+   |
+   = help: print it with `ant_library::errors::chain(&e)`, which prints its causes
+
+error: this prints the error without its causes
+  --> $DIR/error_without_causes.rs:49:13
+   |
+LL |     let _ = any.to_string();
+   |             ^^^^^^^^^^^^^^^
+   |
+   = help: print it with `{:#}`, which prints its causes
+
+error: aborting due to 10 previous errors
+

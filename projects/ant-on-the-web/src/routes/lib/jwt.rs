@@ -55,7 +55,10 @@ pub fn decode_jwt<T: DeserializeOwned>(token: &str) -> Result<T, AntOnTheWebErro
         &jsonwebtoken::Validation::default(),
     )
     .map_err(|e| {
-        AntOnTheWebError::AccessDenied(Some("tampered jwt: ".to_string() + &e.to_string()))
+        AntOnTheWebError::AccessDenied(Some(format!(
+            "tampered jwt: {}",
+            ant_library::errors::chain(&e)
+        )))
     })?;
 
     return Ok(a.claims);
@@ -71,7 +74,10 @@ pub fn decode_jwt_for_audience<T: DeserializeOwned>(
     validation.set_audience(&[audience]);
 
     let a = jsonwebtoken::decode(token, &JWT_SECRET_KEYS.decoding, &validation).map_err(|e| {
-        AntOnTheWebError::AccessDenied(Some("tampered jwt: ".to_string() + &e.to_string()))
+        AntOnTheWebError::AccessDenied(Some(format!(
+            "tampered jwt: {}",
+            ant_library::errors::chain(&e)
+        )))
     })?;
 
     return Ok(a.claims);

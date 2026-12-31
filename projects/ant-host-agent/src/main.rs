@@ -92,13 +92,13 @@ async fn main() {
 
     let (slice, scan) = tokio::try_join!(slice_handle, scan_handle).expect("join error");
     if let Err(scan) = scan {
-        error!("ANT-ERR-027: Failed to scan for existing typesofants services: {scan}");
+        error!("ANT-ERR-027: Failed to scan for existing typesofants services: {scan:#}");
     }
     if let Err(e) = ant_host_agent::systemd::scan::register_agent(&state).await {
         error!("ANT-ERR-219: Failed to register ant-host-agent itself with Consul: {e:#}");
     }
     if let Err(slice) = slice {
-        error!("ANT-ERR-028: Failed to ensure {SLICE_NAME} exists: {slice}");
+        error!("ANT-ERR-028: Failed to ensure {SLICE_NAME} exists: {slice:#}");
     }
 
     info!("Starting server...");
@@ -150,7 +150,10 @@ async fn started(state: &AntHostAgentState) {
             }
         }
         Ok(elsewhere) => info!("Running from {}, not an installation", elsewhere.display()),
-        Err(e) => error!("ANT-ERR-182: no working directory: {e}"),
+        Err(e) => error!(
+            "ANT-ERR-182: no working directory: {}",
+            ant_library::errors::chain(&e)
+        ),
     }
     if let Err(e) = ensure_rollback_unit(state.systemd.as_ref(), &state.unit_dir).await {
         error!("ANT-ERR-183: failed to write the rollback unit: {e:#}");

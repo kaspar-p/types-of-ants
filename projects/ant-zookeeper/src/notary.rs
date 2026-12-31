@@ -182,7 +182,7 @@ impl Minted {
 }
 
 fn der(base64: &str) -> Result<Vec<u8>, anyhow::Error> {
-    Base64::decode_vec(base64).map_err(|e| anyhow::anyhow!("base64: {e}"))
+    Base64::decode_vec(base64).context("base64")
 }
 
 fn certificates(each: &[String]) -> Result<Vec<u8>, anyhow::Error> {

@@ -343,8 +343,8 @@ mod tests {
         .unwrap_err();
 
         assert!(
-            err.to_string().contains("ant-a -> ant-b -> ant-c -> ant-a"),
-            "{err}"
+            format!("{err:#}").contains("ant-a -> ant-b -> ant-c -> ant-a"),
+            "{err:#}"
         );
     }
 
@@ -453,7 +453,12 @@ mod tests {
             }
             let project = manifest.project.clone();
             let compose = std::fs::read_to_string(project_dir.join("docker-compose.yml"))
-                .unwrap_or_else(|e| panic!("{project}'s docker-compose.yml: {e}"));
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "{project}'s docker-compose.yml: {}",
+                        ant_library::errors::chain(&e)
+                    )
+                });
             let env = dev_env(&root, &project, &manifest, false).unwrap();
 
             let undefined: std::collections::BTreeSet<&str> = compose

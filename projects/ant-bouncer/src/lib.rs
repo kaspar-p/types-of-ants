@@ -113,7 +113,10 @@ async fn forward(State(program): State<Arc<Program>>, req: Request) -> Response 
     let answer = match sent {
         Ok(answer) => answer,
         Err(e) => {
-            warn!("ANT-ERR-230: the program at {url} didn't answer: {e}");
+            warn!(
+                "ANT-ERR-230: the program at {url} didn't answer: {}",
+                ant_library::errors::chain(&e)
+            );
             return (StatusCode::BAD_GATEWAY, "The program didn't answer.").into_response();
         }
     };

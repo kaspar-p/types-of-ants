@@ -1170,7 +1170,10 @@ async fn install_service(
                     ))
                 }
                 r => {
-                    error!("Failed to render template: {r}");
+                    error!(
+                        "Failed to render template: {}",
+                        ant_library::errors::chain(&r)
+                    );
                     AntHostAgentError::validation_msg(&format!(
                         "Failed to replace template: {}",
                         unit_name(&req.service_id)

@@ -84,11 +84,15 @@ mod test {
         };
 
         assert_eq!(
-            BOOT_UNITS.file(dir.path(), "typesofants-cpu-performance").unwrap(),
+            BOOT_UNITS
+                .file(dir.path(), "typesofants-cpu-performance")
+                .unwrap(),
             unit
         );
         assert_eq!(
-            BOOT_UNITS.file(dir.path(), "typesofants-cpu-performance.service").unwrap(),
+            BOOT_UNITS
+                .file(dir.path(), "typesofants-cpu-performance.service")
+                .unwrap(),
             unit
         );
     }
@@ -103,7 +107,7 @@ mod test {
             "../images/typesofants-cpu-performance",
             "/etc/systemd/system/ssh",
         ] {
-            let error = BOOT_UNITS.file(dir.path(), asked).unwrap_err().to_string();
+            let error = format!("{:#}", BOOT_UNITS.file(dir.path(), asked).unwrap_err());
             assert!(
                 error.ends_with(
                     "the boot units are typesofants-cpu-performance.service, typesofants-zswap-zsmalloc.service"

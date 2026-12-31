@@ -225,7 +225,7 @@ impl Line for AliasKey {
         let (alias, b64) = line
             .split_once(':')
             .ok_or_else(|| anyhow!("not alias:base64"))?;
-        let decoded = Base64::decode_vec(b64).map_err(|e| anyhow!("not base64: {e}"))?;
+        let decoded = Base64::decode_vec(b64).context("not base64")?;
         Ok(AliasKey {
             alias: alias.to_string(),
             key: Bytes32::parse(&decoded)?.0,

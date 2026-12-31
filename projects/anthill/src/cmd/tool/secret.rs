@@ -252,7 +252,8 @@ fn format_name(format: AnthillSecretFormat) -> Result<String, anyhow::Error> {
 }
 
 fn parse_format(name: &str) -> Result<AnthillSecretFormat, String> {
-    serde_json::from_value(serde_json::Value::String(name.to_string())).map_err(|e| format!("{e}"))
+    serde_json::from_value(serde_json::Value::String(name.to_string()))
+        .map_err(|e| ant_library::errors::chain(&e))
 }
 
 /// Each project whose anthill.json names the secret, with the format it declares.
@@ -439,7 +440,7 @@ mod test {
     fn create_refuses_a_value_that_isnt_its_format() {
         let err = check_create(AnthillSecretFormat::Bytes32, b"hunter2", &[]).unwrap_err();
 
-        assert!(err.to_string().contains("Bytes32"), "{err}");
+        assert!(format!("{err:#}").contains("Bytes32"), "{err:#}");
     }
 
     #[test]
@@ -451,6 +452,6 @@ mod test {
         )
         .unwrap_err();
 
-        assert!(err.to_string().contains("ant-on-the-web"), "{err}");
+        assert!(format!("{err:#}").contains("ant-on-the-web"), "{err:#}");
     }
 }

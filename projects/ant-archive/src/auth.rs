@@ -65,7 +65,7 @@ where
         let maybe_header =
             Option::<TypedHeader<Authorization<Bearer>>>::from_request_parts(parts, state)
                 .await
-                .map_err(|e| AntArchiveError::from(anyhow::anyhow!("{e}")))?;
+                .map_err(|e| AntArchiveError::from(anyhow::Error::new(e)))?;
 
         let Some(TypedHeader(auth)) = maybe_header else {
             return Ok(None);

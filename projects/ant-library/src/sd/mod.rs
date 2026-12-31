@@ -1,5 +1,7 @@
 use std::{fmt::Display, str::FromStr};
 
+use anyhow::Context;
+
 pub mod pg;
 pub mod reader;
 pub mod writer;
@@ -21,7 +23,7 @@ impl Role {
     /// This process's role: the environment it was deployed for, from `TYPESOFANTS_ENV`.
     pub fn from_env() -> Result<Self, anyhow::Error> {
         dotenv::var("TYPESOFANTS_ENV")
-            .map_err(|e| anyhow::anyhow!("no TYPESOFANTS_ENV: {e}"))?
+            .context("no TYPESOFANTS_ENV")?
             .parse()
     }
 

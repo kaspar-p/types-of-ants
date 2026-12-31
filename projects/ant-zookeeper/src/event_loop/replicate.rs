@@ -477,7 +477,13 @@ mod test {
             let compose_path = projects.join(&manifest.project).join("docker-compose.yml");
             // As `ah build` packs it, naming the image it built.
             let compose = std::fs::read_to_string(&compose_path)
-                .unwrap_or_else(|e| panic!("{}: {e}", compose_path.display()))
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "{}: {}",
+                        compose_path.display(),
+                        ant_library::errors::chain(&e)
+                    )
+                })
                 .replace(&format!("{{{{{IMAGE_VARIABLE}}}}}"), "proj:built");
 
             for environment in ["beta", "prod"] {

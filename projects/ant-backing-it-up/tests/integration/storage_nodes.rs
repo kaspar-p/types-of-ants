@@ -345,7 +345,7 @@ async fn a_backup_fails_when_a_node_has_no_scheme() {
     let res = fleet.store.list_backups(PROJECT_PREFIX).await;
 
     assert!(
-        format!("{:#}", res.unwrap_err()).contains("node-d"),
+        ant_library::errors::chain(&res.unwrap_err()).contains("node-d"),
         "the error names the node"
     );
 }
@@ -367,7 +367,7 @@ async fn a_backup_fails_when_a_node_has_no_login() {
         .await;
 
     assert!(
-        format!("{:#}", res.unwrap_err()).contains("node-c"),
+        ant_library::errors::chain(&res.unwrap_err()).contains("node-c"),
         "the error names the node"
     );
 }

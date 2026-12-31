@@ -3,15 +3,17 @@
 //! reset or timed out.
 
 use std::error::Error;
+use std::fmt::Display;
 
 /// `e` and each error that caused it, joined by ": ". A cause whose message is already in the text,
 /// like one wrapped with thiserror's `#[error("...: {0}")]`, isn't repeated. For an
 /// `anyhow::Error`, `{e:#}` does the same.
-pub fn chain(e: &(dyn Error + 'static)) -> String {
-    let mut text = e.to_string();
+pub fn chain(e: &dyn Error) -> String {
+    // Each error alone, as Display, is what this joins.
+    let mut text = (e as &dyn Display).to_string();
     let mut cause = e.source();
     while let Some(c) = cause {
-        let message = c.to_string();
+        let message = (c as &dyn Display).to_string();
         if !text.contains(&message) {
             text = format!("{text}: {message}");
         }
@@ -43,7 +45,11 @@ mod test {
     impl fmt::Display for Wrapper {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             if self.shows_cause {
-                write!(f, "error sending request: {}", self.cause)
+                write!(
+                    f,
+                    "error sending request: {}",
+                    &self.cause as &dyn fmt::Display
+                )
             } else {
                 write!(f, "error sending request")
             }

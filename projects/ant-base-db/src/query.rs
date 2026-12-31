@@ -81,7 +81,7 @@ pub async fn query(database: &Database, role: &QueryRole, sql: &str) -> Result<A
 
     let postgres_error = |e: tokio_postgres::Error| match e.as_db_error() {
         Some(db) => refused(db.message()),
-        None => refused(e.to_string()),
+        None => refused(ant_library::errors::chain(&e)),
     };
     let stream = client.simple_query_raw(sql).await.map_err(postgres_error)?;
     futures::pin_mut!(stream);

@@ -606,7 +606,7 @@ mod test {
             end: Utc.with_ymd_and_hms(2026, 12, 24, 1, 0, 0).unwrap(),
         };
 
-        let refused = wrong.messages(range).await.unwrap_err().to_string();
+        let refused = format!("{:#}", wrong.messages(range).await.unwrap_err());
 
         assert!(refused.contains("401"), "{refused}");
     }

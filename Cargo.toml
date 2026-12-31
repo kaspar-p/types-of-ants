@@ -27,6 +27,12 @@ members = [
   "projects/ant-bouncer",
   "projects/ant-identity",
 ]
+# Compiler plugins build against one pinned nightly's rustc internals, not the workspace's stable.
+exclude = ["projects/ant-lint"]
+
+# `cargo dylint --all` runs the repository's own lints, like clippy.
+[workspace.metadata.dylint]
+libraries = [{ path = "projects/ant-lint" }]
 
 # ant-zookeeper runs as a debug build and gzips every artifact once per host: unoptimized, the
 # compression crates took over a minute for a 156MB artifact.

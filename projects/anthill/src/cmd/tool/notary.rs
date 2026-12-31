@@ -298,7 +298,7 @@ async fn evict(server: &Server, host: &str) -> Result<(), anyhow::Error> {
         // An agent that refused has already left, its entry staying behind.
         match server.run(&["agent", "evict", "-spiffeID", &agent]).await {
             Ok(_) => eprintln!("Evicted {agent}"),
-            Err(e) => eprintln!("{agent} wasn't evicted: {e}"),
+            Err(e) => eprintln!("{agent} wasn't evicted: {e:#}"),
         }
     }
     Ok(())

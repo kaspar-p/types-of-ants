@@ -29,8 +29,8 @@ pub enum AntArchiveStorageError {
         body: String,
     },
 
-    #[error("TEK encryption failed for key {0}")]
-    Encryption(String),
+    #[error("TEK encryption failed")]
+    Encryption(#[source] aes_gcm::Error),
 
     #[error("TEK decryption failed for key {0}")]
     Decryption(String),

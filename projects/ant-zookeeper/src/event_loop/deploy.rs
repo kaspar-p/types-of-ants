@@ -76,7 +76,7 @@ pub async fn verify_deployment(
         match answer {
             Ok(res) => break res.service,
             Err(e) if Instant::now() < deadline => {
-                info!(host = %host, service_id = %project, "ant-host-agent not answering yet: {e}");
+                info!(host = %host, service_id = %project, "ant-host-agent not answering yet: {e:#}");
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
             Err(e) => return Err(e.context(format!("{host} unreachable for {UNREACHABLE_FOR:?}"))),

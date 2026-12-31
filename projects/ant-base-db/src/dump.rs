@@ -43,7 +43,11 @@ pub async fn dump(hand: &Hand) -> Result<Response, StatusCode> {
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| {
-            error!("ANT-ERR-189: running {}: {e}", hand.pg_dump.display());
+            error!(
+                "ANT-ERR-189: running {}: {}",
+                hand.pg_dump.display(),
+                ant_library::errors::chain(&e)
+            );
             record(&hand.metrics, "failed");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
@@ -60,7 +64,10 @@ pub async fn dump(hand: &Hand) -> Result<Response, StatusCode> {
     let first = match stdout.next().await {
         Some(Ok(bytes)) => bytes,
         Some(Err(e)) => {
-            error!("ANT-ERR-190: reading pg_dump's output: {e}");
+            error!(
+                "ANT-ERR-190: reading pg_dump's output: {}",
+                ant_library::errors::chain(&e)
+            );
             record(&hand.metrics, "failed");
             return Err(StatusCode::INTERNAL_SERVER_ERROR);
         }

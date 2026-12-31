@@ -56,18 +56,18 @@ async fn run(host: &str, command: &str, stdin: String) -> Result<String, String>
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("running ssh: {e}"))?;
+        .map_err(|e| format!("running ssh: {}", ant_library::errors::chain(&e)))?;
     let mut input = child.stdin.take().expect("stdin is piped");
     input
         .write_all(stdin.as_bytes())
         .await
-        .map_err(|e| format!("writing to ssh: {e}"))?;
+        .map_err(|e| format!("writing to ssh: {}", ant_library::errors::chain(&e)))?;
     drop(input);
 
     let output = child
         .wait_with_output()
         .await
-        .map_err(|e| format!("waiting on ssh: {e}"))?;
+        .map_err(|e| format!("waiting on ssh: {}", ant_library::errors::chain(&e)))?;
     if !output.status.success() {
         return Err(failure(
             &String::from_utf8_lossy(&output.stderr),

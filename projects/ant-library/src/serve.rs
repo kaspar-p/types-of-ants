@@ -37,7 +37,10 @@ fn inherited() -> &'static Mutex<Vec<std::net::TcpListener>> {
             .filter_map(|i| match fds.take_tcp_listener(i) {
                 Ok(listener) => listener,
                 Err(e) => {
-                    warn!("ANT-ERR-184: systemd passed fd {i}, not a TCP listener: {e}");
+                    warn!(
+                        "ANT-ERR-184: systemd passed fd {i}, not a TCP listener: {}",
+                        crate::errors::chain(&e)
+                    );
                     None
                 }
             })
@@ -74,7 +77,10 @@ pub async fn listener(port: u16) -> Result<tokio::net::TcpListener, anyhow::Erro
 /// Tells systemd the service is ready: started up and listening. Outside systemd, nothing.
 pub fn ready() {
     if let Err(e) = sd_notify::notify(false, &[sd_notify::NotifyState::Ready]) {
-        warn!("ANT-ERR-185: couldn't tell systemd the service is ready: {e}");
+        warn!(
+            "ANT-ERR-185: couldn't tell systemd the service is ready: {}",
+            crate::errors::chain(&e)
+        );
     }
 }
 
@@ -92,7 +98,13 @@ const GRACE: Duration = Duration::from_millis(500);
 /// A service whose anthill.json names callers serves them mutual TLS as its identity, see
 /// [`serve_in`].
 pub async fn serve(listener: tokio::net::TcpListener, router: Router) -> Result<(), anyhow::Error> {
-    serve_in(listener, router, &std::env::current_dir()?, crate::tls::Files::from_env()).await
+    serve_in(
+        listener,
+        router,
+        &std::env::current_dir()?,
+        crate::tls::Files::from_env(),
+    )
+    .await
 }
 
 /// [`serve`] from the installation `dir`, ant-host-agent's, the service's working directory, as
@@ -165,7 +177,7 @@ async fn accept(
                     Ok((stream, _)) => stream,
                     Err(e) => {
                         // Like running out of file descriptors: the next accept may work.
-                        warn!("ANT-ERR-186: accept failed: {e}");
+                        warn!("ANT-ERR-186: accept failed: {}", crate::errors::chain(&e));
                         tokio::time::sleep(Duration::from_millis(10)).await;
                         continue;
                     }
@@ -177,7 +189,7 @@ async fn accept(
                     let connection = graceful.watch(connection);
                     tokio::spawn(async move {
                         if let Err(e) = connection.await {
-                            debug!("connection ended: {e}");
+                            debug!("connection ended: {}", crate::errors::chain(&*e));
                         }
                     });
                     continue;
@@ -193,7 +205,7 @@ async fn accept(
                         .serve_connection_with_upgrades(TokioIo::new(stream), hyper_service(router))
                         .into_owned();
                     if let Err(e) = watcher.watch(connection).await {
-                        debug!("connection ended: {e}");
+                        debug!("connection ended: {}", crate::errors::chain(&*e));
                     }
                 });
             }
@@ -251,7 +263,7 @@ async fn handshake(
     let stream = match accepted {
         Ok(Ok(stream)) => stream,
         Ok(Err(e)) => {
-            debug!("handshake failed: {e}");
+            debug!("handshake failed: {}", crate::errors::chain(&e));
             failed(tls::reason(&e));
             return None;
         }

@@ -90,8 +90,9 @@ impl Retry {
                 Ok(value) => return Ok(value),
                 Err(e) if attempt < self.attempts => {
                     warn!(
-                        "{what}: try {attempt} of {} failed, again in {backoff:?}: {e}",
-                        self.attempts
+                        "{what}: try {attempt} of {} failed, again in {backoff:?}: {}",
+                        self.attempts,
+                        ant_library::errors::chain(&e)
                     );
                     tokio::time::sleep(backoff).await;
                     backoff *= 2;
@@ -209,7 +210,11 @@ impl StorageNodes {
                 Ok(Some(stored)) => return Ok(stored),
                 Ok(None) => {}
                 Err(source) => {
-                    warn!("ANT-ERR-208: getting {key} from {}: {source}", node.name);
+                    warn!(
+                        "ANT-ERR-208: getting {key} from {}: {}",
+                        node.name,
+                        ant_library::errors::chain(&source)
+                    );
                     failed = Some(StorageNodesError::Node {
                         node: node.name,
                         source,

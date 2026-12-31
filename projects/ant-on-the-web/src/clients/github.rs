@@ -167,7 +167,7 @@ const GITHUB_URL: &str = "https://api.github.com";
 
 fn text_secret(name: &str) -> String {
     load_secret(name)
-        .unwrap_or_else(|e| panic!("load secret {name}: {e:#}"))
+        .unwrap_or_else(|e| panic!("load secret {name}: {}", ant_library::errors::chain(&e)))
         .parse::<Text>()
         .unwrap()
         .0

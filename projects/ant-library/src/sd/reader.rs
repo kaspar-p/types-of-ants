@@ -1,3 +1,4 @@
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::{
@@ -86,7 +87,10 @@ fn own_addresses() -> HashSet<String> {
     match if_addrs::get_if_addrs() {
         Ok(interfaces) => interfaces.iter().map(|i| i.ip().to_string()).collect(),
         Err(e) => {
-            error!("ANT-ERR-226: reading this host's addresses: {e}");
+            error!(
+                "ANT-ERR-226: reading this host's addresses: {}",
+                crate::errors::chain(&e)
+            );
             HashSet::new()
         }
     }
@@ -201,11 +205,8 @@ impl ServiceDiscovery {
             let Some(port) = entry.service.meta.get(super::writer::HAND_PORT_META) else {
                 continue;
             };
-            let port = port.parse::<u16>().map_err(|e| {
-                anyhow::anyhow!(
-                    "{database}'s {}: {port}: {e}",
-                    super::writer::HAND_PORT_META
-                )
+            let port = port.parse::<u16>().with_context(|| {
+                format!("{database}'s {}: {port}", super::writer::HAND_PORT_META)
             })?;
             let address = Some(entry.service.address)
                 .filter(|s| !s.is_empty())

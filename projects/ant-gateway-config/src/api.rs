@@ -21,7 +21,7 @@ impl IntoResponse for RouteError {
             RouteError::Rejected(_) => StatusCode::SERVICE_UNAVAILABLE,
             RouteError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        (status, self.to_string()).into_response()
+        (status, ant_library::errors::chain(&self)).into_response()
     }
 }
 

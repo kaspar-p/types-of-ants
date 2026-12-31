@@ -126,7 +126,7 @@ pub async fn maybe_register(
         .await
     {
         eprintln!(
-            "warning: failed to register {} with Consul: {e}",
+            "warning: failed to register {} with Consul: {e:#}",
             manifest.project
         );
         return None;

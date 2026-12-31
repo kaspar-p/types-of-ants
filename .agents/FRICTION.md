@@ -8,6 +8,12 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Names and terms
 
+- [ ] `env` **`cargo fmt --all` rewrites files nobody touched.** About twenty
+      files across ant-base-db, ant-who-tweets, ant-zookeeper and others aren't
+      rustfmt-clean, so formatting the workspace after a sweep mixes their
+      reformatting into the diff. `rustfmt <file>` on the changed files only
+      avoids it. Seen 2026-12-31 1x.
+
 - [ ] `knowledge` **consul-template renders once before a file has been read.**
       `file` returns "" on that first pass, so a path built from one file's
       contents, like ant-lumberjack's `generations/<name>/cert.pem`, names a
@@ -549,7 +555,7 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
       global_infrastructure project's lines are `role="infra"`: it answers
       "No lines". `ant-monitor:infra` works. The mTLS design says `ah` reads
       the role from the manifest; logs.rs takes it from `:<env>` only.
-      Seen 2026-12-30 2x.
+      Seen 2026-12-31 3x (ant-host-agent).
 - [ ] `bug` **Moving ant-monitor to global_infrastructure took Prometheus
       down for 7 minutes.** ant-zookeeper put its alerts under
       `alerts/infra/ant-monitor` and left `alerts/prod/ant-monitor`, so the

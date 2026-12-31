@@ -42,7 +42,7 @@ pub(super) fn encrypt_dek(kek: &[u8], dek: &[u8]) -> Result<EncryptedDek, AntArc
     let encrypted_dek = kek_cipher.encrypt(&dek_nonce, dek.as_ref()).map_err(|e| {
         AntArchiveError::InternalServerError(
             "ANT-ERR-097",
-            Some(anyhow::anyhow!("DEK encryption failed: {e}")),
+            Some(anyhow::Error::new(e).context("DEK encryption failed")),
         )
     })?;
 
@@ -72,7 +72,7 @@ pub(super) fn decrypt_dek(
         .map_err(|e| {
             AntArchiveError::InternalServerError(
                 "ANT-ERR-102",
-                Some(anyhow::anyhow!("DEK decryption failed: {e}")),
+                Some(anyhow::Error::new(e).context("DEK decryption failed")),
             )
         })?;
 

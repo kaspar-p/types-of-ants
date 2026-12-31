@@ -149,8 +149,10 @@ pub async fn connect(target: &MigrationTarget) -> Result<Connection, anyhow::Err
             }
             Err(e) if attempt < CONNECT_ATTEMPTS => {
                 info!(
-                    "{}:{} not accepting connections yet ({e}), attempt {attempt}/{CONNECT_ATTEMPTS}",
-                    target.host, target.port
+                    "{}:{} not accepting connections yet ({}), attempt {attempt}/{CONNECT_ATTEMPTS}",
+                    target.host,
+                    target.port,
+                    ant_library::errors::chain(&e)
                 );
                 attempt += 1;
                 tokio::time::sleep(CONNECT_DELAY).await;

@@ -1,0 +1,21 @@
+[package]
+name = "ant_lint"
+version = "0.1.0"
+description = "The repository's own lints, run by cargo dylint"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+clippy_utils = { git = "https://github.com/rust-lang/rust-clippy", rev = "2dd71153b54873bce06a89b65653f346fb528d13" }
+dylint_linting = "6.0"
+
+[dev-dependencies]
+anyhow = "1.0.104"
+dylint_testing = "6.0"
+thiserror = "2.0.18"
+
+[package.metadata.rust-analyzer]
+rustc_private = true

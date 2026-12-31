@@ -106,9 +106,9 @@ impl Driver for FileDriver {
         let mut file = self
             .file
             .lock()
-            .map_err(|e| PrinterError::Io(e.to_string()))?;
+            .map_err(|e| PrinterError::Io(ant_library::errors::chain(&e)))?;
         file.write_all(&paper_text(data))
-            .map_err(|e| PrinterError::Io(e.to_string()))
+            .map_err(|e| PrinterError::Io(ant_library::errors::chain(&e)))
     }
 
     /// The answers to the printer's and the roll paper sensor's status requests, in that order.

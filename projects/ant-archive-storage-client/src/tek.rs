@@ -13,7 +13,7 @@ pub(crate) fn wrap(tek: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>, AntArchi
     let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*tek));
     let ciphertext = cipher
         .encrypt(&Nonce::from(nonce), plaintext)
-        .map_err(|e| AntArchiveStorageError::Encryption(e.to_string()))?;
+        .map_err(AntArchiveStorageError::Encryption)?;
 
     let mut wire = Vec::with_capacity(12 + ciphertext.len());
     wire.extend_from_slice(&nonce);

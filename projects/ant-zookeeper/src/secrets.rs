@@ -202,7 +202,11 @@ impl SecretStore {
     }
 
     /// The names of `environment`'s secrets, or of `host`'s own there, sorted.
-    pub fn list(&self, environment: &str, host: Option<&str>) -> Result<Vec<String>, anyhow::Error> {
+    pub fn list(
+        &self,
+        environment: &str,
+        host: Option<&str>,
+    ) -> Result<Vec<String>, anyhow::Error> {
         let dir = self.environment_dir(environment, host)?;
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,
@@ -212,7 +216,10 @@ impl SecretStore {
         let mut names = vec![];
         for entry in entries {
             let file_name = entry?.file_name();
-            if let Some(name) = file_name.to_str().and_then(|f| f.strip_suffix(ENCRYPTED_SUFFIX)) {
+            if let Some(name) = file_name
+                .to_str()
+                .and_then(|f| f.strip_suffix(ENCRYPTED_SUFFIX))
+            {
                 names.push(name.to_string());
             }
         }
@@ -448,12 +455,16 @@ mod tests {
     fn list_names_an_environments_secrets() {
         let root = TempDir::new().unwrap();
         let store = store_with_identity(&root);
-        store.write(SecretId::new("beta", "twilio", None), b"a").unwrap();
+        store
+            .write(SecretId::new("beta", "twilio", None), b"a")
+            .unwrap();
         store.write(JWT, b"b").unwrap();
         store
             .write(SecretId::new("beta", "tls_key", Some("antworker002")), b"c")
             .unwrap();
-        store.write(SecretId::new("prod", "mailjet", None), b"d").unwrap();
+        store
+            .write(SecretId::new("prod", "mailjet", None), b"d")
+            .unwrap();
 
         assert_eq!(store.list("beta", None).unwrap(), vec!["jwt", "twilio"]);
         assert_eq!(
@@ -545,10 +556,7 @@ mod tests {
     fn read_of_a_missing_secret_names_where_it_looked() {
         let root = TempDir::new().unwrap();
 
-        let err = store_with_identity(&root)
-            .read(JWT)
-            .unwrap_err()
-            .to_string();
+        let err = format!("{:#}", store_with_identity(&root).read(JWT).unwrap_err());
 
         assert!(err.contains("beta/jwt.secret"), "{err}");
     }
@@ -607,10 +615,7 @@ mod tests {
         let root = TempDir::new().unwrap();
         let store = store_with_identity(&root);
 
-        let err = store
-            .decrypted_dir("beta", &["jwt"])
-            .unwrap_err()
-            .to_string();
+        let err = format!("{:#}", store.decrypted_dir("beta", &["jwt"]).unwrap_err());
 
         assert!(err.contains("jwt.secret.age"), "{err}");
     }
@@ -673,7 +678,7 @@ mod tests {
             .unwrap();
         let store = store_without_identity(&root);
 
-        let err = store.ensure_identity().unwrap_err().to_string();
+        let err = format!("{:#}", store.ensure_identity().unwrap_err());
 
         assert!(err.contains("key.secret.age"), "{err}");
     }

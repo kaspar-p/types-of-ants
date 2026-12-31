@@ -192,6 +192,6 @@ mod test {
     fn choose_no_instance_on_a_host_without_one() {
         let error = choose(vec![on("antworker001")], Some("antworker009")).unwrap_err();
 
-        assert!(error.to_string().contains("antworker001"), "{error}");
+        assert!(format!("{error:#}").contains("antworker001"), "{error:#}");
     }
 }

@@ -249,7 +249,7 @@ async fn retry_job(
         .engine
         .retry(&req.node_id)
         .await
-        .map_err(|e| AntZookeeperError::ValidationError(e.to_string()))?;
+        .map_err(|e| AntZookeeperError::ValidationError(format!("{e:#}")))?;
 
     Ok((
         StatusCode::OK,

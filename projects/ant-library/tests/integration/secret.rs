@@ -66,7 +66,8 @@ async fn parse_names_the_secret_it_refuses() {
         .unwrap()
         .parse::<Bytes32>()
         .unwrap_err();
-    assert!(err.to_string().contains("secret-extension"), "{err}");
+    let err = ant_library::errors::chain(&err);
+    assert!(err.contains("secret-extension"), "{err}");
 }
 
 /// A Compose secret is read by the path its variable names, like POSTGRES_PASSWORD_FILE.

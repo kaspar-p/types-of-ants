@@ -286,7 +286,7 @@ pub(crate) mod test {
         .await
         .unwrap_err();
 
-        assert!(format!("{error}").contains("read-only"), "{error}");
+        assert!(format!("{error:#}").contains("read-only"), "{error:#}");
     }
 
     fn answer() -> Answer {

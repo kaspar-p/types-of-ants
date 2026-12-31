@@ -539,14 +539,14 @@ mod test {
     fn joining_a_host_without_ant_tunneler_is_refused() {
         let err = joining(&services(), &users(), "antworker002").unwrap_err();
 
-        assert!(err.to_string().contains("ant-tunneler"), "{err}");
+        assert!(format!("{err:#}").contains("ant-tunneler"), "{err:#}");
     }
 
     #[test]
     fn joining_a_name_neither_host_nor_user_is_refused() {
         let err = joining(&services(), &users(), "antworker404").unwrap_err();
 
-        assert!(err.to_string().contains("kasparlaptop"), "{err}");
+        assert!(format!("{err:#}").contains("kasparlaptop"), "{err:#}");
     }
 
     #[test]
@@ -717,7 +717,7 @@ mod test {
         assert_eq!(kept.as_deref(), Some(rotated.api_key.as_str()));
         assert_ne!(rotated.api_key, t.headscale.api_key);
         assert!(rotated.nodes().await.is_ok());
-        let refused = t.headscale.nodes().await.unwrap_err().to_string();
+        let refused = format!("{:#}", t.headscale.nodes().await.unwrap_err());
         assert!(refused.contains("401"), "{refused}");
     }
 

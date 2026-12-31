@@ -20,7 +20,10 @@ async fn main() -> ExitCode {
     let mut renewed = match signal(SignalKind::user_defined1()) {
         Ok(renewed) => renewed,
         Err(e) => {
-            tracing::error!("ANT-ERR-236: can't take SIGUSR1: {e}");
+            tracing::error!(
+                "ANT-ERR-236: can't take SIGUSR1: {}",
+                ant_library::errors::chain(&e)
+            );
             return ExitCode::FAILURE;
         }
     };

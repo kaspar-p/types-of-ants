@@ -1,10 +1,10 @@
+use ::http::{header, HeaderValue};
 use axum::{
     body::Body,
     http::{Request, StatusCode},
     middleware::Next,
     response::IntoResponse,
 };
-use ::http::{header, HeaderValue};
 use std::{env::set_var, fmt::Display};
 use tracing::{debug, error, Level};
 use tracing_subscriber::{fmt::writer::Tee, EnvFilter, FmtSubscriber};
@@ -16,8 +16,8 @@ pub mod env;
 pub mod errors;
 pub mod find_up;
 pub mod headers;
-pub mod http;
 pub mod host_architecture;
+pub mod http;
 pub mod identity;
 pub mod manifest_file;
 pub mod metrics;
@@ -105,7 +105,10 @@ where
     tracing::subscriber::set_global_default(subscriber).unwrap();
 
     if let Err(e) = dotenv {
-        error!("Failed to load .env, some settings may be missing: {e}");
+        error!(
+            "Failed to load .env, some settings may be missing: {}",
+            errors::chain(&e)
+        );
     }
 }
 

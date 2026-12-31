@@ -65,7 +65,11 @@ pub async fn run_again(
     match systemd.restart_unit(unit).await? {
         Ok(()) => Ok(true),
         Err(e) => {
-            warn!("{unit} didn't start on {}: {e}", installation.display());
+            warn!(
+                "{unit} didn't start on {}: {}",
+                installation.display(),
+                ant_library::errors::chain(&e)
+            );
             Ok(false)
         }
     }
