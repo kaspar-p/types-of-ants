@@ -74,7 +74,31 @@ pub(crate) async fn address(host: &str, port: u16) -> Result<std::net::IpAddr, a
 const CONNECT_ATTEMPTS: u32 = 30;
 const CONNECT_DELAY: Duration = Duration::from_secs(2);
 
-pub async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::Error> {
+/// A session with a database to migrate, used as its `Client`.
+pub struct Connection {
+    client: Client,
+    /// Ends once the session has, reporting how it ended.
+    ended: tokio::task::JoinHandle<()>,
+}
+
+impl std::ops::Deref for Connection {
+    type Target = Client;
+
+    fn deref(&self) -> &Client {
+        &self.client
+    }
+}
+
+impl Connection {
+    /// Ends the session and waits until it has: a database stopped right after, like `ah build`'s
+    /// throwaway one, would otherwise break the session still closing.
+    pub async fn close(self) {
+        drop(self.client);
+        let _ = self.ended.await;
+    }
+}
+
+pub async fn connect(target: &MigrationTarget) -> Result<Connection, anyhow::Error> {
     let mut config = tokio_postgres::Config::new();
     config.port(target.port).dbname(&target.database);
     match &target.tls {
@@ -110,7 +134,7 @@ pub async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::Error> 
         };
         match connected {
             Ok((client, connection)) => {
-                tokio::spawn(async move {
+                let ended = tokio::spawn(async move {
                     if let Ok(Err(e)) = connection.await {
                         warn!(
                             "ANT-ERR-167: migration connection: {}",
@@ -121,7 +145,7 @@ pub async fn connect(target: &MigrationTarget) -> Result<Client, anyhow::Error> 
                 if target.tls.is_some() {
                     act_as_owner(&client).await?;
                 }
-                return Ok(client);
+                return Ok(Connection { client, ended });
             }
             Err(e) if attempt < CONNECT_ATTEMPTS => {
                 info!(
@@ -293,6 +317,7 @@ pub async fn apply_pending(
         }
     }
 
+    client.close().await;
     Ok(applied_files)
 }
 
@@ -424,7 +449,9 @@ pub(crate) async fn migrate_step(
     info!("Migrated {project} in {environment}: {applied:?}");
 
     let roles = roles::caller_roles(&callers, environment)?;
-    roles::keep(&connect(&target).await?, &roles).await?;
+    let client = connect(&target).await?;
+    roles::keep(&client, &roles).await?;
+    client.close().await;
     info!("{project} in {environment} lets in {roles:?}");
     Ok(())
 }

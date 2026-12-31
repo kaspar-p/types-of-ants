@@ -665,8 +665,8 @@ async fn refuse_tables_without_primary_key(
         .await
         .with_context(|| format!("apply {}", migrations.display()))?;
 
-    let keyless: Vec<String> = connect(&target)
-        .await?
+    let client = connect(&target).await?;
+    let keyless: Vec<String> = client
         .query(
             &format!(
                 "select format('%I.%I', n.nspname, c.relname) from pg_class c
@@ -684,6 +684,8 @@ async fn refuse_tables_without_primary_key(
         .iter()
         .map(|row| row.get(0))
         .collect();
+    // Closed before the throwaway database stops with this function.
+    client.close().await;
     if !keyless.is_empty() {
         anyhow::bail!(
             "{project}'s migrations leave {} without a primary key, which ant-data-silo names \
