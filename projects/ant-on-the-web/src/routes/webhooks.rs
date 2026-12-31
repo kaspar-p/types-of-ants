@@ -125,9 +125,6 @@ fn stripe_signature_valid(secret: &str, header: &str, payload: &[u8], now: i64) 
         .any(|signature| mac.clone().verify_slice(signature).is_ok())
 }
 
-/// An empty TwiML response, so Twilio sends nothing back to whoever texted.
-const EMPTY_TWIML: &str = r#"<?xml version="1.0" encoding="UTF-8"?><Response></Response>"#;
-
 /// Every webhook Twilio sends, a text someone sent us or what became of one we sent, saved whole
 /// once its signature proves Twilio sent it, before anything else is done with it.
 async fn twilio_webhook(
@@ -164,24 +161,29 @@ async fn twilio_webhook(
     );
     dao.twilio_webhooks.save(&payload).await?;
 
-    let twiml = match answer_text(&dao, clock.now(), &fields).await? {
-        None => EMPTY_TWIML.to_string(),
+    let messages: String = answer_text(&dao, clock.now(), &fields)
+        .await?
+        .iter()
         // Every answer is ours, nothing the texter wrote, so none needs escaping.
-        Some(message) => format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?><Response><Message>{message}</Message></Response>"#
-        ),
-    };
+        .map(|message| format!("<Message>{message}</Message>"))
+        .collect();
+    let twiml = format!(r#"<?xml version="1.0" encoding="UTF-8"?><Response>{messages}</Response>"#);
     Ok(([(CONTENT_TYPE, "text/xml")], twiml).into_response())
 }
 
-/// What to text back to a text received at `at`, from its webhook's fields. A text with "ant"
-/// anywhere in it, in any case, is an ant suggestion: from a user's number theirs, from any other
-/// number nobody's. One that's only a delivery status has no body and gets no answer.
+/// What a number's first text is answered with first, whatever it says. Twilio's own answer to
+/// HELP is this too, set in its console.
+const WELCOME: &str = "typesofants.org: welcome! suggest an ant with texts containing \"ant\", \
+                       STOP to stop, or HELP to repeat this. contact: ants@typesofants.org";
+
+/// The texts to send back to a text received at `at`, in order, from its webhook's fields. One
+/// that's only a delivery status has no body and gets none. A number's first text is welcomed,
+/// unless it's a keyword like STOP or HELP, which Twilio answers itself.
 async fn answer_text(
     dao: &AntDataFarmClient,
     at: DateTime<Utc>,
     fields: &[(String, String)],
-) -> Result<Option<String>, AntOnTheWebError> {
+) -> Result<Vec<String>, AntOnTheWebError> {
     let field = |name: &str| {
         fields
             .iter()
@@ -191,8 +193,27 @@ async fn answer_text(
     let (Some(message_sid), Some(from), Some(body)) =
         (field("MessageSid"), field("From"), field("Body"))
     else {
-        return Ok(None);
+        return Ok(vec![]);
     };
+
+    let mut messages = vec![];
+    if field("OptOutType").is_none() && dao.twilio_webhooks.is_first_text(from, message_sid).await?
+    {
+        messages.push(WELCOME.to_string());
+    }
+    messages.extend(answer_ant(dao, at, message_sid, from, body).await?);
+    Ok(messages)
+}
+
+/// What to answer a text with if it's an ant suggestion: one with "ant" anywhere in it, in any
+/// case, from a user's number theirs, from any other number nobody's.
+async fn answer_ant(
+    dao: &AntDataFarmClient,
+    at: DateTime<Utc>,
+    message_sid: &str,
+    from: &str,
+    body: &str,
+) -> Result<Option<String>, AntOnTheWebError> {
     if !body.to_lowercase().contains("ant") {
         return Ok(None);
     }
@@ -204,7 +225,6 @@ async fn answer_text(
     };
     let checked = check_suggested_content(body);
     let suggestion = checked.is_ok().then_some((body, &suggester.user_id));
-
     let received = dao
         .ant_texts
         .receive(message_sid, from, at, suggestion)
