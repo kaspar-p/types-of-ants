@@ -8,6 +8,17 @@ tool. Missing production data and open questions go in `UNCLEAR.md` instead.
 
 ## Names and terms
 
+- [ ] `env` **`ah deploy` builds the working tree, not a commit.** Sessions
+      share one checkout with dozens of files modified and staged by others,
+      including ant-library, so deploying from it ships their unfinished
+      work. Deploy from `git worktree add --detach <dir> <sha>` instead.
+      Seen 2026-12-31 1x.
+
+- [ ] `env` **Others' staged files ride along in a plain `git commit`.** The
+      shared index held 65 files staged by another session. `git commit
+      --only -- <paths>` commits only the named paths and leaves the rest
+      staged. Seen 2026-12-31 1x.
+
 - [ ] `env` **`cargo fmt --all` rewrites files nobody touched.** About twenty
       files across ant-base-db, ant-who-tweets, ant-zookeeper and others aren't
       rustfmt-clean, so formatting the workspace after a sweep mixes their
