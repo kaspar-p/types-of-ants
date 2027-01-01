@@ -3,14 +3,14 @@ use std::{collections::HashSet, os::unix::fs::PermissionsExt, path::Path, str::F
 use ant_library::{
     host_architecture::HostArchitecture, manifest_file::ManifestFile, services::Services,
 };
-use anthill_manifest::{
-    AnthillArchetype, AnthillBuild, AnthillBuildParallelism, AnthillManifest, AnthillObservability,
-};
 use ant_library_test::db::TestDatabase;
 use ant_zookeeper::event_loop::{
     analytics::OWN_SCHEMAS,
     migrate::{apply_pending, connect, MigrationTarget},
     replicate::IMAGE_VARIABLE,
+};
+use anthill_manifest::{
+    AnthillArchetype, AnthillBuild, AnthillBuildParallelism, AnthillManifest, AnthillObservability,
 };
 use anyhow::Context;
 use async_tempfile::TempFile;
@@ -101,7 +101,7 @@ pub async fn build(cmd: BuildCmd) -> Vec<DeploymentFile> {
     ));
 
     if let Some(AnthillArchetype::Postgres { migration_dir, .. }) = &manifest.archetype {
-        refuse_tables_without_primary_key(&cmd.project, &project_src.join(migration_dir))
+        refuse_unfit_tables(&cmd.project, &project_src.join(migration_dir))
             .await
             .expect("ANT-ERR-232: refused to build the database");
     }
@@ -355,7 +355,10 @@ async fn build_artifact<'a>(
         // whose image name changed, so a name per version would recreate every one each version.
         let built = {
             let id = docker
-                .inspect_image(&image_name, None::<bollard::query_parameters::InspectImageOptions>)
+                .inspect_image(
+                    &image_name,
+                    None::<bollard::query_parameters::InspectImageOptions>,
+                )
                 .await
                 .context("inspect the built image")?
                 .id
@@ -661,13 +664,12 @@ async fn package_observability(
     Ok(())
 }
 
-/// Refuses a database whose migrations leave a table without a primary key: ant-data-silo names
-/// each row by its table's key. They're applied to an empty Postgres as ant-zookeeper applies
-/// them to a fleet's, so what's checked is the tables they end with.
-async fn refuse_tables_without_primary_key(
-    project: &str,
-    migrations: &Path,
-) -> Result<(), anyhow::Error> {
+/// Refuses a database whose migrations leave a table unfit: without a primary key, which
+/// ant-data-silo names each row by, or without created_at and updated_at, each `timestamp with
+/// time zone not null default now()`, or without the trigger that moves updated_at on every update.
+/// They're applied to an empty Postgres as ant-zookeeper applies them to a fleet's, so what's
+/// checked is the tables they end with.
+async fn refuse_unfit_tables(project: &str, migrations: &Path) -> Result<(), anyhow::Error> {
     let db = TestDatabase::new(project).await;
     let target = MigrationTarget::local(&db.config.host, db.config.port);
     apply_pending(&target, migrations)
@@ -675,31 +677,54 @@ async fn refuse_tables_without_primary_key(
         .with_context(|| format!("apply {}", migrations.display()))?;
 
     let client = connect(&target).await?;
-    let keyless: Vec<String> = client
+    let unfit: Vec<String> = client
         .query(
             &format!(
-                "select format('%I.%I', n.nspname, c.relname) from pg_class c
-                 join pg_namespace n on n.oid = c.relnamespace
-                 where {OWN_SCHEMAS} and c.relkind in ('r', 'p')
-                   and not exists (
-                     select 1 from pg_index i where i.indrelid = c.oid and i.indisprimary
-                   )
+                "with own as (
+                   select c.oid, format('%I.%I', n.nspname, c.relname) as tbl from pg_class c
+                   join pg_namespace n on n.oid = c.relnamespace
+                   where {OWN_SCHEMAS} and c.relkind in ('r', 'p')
+                 )
+                 select tbl || ' has no primary key, which ant-data-silo names each row by'
+                 from own
+                 where not exists (
+                   select 1 from pg_index i where i.indrelid = own.oid and i.indisprimary
+                 )
+                 union all
+                 select tbl || ' has no ' || col.name
+                   || ' timestamp with time zone not null default now()'
+                 from own cross join (values ('created_at'), ('updated_at')) as col(name)
+                 where not exists (
+                   select 1 from pg_attribute a
+                   join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+                   where a.attrelid = own.oid and a.attname = col.name and not a.attisdropped
+                     and a.atttypid = 'timestamptz'::regtype and a.attnotnull
+                     and pg_get_expr(d.adbin, d.adrelid) = 'now()'
+                 )
+                 union all
+                 -- tgtype's bits: 1 for each row, 2 before, 16 on update.
+                 select tbl || ' has no trigger running set_updated_at() before each update'
+                 from own
+                 where not exists (
+                   select 1 from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+                   where t.tgrelid = own.oid and p.proname = 'set_updated_at'
+                     and t.tgtype & 19 = 19 and t.tgenabled <> 'D'
+                 )
                  order by 1"
             ),
             &[],
         )
         .await
-        .context("read the tables without a primary key")?
+        .context("read the unfit tables")?
         .iter()
         .map(|row| row.get(0))
         .collect();
     // Closed before the throwaway database stops with this function.
     client.close().await;
-    if !keyless.is_empty() {
+    if !unfit.is_empty() {
         anyhow::bail!(
-            "{project}'s migrations leave {} without a primary key, which ant-data-silo names \
-             each row by",
-            keyless.join(", ")
+            "{project}'s migrations leave tables unfit:\n  {}",
+            unfit.join("\n  ")
         );
     }
     Ok(())
@@ -789,7 +814,7 @@ mod test {
 
     use super::{
         package_observability, refuse_database_without_hand, refuse_newer_glibc,
-        refuse_tables_without_primary_key,
+        refuse_unfit_tables,
     };
 
     fn repository_root() -> PathBuf {
@@ -1032,59 +1057,177 @@ mod test {
         dir
     }
 
+    /// What every table needs besides its key, and the function its trigger calls, as each
+    /// database's migrations write them.
+    const TIMESTAMPS: &str = "created_at timestamp with time zone not null default now(),
+         updated_at timestamp with time zone not null default now()";
+
     const MIGRATION_TABLE: &str = "BEGIN;
+         create function set_updated_at() returns trigger as $$
+         begin
+           new.updated_at = now();
+           return new;
+         end;
+         $$ language plpgsql;
          create table migration (
            migration_seq serial primary key,
-           migration_label text not null
+           migration_label text not null,
+           created_at timestamp with time zone not null default now(),
+           updated_at timestamp with time zone not null default now()
          );
+         create trigger set_updated_at before update on migration
+           for each row execute function set_updated_at();
          insert into migration (migration_label) values ('bootstrap');
          COMMIT;";
+
+    /// A migration adding a `visit` table with `columns`, and the updated_at trigger unless
+    /// `trigger` is false.
+    fn visit(columns: &str, trigger: bool) -> String {
+        let trigger = if trigger {
+            "create trigger set_updated_at before update on visit
+               for each row execute function set_updated_at();"
+        } else {
+            ""
+        };
+        format!(
+            "BEGIN;
+             create table visit ({columns});
+             {trigger}
+             insert into migration (migration_label) values ('visit');
+             COMMIT;"
+        )
+    }
 
     /// ant-data-silo names a row by its table's primary key, so a database leaving a table
     /// without one isn't built.
     #[tokio::test]
-    async fn refuse_tables_without_primary_key_refuses_a_table_without_one() {
+    async fn refuse_unfit_tables_refuses_a_table_without_a_primary_key() {
         let dir = migrations(&[
             ("001_bootstrap.sql", MIGRATION_TABLE),
-            (
-                "002_visit.sql",
-                "BEGIN;
-                 create table visit (path text);
-                 insert into migration (migration_label) values ('visit');
-                 COMMIT;",
-            ),
+            ("002_visit.sql", &visit(&format!("path text, {TIMESTAMPS}"), true)),
         ]);
 
-        let err = refuse_tables_without_primary_key("ant-data-farm", dir.path())
+        let err = refuse_unfit_tables("ant-data-farm", dir.path())
             .await
             .unwrap_err();
 
         assert!(format!("{err:#}").contains("visit"), "{err:#}");
+        assert!(format!("{err:#}").contains("primary key"), "{err:#}");
     }
 
-    /// What's built is where the migrations end: a table a later migration gives a key has one.
+    /// Every row says when it was made, so a table without created_at isn't built.
     #[tokio::test]
-    async fn refuse_tables_without_primary_key_accepts_a_key_a_later_migration_adds() {
+    async fn refuse_unfit_tables_refuses_a_table_without_created_at() {
         let dir = migrations(&[
             ("001_bootstrap.sql", MIGRATION_TABLE),
             (
                 "002_visit.sql",
-                "BEGIN;
-                 create table visit (path text);
-                 insert into migration (migration_label) values ('visit');
-                 COMMIT;",
+                &visit(
+                    "path text primary key,
+                     updated_at timestamp with time zone not null default now()",
+                    true,
+                ),
             ),
+        ]);
+
+        let err = refuse_unfit_tables("ant-data-farm", dir.path())
+            .await
+            .unwrap_err();
+
+        assert!(format!("{err:#}").contains("visit"), "{err:#}");
+        assert!(format!("{err:#}").contains("created_at"), "{err:#}");
+    }
+
+    /// Every row says when it last changed, so a table without updated_at isn't built.
+    #[tokio::test]
+    async fn refuse_unfit_tables_refuses_a_table_without_updated_at() {
+        let dir = migrations(&[
+            ("001_bootstrap.sql", MIGRATION_TABLE),
             (
-                "003_visit_id.sql",
+                "002_visit.sql",
+                &visit(
+                    "path text primary key,
+                     created_at timestamp with time zone not null default now()",
+                    false,
+                ),
+            ),
+        ]);
+
+        let err = refuse_unfit_tables("ant-data-farm", dir.path())
+            .await
+            .unwrap_err();
+
+        assert!(format!("{err:#}").contains("visit"), "{err:#}");
+        assert!(format!("{err:#}").contains("updated_at"), "{err:#}");
+    }
+
+    /// A created_at a row can leave empty, or that has no time zone, doesn't say when the row
+    /// was made.
+    #[tokio::test]
+    async fn refuse_unfit_tables_refuses_a_created_at_without_a_zone_or_default() {
+        let dir = migrations(&[
+            ("001_bootstrap.sql", MIGRATION_TABLE),
+            (
+                "002_visit.sql",
+                &visit(
+                    "path text primary key,
+                     created_at timestamp,
+                     updated_at timestamp with time zone not null default now()",
+                    true,
+                ),
+            ),
+        ]);
+
+        let err = refuse_unfit_tables("ant-data-farm", dir.path())
+            .await
+            .unwrap_err();
+
+        assert!(format!("{err:#}").contains("created_at"), "{err:#}");
+    }
+
+    /// updated_at is only true if every update moves it, which the trigger does whatever the
+    /// query names, so a table without the trigger isn't built.
+    #[tokio::test]
+    async fn refuse_unfit_tables_refuses_a_table_without_the_updated_at_trigger() {
+        let dir = migrations(&[
+            ("001_bootstrap.sql", MIGRATION_TABLE),
+            (
+                "002_visit.sql",
+                &visit(&format!("path text primary key, {TIMESTAMPS}"), false),
+            ),
+        ]);
+
+        let err = refuse_unfit_tables("ant-data-farm", dir.path())
+            .await
+            .unwrap_err();
+
+        assert!(format!("{err:#}").contains("visit"), "{err:#}");
+        assert!(format!("{err:#}").contains("set_updated_at"), "{err:#}");
+    }
+
+    /// What's built is where the migrations end: what a later migration adds to a table, it has.
+    #[tokio::test]
+    async fn refuse_unfit_tables_accepts_what_a_later_migration_adds() {
+        let dir = migrations(&[
+            ("001_bootstrap.sql", MIGRATION_TABLE),
+            ("002_visit.sql", &visit("path text", false)),
+            (
+                "003_visit_fit.sql",
                 "BEGIN;
-                 alter table visit add column visit_id uuid primary key default gen_random_uuid();
-                 insert into migration (migration_label) values ('visit-id');
+                 alter table visit
+                   add column visit_id uuid primary key default gen_random_uuid(),
+                   add column created_at timestamp with time zone not null default now(),
+                   add column updated_at timestamp with time zone not null default now();
+                 create trigger set_updated_at before update on visit
+                   for each row execute function set_updated_at();
+                 insert into migration (migration_label) values ('visit-fit');
                  COMMIT;",
             ),
         ]);
 
-        refuse_tables_without_primary_key("ant-data-farm", dir.path())
+        refuse_unfit_tables("ant-data-farm", dir.path())
             .await
             .unwrap();
     }
+
 }

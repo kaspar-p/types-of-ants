@@ -65,6 +65,55 @@ async fn user_gets_created() {
     assert_eq!(user_by_name.username, "integ-user");
 }
 
+/// updated_at says when a row last changed, even when the update doesn't name it.
+#[rstest::rstest]
+#[tokio::test(flavor = "multi_thread")]
+async fn changing_a_users_role_moves_their_updated_at() {
+    let fixture = test_fixture("changing_a_users_role_moves_their_updated_at", None).await;
+    let container = fixture.start().await;
+
+    let config = DatabaseConfig {
+        port: container.get_host_port_ipv4(5432).await.unwrap(),
+        database_name: "typesofants".to_string(),
+        database_user: "test".to_string(),
+        database_password: "test".to_string(),
+        host: "localhost".to_string(),
+        migration_dirs: vec![],
+    };
+    let dao = AntDataFarmClient::connect(&config).await.unwrap();
+    let pool = ant_library::db::database_connection(&config).await.unwrap();
+    let updated_at = || async {
+        pool.get()
+            .await
+            .unwrap()
+            .query_one(
+                "select updated_at from registered_user where user_name = 'integ-user'",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get::<_, chrono::DateTime<chrono::Utc>>(0)
+    };
+
+    let user = dao
+        .users
+        .create_user(
+            "integ-user".to_string(),
+            "integ-user-password".to_string(),
+            "user".to_string(),
+        )
+        .await
+        .unwrap();
+    let before = updated_at().await;
+
+    dao.users
+        .change_user_role(&user.user_id, "admin")
+        .await
+        .unwrap();
+
+    assert!(updated_at().await > before);
+}
+
 #[rstest::rstest(logging as _logging)]
 #[tokio::test(flavor = "multi_thread")]
 async fn see_scheduled_tweets(_logging: &()) {

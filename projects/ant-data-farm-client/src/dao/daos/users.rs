@@ -58,7 +58,7 @@ fn row_to_user(user_row: &Row) -> User {
         user_id: user_row.get("user_id"),
         username: user_row.get("user_name"),
         password_hash: user_row.get("password_hash"),
-        joined: user_row.get("user_joined"),
+        joined: user_row.get("created_at"),
         role_name: user_row.get("role_name"),
         phone_numbers: user_row.get("phone_numbers"),
         emails: user_row.get("emails"),

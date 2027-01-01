@@ -137,8 +137,8 @@ impl AntsDao {
                 ant.created_at,
                 registered_user.user_name,
                 ant.ant_user_id,
-                ant_declined.ant_declined_at,
-                ant_tweeted.tweeted_at,
+                ant_declined.created_at as ant_declined_at,
+                ant_tweeted.created_at as tweeted_at,
                 release.release_label,
                 release.release_number,
                 release.created_at as release_created_at,
@@ -174,13 +174,13 @@ impl AntsDao {
                 ant.created_at,
                 registered_user.user_name,
                 ant.ant_user_id,
-                ant_declined.ant_declined_at,
-                ant_tweeted.tweeted_at,
+                ant_declined.created_at as ant_declined_at,
+                ant_tweeted.created_at as tweeted_at,
                 release.release_label,
                 release.release_number,
                 release.created_at as release_created_at,
                 release.creator_user_id,
-                favorite.favorited_at
+                favorite.created_at as favorited_at
             from 
                 ant left join ant_release on ant.ant_id = ant_release.ant_id
                     left join ant_declined on ant.ant_id = ant_declined.ant_id
@@ -216,13 +216,13 @@ impl AntsDao {
                 ant.created_at,
                 registered_user.user_name,
                 ant.ant_user_id,
-                ant_declined.ant_declined_at,
-                ant_tweeted.tweeted_at,
+                ant_declined.created_at as ant_declined_at,
+                ant_tweeted.created_at as tweeted_at,
                 release.release_label,
                 release.release_number,
                 release.created_at as release_created_at,
                 release.creator_user_id,
-                favorite.favorited_at
+                favorite.created_at as favorited_at
             from
                 ant join ant_release on ant.ant_id = ant_release.ant_id
                     join release on ant_release.release_number = release.release_number
@@ -266,8 +266,8 @@ impl AntsDao {
                 ant.created_at,
                 registered_user.user_name,
                 ant.ant_user_id,
-                ant_declined.ant_declined_at,
-                ant_tweeted.tweeted_at
+                ant_declined.created_at as ant_declined_at,
+                ant_tweeted.created_at as tweeted_at
             from
                 latest as release
                     left join ant_release on ant_release.release_number = release.release_number
@@ -309,8 +309,8 @@ impl AntsDao {
                 ant.created_at,
                 registered_user.user_name,
                 ant.ant_user_id,
-                ant_declined.ant_declined_at,
-                ant_tweeted.tweeted_at,
+                ant_declined.created_at as ant_declined_at,
+                ant_tweeted.created_at as tweeted_at,
                 release.release_label,
                 release.release_number,
                 release.created_at as release_created_at,
@@ -351,8 +351,8 @@ impl AntsDao {
                 ant.created_at,
                 registered_user.user_name,
                 ant.ant_user_id,
-                ant_declined.ant_declined_at,
-                ant_tweeted.tweeted_at,
+                ant_declined.created_at as ant_declined_at,
+                ant_tweeted.created_at as tweeted_at,
                 release.release_label,
                 release.release_number,
                 release.created_at as release_created_at,
@@ -365,7 +365,7 @@ impl AntsDao {
                     left join release on ant_release.release_number = release.release_number
             where
                 ant_release.ant_id is null
-            order by ant_declined.ant_declined_at desc, ant.ant_id
+            order by ant_declined.created_at desc, ant.ant_id
             limit $1 offset $2
             ",
                 &[&i64::try_from(limit)?, &i64::try_from(offset)?],
@@ -391,8 +391,8 @@ impl AntsDao {
                 ant.created_at,
                 registered_user.user_name,
                 ant.ant_user_id,
-                ant_declined.ant_declined_at,
-                ant_tweeted.tweeted_at,
+                ant_declined.created_at as ant_declined_at,
+                ant_tweeted.created_at as tweeted_at,
                 release.release_label,
                 release.release_number,
                 release.created_at as release_created_at,
@@ -420,14 +420,14 @@ impl AntsDao {
             .get()
             .await?
             .query(
-                "select ant_id, favorited_at from favorite where user_id = $1",
+                "select ant_id, created_at from favorite where user_id = $1",
                 &[&user.0],
             )
             .await?;
 
         Ok(rows
             .iter()
-            .map(|row| (AntId(row.get("ant_id")), row.get("favorited_at")))
+            .map(|row| (AntId(row.get("ant_id")), row.get("created_at")))
             .collect())
     }
 
@@ -441,7 +441,7 @@ impl AntsDao {
         let favorite_row = con
             .query_opt(
                 "
-            select user_id, ant_id, favorited_at
+            select user_id, ant_id, created_at
             from favorite
             where
                 user_id = $1 and
@@ -451,7 +451,7 @@ impl AntsDao {
             )
             .await?;
 
-        return Ok(favorite_row.map(|r| r.get("favorited_at")));
+        return Ok(favorite_row.map(|r| r.get("created_at")));
     }
 
     pub async fn favorite_ant(
@@ -467,15 +467,15 @@ impl AntsDao {
             .query_one(
                 "
         insert into favorite
-            (user_id, ant_id, favorited_at)
+            (user_id, ant_id, created_at)
         values
             ($1, $2, $3)
-        returning favorited_at
+        returning created_at
         ",
                 &[&user.0, &ant.0, &at],
             )
             .await?
-            .get("favorited_at");
+            .get("created_at");
 
         tx.commit().await?;
 
@@ -538,11 +538,11 @@ impl AntsDao {
         (ant_declined_user_id, ant_id)
     values
         ($1, $2)
-    returning ant_declined_at",
+    returning created_at",
                 &[&user.0, &ant.0],
             )
             .await?
-            .get("ant_declined_at");
+            .get("created_at");
 
         Ok(declined_at)
     }
@@ -557,7 +557,7 @@ impl AntsDao {
             .execute(
                 "
             insert into ant_tweeted
-                (ant_id, tweeted_at)
+                (ant_id, created_at)
             values
                 ($1::uuid, $2::timestamptz)
             limit 1",
