@@ -187,6 +187,72 @@ impl Fixture {
             );
         }
     }
+
+    /// Holds back the commit of every transaction that records a node reaching `to_state` until
+    /// the gate opens. Two jobs finishing in the same moment each do all their work before either
+    /// commits; this makes that moment happen every run.
+    async fn hold_commits(
+        &self,
+        to_state: &str,
+    ) -> CommitGate<impl std::ops::Deref<Target = ant_library::sd::pg::TrackedConnection>> {
+        let con = self.db.pool().get_owned().await.unwrap();
+        con.batch_execute(&format!(
+            "
+            create function hold_commit() returns trigger language plpgsql as $$
+            begin
+                perform pg_advisory_xact_lock_shared({COMMIT_GATE});
+                return null;
+            end
+            $$;
+            create constraint trigger hold_commit
+                after insert on pipeline_engine_node_event
+                deferrable initially deferred
+                for each row when (new.to_state = '{to_state}')
+                execute function hold_commit();
+            select pg_advisory_lock({COMMIT_GATE});
+            "
+        ))
+        .await
+        .unwrap();
+        CommitGate { con }
+    }
+}
+
+const COMMIT_GATE: i64 = 0x636f_6d6d_6974;
+
+struct CommitGate<C> {
+    con: C,
+}
+
+impl<C: std::ops::Deref<Target = ant_library::sd::pg::TrackedConnection>> CommitGate<C> {
+    /// Returns once `n` transactions wait on a lock: at the gate, or behind one there.
+    async fn holding(&self, n: i64) {
+        loop {
+            let waiting: i64 = self
+                .con
+                .query_one(
+                    "
+                    select count(*) from pg_stat_activity
+                    where datname = current_database() and wait_event_type = 'Lock'
+                    ",
+                    &[],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            if waiting == n {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+    }
+
+    async fn open(self) {
+        self.con
+            .execute("select pg_advisory_unlock($1)", &[&COMMIT_GATE])
+            .await
+            .unwrap();
+    }
 }
 
 #[tokio::test]
@@ -1474,90 +1540,98 @@ async fn pipeline_engine_fifo_blocks_entire_chain_on_same_resource() {
 
 #[tokio::test]
 #[traced_test]
-async fn pipeline_engine_fan_in_promotion_under_concurrent_succeed() {
-    use std::sync::Arc;
-    use tokio::sync::Barrier;
-
+async fn pipeline_engine_fan_in_runs_after_its_predecessors_finish_together() {
     let f = Fixture::new().await;
+    let rev = f.db.create_revision("web").await.unwrap();
 
-    for iteration in 0..20 {
-        let rev = f.db.create_revision("web").await.unwrap();
+    let p = f.engine.create_pipeline("web", &rev).await.unwrap();
+    let a = f.engine.add_node(&p, nodes::synthetic("a")).await.unwrap();
+    let b = f.engine.add_node(&p, nodes::synthetic("b")).await.unwrap();
+    let join = f
+        .engine
+        .add_node(&p, nodes::synthetic("join"))
+        .await
+        .unwrap();
+    f.engine.add_edge(&a, &join).await.unwrap();
+    f.engine.add_edge(&b, &join).await.unwrap();
+    f.engine.seal(&p).await.unwrap();
 
-        let p = f.engine.create_pipeline("web", &rev).await.unwrap();
-        let mut predecessors = vec![];
-        for i in 0..10 {
-            let n = f
-                .engine
-                .add_node(
-                    &p,
-                    NodeSpec {
-                        event:
-                            serde_json::json!({"type": "predecessor", "i": i, "iter": iteration})
-                                .to_string(),
-                        mutates: None,
-                        options: NodeOptions::default(),
-                    },
-                )
-                .await
-                .unwrap();
-            predecessors.push(n);
-        }
-        let end = f
-            .engine
-            .add_node(
-                &p,
-                NodeSpec {
-                    event: serde_json::json!({"type": "join", "iter": iteration}).to_string(),
-                    mutates: None,
-                    options: NodeOptions::default(),
-                },
-            )
-            .await
-            .unwrap();
-        for pred in &predecessors {
-            f.engine.add_edge(pred, &end).await.unwrap();
-        }
-        f.engine.seal(&p).await.unwrap();
+    let gate = f.hold_commits("finished").await;
+    let tick = f.engine.tick(|_| async { Ok(()) }).await.unwrap();
+    gate.holding(2).await;
+    gate.open().await;
+    tick.join().await.unwrap();
 
-        let barrier = Arc::new(Barrier::new(10));
+    f.assert_states(
+        &p,
+        &[("a", "finished"), ("b", "finished"), ("join", "executable")],
+    )
+    .await;
+}
 
-        let tick_handle = {
-            let barrier = barrier.clone();
-            f.engine
-                .tick(move |_| {
-                    let barrier = barrier.clone();
-                    async move {
-                        barrier.wait().await;
-                        Ok(())
-                    }
-                })
-                .await
-                .unwrap()
-        };
+/// The last two nodes of a pipeline finishing in the same moment, like the checks of two hosts
+/// deployed in parallel, finish the pipeline.
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_last_nodes_finishing_together_finish_the_pipeline() {
+    let f = Fixture::new().await;
+    let rev = f.db.create_revision("web").await.unwrap();
 
-        tick_handle.join().await.unwrap();
+    let p = f.engine.create_pipeline("web", &rev).await.unwrap();
+    f.engine
+        .add_node(&p, nodes::host_deployed("w1", "web"))
+        .await
+        .unwrap();
+    f.engine
+        .add_node(&p, nodes::host_deployed("w2", "web"))
+        .await
+        .unwrap();
+    f.engine.seal(&p).await.unwrap();
 
-        let nodes = f.engine.nodes(&p).await.unwrap();
-        let end_node = nodes.iter().find(|n| n.event.contains("join")).unwrap();
+    let gate = f.hold_commits("finished").await;
+    let tick = f.engine.tick(|_| async { Ok(()) }).await.unwrap();
+    gate.holding(2).await;
+    gate.open().await;
+    tick.join().await.unwrap();
 
-        // Between ticks, fan-in node may be pending (concurrent succeed() race)
-        // or executable (last succeed() saw all commits). Both are valid.
-        assert!(
-            end_node.state == "pending" || end_node.state == "executable",
-            "iteration {iteration}: fan-in node in unexpected state '{}' after all predecessors finished",
-            end_node.state,
-        );
+    f.assert_pipeline_state(&p, "finished").await;
+}
 
-        // Next tick's promote_unblocked_nodes() guarantees it becomes executable + finishes
-        f.tick_all_done().await;
+/// Retrying a failed pipeline's two failed nodes at once reactivates it, so it finishes once they
+/// do.
+#[tokio::test]
+#[traced_test]
+async fn pipeline_engine_failed_nodes_retried_together_let_the_pipeline_finish() {
+    let f = Fixture::new().await;
+    let rev = f.db.create_revision("web").await.unwrap();
 
-        let nodes = f.engine.nodes(&p).await.unwrap();
-        let end_node = nodes.iter().find(|n| n.event.contains("join")).unwrap();
-        assert_eq!(
-            end_node.state, "finished",
-            "iteration {iteration}: fan-in node not finished after tick"
-        );
-    }
+    let p = f.engine.create_pipeline("web", &rev).await.unwrap();
+    let w1 = f
+        .engine
+        .add_node(&p, nodes::no_unwind(nodes::host_deployed("w1", "web")))
+        .await
+        .unwrap();
+    let w2 = f
+        .engine
+        .add_node(&p, nodes::no_unwind(nodes::host_deployed("w2", "web")))
+        .await
+        .unwrap();
+    f.engine.seal(&p).await.unwrap();
+    f.tick_all_fail().await;
+    f.assert_pipeline_state(&p, "failed").await;
+
+    let gate = f.hold_commits("executable").await;
+    let retries = futures::future::try_join(f.engine.retry(&w1), f.engine.retry(&w2));
+    let opened = async {
+        gate.holding(2).await;
+        gate.open().await;
+    };
+    let (retried, ()) = tokio::join!(retries, opened);
+    retried.unwrap();
+
+    f.tick_all_done().await;
+
+    f.assert_pipeline_state(&p, "finished").await;
 }
 
 #[tokio::test]

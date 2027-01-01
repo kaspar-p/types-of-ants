@@ -152,7 +152,7 @@ pub struct JobHandle {
 impl JobHandle {
     pub async fn succeed(&self) -> Result<(), anyhow::Error> {
         let mut con = self.db.get().await?;
-        let tx = con.transaction().await?;
+        let tx = begin(&mut con).await?;
 
         let updated = tx
             .execute(
@@ -342,9 +342,10 @@ impl JobHandle {
     /// Whether the job is still running: false once release_stale_nodes has failed it, its node
     /// handed to another job.
     pub async fn heartbeat(&self) -> Result<bool, anyhow::Error> {
-        let con = self.db.get().await?;
+        let mut con = self.db.get().await?;
+        let tx = begin(&mut con).await?;
 
-        let updated = con
+        let updated = tx
             .execute(
                 "
             update pipeline_engine_job
@@ -360,12 +361,14 @@ impl JobHandle {
             .await
             .with_context(|| format!("{}: {}", function_name!(), self.job_id))?;
 
+        tx.commit().await?;
+
         Ok(updated == 1)
     }
 
     pub async fn fail(&self, error: &str) -> Result<(), anyhow::Error> {
         let mut con = self.db.get().await?;
-        let tx = con.transaction().await?;
+        let tx = begin(&mut con).await?;
 
         let updated = tx
             .execute(
@@ -876,6 +879,22 @@ impl PipelineEngine {
     }
 }
 
+/// Opens a transaction that holds the engine's lock until it ends. Every change to pipelines,
+/// nodes and jobs takes it first, as each decides by what the others change: two jobs finishing at
+/// once each saw the other's node still running, and neither finished their pipeline.
+async fn begin(
+    con: &mut tokio_postgres::Client,
+) -> Result<tokio_postgres::Transaction<'_>, anyhow::Error> {
+    let tx = con.transaction().await?;
+    tx.execute(
+        "select pg_advisory_xact_lock(hashtext('pipeline_engine'))",
+        &[],
+    )
+    .await
+    .context("wait for the pipeline engine's lock")?;
+    Ok(tx)
+}
+
 async fn log_node_transition(
     tx: &tokio_postgres::Transaction<'_>,
     node_id: &str,
@@ -1005,9 +1024,10 @@ impl PipelineEngine {
     ) -> Result<String, anyhow::Error> {
         self.assert_invariants().await?;
 
-        let con = self.db.get().await?;
+        let mut con = self.db.get().await?;
+        let tx = begin(&mut con).await?;
 
-        let pipeline_id: String = con
+        let pipeline_id: String = tx
             .query_one(
                 "
                 insert into pipeline_engine_pipeline
@@ -1022,6 +1042,8 @@ impl PipelineEngine {
             .with_context(|| format!("{}: {project_id} {revision_id}", function_name!()))?
             .get("pipeline_id");
 
+        tx.commit().await?;
+
         Ok(pipeline_id)
     }
 
@@ -1034,11 +1056,12 @@ impl PipelineEngine {
     ) -> Result<String, anyhow::Error> {
         self.assert_invariants().await?;
 
-        let con = self.db.get().await?;
+        let mut con = self.db.get().await?;
+        let tx = begin(&mut con).await?;
 
         let resource_key = node.mutates.as_deref();
 
-        let node_id: String = con
+        let node_id: String = tx
             .query_opt(
                 "
                 insert into pipeline_engine_node
@@ -1063,6 +1086,8 @@ impl PipelineEngine {
             .with_context(|| format!("pipeline {pipeline_id} is not being built"))?
             .get("node_id");
 
+        tx.commit().await?;
+
         Ok(node_id)
     }
 
@@ -1074,9 +1099,10 @@ impl PipelineEngine {
     ) -> Result<(), anyhow::Error> {
         self.assert_invariants().await?;
 
-        let con = self.db.get().await?;
+        let mut con = self.db.get().await?;
+        let tx = begin(&mut con).await?;
 
-        let inserted = con
+        let inserted = tx
             .execute(
                 "
                 insert into pipeline_engine_edge
@@ -1106,6 +1132,8 @@ impl PipelineEngine {
             );
         }
 
+        tx.commit().await?;
+
         Ok(())
     }
 
@@ -1116,7 +1144,7 @@ impl PipelineEngine {
         self.assert_invariants().await?;
 
         let mut con = self.db.get().await?;
-        let tx = con.transaction().await?;
+        let tx = begin(&mut con).await?;
 
         let activated = tx
             .execute(
@@ -1566,7 +1594,7 @@ impl PipelineEngine {
 
         let (runnable, unwind_eligible, job_ids) = {
             let mut con = self.db.get().await?;
-            let tx = con.transaction().await?;
+            let tx = begin(&mut con).await?;
 
             self.release_stale_nodes(&tx).await?;
             self.promote_unblocked_nodes(&tx).await?;
@@ -2121,7 +2149,7 @@ impl PipelineEngine {
         self.assert_invariants().await?;
 
         let mut con = self.db.get().await?;
-        let tx = con.transaction().await?;
+        let tx = begin(&mut con).await?;
 
         let Some(row) = tx
             .query_opt(
@@ -2627,7 +2655,7 @@ impl PipelineEngine {
         self.assert_invariants().await?;
 
         let mut con = self.db.get().await?;
-        let tx = con.transaction().await?;
+        let tx = begin(&mut con).await?;
 
         let cancelled: Vec<String> = tx
             .query(
