@@ -301,31 +301,7 @@ async fn build_artifact<'a>(
         // Build Docker image
         {
             let build_context_tar = tempfile::NamedTempFile::new()?;
-            let mut tar_builder = tar::Builder::new(&build_context_tar);
-            {
-                let walker = ignore::WalkBuilder::new(&project_src).build();
-
-                for result in walker {
-                    let entry = result?;
-                    let path = entry.path();
-
-                    // Skip explicitly ignored paths or errors
-                    if !path.exists() {
-                        warn!("ANT-ERR-087: Ignoring {}", path.display());
-                        continue;
-                    }
-
-                    if path.is_file() {
-                        info!("Adding {}", path.display());
-                        let relative_path = pathdiff::diff_paths(path, &project_src).unwrap();
-                        tar_builder.append_path_with_name(path, relative_path)?;
-                    } else if path.is_dir() {
-                    } else {
-                        warn!("ANT-ERR-088: Ignoring {}", path.display());
-                    }
-                }
-            }
-            tar_builder.finish().context("write build context tar")?;
+            write_build_context(&project_src, build_context_tar.as_file())?;
 
             let mut contents = Vec::new();
             tokio::fs::File::open(&build_context_tar)
@@ -588,6 +564,39 @@ async fn build_artifact<'a>(
     };
 
     Ok(deployment_file)
+}
+
+/// Writes the Docker build context of `project_src`, its files that git doesn't ignore, as a tar.
+fn write_build_context(project_src: &Path, into: &std::fs::File) -> Result<(), anyhow::Error> {
+    let mut tar_builder = tar::Builder::new(into);
+    // Each file's contents and whether it runs, not when the checkout wrote it: COPY keeps a
+    // file's time, so it would name another image.
+    tar_builder.mode(tar::HeaderMode::Deterministic);
+    let walker = ignore::WalkBuilder::new(project_src)
+        .sort_by_file_name(|a, b| a.cmp(b))
+        .build();
+
+    for result in walker {
+        let entry = result?;
+        let path = entry.path();
+
+        // Skip explicitly ignored paths or errors
+        if !path.exists() {
+            warn!("ANT-ERR-087: Ignoring {}", path.display());
+            continue;
+        }
+
+        if path.is_file() {
+            info!("Adding {}", path.display());
+            let relative_path = pathdiff::diff_paths(path, project_src).unwrap();
+            tar_builder.append_path_with_name(path, relative_path)?;
+        } else if path.is_dir() {
+        } else {
+            warn!("ANT-ERR-088: Ignoring {}", path.display());
+        }
+    }
+    tar_builder.finish().context("write build context tar")?;
+    Ok(())
 }
 
 /// The files anthill.json's `observability` names, into the artifact at the same paths, where
@@ -940,6 +949,32 @@ mod test {
 
     /// A database's hand container runs the ant-db-hand its installation ships: without one, the
     /// hand never starts and the database is never backed up.
+    /// A checkout's files have the time it wrote them: a database's image, named by its contents,
+    /// would change with each checkout, and Compose would restart its Postgres.
+    #[test]
+    fn write_build_context_is_the_same_for_the_same_files_written_at_other_times() {
+        let contexts: Vec<Vec<u8>> = [1_000_000, 2_000_000]
+            .into_iter()
+            .map(|written| {
+                let dir = tempfile::tempdir().unwrap();
+                std::fs::create_dir(dir.path().join("migrations")).unwrap();
+                for name in ["Dockerfile", "migrations/001.sql"] {
+                    let file = std::fs::File::create(dir.path().join(name)).unwrap();
+                    std::io::Write::write_all(&mut &file, name.as_bytes()).unwrap();
+                    file.set_modified(
+                        std::time::UNIX_EPOCH + std::time::Duration::from_secs(written),
+                    )
+                    .unwrap();
+                }
+                let context = tempfile::NamedTempFile::new().unwrap();
+                super::write_build_context(dir.path(), context.as_file()).unwrap();
+                std::fs::read(context.path()).unwrap()
+            })
+            .collect();
+
+        assert!(contexts[0] == contexts[1], "the contexts differ");
+    }
+
     #[test]
     fn refuse_database_without_hand_refuses_an_output_without_ant_db_hand() {
         let dir = tempfile::tempdir().unwrap();
